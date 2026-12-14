@@ -105,7 +105,7 @@ git submodule update --init -- references/Phobos/YRpp
 > 上游 Starfall 自带的 `build.cmd` 会用 `vswhere` 找 MSVC。若你只有"生成工具"而无完整 IDE，
 > 需要确认 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 组件已装（`patches/0004` 会记录该适配）。
 
-### 5.2 构建（P0 阶段，脚本落地中）
+### 5.2 构建（P0 阶段，脚本尚未落地）
 
 本仓库当前**不包含可直接编译的工程**：编译方式是对上游 Starfall 打 `patches/` 里的补丁后构建。
 补丁落地后此节会替换为可复制的完整命令。
@@ -174,7 +174,7 @@ python tools/hook_audit.py \
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 方案 + 兼容实测 + 文档 | ✅ |
-| M1 | 首个可运行 `HEXCore.dll`：10 次获取全链路 + 12 张 `C/P` 卡 | ⏳ P0 构建基线进行中 |
+| M1 | 首个可运行 `HEXCore.dll`：10 次获取全链路 + 12 张 `C/P` 卡 | ⏳ 待启动（先做 P0 构建基线） |
 | M2 | 通用池 42 张落地 + 阵营池（4×3 / 12×2） | 待 M1 |
 | M3 | 联机确定性 + 团队赠送 + 翻盘馈赠验证 | 待 M2 |
 | M4 | 数值校准、AI 三档、模式适配 | 待 M3 |
