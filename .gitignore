@@ -36,3 +36,8 @@ desktop.ini
 
 # 本地助手工作区（不入库）
 .workbuddy/
+
+# 本地资料与临时解析（不入库）
+work/
+*.chm
+*.scel

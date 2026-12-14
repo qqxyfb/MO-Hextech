@@ -51,6 +51,8 @@ gamemd.exe            原样，不修改
 | 目录 | 内容 |
 |---|---|
 | `docs/` | 实施方案、设计文档（`archive/` 存历史版本） |
+| `docs/00_实施方案.md` | 技术实施方案 v2（架构 / 阶段 / 风险） |
+| `docs/10_海克斯卡片玩法设计-v0.1.md` | 玩法设计首稿（选取时机 / 品阶权重 / 60 张卡框架） |
 | `tools/hook_audit.py` | hook 审计：提取 hook、校验落点、计算两扩展冲突矩阵 |
 | `reports/` | 实测数据（`hooks.csv`：Starfall 322 + MOEE 70 条明细） |
 | `patches/` | 对上游 Starfall 的最小补丁（CRC 门禁、脱钩、模块裁剪） |
