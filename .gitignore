@@ -1,0 +1,38 @@
+# 本地拉取的第三方源码（不入库）
+repos/
+
+# 第三方源码目录仅保留说明
+third_party/*
+!third_party/README.md
+
+# 构建产物
+build/
+out/
+obj/
+*.obj
+*.o
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.res
+dist/*.dll
+dist/*.mix
+
+# 运行期日志与转储
+*.log
+*.dmp
+dumps/
+
+# 游戏目录备份（若在本地做备份）
+backup_*/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.user
+Thumbs.db
+desktop.ini
+
+# 本地助手工作区（不入库）
+.workbuddy/
