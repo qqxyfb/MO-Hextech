@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) == (6 if tier == '炫彩' else 5), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tail[0] if len(tail) == 1 else '主表未列', tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (196, 181, 177))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (198, 179, 176))), 'tier counts')
     return cards
 
 
@@ -187,6 +187,16 @@ print('opening cases:', total)
 require(not legal('HX_U_STR_13', set()) and legal('HX_U_STR_13', {'HX_U_UNI_11'}), 'evolve')
 require(all(legal('HX_A_IFV_20', {p}) for p in ('HX_A_IFV_10', 'HX_A_IFV_11')), 'OR')
 require(not legal('HX_A_IFV_20', set()), 'missing both')
+# Check revised Allied tiers and the merged prism endpoint.
+for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 15), (10, 7, 9), (8, 8, 10), (9, 9, 10)]):
+    counts = Counter(v[-1] for k, v in cards.items() if k.split('_')[1] == prefix)
+    require(tuple(counts[t] for t in TIERS) == expected, (prefix, counts))
+for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
+                  ('HX_A_INF_21', '稀有'), ('HX_US_INF_10', '普通')]:
+    require(cards[key][-1] == tier, key)
+require('HX_EU_ARM_24' not in cards and 'EU_Prism' not in groups
+        and parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'merged prism route')
+
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
