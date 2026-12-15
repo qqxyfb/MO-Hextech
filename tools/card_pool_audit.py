@@ -23,7 +23,7 @@ def read_tables():
         path, = DOCS.glob(f'{i}_*.md')
         tier = None
         for line_no, line in enumerate(path.read_text('utf-8-sig').splitlines(), 1):
-            header = re.match(r'^#{2,3} [\d.]+ (?:大阵营 · )?(普通|稀有|炫彩)', line)
+            header = re.match(r'^#{2,3} [\d.]+ (?:(?:大阵营|焚风共用) · )?(普通|稀有|炫彩)', line)
             if header:
                 tier = header[1]
             if not re.match(r'^\|\s*`?HX_', line):
@@ -187,7 +187,18 @@ print('opening cases:', total)
 require(not legal('HX_U_STR_13', set()) and legal('HX_U_STR_13', {'HX_U_UNI_11'}), 'evolve')
 require(all(legal('HX_A_IFV_20', {p}) for p in ('HX_A_IFV_10', 'HX_A_IFV_11')), 'OR')
 require(not legal('HX_A_IFV_20', set()), 'missing both')
-require(not legal('HX_F_NANO_04', {'HX_F_NANO_01', 'HX_F_NANO_03'}), 'nano')
+# Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
+for prefix in FACTIONS[-1].split():
+    subset = [k for k in cards if k.split('_')[1] == prefix]
+    counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
+    require(counts == ((23, 15, 12) if prefix == 'F' else (8, 8, 8)), (prefix, counts))
+    for k in subset:
+        require(legal(k, set()), ('unexpected prerequisite', k))
+        for source in hints[k]:
+            require(source.split('_')[1] in ('F', prefix) and legal(k, {source}), ('route', k))
+for group in ('F_Form', 'F_Wind', 'FH_Hunt', 'FC_Lizard', 'FL_Line'):
+    a, b = groups[group]
+    require(not legal(a, {b}) and not legal(b, {a}), group)
 require(not legal('HX_U_STR_02', {'HX_U_INF_10'}), 'explicit exclusion')
 output = DOCS / '18_卡池前置与实现核查.csv'
 result = index_text()
