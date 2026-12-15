@@ -19,15 +19,15 @@ git submodule update --init -- references/Phobos/YRpp
 
 `repos/` 已在 `.gitignore` 中排除。
 
-## 我们改了什么
+## 计划中的改动
 
-全部改动以补丁形式存放于 `patches/`，每个补丁只做一件事，便于上游升级时 rebase：
+改动计划以补丁形式存放于 `patches/`，每个补丁只做一件事，便于上游升级时 rebase：
 
 | 补丁 | 目的 |
 |---|---|
 | `0001-relax-exe-crc-gate` | 放宽 `SYRINGE_HANDSHAKE` 的 `exeCRC` 硬校验（本机为换壳版 `0x1B499086`），改为白名单 + 日志；**不改 `gamemd.exe`** |
 | `0002-detach-taction-hook` | 去掉 `0x6DD8B0` 的自挂钩，改为导出 `HEXCore_OnTAction`，把该地址让给独立桥 |
-| `0003-trim-modules` | 只编核心运行时（去掉 ActSp / ArtSp / Logistics），hook 由 325 降到 200 |
+| `0003-trim-modules` | 只编核心运行时（去掉 ActSp / ArtSp / Logistics），实际数量待构建验证 |
 | `0004-rename-hexcore` | 产物改名 `HEXCore.dll` / `HEXCore.mix`，避免与上游同名覆盖 |
 
 > 补丁尚未落地（P0 阶段工作）。补丁生成后此处会更新为可直接 `git apply` 的文件清单。

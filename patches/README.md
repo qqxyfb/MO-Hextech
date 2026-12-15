@@ -2,7 +2,7 @@
 
 这里存放 `git apply` 级别的补丁，每个补丁只做一件事，便于上游升级时逐个 rebase。
 
-**当前状态：P0 阶段，补丁尚未生成。** 下面是已确定的改动清单与验收点。
+**当前状态：P0 阶段，补丁尚未生成。** 按[开发方案 R01–R02](../docs/21_Starfall接入与首个可运行版本开发方案.md) 逐项验证，下列目标尚未实测。
 
 ## 0001-relax-exe-crc-gate
 
@@ -24,11 +24,11 @@
 
 - 位置：`tools/module-sources.cmd`
 - 改为：去掉 `modules\ActSp\*`、`modules\ArtSp\*`、`modules\Logistics\*` 与相关 `.cpp`
-- 效果：hook 325 → 200，砍掉的正是与 MOEE 侧栏/建造逻辑最容易打架的部分
+- 先核对存档与其他模块的调用依赖，裁剪后的实际数量随构建记录
 - 验收：`tools/hook_audit.py` 复核 hook 数，编译无未定义符号
 
 ## 0004-rename-hexcore
 
 - 位置：`build.cmd`、`BuiltinAssets.cpp`、日志文件名
 - 改为：产物 `HEXCore.dll` / `HEXCore.mix` / `HEXCore.log`；**配置字段名 `Starfall.*` 保持不变**
-- 验收：与上游 `Starfall.dll` 可同时存在而不互相覆盖
+- 验收：检查产物和日志无同名覆盖。并行加载未经验证
