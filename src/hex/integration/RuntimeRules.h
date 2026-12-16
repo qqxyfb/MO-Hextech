@@ -143,7 +143,8 @@ struct Order {
     bool queued=false,delivered=false;
     Frame until=-1;
     void observe(int paid) {
-        if(!delivered) {price=std::max(0,paid); queued=true;}
+        // Balance holds the full price at stage zero and falls to zero.
+        if(!delivered && !queued) {price=std::max(0,paid); queued=true;}
     }
     bool deploy(Frame now,bool onMap,int duration) {
         if(!queued || !onMap) return false;

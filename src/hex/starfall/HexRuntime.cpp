@@ -627,7 +627,7 @@ void observeFactories() {
         if(!f || !f->Object || f->Owner!=gHouses[gLocal] || f->Object->Owner!=f->Owner) continue;
         const auto kind=f->Object->WhatAmI();
         if(kind==AbstractType::Unit || kind==AbstractType::Infantry || kind==AbstractType::Aircraft)
-            gOrders[f->Object->UniqueID].observe(f->OriginalBalance);
+            gOrders[f->Object->UniqueID].observe(f->Balance);
     }
 }
 void applyStatsToEngine() {
@@ -966,7 +966,9 @@ hex::WorldSnapshot sampleWorld() {
         o.type = type->ID;
         o.owner = it->second;
         o.maxHealth = type->Strength;
-        o.paid = type->GetActualCost(t->Owner);
+        // Real paid losses come from onDestroyed. Repricing the entire map
+        // here would feed discounted previews back into the observation loop.
+        o.paid = 0;
         CellStruct cell{0, 0};
         if (CellClass* at = MapClass::Instance.TryGetCellAt(t->GetCoords())) cell = at->MapCoords;
         o.x = cell.X;
@@ -1072,7 +1074,7 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3p local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3r local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     match.seed = seed;
@@ -1326,7 +1328,24 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     }
     if (mapped < 0) return price;
     if(hex::House(mapped)!=gLocal) return price;
-    const auto stats=orderStats(type);
+    // The next queued order can be priced before this frame's post-update
+    // scan sees the preceding delivery. Preview it without mutating the run.
+    auto stats=orderStats(type);
+    const int line=lineOf(type);
+    if(line>=0 && !gOrders.empty() && !gInFrame &&
+       std::any_of(gDriver->current().view(gLocal).grants.begin(),gDriver->current().view(gLocal).grants.end(),
+           [](const hex::Grant& g){return gCatalog->at(g.card).effect==hex::Effect::StreakCost;})) {
+        auto preview=gRuns[line];
+        for(auto* object:TechnoClass::Array) {
+            if(!object || object->Owner!=house || !object->IsOnMap || object->InLimbo) continue;
+            const auto it=gOrders.find(object->UniqueID);
+            if(it==gOrders.end() || !it->second.queued || it->second.price<=0) continue;
+            auto* prev=object->GetTechnoType();
+            if(prev && lineOf(prev)==line) preview.finish(prev->ID,false);
+        }
+        if(preview.model!=gRuns[line].model || preview.completed!=gRuns[line].completed)
+            stats=gDriver->current().query(gLocal,categoryOf(type),type->ID,&preview);
+    }
     if (stats.priceBP == 10000) return price;
     const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);
     if (gPriceLogCount < 12) {

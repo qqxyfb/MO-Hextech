@@ -1132,6 +1132,8 @@ void universalRuntime() {
     runtime::Order order;
     CHECK(!order.deploy(0,true,450));
     order.observe(850);
+    order.observe(250);
+    order.observe(0);
     CHECK(!order.deploy(1,false,450) && order.refundBasis()==0);
     CHECK(order.deploy(50,true,450) && order.refundBasis()==850 && order.until==500);
     CHECK(!order.deploy(60,true,450) && order.until==500);

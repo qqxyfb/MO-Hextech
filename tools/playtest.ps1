@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
     [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3p',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3r',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
