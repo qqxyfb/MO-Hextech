@@ -128,7 +128,7 @@ git submodule update --init -- references/Phobos/YRpp
 .\tools\build_core.cmd
 ```
 
-脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部九组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
+脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部十组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
 
 ```powershell
 cmake -S . -B build/cmake-x86 -G Ninja -DCMAKE_BUILD_TYPE=Debug

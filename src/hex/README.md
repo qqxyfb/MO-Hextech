@@ -4,7 +4,7 @@
 
 ## 构建和复测
 
-在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe general config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、save、replay、integration。CMake 入口见[根目录说明](../../README.md)。
+在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、worldfacts、save、replay、integration。`worldfacts` 带第四个参数时回放实机录制：`.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini HEXCore.facts`（校验每段 `D` 摘要与影子会话一致）。CMake 入口见[根目录说明](../../README.md)。
 
 ## 从一局开始
 
@@ -38,4 +38,5 @@ void firstFrame(hex::WorldPort& world) {
 - 57 张通用卡全部有固定处理器，数值与升级在 [HEXCore.ini](../../config/HEXCore.ini)，升级结算遵循 11 号 §6.1（海克斯大师 > 海克斯补给自带升级 > 卡牌精炼预留；海克斯直觉只补差额）。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*/Upgrade*` 参数。尚未加入阵营池映射、时机权重、落后升档和八种主战术的原生执行。
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、升级标记、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
 - 侦察补位按通用卡 §6.2 发出起点与扇区两项请求，八种主战术仍走侦察替代规则。仍需引擎侧执行地图揭示。
-- 回放测试比较两个独立实例的状态。尚无网络传输、AI、游戏面板、原生存档流或 Starfall DLL。后续接入使用相同 FrameDriver，并在双端验证一帧内的事件顺序和资金提交。
+- `world/FactsTracker` 把适配层每帧采样的 `WorldSnapshot`（席位 `active/team/balance/nodeTypes`、对象 `uniqueId/kind/type/owner/maxHealth/paid/x/y`、`soldBuildings`、`loadReset`）转换为 `Facts`，负责对象生命周期代次、死亡去重、易主、初始基地失守、科技节点有效实例；`starfall/HexRuntime` 每帧采样引擎并驱动只读影子 `CardSession`，把事实序列与状态摘要写入 `HEXCore.facts`（格式 `HXF1` 头、`F` 帧行、`D` 摘要行）。出售建筑的引擎事件钩子与击杀/卸载等事实留待后续批次。
+- 回放测试比较两个独立实例的状态。尚无网络传输、AI、游戏面板、原生存档流或 Starfall DLL 之外的集成。后续接入使用相同 FrameDriver，并在双端验证一帧内的事件顺序和资金提交。

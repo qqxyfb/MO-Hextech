@@ -50,7 +50,8 @@
 - 钩子：`0x55D360` MainLoop → 退出检测；`0x683AB0` StartScenario（ECX=FileName、EDX=Briefing、栈 +4=CampaignIndex）→ 新局请求；`0x67E440` LoadGame → 读档请求；`0x67CEF0` SaveGame → 存档记录；`0x683EB0` PauseGame / `0x683FB0` ResumeGame → 暂停与恢复；`SF_Frame` → 每帧只读记录
 - 适配器源码在仓库 `src/hex/starfall/HexRuntime.{h,cpp}`，由 `tools/build_runtime.cmd` 复制到构建副本并与核心库一起编进 `HEXCore.dll`（引擎头文件只进入适配器目录）
 - 只读阶段行为：首次 `SF_Frame` 时按 `SessionClass::GameMode` / `HexCore.ini`（可选 `[HX.Match] Enabled=0/1` 开关）/ `Game::Seed` / 非中立非观察者席位映射激活或记录禁用原因；以 `Unsorted::CurrentFrame` 记录零点、重复与缺口，每 900 帧写一次摘要；暂停期间不推进计时；不改资金、单位或存档
-- 验收：见 [01 号待办 R03](../docs/01_项目待办与开发进度.md)；日志字段与实测结果记录在该条目
+- R04 扩展：适配器每帧采样 `BuildingClass/UnitClass/AircraftClass` 与席位状态，经 `src/hex/world/FactsTracker` 转换为 `Facts`（`active/team/balance/nodes/initialBaseKilled/losses`，对象唯一编号+代次、死亡去重、易主、初始基地、科技节点有效实例、出售/读档重建/基地车展开区分）；影子 `CardSession` 只读推进并输出状态摘要；事实序列与摘要写入游戏目录 `HEXCore.facts` 供离线回放校验
+- 验收：见 [01 号待办 R03/R04](../docs/01_项目待办与开发进度.md)；日志字段与实测结果记录在该条目
 
 ## 已知环境约束（R02 实测）
 

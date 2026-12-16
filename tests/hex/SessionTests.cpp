@@ -1,5 +1,6 @@
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
+#include "hex/world/FactsTracker.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -11,6 +12,7 @@ using namespace hex;
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error(std::string(#expr) + " at line " + std::to_string(__LINE__)); } while (false)
 Catalog catalog;
 std::string rawConfig;
+std::string replayPath;
 struct Game {
     CardSession session;
     std::vector<Facts> facts;
@@ -759,6 +761,200 @@ void draftOps() {
         CHECK(!hasDiscount && has06 && has03);
     }
 }
+std::uint32_t stateDigest(const std::string& bytes) {
+    std::uint32_t h = 2166136261u;
+    for (unsigned char c : bytes) h = (h ^ c) * 16777619u;
+    return h;
+}
+void replayRecording() {
+    std::ifstream f(replayPath);
+    if (!f) throw std::runtime_error("cannot open recording " + replayPath);
+    std::string tag; f >> tag;
+    if (tag != "HXF1") throw std::runtime_error("bad recording header");
+    std::uint32_t seed = 0, houses = 0, fp = 0; size_t cards = 0;
+    f >> seed >> houses >> fp >> cards;
+    CHECK(fp == catalog.fingerprint() && cards == catalog.all().size());
+    Match m; m.seed = seed; m.houses = houses;
+    CardSession session(catalog, m);
+    std::string line; int frames = 0; bool matched = false;
+    while (std::getline(f, line)) {
+        std::istringstream in(line);
+        std::string kind; in >> kind;
+        if (kind == "F") {
+            Frame frame; int n;
+            in >> frame >> n;
+            CHECK(n == int(houses));
+            std::vector<Facts> facts(n);
+            for (int h = 0; h < n; ++h) {
+                int active, team, nodes, lossCount; long long balance;
+                in >> active >> team >> balance >> nodes >> lossCount;
+                facts[h].active = active != 0; facts[h].team = team; facts[h].balance = balance;
+                for (int i = 0; i < 3; ++i) facts[h].nodes[i] = ((nodes >> i) & 1) != 0;
+                for (int l = 0; l < lossCount; ++l) {
+                    Loss loss; int building, aircraft, fighter, epic, t3;
+                    in >> building >> loss.maximumHealth >> loss.paid >> loss.x >> loss.y
+                       >> aircraft >> fighter >> epic >> t3 >> loss.type;
+                    loss.building = building != 0; loss.aircraft = aircraft != 0;
+                    loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
+                    facts[h].losses.push_back(loss);
+                }
+            }
+            session.step(facts);
+            ++frames;
+        } else if (kind == "D") {
+            std::string hexDigest; Frame frame;
+            in >> hexDigest >> frame;
+            const std::uint32_t digest = static_cast<std::uint32_t>(std::stoul(hexDigest, nullptr, 16));
+            const auto got = stateDigest(session.save());
+            if (got != digest) {
+                std::cerr << "digest mismatch at frame=" << frame << " recorded=" << std::hex << digest
+                          << " replay=" << got << std::dec << " sessionFrame=" << session.frame()
+                          << " queue=" << session.view(0).queue.size() << "\n";
+            }
+            CHECK(got == digest);
+            matched = true;
+        }
+    }
+    CHECK(frames > 0 && matched);
+}
+void worldFacts() {
+    using namespace hex;
+    { // 12 席位快照转换：active/team/balance/节点原样映射
+        WorldSnapshot snap;
+        for (int h = 0; h < 12; ++h) {
+            WorldHouse wh; wh.active = (h % 5 != 4); wh.team = (h < 4 ? 0 : (h < 8 ? 1 : -1));
+            wh.balance = 1000 * (h + 1);
+            wh.nodeTypes = {"N1_" + std::to_string(h), "N2_" + std::to_string(h), "N3_" + std::to_string(h)};
+            snap.houses.push_back(wh);
+            if (h % 3 == 0) {
+                WorldObject o; o.uniqueId = 100 + h; o.kind = ObjectKind::Building;
+                o.type = "N2_" + std::to_string(h); o.owner = h; snap.objects.push_back(o);
+            }
+        }
+        FactsTracker tracker;
+        auto r = tracker.step(snap);
+        CHECK(r.facts.size() == 12);
+        for (int h = 0; h < 12; ++h) {
+            CHECK(r.facts[h].active == (h % 5 != 4));
+            CHECK(r.facts[h].balance == 1000 * (h + 1));
+            CHECK(r.facts[h].team == (h < 4 ? 0 : (h < 8 ? 1 : -1)));
+            CHECK(r.facts[h].nodes[1] == (h % 3 == 0));
+            CHECK(!r.facts[h].nodes[0] && !r.facts[h].nodes[2]);
+        }
+    }
+    { // 节点最后实例 / 易主 / 初始基地失守 / 死亡去重 / 出售 / 读档重建 / 代次
+        FactsTracker t;
+        WorldSnapshot base;
+        base.houses.resize(2);
+        base.houses[0].nodeTypes = {"GATECH", "GAOREP", "GAOREP2"};
+        base.houses[1].nodeTypes = {"GATECH", "NAINDP", "NAINDP2"};
+        auto obj = [](Key id, ObjectKind k, const Id& type, int owner, bool cy=false) {
+            WorldObject o; o.uniqueId=id; o.kind=k; o.type=type; o.owner=owner;
+            o.maxHealth=500; o.paid=1000; o.x=3; o.y=4; o.constructionYard=cy; return o;
+        };
+        auto s = base;
+        s.objects = { obj(1, ObjectKind::Building, "GACNST", 0, true), obj(2, ObjectKind::Building, "GATECH", 0),
+                      obj(3, ObjectKind::Building, "GATECH", 0), obj(4, ObjectKind::Building, "GAREFN", 0),
+                      obj(7, ObjectKind::Vehicle, "MTNK", 1) };
+        auto r = t.step(s);
+        CHECK(r.facts[0].nodes[0] && !r.facts[0].initialBaseKilled);
+        CHECK(t.generation(1) == 1);
+        s.objects = { obj(1, ObjectKind::Building, "GACNST", 0, true), obj(3, ObjectKind::Building, "GATECH", 0), obj(4, ObjectKind::Building, "GAREFN", 0) };
+        r = t.step(s);
+        CHECK(r.facts[0].nodes[0]);
+        CHECK(r.facts[0].losses.size() == 1 && r.facts[0].losses[0].building &&
+              r.facts[0].losses[0].maximumHealth == 500 && r.facts[0].losses[0].paid == 1000 && r.facts[0].losses[0].x == 3);
+        CHECK(r.facts[1].losses.size() == 1 && !r.facts[1].losses[0].building && r.facts[1].losses[0].type == "MTNK");
+        r = t.step(s); // 重复同一帧不再产生损失
+        CHECK(r.facts[0].losses.empty() && r.facts[1].losses.empty());
+        auto s2 = s; s2.soldBuildings = {4};
+        s2.objects = { obj(9, ObjectKind::Building, "GAREFN", 0) };
+        r = t.step(s2);
+        CHECK(!r.facts[0].nodes[0]);
+        CHECK(r.facts[0].initialBaseKilled);
+        CHECK(r.facts[0].losses.size() == 2); // 被毁的 GATECH(id3) 与 GACNST(id1)；出售的 GAREFN(id4) 不计
+        bool sold=false, baseLost=false, gatechLost=false;
+        for (const auto& n : r.notes) {
+            if (n.text.rfind("sold GAREFN",0)==0) sold=true;
+            if (n.text.rfind("initialBaseLost GACNST",0)==0) baseLost=true;
+        }
+        for (const auto& l : r.facts[0].losses) if (l.type == "GATECH") gatechLost=true;
+        CHECK(sold && baseLost && gatechLost);
+        auto s3 = s2; s3.objects = { obj(9, ObjectKind::Building, "GATECH", 0) };
+        t.step(s3);
+        CHECK(t.generation(9) == 1);
+        auto s4 = s3; s4.objects.clear();
+        t.step(s4);
+        auto s5 = s4; s5.objects = { obj(9, ObjectKind::Vehicle, "MTNK", 1) };
+        t.step(s5);
+        CHECK(t.generation(9) == 2);
+        FactsTracker t2;
+        WorldSnapshot a; a.houses.resize(2);
+        a.houses[0].nodeTypes = {"GATECH","",""}; a.houses[1].nodeTypes = {"GATECH","",""};
+        a.objects = { obj(20, ObjectKind::Building, "GATECH", 0) };
+        r = t2.step(a);
+        CHECK(r.facts[0].nodes[0] && !r.facts[1].nodes[0]);
+        auto b = a; b.objects = { obj(20, ObjectKind::Building, "GATECH", 1) };
+        r = t2.step(b);
+        CHECK(!r.facts[0].nodes[0] && r.facts[1].nodes[0]);
+        CHECK(r.facts[0].losses.empty() && r.facts[1].losses.empty());
+        auto c = b; c.loadReset = true; c.objects = { obj(30, ObjectKind::Building, "GACNST", 0, true) };
+        r = t2.step(c);
+        CHECK(r.facts[0].losses.empty() && r.facts[1].losses.empty());
+        CHECK(!r.facts[0].initialBaseKilled);
+        auto d = c; d.loadReset = false; d.objects.clear();
+        r = t2.step(d);
+        CHECK(r.facts[0].initialBaseKilled && r.facts[0].losses.size() == 1 && r.facts[0].losses[0].type == "GACNST");
+    }
+    { // 与 CardSession 联动：节点丢失重置充能、初始基地失守触发翻盘馈赠
+        auto cat = subset({"HX_U_ECO_02", "HX_U_ECO_11"});
+        Match m; m.seed = 7; m.houses = 1;
+        CardSession session(cat, m);
+        FactsTracker t;
+        WorldSnapshot s; s.houses.resize(1); s.houses[0].balance = 100000; s.houses[0].nodeTypes = {"N1","N2","N3"};
+        WorldObject cy{1, ObjectKind::Building, "GACNST", 0, 500, 3000, 1, 1, false, false, false, false, true};
+        WorldObject node{2, ObjectKind::Building, "N1", 0, 500, 1500, 2, 2};
+        s.objects = { cy, node };
+        session.step(t.step(s).facts);
+        CHECK(session.view(0).queue.size() == 1);
+        bool gotN1 = false;
+        for (int f = 1; f <= 4700; ++f) {
+            if (f == 100) s.objects = { cy };
+            if (f == 200) s.objects = { cy, node };
+            auto r = t.step(s);
+            session.step(r.facts);
+            if (f == 4599) CHECK(session.view(0).queue.size() == 2); // 初始 + 2700 帧时间①
+            if (f == 4699) CHECK(session.view(0).queue.size() == 2);
+            if (f == 4700) {
+                CHECK(session.view(0).queue.size() == 3 && session.view(0).queue.back().source == Source::N1);
+                gotN1 = true;
+            }
+        }
+        CHECK(gotN1);
+        s.objects.clear();
+        auto r = t.step(s);
+        CHECK(r.facts[0].initialBaseKilled);
+        session.step(r.facts);
+        CHECK(session.view(0).queue.back().source == Source::Relief);
+    }
+    { // 基地车展开为建造场属于形态转换，不计为载具损失
+        FactsTracker t;
+        WorldSnapshot s; s.houses.resize(1); s.houses[0].nodeTypes = {"", "", ""};
+        WorldObject mcv; mcv.uniqueId = 50; mcv.kind = ObjectKind::Vehicle; mcv.type = "AMCV";
+        mcv.owner = 0; mcv.maxHealth = 1000; mcv.paid = 3000;
+        s.objects = { mcv };
+        t.step(s);
+        WorldObject cy; cy.uniqueId = 51; cy.kind = ObjectKind::Building; cy.type = "GACNST";
+        cy.owner = 0; cy.maxHealth = 1000; cy.paid = 3000; cy.constructionYard = true;
+        s.objects = { cy };
+        auto r = t.step(s);
+        CHECK(r.facts[0].losses.empty());
+        bool deployed = false;
+        for (const auto& n : r.notes) if (n.text.rfind("deployed AMCV", 0) == 0) deployed = true;
+        CHECK(deployed);
+    }
+    if (!replayPath.empty()) replayRecording();
+}
 void saveSuite() {
     auto cat=subset({"HX_U_ECO_04","HX_U_STR_01"});
     Game a({},cat),b({},cat);
@@ -860,7 +1056,8 @@ void replay() {
 
 int main(int argc,char** argv) {
     try {
-        if (argc!=3) throw std::runtime_error("usage: hex_tests all|suite HEXCore.ini");
+        if (argc!=3 && argc!=4) throw std::runtime_error("usage: hex_tests all|suite HEXCore.ini [recording.facts]");
+        if (argc==4) replayPath=argv[3];
         std::ifstream f(argv[2], std::ios::binary);
         std::ostringstream buf;
         buf << f.rdbuf();
@@ -869,7 +1066,7 @@ int main(int argc,char** argv) {
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
             {"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
-            {"effects",effects},{"general",general},{"draftops",draftOps},
+            {"effects",effects},{"general",general},{"draftops",draftOps},{"worldfacts",worldFacts},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();

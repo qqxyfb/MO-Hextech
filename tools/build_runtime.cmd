@@ -136,7 +136,7 @@ set "HEX_INC="
 set "HEX_SRC="
 if /i "%LABEL%"=="integrated" (
     set "HEX_INC=/Isrc"
-    set "HEX_SRC=src\hex\core\CardSession.cpp src\hex\catalog\Catalog.cpp src\hex\acquisition\Acquisition.cpp src\hex\draft\Draft.cpp src\hex\effects\Effects.cpp src\hex\save\SaveCodec.cpp src\hex\starfall\HexRuntime.cpp"
+    set "HEX_SRC=src\hex\core\CardSession.cpp src\hex\catalog\Catalog.cpp src\hex\acquisition\Acquisition.cpp src\hex\draft\Draft.cpp src\hex\effects\Effects.cpp src\hex\save\SaveCodec.cpp src\hex\world\FactsTracker.cpp src\hex\starfall\HexRuntime.cpp"
 )
 pushd "%SRC%" || exit /b 70
 call tools\module-sources.cmd || (popd & exit /b 71)
