@@ -54,6 +54,12 @@
 - R05 扩展：改用 `FrameDriver::advance` + `WorldPort` 提交整帧命令（每席位每帧一条；`tryCommit` 按 `Report::cashDelta` 一次扣款/发奖并写 `cmd`/`commit` 回执日志；拒绝帧不推进）；测试输入来自游戏目录 `HEXCore.testcmds`；录制格式新增 `C` 命令行
 - 验收：见 [01 号待办 R03/R04/R05](../docs/01_项目待办与开发进度.md)；日志字段与实测结果记录在该条目
 
+## 0008-hex-production-price（R06）
+
+- 位置：`src/Starfall.cpp` 新增 `DEFINE_HOOK(0x711F46, Hex_ProductionPrice, 5)`（与 Starfall 既有 `SF_ResearchProductionPrice` 同址，由 SyringeEx 链式执行）
+- 改为：`R->EAX(HexRuntime::adjustProductionPrice(R->EAX<int>(), R->EDI<HouseClass*>(), R->ESI<TechnoTypeClass*>()))`，按 `query(house, category).priceBP` 调整生产报价（步兵/载具/其他三类映射）
+- 说明：`Research` 已关闭时上游同址钩子直接返回；取消订单沿用引擎 `Value` 实付。R06 实机日志已记录 `query` 变更，生产报价钩子尚待下阶段用订单实付核对
+
 ## 已知环境约束（R02 实测）
 
 - MO 3.3.6 自带 `Syringe.exe` 0.7.3.0 mo 不支持同址钩子链（Ares 3.0 与 Starfall 0.48 有 18 处同址钩子）及指令重定位 / ESP / ZF 特性；使用该加载器即使未改动上游 Starfall 0.48 也会在开局阶段崩溃。隔离验证使用 [SyringeEx](https://github.com/Phobos-developers/SyringeEx) v0.1.0.4（支持显式 `-i=`、`--args=`、`--nodetach` 与同址链式钩子）。正式部署是否随包提供 SyringeEx 待定。

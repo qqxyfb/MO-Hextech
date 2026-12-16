@@ -217,7 +217,7 @@ Stats CardSession::query(House h, Category category) const {
     return s;
 }
 
-void CardSession::activateTactic(House h, const Id& id, Report& out) {
+void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY, Report& out) {
     auto& p = players_[h];
     p.previousTactic.clear();
     // 11 §6.2：八种内置战术三档时长（游戏秒）
@@ -228,8 +228,8 @@ void CardSession::activateTactic(House h, const Id& id, Report& out) {
     const int sector = id[2] - '1';
     const int tier = int(p.queue.front().rarity);
     const int extra = p.offer.supply ? 15 * 15 : 0; // 海克斯补给：补位战术延长 15 秒
-    out.recon.push_back({h,-1,6,(tier+1)*5*15 + extra});
-    out.recon.push_back({h,sector,7,durations[sector][tier]*15 + extra});
+    out.recon.push_back({h,-1,6,(tier+1)*5*15 + extra,-1,-1});
+    out.recon.push_back({h,sector,7,durations[sector][tier]*15 + extra,targetX,targetY});
     p.previousTactic = id.substr(0,3);
 }
 

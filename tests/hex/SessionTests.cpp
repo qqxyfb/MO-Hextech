@@ -243,6 +243,33 @@ void draft() {
     armor.until(7200);
     armor.open();
     CHECK(!armor.has("HX_U_ARM_11") && !armor.has("HX_U_UNI_11"));
+    { // R06: 侦察补位目标地格、普通卡禁止携带目标
+        Game recon({}, subset({"HX_U_PRO_10"}));
+        recon.step(); recon.open();
+        CHECK(recon.has("B01-C"));
+        const auto& st = recon.state();
+        Intent pick{0, st.lastSequence+1, Operation::Pick, st.queue.front().id, st.offer.version, 0};
+        pick.targetX = 10; pick.targetY = 12;
+        auto r = recon.step({pick});
+        CHECK(r.results[0].second == Result::Ok && r.recon.size() == 2);
+        CHECK(r.recon[0].sector == -1 && r.recon[0].radius == 6 && r.recon[0].x == -1 && r.recon[0].y == -1);
+        CHECK(r.recon[1].sector == 0 && r.recon[1].radius == 7 && r.recon[1].x == 10 && r.recon[1].y == 12);
+        CHECK(r.recon[1].frames == 35 * 15);
+        Game partial({}, subset({"HX_U_PRO_10"}));
+        partial.step(); partial.open();
+        const auto& ps = partial.state();
+        Intent bad{0, ps.lastSequence+1, Operation::Pick, ps.queue.front().id, ps.offer.version, 0};
+        bad.targetX = 1;
+        CHECK(partial.step({bad}).results[0].second == Result::Invalid);
+        CHECK(partial.state().queue.size() == 1 && partial.state().grants.empty());
+        Game card({}, subset({"HX_U_ECO_04"}));
+        card.step(); card.open();
+        const auto& cs = card.state();
+        Intent cardPick{0, cs.lastSequence+1, Operation::Pick, cs.queue.front().id, cs.offer.version, 0};
+        cardPick.targetX = 1; cardPick.targetY = 2;
+        CHECK(card.step({cardPick}).results[0].second == Result::Invalid);
+        CHECK(card.state().queue.size() == 1 && card.state().grants.empty());
+    }
 }
 void effects() {
     Game master({},subset({"HX_U_ECO_04","HX_U_DRF_01","HX_U_UNI_08","HX_U_STR_15"}));
@@ -1069,6 +1096,19 @@ void replay() {
 
 int main(int argc,char** argv) {
     try {
+        if (argc < 3) throw std::runtime_error("usage: hex_tests all|suite HEXCore.ini [recording.facts] | replayfacts CONFIG.ini RECORDING.facts");
+        if (std::string(argv[1]) == "replayfacts") {
+            if (argc != 4) throw std::runtime_error("usage: hex_tests replayfacts CONFIG.ini RECORDING.facts");
+            std::ifstream f(argv[2], std::ios::binary);
+            std::ostringstream buf;
+            buf << f.rdbuf();
+            rawConfig = buf.str();
+            { std::istringstream in(rawConfig); catalog = hex::Catalog::parse(in); }
+            replayPath = argv[3];
+            replayRecording();
+            std::cout << "PASS replayfacts\n";
+            return 0;
+        }
         if (argc!=3 && argc!=4) throw std::runtime_error("usage: hex_tests all|suite HEXCore.ini [recording.facts]");
         if (argc==4) replayPath=argv[3];
         std::ifstream f(argv[2], std::ios::binary);

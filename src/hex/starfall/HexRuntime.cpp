@@ -15,6 +15,8 @@
 #include <AircraftClass.h>
 #include <MapClass.h>
 #include <TechnoClass.h>
+#include <TechnoTypeClass.h>
+#include <CellClass.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -58,6 +60,14 @@ std::unique_ptr<hex::FrameDriver> gDriver;
 std::ofstream gRecord;
 std::vector<HouseClass*> gHouses;
 std::vector<hex::Facts> gFrameFacts;
+std::array<std::uint32_t, 8> gQueryState{};
+int gPriceLogCount = 0;
+
+struct ActiveRecon {
+    int house = 0, sector = 0, x = 0, y = 0, radius = 0;
+    std::int64_t expireFrame = 0;
+};
+std::vector<ActiveRecon> gActiveRecon;
 
 struct TestCommand {
     std::int64_t frame = 0;
@@ -220,6 +230,14 @@ bool isConstructionYard(const std::string& type) {
     return type == "GACNST" || type == "NACNST" || type == "YACNST" || type == "FACNST";
 }
 
+bool inBounds(int x, int y) {
+    if (x < 0 || y < 0 || x > 511 || y > 511) return false;
+    const RectangleStruct& rect = MapClass::Instance.MapRect;
+    if (rect.Width > 0 && rect.Height > 0)
+        return x >= rect.X && y >= rect.Y && x < rect.X + rect.Width && y < rect.Y + rect.Height;
+    return true;
+}
+
 std::string sessionDigestHex() {
     if (!gDriver) return "0";
     std::ostringstream s;
@@ -249,6 +267,9 @@ void closeSession() {
     gFrameFacts.clear();
     gTestCommands.clear();
     gTestCursor = 0;
+    gActiveRecon.clear();
+    gQueryState.fill(0);
+    gPriceLogCount = 0;
     if (gRecord.is_open()) gRecord.close();
 }
 
@@ -295,14 +316,28 @@ void loadTestCommands() {
             else if (op == "return") tc.intent.op = hex::Operation::Return;
             else continue;
             tc.intent.argument = static_cast<unsigned>(std::stoul(tokens[4]));
-            if (tokens.size() >= 7) {
-                tc.intent.token = static_cast<hex::Key>(std::stoul(tokens[5]));
-                tc.intent.version = static_cast<hex::Key>(std::stoul(tokens[6]));
+            std::vector<std::string> rest;
+            for (size_t i = 5; i < tokens.size(); ++i) {
+                const std::string& tok = tokens[i];
+                if (!tok.empty() && tok[0] == '@') {
+                    const auto comma = tok.find(',');
+                    if (comma != std::string::npos) {
+                        tc.intent.targetX = std::stoi(tok.substr(1, comma - 1));
+                        tc.intent.targetY = std::stoi(tok.substr(comma + 1));
+                    }
+                    continue;
+                }
+                rest.push_back(tok);
+            }
+            if (rest.size() >= 2) {
+                tc.intent.token = static_cast<hex::Key>(std::stoul(rest[0]));
+                tc.intent.version = static_cast<hex::Key>(std::stoul(rest[1]));
                 tc.autoRef = false;
+                for (size_t i = 2; i < rest.size(); ++i) tc.intent.targets.push_back(rest[i]);
             } else {
                 tc.autoRef = true;
+                for (const auto& item : rest) tc.intent.targets.push_back(item);
             }
-            for (size_t i = 7; i < tokens.size(); ++i) tc.intent.targets.push_back(tokens[i]);
             gTestCommands.push_back(std::move(tc));
         } catch (...) {
             log("testcmd parse error: " + line);
@@ -331,6 +366,21 @@ std::vector<hex::Intent> collectCommands(std::int64_t driverFrame) {
         }
         seen.insert(tc.intent.house);
         hex::Intent it = tc.intent;
+        if (it.targetX != -1 || it.targetY != -1) {
+            if (it.targetX < 0 || it.targetY < 0 || it.targetX > 32767 || it.targetY > 32767) {
+                log("cmd rejected frame=" + std::to_string(driverFrame) + " house=" + std::to_string(it.house) +
+                    " seq=" + std::to_string(it.sequence) + " reason=invalid-target x=" + std::to_string(it.targetX) +
+                    " y=" + std::to_string(it.targetY));
+                continue;
+            }
+            const CellStruct cell{static_cast<short>(it.targetX), static_cast<short>(it.targetY)};
+            if (!inBounds(it.targetX, it.targetY)) {
+                log("cmd rejected frame=" + std::to_string(driverFrame) + " house=" + std::to_string(it.house) +
+                    " seq=" + std::to_string(it.sequence) + " reason=target-out-of-bounds x=" + std::to_string(it.targetX) +
+                    " y=" + std::to_string(it.targetY));
+                continue;
+            }
+        }
         if (tc.autoRef && gDriver && it.house < gHouses.size()) {
             const auto& state = gDriver->current().view(it.house);
             if (!state.queue.empty()) it.token = state.queue.front().id;
@@ -367,6 +417,121 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
     if (gFrames.ticks % 15 == 0) gRecord.flush();
 }
 
+
+void applyRepairs(std::int64_t frame, const hex::Report& report) {
+    for (const auto& r : report.repairs) {
+        if (r.house >= gHouses.size() || !gHouses[r.house] || !gDriver) {
+            log("repair rejected frame=" + std::to_string(frame) + " house=" + std::to_string(r.house) + " reason=invalid-house");
+            continue;
+        }
+        HouseClass* owner = gHouses[r.house];
+        const int healthBP = gDriver->current().query(hex::House(r.house), hex::Category::Vehicle).healthBP;
+        int targets = 0, healedTotal = 0;
+        for (UnitClass* unit : UnitClass::Array) {
+            if (!unit || !unit->IsAlive || unit->Owner != owner || !unit->GetTechnoType()) continue;
+            CellStruct cell{0, 0};
+            if (CellClass* at = MapClass::Instance.TryGetCellAt(unit->GetCoords())) cell = at->MapCoords;
+            const int dx = int(cell.X) - r.x, dy = int(cell.Y) - r.y;
+            if (dx * dx + dy * dy > r.radius * r.radius) continue;
+            ++targets;
+            const int baseMax = unit->GetTechnoType()->Strength;
+            const int maxHealth = std::max(1, int(std::int64_t(baseMax) * healthBP / 10000));
+            const int before = unit->Health;
+            const int after = std::min(maxHealth, before + r.amount);
+            if (after > before) {
+                unit->Health = after;
+                healedTotal += after - before;
+                unit->MarkForRedraw();
+            }
+        }
+        std::ostringstream s;
+        s << "repair frame=" << frame << " house=" << r.house << " x=" << r.x << " y=" << r.y
+          << " radius=" << r.radius << " amount=" << r.amount << " targets=" << targets << " healed=" << healedTotal;
+        log(s.str());
+    }
+}
+
+CellStruct reconCenter(const hex::Recon& rc, HouseClass* owner, bool& usedDefault) {
+    usedDefault = false;
+    if (rc.sector >= 0 && rc.x >= 0 && rc.y >= 0)
+        return CellStruct{static_cast<short>(rc.x), static_cast<short>(rc.y)};
+    CellStruct start{0, 0};
+    if (ScenarioClass::Instance) {
+        const int pos = owner ? owner->GetSpawnPosition() : -1;
+        if (pos >= 0 && pos < 8) start = ScenarioClass::Instance->HouseHomeCells[pos];
+    }
+    if (rc.sector < 0) return start;
+    usedDefault = true;
+    static constexpr int dxs[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+    static constexpr int dys[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+    const int dir = std::clamp(rc.sector, 0, 7);
+    CellStruct best = start;
+    for (int step = 1; step <= 256; ++step) {
+        const CellStruct c{static_cast<short>(start.X + dxs[dir] * step), static_cast<short>(start.Y + dys[dir] * step)};
+        if (!inBounds(c.X, c.Y)) break;
+        best = c;
+    }
+    return best;
+}
+
+void applyRecon(std::int64_t frame, const hex::Report& report) {
+    for (const auto& rc : report.recon) {
+        if (rc.house >= gHouses.size() || !gHouses[rc.house]) {
+            log("recon rejected frame=" + std::to_string(frame) + " house=" + std::to_string(rc.house) + " reason=invalid-house");
+            continue;
+        }
+        HouseClass* owner = gHouses[rc.house];
+        bool usedDefault = false;
+        const bool explicitTarget = rc.sector >= 0 && rc.x >= 0 && rc.y >= 0;
+        const CellStruct centerCell = reconCenter(rc, owner, usedDefault);
+        if (!inBounds(centerCell.X, centerCell.Y)) {
+            std::ostringstream s;
+            s << "recon rejected frame=" << frame << " house=" << rc.house << " sector=" << rc.sector
+              << " target=" << rc.x << "," << rc.y << " reason=target-out-of-bounds";
+            log(s.str());
+            continue;
+        }
+        CellClass* cell = MapClass::Instance.TryGetCellAt(centerCell);
+        if (!cell) {
+            log("recon rejected frame=" + std::to_string(frame) + " house=" + std::to_string(rc.house) + " reason=no-cell");
+            continue;
+        }
+        CoordStruct center = cell->GetCoordsWithBridge();
+        // 原生 RevealArea2 两次 pass（与 Starfall revealarea 一致）；不消除隐形
+        for (BYTE pass : {0, 1}) MapClass::Instance.RevealArea2(&center, rc.radius, owner, 0, 0, 0, 1, pass);
+        gActiveRecon.push_back({int(rc.house), rc.sector, centerCell.X, centerCell.Y, rc.radius, frame + rc.frames});
+        std::ostringstream s;
+        s << "recon frame=" << frame << " house=" << rc.house << " sector=" << rc.sector
+          << " radius=" << rc.radius << " frames=" << rc.frames << " center=" << centerCell.X << "," << centerCell.Y
+          << " target=" << (explicitTarget ? (std::to_string(rc.x) + "," + std::to_string(rc.y)) : std::string("-"))
+          << " default=" << (usedDefault ? 1 : 0) << " result=ok";
+        log(s.str());
+    }
+}
+
+void logQueryCache(std::int64_t frame) {
+    if (!gDriver) return;
+    const auto& session = gDriver->current();
+    for (size_t h = 0; h < gHouses.size() && h < 8; ++h) {
+        const auto& st = session.view(hex::House(h));
+        const std::uint32_t sig = static_cast<std::uint32_t>(st.grants.size()) ^
+            (static_cast<std::uint32_t>(st.queue.size()) << 8) ^
+            (static_cast<std::uint32_t>(st.offer.version) << 16) ^ (st.used << 24);
+        if (sig == gQueryState[h]) continue;
+        gQueryState[h] = sig;
+        const auto inf = session.query(hex::House(h), hex::Category::Infantry);
+        const auto veh = session.query(hex::House(h), hex::Category::Vehicle);
+        const auto oth = session.query(hex::House(h), hex::Category::Other);
+        std::ostringstream s;
+        s << "query frame=" << frame << " house=" << h
+          << " inf.price=" << inf.priceBP << " inf.health=" << inf.healthBP
+          << " veh.price=" << veh.priceBP << " veh.health=" << veh.healthBP
+          << " veh.speed=" << veh.speedBP << " veh.fire=" << veh.firepowerBP << " veh.time=" << veh.buildTimeBP
+          << " oth.price=" << oth.priceBP;
+        log(s.str());
+    }
+}
+
 struct EngineWorldPort final : hex::WorldPort {
     std::vector<hex::Facts> read(hex::Frame) const override {
         return gFrameFacts;
@@ -396,6 +561,8 @@ struct EngineWorldPort final : hex::WorldPort {
               << " balance=" << before << "->" << after;
             log(s.str());
         }
+        applyRepairs(frame, report);
+        applyRecon(frame, report);
         return true;
     }
 };
@@ -613,7 +780,7 @@ void onFrame() {
             snap.loadReset = gLoadReset;
             gLoadReset = false;
             const hex::WorldResult result = gTracker->step(snap);
-            for (const auto& note : result.notes) log("fact " + note.text);
+            for (const auto& note : result.notes) log("fact house=" + std::to_string(note.house) + " " + note.text);
             gFrameFacts = result.facts;
         }
         if (gDriver) {
@@ -622,6 +789,22 @@ void onFrame() {
             const hex::Advance adv = gDriver->advance(driverFrame, port, commands);
             if (adv == hex::Advance::Applied) {
                 recordFrame(driverFrame, commands, gFrameFacts);
+                if (gRecord.is_open() && driverFrame % 150 == 0) {
+                    gRecord << "D " << sessionDigestHex() << " " << driverFrame << "\n";
+                    gRecord.flush();
+                }
+                logQueryCache(driverFrame);
+                for (auto it = gActiveRecon.begin(); it != gActiveRecon.end(); ) {
+                    if (driverFrame >= it->expireFrame) {
+                        std::ostringstream s;
+                        s << "recon expired frame=" << driverFrame << " house=" << it->house
+                          << " sector=" << it->sector << " x=" << it->x << " y=" << it->y;
+                        log(s.str());
+                        it = gActiveRecon.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
             } else {
                 std::ostringstream s;
                 s << "advance rejected frame=" << driverFrame << " result=" << advanceName(adv);
@@ -643,6 +826,30 @@ void onMainLoop() {
     if (gState == State::Active && !Unsorted::ScenarioStarted && gFrames.ticks > 0) {
         teardown("scenario exit");
     }
+}
+
+int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
+    if (price <= 0 || gState != State::Active || !gDriver || !housePtr || !typePtr) return price;
+    auto* house = static_cast<HouseClass*>(housePtr);
+    auto* type = static_cast<TechnoTypeClass*>(typePtr);
+    int mapped = -1;
+    for (size_t i = 0; i < gHouses.size(); ++i) {
+        if (gHouses[i] == house) { mapped = int(i); break; }
+    }
+    if (mapped < 0) return price;
+    hex::Category category = hex::Category::Other;
+    const AbstractType what = type->WhatAmI();
+    if (what == AbstractType::InfantryType) category = hex::Category::Infantry;
+    else if (what == AbstractType::UnitType) category = hex::Category::Vehicle;
+    const auto stats = gDriver->current().query(hex::House(mapped), category);
+    if (stats.priceBP == 10000) return price;
+    const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);
+    if (gPriceLogCount < 12) {
+        ++gPriceLogCount;
+        log("price type=" + std::string(type->ID ? type->ID : "?") + " base=" + std::to_string(price) +
+            " adjusted=" + std::to_string(adjusted) + " bp=" + std::to_string(stats.priceBP));
+    }
+    return adjusted;
 }
 
 } // namespace HexRuntime

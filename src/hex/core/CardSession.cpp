@@ -228,6 +228,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     if (c.op != Operation::Pick || c.argument >= p.offer.choices.size()) return Result::Invalid;
     const auto& id = p.offer.choices[c.argument];
     if (rules_->all().count(id)) {
+        if (c.targetX != -1 || c.targetY != -1) return Result::Invalid; // 普通卡禁止携带目标地格
         const auto& card = rules_->at(id);
         if (!legal(p, card, &facts)) {
             repairHand(p, &facts);
@@ -245,7 +246,8 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         const bool supply = p.offer.supply;
         grantCard(c.house, id, supply, c, facts, out);
     } else {
-        activateTactic(c.house, id, out);
+        if ((c.targetX == -1) != (c.targetY == -1)) return Result::Invalid;
+        activateTactic(c.house, id, c.targetX, c.targetY, out);
     }
     p.queue.pop_front();
     p.offer = {};

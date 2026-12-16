@@ -1,6 +1,6 @@
 #pragma once
 
-// R03 read-only adapter hooks. Called from Starfall entry hooks (see patches/0007).
+// R03-R06 adapter hooks. Called from Starfall entry hooks (see patches/0007, 0008).
 // Engine headers stay out of this header so it can be included from Starfall.cpp.
 
 namespace HexRuntime {
@@ -11,4 +11,6 @@ void onPause();
 void onResume();
 void onFrame();
 void onMainLoop();
+// R06: production price hook (0x711F46). Applies query(house, category).priceBP.
+int adjustProductionPrice(int price, void* house, void* type);
 }

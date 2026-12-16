@@ -78,6 +78,7 @@ struct Intent {
     Key token = 0, version = 0;
     unsigned argument = 0; // Buy 1..3, Pick zero-based index, Gift destination
     std::vector<Id> targets; // 命运重铸/精炼/升格/镜像/孤注一掷的可选目标卡
+    int targetX = -1, targetY = -1; // 侦察补位目标地格（-1 表示未指定；普通卡禁止携带）
 };
 struct Loss {
     bool building = false;
@@ -120,7 +121,7 @@ struct Match {
     bool campaign = false, disabled = false;
 };
 struct Repair { House house; int x, y, radius, amount; };
-struct Recon { House house; int sector, radius, frames; }; // -1 = start cell
+struct Recon { House house; int sector, radius, frames; int x = -1, y = -1; }; // sector=-1 表示出生点侦察；x,y 为目标地格
 struct Event {
     House house = 0;
     Id kind;
@@ -188,7 +189,7 @@ private:
     void repairHand(HouseState&, const Facts* = nullptr);
     Result execute(const Intent&, const std::vector<Facts>&, Report&);
     void grantCard(House, const Id&, bool forceUpgraded, const Intent&, const Facts&, Report&);
-    void activateTactic(House, const Id&, Report&);
+    void activateTactic(House, const Id&, int targetX, int targetY, Report&);
     bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
     bool canRemove(const HouseState&, const Grant&) const;
     bool revocable(Effect) const;
