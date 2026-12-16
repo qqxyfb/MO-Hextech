@@ -401,15 +401,18 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
                 const int maxLayers = std::max(1, pr.v3);
                 if (int(timers.size()) >= maxLayers) timers.erase(timers.begin());
                 timers.push_back(frame_ + pr.v2);
+                out.cues.push_back({h,Effect::Debt,loss.x,loss.y,int(timers.size())});
             }
             continue;
         }
-        if (mantis && !loss.aircraft) {
+        if (mantis && !loss.aircraft && !loss.marchOnly) {
             if (immortal) {
                 const Params& pr = paramsOf(p, *grantOf(p, Effect::Immortal));
-                out.cashDelta[h] += int64_t(loss.paid) * pr.v1 / 10000;
+                const int refund=int(int64_t(loss.paid)*pr.v1/10000);
+                out.cashDelta[h]+=refund;
+                if(refund>0) out.cues.push_back({h,Effect::Immortal,loss.x,loss.y,refund});
                 const int heal = int(int64_t(loss.maximumHealth) * pr.v2 / 10000);
-                if (heal > 0) out.repairs.push_back({h, loss.x, loss.y, std::max(0, pr.v3), heal});
+                if (heal > 0) out.repairs.push_back({h, loss.x, loss.y, std::max(0, pr.v3), heal,true});
             } else {
                 const Params& pr = paramsOf(p, *grantOf(p, Effect::Mantis));
                 const int heal = int(int64_t(loss.maximumHealth) * pr.v1 / 10000);
@@ -419,7 +422,9 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
         if (!loss.aircraft) {
             if (const Grant* dm = grantOf(p, Effect::DeathMarch)) {
                 const Params& pr = paramsOf(p, *dm);
-                p.blasts.push_back({frame_ + (pr.v2==450 ? 45 : pr.v2), loss.x, loss.y, pr.v3, int(int64_t(loss.maximumHealth) * pr.v1 / 10000)});
+                const int delay=pr.v2==450 ? 45 : pr.v2;
+                p.blasts.push_back({frame_ + delay, loss.x, loss.y, pr.v3, int(int64_t(loss.maximumHealth) * pr.v1 / 10000)});
+                out.cues.push_back({h,Effect::DeathMarch,loss.x,loss.y,delay});
             }
         }
         if (loss.aircraft && loss.fighter) {

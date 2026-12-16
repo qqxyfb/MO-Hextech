@@ -13,10 +13,10 @@ static hex::ProductTags productTags(TechnoTypeClass* type) {
         t.logistics=hex::runtime::logistics(id,static_cast<UnitTypeClass*>(type)->Harvester);
     } else if(kind==AbstractType::InfantryType) {
         t.ace=hex::runtime::hero(id);
-        t.nonCombat=!type->HasPrimary;
-        for(auto special:{"ENGINEER","SENGINEER","YENGINEER","FENGINEER","AMEDIC","SPY",
-                          "SBTR","ARSO","INTRUDER","HIJACKER","CLAIR","MOTHRA"})
-            if(id==special) t.nonCombat=true;
+        auto* inf=static_cast<InfantryTypeClass*>(type);
+        // HasPrimary is not populated from the rules. Inspect the actual loadout.
+        const bool armed=type->Weapon[0].WeaponType || type->Weapon[1].WeaponType;
+        t.nonCombat=!hex::runtime::combatInfantry(id,armed,inf->Engineer || inf->Infiltrate);
     }
     if(t.epic || t.ace) {
         int n=0;

@@ -56,6 +56,54 @@ void drawPanel() {
         if(hover) bar(r.x+5,r.y+r.h-3,r.w-10,2,cyan);
         center(r,label,14,!enabled?muted:accent&&!hover?accent:ink);
     };
+    // Cell anchors survive object deletion. Keep notification drawing local and bounded.
+    if(TacticalClass::Instance && !gPanel.visible && !gameCards.pulses.empty()) {
+        const auto now=gDriver->current().frame();
+        const int width=DSurface::ViewBounds.Width,height=DSurface::ViewBounds.Height;
+        std::vector<hex::ui::Rect> labels;
+        int remote=0;
+        for(auto it=gameCards.pulses.rbegin();it!=gameCards.pulses.rend();++it) {
+            const auto& fx=*it;
+            if(now<fx.start || now>=fx.end) continue;
+            auto* cell=MapClass::Instance.TryGetCellAt(fx.cell);
+            if(!cell) continue;
+            auto where=cell->GetCoordsWithBridge();
+            Point2D pt{};
+            const bool visible=TacticalClass::Instance->CoordsToClient(&where,&pt) &&
+                pt.X>42 && pt.Y>35 && pt.X<width-42 && pt.Y<height-28;
+            const int age=int(now-fx.start),left=int(fx.end-now);
+            const bool march=fx.effect==hex::Effect::DeathMarch;
+            const bool heal=fx.effect==hex::Effect::Mantis;
+            const int tint=heal?color(86,255,168):march?color(255,147,65):
+                fx.effect==hex::Effect::Debt?color(255,91,112):fx.effect==hex::Effect::Immortal?gold:cyan;
+            if(visible) {
+                const int radius=march?12+left*26/int(fx.end-fx.start):8+(age%15)*2;
+                for(int i=-4;i<=4;++i) {
+                    const int x=pt.X+i*radius/4;
+                    const int dy=(4-std::abs(i))*radius/8;
+                    bar(x-1,pt.Y-dy,3,2,tint);
+                    bar(x-1,pt.Y+dy,3,2,tint);
+                }
+                if(heal) {
+                    bar(pt.X-6,pt.Y-2-age/3,13,4,tint);
+                    bar(pt.X-2,pt.Y-6-age/3,4,13,tint);
+                }
+            } else if(remote>=2) continue;
+            if(labels.size()>=8) continue;
+            std::string caption=fx.label;
+            if(march && fx.end-fx.start>15) caption+="  "+std::to_string((left+14)/15);
+            const int w=std::clamp(ResearchText::maskFor(ConfigText::displayText(caption).c_str(),14).w+20,70,200);
+            hex::ui::Rect r{visible?std::clamp(int(pt.X)-w/2,2,width-w-2):12,
+                visible?int(pt.Y)-30-std::min(20,age/2):height-58-24*remote++,w,21};
+            for(const auto& prev:labels)
+                if(r.x<prev.x+prev.w && r.x+r.w>prev.x && std::abs(r.y-prev.y)<22) r.y=prev.y-23;
+            if(r.y<3) continue;
+            labels.push_back(r);
+            box(r,color(8,18,26),color(43,63,74));
+            center(r,caption,14,tint);
+            bar(r.x,r.y+r.h-2,std::max(1,r.w*left/int(fx.end-fx.start)),2,tint);
+        }
+    }
     const int phase=int((GetTickCount64()/16)%180);
     const int pulse=std::abs(90-phase);
     if(TacticalClass::Instance) for(const auto& item:gameCards.boxes) {

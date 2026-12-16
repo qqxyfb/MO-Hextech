@@ -1,5 +1,23 @@
 // Process field events only after FrameDriver commits. Native placement can
 // fail transiently. Retain the exact unresolved request, never replay cash.
+static void pulse(CellStruct cell,hex::Effect effect,std::string label,hex::Frame now,int duration=35) {
+    auto& list=gameCards.pulses;
+    if(list.size()>=32) list.erase(list.begin());
+    list.push_back({cell,now,now+std::max(1,duration),effect,std::move(label)});
+}
+static void showTrigger(const hex::TriggerCue& cue,hex::Frame frame) {
+    if(cue.house!=gLocal) return;
+    const CellStruct cell{short(cue.x),short(cue.y)};
+    switch(cue.effect) {
+    case hex::Effect::Debt:
+        pulse(cell,cue.effect,"血债  × "+std::to_string(cue.value),frame); break;
+    case hex::Effect::Immortal:
+        pulse(cell,cue.effect,"不朽军团  +$"+std::to_string(cue.value),frame); break;
+    case hex::Effect::DeathMarch:
+        pulse(cell,cue.effect,"死亡行军",frame,cue.value); break;
+    default: return;
+    }
+}
 static bool freeCell(CellStruct xy,SpeedType speed,MovementZone zone) {
     auto& map=MapClass::Instance;
     if(!map.IsWithinUsableArea(xy,false)) return false;
@@ -15,7 +33,7 @@ template<class Accept> static bool nearby(CellStruct around,int range,Accept acc
     }
     return false;
 }
-static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell) {
+static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed=nullptr) {
     if(!t || !owner) return false;
     const bool aircraft=t->WhatAmI()==AbstractType::AircraftType;
     return nearby(nearCell,t->Naval?48:12,[&](CellStruct pos) {
@@ -26,6 +44,7 @@ static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell) {
         if(!unit->Unlimbo(where,DirType::North)) {
             unit->UnInit();return false;
         }
+        if(placed) *placed=pos;
         unit->QueueMission(aircraft?Mission::Enter:Mission::Guard,false);
         owner->RecheckTechTree=true;
         log("gift type="+std::string(t->ID)+" house="+std::to_string(owner->ArrayIndex));
@@ -95,27 +114,48 @@ static void pickups() {
 }
 static void blast(const hex::Event& e) {
     auto* owner=gHouses[e.house];
+    // Play a visual even when every target has moved away during the delay.
+    auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(e.x),short(e.y)});
+    auto* flash=AnimTypeClass::Find("TWLT070");
+    if(cell && flash) GameCreate<AnimClass>(flash,cell->GetCoordsWithBridge());
+    auto eligible=[&](TechnoClass* u) {
+        if(!UnitHealth::alive(u) || !u->Owner || !u->Owner->Type || u->InLimbo || !u->IsOnMap ||
+           u->Owner->IsObserver()) return false;
+        auto* house=u->Owner;
+        if(!hex::runtime::marchTarget(house==owner,owner->IsAlliedWith(house) || house->IsAlliedWith(owner),
+            house->IsNeutral(),std::find(gHouses.begin(),gHouses.end(),house)!=gHouses.end(),
+            u->IsIronCurtained() || u->BeingWarpedOut)) return false;
+        const auto pos=u->GetMapCoords();
+        return hex::runtime::marchRange(e,pos.X,pos.Y);
+    };
     std::vector<hex::Key> targets;
-    for(auto* unit:TechnoClass::Array) {
-        if(!UnitHealth::alive(unit) || unit->InLimbo || !unit->IsOnMap || !unit->Owner ||
-           unit->Owner==owner || owner->IsAlliedWith(unit->Owner) || unit->IsIronCurtained() ||
-           unit->BeingWarpedOut || std::find(gHouses.begin(),gHouses.end(),unit->Owner)==gHouses.end()) continue;
-        auto pos=unit->GetMapCoords();
-        const std::int64_t x=pos.X-e.x,y=pos.Y-e.y;
-        if((x*x+y*y)*1000000<=std::int64_t(e.radius)*e.radius) targets.push_back(unit->UniqueID);
-    }
+    for(auto* unit:TechnoClass::Array) if(eligible(unit)) targets.push_back(unit->UniqueID);
+    int hits=0,neutral=0;
     for(auto key:targets) {
         TechnoClass* victim=nullptr;
         for(auto* u:TechnoClass::Array) if(u && u->UniqueID==key) {victim=u;break;}
-        if(!UnitHealth::alive(victim) || !victim->Owner || victim->Owner==owner ||
-           owner->IsAlliedWith(victim->Owner) || victim->IsIronCurtained()) continue;
+        if(!eligible(victim)) continue;
+        const int before=UnitHealth::current(victim);
+        const bool civilian=victim->Owner->IsNeutral();
         int damage=e.value;
         victim->ReceiveDamage(&damage,0,RulesClass::Instance->C4Warhead,nullptr,true,false,owner);
+        // Damage may have deleted the object or triggered a chain reaction.
+        int after=0;
+        for(auto* u:TechnoClass::Array) if(u && u->UniqueID==key) {
+            if(UnitHealth::alive(u)) after=UnitHealth::current(u);
+            break;
+        }
+        if(after<before) {++hits; if(civilian) ++neutral;}
     }
-    log("blast damage="+std::to_string(e.value)+" targets="+std::to_string(targets.size()));
+    pulse({short(e.x),short(e.y)},hex::Effect::DeathMarch,"引爆",e.due,12);
+    log("blast frame="+std::to_string(e.due)+" damage="+std::to_string(e.value)+
+        " targets="+std::to_string(targets.size())+" damaged="+std::to_string(hits)+
+        " neutralDamaged="+std::to_string(neutral)+" animation="+std::to_string(cell && flash));
 }
 static void dispatchEvents(hex::Frame now) {
     auto& state=gameCards;
+    auto& active=state.pulses;
+    active.erase(std::remove_if(active.begin(),active.end(),[now](const Pulse& p){return p.end<=now;}),active.end());
     auto* owner=gHouses[gLocal];
     for(auto it=state.pending.begin();it!=state.pending.end();) {
         auto& e=*it;
@@ -132,7 +172,11 @@ static void dispatchEvents(hex::Frame now) {
             if(t) for(auto* b:owner->Buildings) {
                 if(!operational(b) || !b->Type->Helipad || t->Dock.FindItemIndex(b->Type)<0) continue;
                 airport=true;
-                if(giftUnit(owner,t,b->GetMapCoords())) {done=true;break;}
+                CellStruct placed{};
+                if(giftUnit(owner,t,b->GetMapCoords(),&placed)) {
+                    pulse(placed,hex::Effect::AirSupremacy,"制空霸权  战机重生",now,45);
+                    done=true;break;
+                }
             }
             if(!airport) {log("respawn skipped no airport "+e.subject);done=true;}
         } else if(e.kind=="GrantT4" || e.kind=="ReverseEngineer") {

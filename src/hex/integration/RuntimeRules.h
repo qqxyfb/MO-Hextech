@@ -83,7 +83,7 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponResearch,"预","T2 可建造支援超武。所有超武建筑工时 −%1%。",6},
     {Effect::SuperweaponPrep,"核","T2 可建造攻击超武，所有超武建筑耗电 −%1%。",6},
     {Effect::SuperweaponAccel,"耀","超武剩余倒计时与后续冷却 −%1%，超武建筑生命 +%2%。",6},
-    {Effect::DeathMarch,"爆","载具生命 −15%，阵亡 3 秒后对 1.5 格内敌军造成最大生命 %1% 的伤害。",6},
+    {Effect::DeathMarch,"爆","载具生命 −15%，阵亡 3 秒后对 1.5 格内敌军和中立目标造成阵亡载具最大生命 %1% 的伤害。",6},
     {Effect::AirSupremacy,"翔","飞行器造价和工时 −%1%。战机被击毁有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
     {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
     {Effect::ReverseEngineering,"逆","随机获得已击毁的敌方 T3 及以上非史诗型号生产权，可生产 %1 件。",6},
@@ -154,9 +154,21 @@ inline int powerDrain(int cost,int bp) {
 inline bool transport(std::string_view id) {
     return id=="LCRF" || id=="SAPC" || id=="YHVR" || id=="SEAT";
 }
-inline int speedBP(int base,int flat,int extra,int speed) {
+// Engine Speed is stored in 1/256 units, while the rules and panel use hundredths.
+inline int rulesSpeed(int native) {
+    return native>0 ? int((std::int64_t(native)*100+128)/256) : 0;
+}
+inline int speedBP(int base,int flat,int extra,int native) {
+    const int speed=rulesSpeed(native);
     const int fixed=speed>0 ? (flat*10000+speed/2)/speed : 0;
     return std::clamp(base+extra+fixed,1000,16000);
+}
+inline bool marchTarget(bool same,bool allied,bool neutral,bool participant,bool protectedTarget) {
+    return !same && !allied && !protectedTarget && (neutral || participant);
+}
+inline bool marchRange(const Event& e,int x,int y) {
+    const auto dx=std::int64_t(x)-e.x,dy=std::int64_t(y)-e.y;
+    return (dx*dx+dy*dy)*1000000<=std::int64_t(e.radius)*e.radius;
 }
 inline bool inRadius(const Repair& r,int x,int y) {
     const auto dx=std::int64_t(x)-r.x,dy=std::int64_t(y)-r.y;
@@ -237,6 +249,13 @@ inline bool hero(std::string_view id) {
                    "UNDER","LIBRA","SIBFIN","SICALI","EUREKA","URAGAN"})
         if(id==name) return true;
     return false;
+}
+inline bool combatInfantry(std::string_view id,bool armed,bool support) {
+    if(!armed || support) return false;
+    for(auto special:{"ENGINEER","SENGINEER","YENGINEER","FENGINEER","AMEDIC","SPY",
+                      "SBTR","ARSO","INTRUDER","HIJACKER","CLAIR","MOTHRA"})
+        if(id==special) return false;
+    return true;
 }
 inline bool logistics(std::string_view id,bool harvester) {
     if(harvester) return true;

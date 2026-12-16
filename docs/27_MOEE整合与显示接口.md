@@ -42,9 +42,9 @@ $backup = Read-Host '粘贴 Backup 路径'
 ```powershell
 $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
 .\tools\build_core.cmd
-.\tools\build_runtime.cmd hx3r integrated
-python tools/build_moee.py hx3r
-.\tests\BundleTests.ps1 -Artifacts build\hx3r\artifacts\integrated
+.\tools\build_runtime.cmd hx3x1 integrated
+python tools/build_moee.py hx3x1
+.\tests\BundleTests.ps1 -Artifacts build\hx3x1\artifacts\integrated
 ```
 
 ## 来源和授权

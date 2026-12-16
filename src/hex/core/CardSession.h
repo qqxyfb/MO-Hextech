@@ -96,6 +96,7 @@ struct Loss {
     // 引擎补充字段（缺省不影响旧调用）
     bool aircraft = false, fighter = false, epic = false, t3 = false;
     Id type;
+    bool marchOnly=false; // Neutral or environmental loss, no combat rewards.
 };
 struct Kill {
     bool building = false;
@@ -134,7 +135,12 @@ struct Match {
     bool legacyPurchases = false; // Replay HXF1–6 only.
     unsigned aiMask = 0;
 };
-struct Repair { House house; int x, y, radius, amount; };
+struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
+struct TriggerCue {
+    House house;
+    Effect effect;
+    int x,y,value;
+};
 struct Recon { House house; int sector, radius, frames; int x = -1, y = -1; }; // sector=-1 表示出生点侦察；x,y 为目标地格
 struct Event {
     House house = 0;
@@ -150,6 +156,7 @@ struct Report {
     std::vector<std::pair<Intent,Result>> results;
     std::vector<std::int64_t> cashDelta;
     std::vector<Repair> repairs;
+    std::vector<TriggerCue> cues; // Presentation only, after successful commit.
     std::vector<Recon> recon;
     std::vector<Event> events;
 };

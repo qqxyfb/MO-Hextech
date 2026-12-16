@@ -387,6 +387,8 @@ void effects() {
     e.pick("HX_U_STR_13");
     e.facts[0].losses.push_back({false,800,600,2,3});
     auto evolved=e.step();
+    CHECK(evolved.cues.size()==1 && evolved.cues[0].effect==Effect::Immortal &&
+          evolved.cues[0].value==300 && evolved.repairs.at(0).evolved);
     CHECK(evolved.repairs.size()==1 && evolved.repairs[0].amount==200 && evolved.cashDelta[0]==300);
     Game blood({},subset({"HX_U_UNI_08","HX_U_GAM_11"}));
     initPick(blood,"HX_U_UNI_08");
@@ -395,7 +397,8 @@ void effects() {
     blood.pick("HX_U_GAM_11");
     for (int i=0;i<6;++i) {
         blood.facts[0].losses.push_back({true});
-        blood.step();
+        auto cue=blood.step().cues;
+        CHECK(cue.size()==1 && cue[0].effect==Effect::Debt && cue[0].value==std::min(5,i+1));
     }
     CHECK(blood.session.query(0,Category::Vehicle).firepowerBP==12500);
     auto first=blood.state().debtExpiry.front();
@@ -612,7 +615,13 @@ void general() {
     { // 全民动员
         Game g({},subset({"HX_U_STR_02"}));
         prismaticPick(g,"HX_U_STR_02");
-        auto i=g.session.query(0,Category::Infantry);
+        ProductTags soldier;
+        soldier.nonCombat=!runtime::combatInfantry("E1",true,false);
+        auto i=g.session.query(0,Category::Infantry,"E1",nullptr,soldier);
+        CHECK(!runtime::combatInfantry("AMEDIC",true,false) && !runtime::combatInfantry("CIV1",false,false));
+        CHECK(!runtime::combatInfantry("ENGINEER",true,true));
+        soldier.ace=true;
+        CHECK(g.session.query(0,Category::Infantry,"TANY",nullptr,soldier).priceBP==10000);
         CHECK(i.priceBP==6500 && i.buildTimeBP==6500);
         CHECK(g.session.query(0,Category::Vehicle).priceBP==12000);
         ProductTags t; t.logistics=true;
@@ -646,11 +655,26 @@ void general() {
         CHECK(g.session.query(0,Category::Vehicle).healthBP==7500);
         auto start=g.session.frame();
         g.facts[0].losses.push_back({false,800,600,2,3});
-        CHECK(g.step().events.empty());
+        auto armed=g.step();
+        CHECK(armed.events.empty() && armed.cues.size()==1 && armed.cues[0].effect==Effect::DeathMarch &&
+              armed.cues[0].value==45);
         g.until(start+45);
         auto r=g.step();
         CHECK(r.events.size()==1 && r.events[0].kind=="Explode" && r.events[0].value==400 &&
               r.events[0].radius==1500 && r.events[0].x==2);
+        CHECK(runtime::marchRange(r.events[0],3,4) && !runtime::marchRange(r.events[0],4,3));
+        CHECK(runtime::marchTarget(false,false,true,false,false));
+        CHECK(runtime::marchTarget(false,false,false,true,false));
+        CHECK(!runtime::marchTarget(false,true,false,true,false));
+        CHECK(!runtime::marchTarget(true,false,false,true,false));
+        CHECK(!runtime::marchTarget(false,false,true,false,true));
+        Loss environmental{false,600,0,3,4};
+        environmental.marchOnly=true;
+        g.facts[0].losses.push_back(environmental);
+        g.step();
+        g.until(g.session.frame()+44);
+        auto delayed=g.step();
+        CHECK(delayed.events.size()==1 && delayed.events[0].value==300 && g.step().events.empty());
     }
     { // 制空霸权
         Game g({},subset({"HX_U_UNI_07","HX_U_AIR_10","HX_U_STR_19"}));
@@ -895,7 +919,9 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4" && tag != "HXF5" && tag != "HXF6" && tag != "HXF7") throw std::runtime_error("bad recording header");
+    if(tag.size()!=4 || tag.substr(0,3)!="HXF" || tag[3]<'1' || tag[3]>'8')
+        throw std::runtime_error("bad recording header");
+    const int format=tag[3]-'0';
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -908,8 +934,8 @@ void replayRecording() {
     f >> seed >> houses >> fp >> cards;
     CHECK(fp == defs.fingerprint() && cards == defs.all().size());
     Match m; m.seed = seed; m.houses = houses;
-    if(tag=="HXF5" || tag=="HXF6" || tag=="HXF7") { f>>m.infantryOnly; CHECK(f); }
-    m.legacyPurchases=tag!="HXF7";
+    if(format>=5) { f>>m.infantryOnly; CHECK(f); }
+    m.legacyPurchases=format<7;
     if(!m.legacyPurchases) { f>>m.aiMask; CHECK(f); }
     CardSession session(defs, m);
     std::string line; int frames = 0; bool matched = false;
@@ -948,11 +974,12 @@ void replayRecording() {
                     Loss loss; int building, aircraft, fighter, epic, t3;
                     in >> building >> loss.maximumHealth >> loss.paid >> loss.x >> loss.y
                        >> aircraft >> fighter >> epic >> t3 >> loss.type;
+                    if(format>=8) in>>loss.marchOnly;
                     loss.building = building != 0; loss.aircraft = aircraft != 0;
                     loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
                     facts[h].losses.push_back(loss);
                 }
-                if(tag=="HXF4" || tag=="HXF5" || tag=="HXF6" || tag=="HXF7") {
+                if(format>=4) {
                     int count=0;
                     in>>count;
                     CHECK(in && count>=0 && count<=65536);
@@ -963,7 +990,7 @@ void replayRecording() {
                         facts[h].kills.push_back(k);
                     }
                 }
-                if(tag=="HXF6" || tag=="HXF7") {
+                if(format>=6) {
                     auto& entry=facts[h];
                     int items=0;
                     in>>entry.income>>items;
@@ -1277,7 +1304,9 @@ void universalRuntime() {
     CHECK(med.tick(555,true,100,20,95,100)==5);
     CHECK(!med.tick(655,true,100,20,0,100));
     CHECK(runtime::powerDrain(100,6500)==65 && runtime::powerDrain(30,7500)==23);
-    CHECK(runtime::speedBP(10000,1,0,6)==11667 && runtime::speedBP(12500,3,4000,6)==16000);
+    CHECK(runtime::rulesSpeed(10)==4 && runtime::rulesSpeed(15)==6);
+    CHECK(runtime::speedBP(10000,1,0,10)==12500 && runtime::speedBP(10000,1,0,15)==11667);
+    CHECK(runtime::speedBP(12500,3,4000,15)==16000 && runtime::speedBP(10000,1,0,0)==10000);
     CHECK(runtime::transport("SEAT") && !runtime::transport("MTNK"));
     runtime::Order delayed;
     delayed.observe(0,4); delayed.observe(800,5); delayed.observe(0,10);

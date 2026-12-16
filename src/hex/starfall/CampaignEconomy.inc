@@ -16,7 +16,14 @@ constexpr Model infiltration[]={
     {"ARCH","恐龟突击炮",3,""},{"RAMW","公羊",3,""}
 };
 struct Box { CellStruct cell; int cash; std::string model; };
+struct Pulse {
+    CellStruct cell;
+    hex::Frame start,end;
+    hex::Effect effect;
+    std::string label;
+};
 struct Campaign {
+    std::vector<Pulse> pulses;
     std::map<hex::Key,hex::runtime::Cargo> cargo;
     std::map<int,hex::runtime::Cycle> cycles;
     std::map<std::string,const Model*> models;
@@ -30,6 +37,8 @@ struct Campaign {
     bool needOptions=true, batchActive=false;
     int batchLogs=0, displayLogs=0;
     int lastBP=-1, noteLine=-1;
+    std::set<std::string> minerSamples, infantryQuotes, infantryTimes;
+    int infantryOrders=0, marchLogs=0;
     TechnoTypeClass* hoverType=nullptr;
     int hoverFrames=0;
     std::string batchNote,lastModel;

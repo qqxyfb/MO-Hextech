@@ -25,6 +25,10 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
             session.query(gLocal,hex::Category::Production).buildTimeBP);
         const int seconds=hxdisplay::estimate(frames,bp);
+        if(type->WhatAmI()==AbstractType::InfantryType && bp!=10000 &&
+           gameCards.infantryTimes.insert(std::string(type->ID)+":"+std::to_string(bp)).second)
+            log("infantry display type="+std::string(type->ID)+" frames="+std::to_string(frames)+
+                " bp="+std::to_string(bp)+" seconds="+std::to_string(seconds));
         gameCards.hoverType=type;
         gameCards.hoverFrames=frames;
         if((traceEnabled && bp!=10000 && gTimeSamples<12) ||

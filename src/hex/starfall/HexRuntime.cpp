@@ -504,7 +504,7 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
             gRecord << " " << (l.building ? 1 : 0) << " " << l.maximumHealth << " " << l.paid << " "
                     << l.x << " " << l.y << " " << (l.aircraft ? 1 : 0) << " " << (l.fighter ? 1 : 0)
                     << " " << (l.epic ? 1 : 0) << " " << (l.t3 ? 1 : 0) << " "
-                    << (l.type.empty() ? std::string("-") : l.type);
+                    << (l.type.empty() ? std::string("-") : l.type) << " " << l.marchOnly;
         }
         gRecord << " " << f.kills.size();
         for(const auto& k:f.kills)
@@ -743,6 +743,13 @@ void applyStatsToEngine() {
                             log("reverse remaining="+std::to_string(gameCards.quota));
                         }
                     }
+                    if(category==hex::Category::Infantry && gameCards.infantryOrders<20 &&
+                       order.price>0 && order.adjustedSteps>0) {
+                        ++gameCards.infantryOrders;
+                        log("infantry delivered type="+std::string(type->ID)+" paid="+std::to_string(order.price)+
+                            " elapsed="+std::to_string(session.frame()-order.started)+
+                            " adjustedSteps="+std::to_string(order.adjustedSteps));
+                    }
                     if(traceEnabled) log("factory delivered type="+std::string(type->ID)+" id="+std::to_string(id)+
                         " paid="+std::to_string(order.price)+" until="+std::to_string(order.until)+
                         " streak="+std::to_string(run.completed)+" batch="+std::to_string(run.batch));
@@ -750,6 +757,10 @@ void applyStatsToEngine() {
                 if(order.delivered && session.frame()<order.until) extra+=stats.rapidDeployBP;
             }
             stats.speedBP=hex::runtime::speedBP(stats.speedBP,flat,extra,type->Speed);
+            if(flat && gameCards.minerSamples.insert(std::string(type->ID)+":"+std::to_string(flat)).second)
+                log("logistics type="+std::string(type->ID)+" native="+std::to_string(type->Speed)+
+                    " base="+std::to_string(hex::runtime::rulesSpeed(type->Speed))+" flat="+std::to_string(flat)+
+                    " totalBP="+std::to_string(stats.speedBP));
         }
         // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
         const int targetMax = std::max(1, int(std::int64_t(strength) * stats.healthBP / 10000));
@@ -966,6 +977,8 @@ struct EngineWorldPort final : hex::WorldPort {
                 if(hp.current>=hp.maximum || hp.current<=0) continue;
                 const int gain=std::min(r.amount,hp.maximum-hp.current);
                 UnitHealth::heal(u,hp.current+gain);
+                if(r.house==gLocal || u->Owner==gHouses[gLocal])
+                    pulse(cell,hex::Effect::Mantis,std::string(r.evolved?"不朽军团":"螳螂协议")+"  +"+std::to_string(gain),frame);
                 u->MarkForRedraw();
                 if(traceEnabled) log("repair id="+std::to_string(u->UniqueID)+" hp="+std::to_string(gain));
             }
@@ -1013,6 +1026,7 @@ struct EngineWorldPort final : hex::WorldPort {
             log(s.str());
         }
 
+        for(const auto& cue:report.cues) showTrigger(cue,frame);
         applyRecon(frame, report);
         return true;
     }
@@ -1163,7 +1177,7 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3w local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3x local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     // Localized launchers use different display names. Also check whether
@@ -1200,7 +1214,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF7 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
+        gRecord << "HXF8 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
         gRecord.flush();
     }
 
@@ -1475,16 +1489,21 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     if(gState!=State::Active || !gDriver || gLocal>=gHouses.size()) return;
     auto* v=static_cast<TechnoClass*>(victimPtr);
     auto* k=static_cast<TechnoClass*>(killerPtr);
-    if(!v || !k || v==k || !v->Owner || !k->Owner || v->Owner==k->Owner ||
-       v->Owner->IsAlliedWith(k->Owner) || k->Owner->IsAlliedWith(v->Owner)) return;
+    if(!v || !v->Owner || gDeaths.count(v->UniqueID)) return;
     const auto local=gHouses[gLocal];
     const auto victim=std::find(gHouses.begin(),gHouses.end(),v->Owner);
-    if(victim==gHouses.end() || std::find(gHouses.begin(),gHouses.end(),k->Owner)==gHouses.end()) return;
+    if(victim==gHouses.end()) return;
     auto* type=v->GetTechnoType();
-    if(!type || !gDeaths.insert(v->UniqueID).second) return;
+    if(!type) return;
     const auto kind=v->WhatAmI();
     const bool building=kind==AbstractType::Building;
-    if(k->Owner==local) {
+    const bool combat=k && k!=v && k->Owner && k->Owner!=v->Owner &&
+        std::find(gHouses.begin(),gHouses.end(),k->Owner)!=gHouses.end() &&
+        !v->Owner->IsAlliedWith(k->Owner) && !k->Owner->IsAlliedWith(v->Owner);
+    // A confirmed vehicle death can lack a credited killer. Never synthesize a kill.
+    if(!combat && (v->Owner!=local || kind!=AbstractType::Unit)) return;
+    gDeaths.insert(v->UniqueID);
+    if(combat && k->Owner==local) {
         const bool eligible=!building && type->TechLevel>=8 && type->TechLevel<=10 &&
             gameCards.models.count(type->ID) && (kind==AbstractType::Infantry || (kind==AbstractType::Unit && !type->Naval));
         gKills.push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
@@ -1497,9 +1516,14 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         gLosses[victim-gHouses.begin()].push_back({building,UnitHealth::snapshot(v).maximum,paid,cell.X,cell.Y,
             kind==AbstractType::Aircraft,kind==AbstractType::Aircraft &&
             static_cast<AircraftTypeClass*>(type)->Fighter && gameCards.models.count(type->ID),
-            hex::runtime::epic(type->ID),type->TechLevel>=8,type->ID});
+            hex::runtime::epic(type->ID),type->TechLevel>=8,type->ID,!combat});
+        if(v->Owner==local && kind==AbstractType::Unit && gameCards.marchLogs<60) {
+            ++gameCards.marchLogs;
+            log("vehicle loss type="+std::string(type->ID)+" frame="+std::to_string(gDriver->current().frame())+
+                " combat="+std::to_string(combat)+" max="+std::to_string(UnitHealth::snapshot(v).maximum));
+        }
     } else return;
-    if(traceEnabled) log(std::string(k->Owner==local?"kill ":"loss ")+"type="+type->ID+
+    if(traceEnabled) log(std::string(combat && k->Owner==local?"kill ":"loss ")+"type="+type->ID+
         " id="+std::to_string(v->UniqueID)+" cost="+std::to_string(type->Cost));
 }
 
@@ -1536,6 +1560,10 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     }
     if (stats.priceBP == 10000) return price;
     const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);
+    if(type->WhatAmI()==AbstractType::InfantryType &&
+       gameCards.infantryQuotes.insert(std::string(type->ID)+":"+std::to_string(stats.priceBP)).second)
+        log("infantry price type="+std::string(type->ID)+" base="+std::to_string(price)+
+            " adjusted="+std::to_string(adjusted)+" bp="+std::to_string(stats.priceBP));
     if (gPriceLogCount < 12) {
         ++gPriceLogCount;
         log("price type=" + std::string(type->ID ? type->ID : "?") + " base=" + std::to_string(price) +
