@@ -23,8 +23,7 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
         const auto& session=gDriver->current();
         auto* type=static_cast<TechnoTypeClass*>(object);
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
-            session.query(gLocal,hex::Category::Production).buildTimeBP,
-            session.query(gLocal,hex::Category::Infantry).buildTimeBP);
+            session.query(gLocal,hex::Category::Production).buildTimeBP);
         const int seconds=hxdisplay::estimate(frames,bp);
         if(traceEnabled && bp!=10000 && gTimeSamples<12) {
             ++gTimeSamples;
@@ -35,7 +34,11 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
     } catch(...) { return -1; }
 }
 
+static int32_t __cdecl displayDrain(int32_t base) noexcept {
+    return gState==State::Active && gDriver ? hex::runtime::powerDrain(base,gDrainBP) : base;
+}
+
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain};
     return &api;
 }

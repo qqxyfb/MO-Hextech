@@ -147,6 +147,15 @@ struct Report {
     std::vector<Recon> recon;
     std::vector<Event> events;
 };
+struct ProductionRun {
+    Id model;
+    int completed=0, batch=0;
+    void finish(const Id& type,bool combat) {
+        if(type!=model) {model=type; completed=batch=0;}
+        if(completed<2) ++completed;
+        batch=combat ? (batch+1)%4 : 0;
+    }
+};
 struct Stats {
     int priceBP = 10000, healthBP = 10000, speedBP = 10000, firepowerBP = 10000;
     int buildTimeBP = 10000, powerDrainBP = 10000, cooldownBP = 10000, superCooldownBP = 10000;
@@ -176,7 +185,9 @@ public:
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
     bool enabled() const { return !players_.empty(); }
-    Stats query(House h, Category category) const;
+    bool canReserve(House h) const {return hasFutureCommon(players_.at(h));}
+    Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr) const;
+    std::vector<Id> choicesFor(House h, const Id& card) const;
     std::string save() const;
     bool restore(const std::string& bytes);
 private:
@@ -201,6 +212,9 @@ private:
     bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
     bool canRemove(const HouseState&, const Grant&) const;
     bool revocable(Effect) const;
+    using Exchanges = std::vector<std::vector<Id>>;
+    Exchanges exchanges(const HouseState&, Effect, const Grant&, const Facts*) const;
+    std::vector<Id> targetsFor(const HouseState&, Effect, const Facts*) const;
     bool hasFutureCommon(const HouseState&) const;
     std::vector<Id> upgradeTargets(const HouseState&) const;
     void tick(House, const Facts&, Report&);

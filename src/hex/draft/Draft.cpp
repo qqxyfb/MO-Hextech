@@ -23,7 +23,7 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
         case Effect::Mantis: case Effect::Immortal: case Effect::AirSuperiority:
         case Effect::AirSupremacy: case Effect::SteelTorrent: case Effect::DeathMarch:
         case Effect::WarBehemoth: case Effect::TotalMobilization: case Effect::AircraftHealth:
-        case Effect::NanoRepair:
+        case Effect::LogisticsEngine: case Effect::BatchProduction: case Effect::NanoRepair:
             return false;
         default:
             break;
@@ -32,6 +32,7 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     if (match_.noBases) {
         switch (c.effect) {
         case Effect::Debt: case Effect::Discount: case Effect::Bonds:
+        case Effect::RapidDeploy: case Effect::StreakTime: case Effect::StreakCost: case Effect::BatchProduction:
         case Effect::StructureHealth: case Effect::ProductionTime: case Effect::DefenseTime:
         case Effect::Fortify: case Effect::PowerSaving: case Effect::SuperweaponResearch:
         case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::SupplyCrates:
@@ -51,30 +52,17 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     case Effect::CardRefine:
         return !upgradeTargets(p).empty() || hasFutureCommon(p);
     case Effect::HexSupply: {
+        if (p.master) return false;
         for (const auto& entry : rules_->all()) {
             const auto& other = entry.second;
             if (other.rarity == Rarity::Common && other.upgradable && legal(p, other, facts)) return true;
         }
         return false;
     }
-    case Effect::FateAscension: {
-        if (p.flexUsed) return false;
-        for (const auto& g : p.grants) {
-            const auto& gc = rules_->at(g.card);
-            if (gc.rarity == Rarity::Rare && revocable(gc.effect) && canRemove(p, g)) return true;
-        }
-        return false;
-    }
+    case Effect::FateAscension: case Effect::AllIn:
+        return !targetsFor(p,c.effect,facts).empty();
     case Effect::MirrorProtocol:
         return facts && !facts->mirrorable.empty();
-    case Effect::AllIn: {
-        for (const auto& g : p.grants) {
-            const auto& gc = rules_->at(g.card);
-            if ((gc.rarity == Rarity::Common || gc.rarity == Rarity::Rare) &&
-                revocable(gc.effect) && canRemove(p, g)) return true;
-        }
-        return false;
-    }
     case Effect::T4Trial:
         return facts && !facts->t4Options.empty();
     case Effect::ReverseEngineering:
@@ -94,6 +82,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     offer.supply = supply;
     const unsigned width = owns(p,Effect::Intuition) ? 4 : 3;
     std::set<Id> excluded(offer.choices.begin(),offer.choices.end());
+    if (p.altActive) excluded.insert(p.savedOffer.choices.begin(),p.savedOffer.choices.end());
     if (refresh) offer.choices.clear();
     offer.choices.resize(width);
     std::vector<const Card*> pool;
@@ -138,6 +127,15 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
                 if (excluded.count(id)) continue;
                 total += id.substr(0,3) == p.previousTactic ? 1u : 2u;
                 weights.emplace_back(id,total);
+            }
+        }
+        // On a four-slot alternate reroll all eight tactics may be blocked.
+        // Reuse saved-page tactics only after exhausting fresh ones.
+        if (!total && p.altActive) {
+            for (const auto& id:p.savedOffer.choices) {
+                if (id.size()!=5 || id[0]!='B' ||
+                    std::find(offer.choices.begin(),offer.choices.end(),id)!=offer.choices.end()) continue;
+                weights.emplace_back(id,++total);
             }
         }
         if (!total) throw std::logic_error("Reserve invariant broken");

@@ -10,7 +10,10 @@ static TechnoTypeClass* tooltipType(std::wstring_view text,int defense,int facil
     size_t n=0;
     for(wchar_t c:text) {
         if(c==L'$' || (c>=0xE000 && c<=0xE00F)) break;
-        if(c>L' ') title[n++]=c;
+        if(c>L' ') {
+            if(n>=std::size(title)) return nullptr;
+            title[n++]=c;
+        }
     }
     if(!n) return nullptr;
     TechnoTypeClass* found=nullptr;
@@ -22,7 +25,7 @@ static TechnoTypeClass* tooltipType(std::wstring_view text,int defense,int facil
             if(j>=n || title[j++]!=*c) return true;
         }
         if(j!=n) return true;
-        if(found && timeFactor(found,defense,facility,infantry)!=timeFactor(type,defense,facility,infantry)) return false;
+        if(found && timeFactor(found,defense,facility)!=timeFactor(type,defense,facility)) return false;
         found=type;
         return true;
     };
@@ -68,7 +71,7 @@ void beforeTooltipDraw(void* data) {
         gTooltip.gadget=gadget;
         return;
     }
-    const int bp=timeFactor(type,defense,facility,infantry);
+    const int bp=timeFactor(type,defense,facility);
     const int base=text==gTooltip.shown ? gTooltip.original : displayed;
     if(base<=0 || bp<=0 || bp>10000) return;
     // Native estimates have already been rounded down to whole seconds.

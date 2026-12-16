@@ -81,6 +81,12 @@ int gPriceLogCount = 0;
 int gStatLogCount = 0;
 struct UnitMods { double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
 std::map<hex::Key, UnitMods> gUnitMods;
+std::map<hex::Key,hex::runtime::Order> gOrders;
+std::set<hex::Key> gDeaths;
+std::vector<hex::Kill> gKills;
+std::vector<hex::Loss> gLosses;
+int gDrainBP=10000;
+std::array<hex::ProductionRun,4> gRuns;
 
 hex::House gLocal{};
 hex::ui::Controller gPanel;
@@ -309,7 +315,7 @@ void closeSession() {
     gDisplayV1=false;
     gDisplaySamples=gTimeSamples=0;
     gLastDisplay={};
-    lastPower=-1;
+    lastPower=lastDrain=-1;
     traceEnabled=false;
     gTracker.reset();
     gDriver.reset();
@@ -320,6 +326,9 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
+    gOrders.clear(); gDeaths.clear(); gKills.clear(); gLosses.clear();
+    gDrainBP=10000;
+    gRuns={};
     gLocal = 0;
     gPanel = {};
     gView = {};
@@ -476,6 +485,10 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
                     << " " << (l.epic ? 1 : 0) << " " << (l.t3 ? 1 : 0) << " "
                     << (l.type.empty() ? std::string("-") : l.type);
         }
+        gRecord << " " << f.kills.size();
+        for(const auto& k:f.kills)
+            gRecord << " " << k.building << " " << k.cost << " " << k.t3 << " " << k.epic
+                    << " " << (k.type.empty()?"-":k.type);
     }
     gRecord << "\n";
     if (gFrames.ticks % 15 == 0) gRecord.flush();
@@ -490,14 +503,30 @@ hex::Category categoryOf(TechnoTypeClass* type) {
     if (what == AbstractType::UnitType) return hex::Category::Vehicle;
     if (what == AbstractType::BuildingType) {
         auto* b=static_cast<BuildingTypeClass*>(type);
-        return b->IsBaseDefense ? hex::Category::Defense : hex::Category::Building;
+        if (isConstructionYard(type->ID)) return hex::Category::Other;
+        return hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate)
+            ? hex::Category::Defense : hex::Category::Building;
     }
     if (what == AbstractType::AircraftType) return hex::Category::Aircraft;
     return hex::Category::Other;
 }
 
-static int timeFactor(TechnoTypeClass* type,int defense,int facility,int infantry) {
-    if(type->WhatAmI()==AbstractType::InfantryType) return infantry;
+// Infantry, land, naval and aircraft lines are independent. Only a paid
+// factory object successfully placed on the map advances a line.
+static int lineOf(TechnoTypeClass* type) {
+    switch(type->WhatAmI()) {
+    case AbstractType::InfantryType: return 0;
+    case AbstractType::UnitType: return type->Naval?2:1;
+    case AbstractType::AircraftType: return 3;
+    default: return -1;
+    }
+}
+static hex::Stats orderStats(TechnoTypeClass* type) {
+    const int line=lineOf(type);
+    return gDriver->current().query(gLocal,categoryOf(type),type->ID,line>=0 ? &gRuns[line] : nullptr);
+}
+static int timeFactor(TechnoTypeClass* type,int defense,int facility) {
+    if(lineOf(type)>=0) return orderStats(type).buildTimeBP;
     if(type->WhatAmI()!=AbstractType::BuildingType) return 10000;
     const auto* b=static_cast<BuildingTypeClass*>(type);
     if(hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate))
@@ -512,7 +541,6 @@ static void applyBuildTime() {
     const auto defense=session.query(gLocal,hex::Category::Defense).buildTimeBP;
     const auto facility=session.query(gLocal,hex::Category::Production).buildTimeBP;
     const auto infantry=session.query(gLocal,hex::Category::Infantry);
-    if(defense>=10000 && facility>=10000 && !infantry.veteranInfantry) return;
     for(auto* factory:FactoryClass::Array) {
         if(!factory || factory->Owner!=gHouses[gLocal] || !factory->Object ||
            factory->IsSuspended || factory->OnHold) continue;
@@ -520,7 +548,7 @@ static void applyBuildTime() {
         auto* object=factory->Object;
         auto* type=object->GetTechnoType();
         if(!type || object->Owner!=gHouses[gLocal]) continue;
-        const int bp=timeFactor(type,defense,facility,infantry.buildTimeBP);
+        const int bp=timeFactor(type,defense,facility);
         if(type->WhatAmI()==AbstractType::InfantryType) {
             // Only the current production object. Leave deployed squads and higher ranks alone.
             if(hex::runtime::trainVeteran(infantry.veteranInfantry,type->Trainable,
@@ -592,9 +620,28 @@ CellStruct ownerStartCell(HouseClass* owner) {
                       static_cast<short>(rect.Y + (rect.Height > 0 ? rect.Height / 2 : 0))};
 }
 
+// Observe the factory object, never the queue's preview price. A cancelled
+// object never reaches the map. Free spawns have no paid order.
+void observeFactories() {
+    for(auto* f:FactoryClass::Array) {
+        if(!f || !f->Object || f->Owner!=gHouses[gLocal] || f->Object->Owner!=f->Owner) continue;
+        const auto kind=f->Object->WhatAmI();
+        if(kind==AbstractType::Unit || kind==AbstractType::Infantry || kind==AbstractType::Aircraft)
+            gOrders[f->Object->UniqueID].observe(f->OriginalBalance);
+    }
+}
 void applyStatsToEngine() {
     if (!gDriver) return;
     const auto& session = gDriver->current();
+    const int drain=session.query(gLocal,hex::Category::Building).powerDrainBP;
+    if(drain!=gDrainBP) {
+        gDrainBP=drain;
+        gHouses[gLocal]->RecheckPower=true;
+        log("power drainBP="+std::to_string(drain));
+    }
+    observeFactories();
+    const auto miner=session.query(gLocal,hex::Category::Harvester);
+    const auto hover=session.query(gLocal,hex::Category::Amphibious);
     std::map<hex::Key, bool> seen;
     for (TechnoClass* unit : TechnoClass::Array) {
         if (!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
@@ -606,7 +653,32 @@ void applyStatsToEngine() {
         TechnoTypeClass* type = unit->GetTechnoType();
         const int strength = type->Strength;
         if (strength <= 0) continue;
-        const auto stats = session.query(hex::House(mapped), categoryOf(type));
+        const auto category=categoryOf(type);
+        auto stats = session.query(hex::House(mapped),category);
+        if(hex::House(mapped)==gLocal && lineOf(type)>=0) {
+            const auto id=unit->UniqueID;
+            int flat=0,extra=0;
+            if(category==hex::Category::Vehicle) {
+                if(static_cast<UnitTypeClass*>(type)->Harvester) flat=miner.speedFlat;
+                if(hex::runtime::transport(type->ID)) extra=hover.speedBP-10000;
+            }
+            if(auto it=gOrders.find(id);it!=gOrders.end()) {
+                auto& order=it->second;
+                const bool ground=category!=hex::Category::Aircraft && !type->Naval && !type->BalloonHover && !type->ConsideredAircraft && !type->JumpJet;
+                if(order.deploy(session.frame(),unit->IsOnMap && !unit->InLimbo && unit->Health>0,
+                    ground?stats.rapidDeployFrames:0)) {
+                    auto& run=gRuns[lineOf(type)];
+                    const bool combat=category==hex::Category::Vehicle && type->HasPrimary &&
+                        !static_cast<UnitTypeClass*>(type)->Harvester;
+                    if(order.price>0) run.finish(type->ID,combat);
+                    if(traceEnabled) log("factory delivered type="+std::string(type->ID)+" id="+std::to_string(id)+
+                        " paid="+std::to_string(order.price)+" until="+std::to_string(order.until)+
+                        " streak="+std::to_string(run.completed)+" batch="+std::to_string(run.batch));
+                }
+                if(order.delivered && session.frame()<order.until) extra+=stats.rapidDeployBP;
+            }
+            stats.speedBP=hex::runtime::speedBP(stats.speedBP,flat,extra,type->Speed);
+        }
         // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
         const int targetMax = std::max(1, int(std::int64_t(strength) * stats.healthBP / 10000));
         auto poolIt = UnitHealth::pools.find(unit->UniqueID);
@@ -665,6 +737,10 @@ void applyStatsToEngine() {
             mods.speedLast = foot->SpeedMultiplier;
         }
         seen[unit->UniqueID] = true;
+    }
+    for(auto it=gOrders.begin();it!=gOrders.end();) {
+        if(!seen.count(it->first)) it=gOrders.erase(it);
+        else ++it;
     }
     for (auto it = gUnitMods.begin(); it != gUnitMods.end(); ) {
         if (!seen.count(it->first)) it = gUnitMods.erase(it);
@@ -798,6 +874,21 @@ struct EngineWorldPort final : hex::WorldPort {
         if(!report.events.empty() && !placeVehicle(report.events.front())) {
             log("reject reason=vehicle-placement"); return false;
         }
+        for(const auto& r:report.repairs) {
+            auto* owner=gHouses[r.house];
+            for(auto* u:UnitClass::Array) {
+                if(!UnitHealth::alive(u) || !u->IsOnMap || u->InLimbo || !u->Owner ||
+                   (u->Owner!=owner && !owner->IsAlliedWith(u->Owner))) continue;
+                const auto cell=u->GetMapCoords();
+                if(!hex::runtime::inRadius(r,cell.X,cell.Y)) continue;
+                const auto hp=UnitHealth::read(u);
+                if(hp.current>=hp.maximum || hp.current<=0) continue;
+                const int gain=std::min(r.amount,hp.maximum-hp.current);
+                UnitHealth::heal(u,hp.current+gain);
+                u->MarkForRedraw();
+                if(traceEnabled) log("repair id="+std::to_string(u->UniqueID)+" hp="+std::to_string(gain));
+            }
+        }
         for (const auto& [intent, result] : report.results) {
             std::ostringstream s;
             s << "cmd frame=" << frame << " house=" << intent.house << " seq=" << intent.sequence
@@ -809,7 +900,7 @@ struct EngineWorldPort final : hex::WorldPort {
                 if(intent.argument<before.offer.choices.size() && !before.queue.empty()) {
                     const auto& id=before.offer.choices[intent.argument];
                     if(!gCatalog->all().count(id))
-                        gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity),frame});
+                        gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity,before.offer.supply),frame});
                 }
             }
             if (intent.house == gLocal) {
@@ -981,7 +1072,7 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3n local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3p local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     match.seed = seed;
@@ -1000,7 +1091,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF3 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
+        gRecord << "HXF4 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
         gRecord.flush();
     }
 
@@ -1093,6 +1184,10 @@ void onFrame() {
             const hex::WorldResult result = tracker.step(snap);
             for (const auto& note : result.notes) log("fact house=" + std::to_string(note.house) + " " + note.text);
             gFrameFacts = result.facts;
+            // Disappearance is ambiguous (sale, conversion, embarkation).
+            for(auto& f:gFrameFacts) f.losses.clear();
+            gFrameFacts[gLocal].kills=gKills;
+            gFrameFacts[gLocal].losses=gLosses;
         }
         if (gDriver) {
             auto commands = collectCommands(driverFrame);
@@ -1110,6 +1205,8 @@ void onFrame() {
             }
             if (adv == hex::Advance::Applied) {
                 *gTracker=std::move(tracker);
+                gKills.clear(); gLosses.clear();
+                gDeaths.clear();
                 gLoadReset=false;
                 if(submit) gPanel.pending.reset();
                 applyStatsToEngine();
@@ -1187,6 +1284,38 @@ void onMainLoop() {
 #include "hex/starfall/ProductionTooltip.inc"
 #include "hex/starfall/PanelAdapter.inc"
 
+int adjustDrain(int drain,void* owner) {
+    if(gState!=State::Active || !gDriver || gLocal>=gHouses.size() || owner!=gHouses[gLocal]) return drain;
+    return hex::runtime::powerDrain(drain,gDrainBP);
+}
+
+void onDestroyed(void* victimPtr,void* killerPtr) {
+    if(gState!=State::Active || !gDriver || gLocal>=gHouses.size()) return;
+    auto* v=static_cast<TechnoClass*>(victimPtr);
+    auto* k=static_cast<TechnoClass*>(killerPtr);
+    if(!v || !k || v==k || !v->Owner || !k->Owner || v->Owner==k->Owner ||
+       v->Owner->IsAlliedWith(k->Owner) || k->Owner->IsAlliedWith(v->Owner)) return;
+    const auto local=gHouses[gLocal];
+    if(v->Owner!=local && k->Owner!=local) return;
+    if(std::find(gHouses.begin(),gHouses.end(),v->Owner==local?k->Owner:v->Owner)==gHouses.end()) return;
+    auto* type=v->GetTechnoType();
+    if(!type || !gDeaths.insert(v->UniqueID).second) return;
+    const auto kind=v->WhatAmI();
+    const bool building=kind==AbstractType::Building;
+    if(k->Owner==local) {
+        gKills.push_back({building,std::max(0,type->Cost),false,false,type->ID});
+    } else if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft) {
+        const auto cell=v->GetMapCoords();
+        if(cell.X<0 || cell.Y<0 || cell.X>511 || cell.Y>511) return;
+        const auto it=gOrders.find(v->UniqueID);
+        const int paid=it==gOrders.end()?0:it->second.refundBasis();
+        gLosses.push_back({building,UnitHealth::snapshot(v).maximum,paid,cell.X,cell.Y,
+            kind==AbstractType::Aircraft,false,false,false,type->ID});
+    } else return;
+    if(traceEnabled) log(std::string(k->Owner==local?"kill ":"loss ")+"type="+type->ID+
+        " id="+std::to_string(v->UniqueID)+" cost="+std::to_string(type->Cost));
+}
+
 int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     if (price <= 0 || gState != State::Active || !gDriver || !housePtr || !typePtr) return price;
     auto* house = static_cast<HouseClass*>(housePtr);
@@ -1196,8 +1325,8 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
         if (gHouses[i] == house) { mapped = int(i); break; }
     }
     if (mapped < 0) return price;
-    const auto category = categoryOf(type);
-    const auto stats = gDriver->current().query(hex::House(mapped), category);
+    if(hex::House(mapped)!=gLocal) return price;
+    const auto stats=orderStats(type);
     if (stats.priceBP == 10000) return price;
     const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);
     if (gPriceLogCount < 12) {

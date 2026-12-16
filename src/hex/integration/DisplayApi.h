@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 // Main-thread, synchronous and read-only. Pointers are borrowed from the engine
 // for one call. No ownership, STL objects or exception state cross the DLL ABI.
@@ -18,11 +19,13 @@ struct Api {
     uint32_t version, size;
     ReadHealth health;
     BuildSeconds seconds;
+    // Optional extension. V1 clients and cores with the original prefix still work.
+    int32_t (HX_DISPLAY_CALL *drain)(int32_t)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
 inline bool compatible(const Api* api) {
-    return api && api->version==1 && api->size>=sizeof(Api) && api->health && api->seconds;
+    return api && api->version==1 && api->size>=offsetof(Api,drain) && api->health && api->seconds;
 }
 inline bool read(const Api* api, void* unit, Health& out) {
     Health value{};
@@ -30,6 +33,11 @@ inline bool read(const Api* api, void* unit, Health& out) {
         value.base<=0 || value.maximum<=0 || value.current<0 || value.current>value.maximum) return false;
     out=value;
     return true;
+}
+inline int drain(const Api* api,int native) {
+    if(native<=0 || !compatible(api) || api->size<sizeof(Api) || !api->drain) return native;
+    const auto adjusted=api->drain(native);
+    return adjusted>=0 && adjusted<=native ? adjusted : native;
 }
 inline int estimate(int frames,int bp) {
     if (frames<=0 || bp<=0 || bp>=10000) return frames/15;

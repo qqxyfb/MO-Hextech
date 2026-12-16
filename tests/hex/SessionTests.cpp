@@ -364,16 +364,19 @@ void general() {
     { // 流水线节拍
         Game g({},subset({"HX_U_PRO_01"}));
         initPick(g,"HX_U_PRO_01");
-        g.facts[0].streak=2; g.step();
+        g.facts[0].streakType="GI"; g.facts[0].streak=2; g.step();
         CHECK(g.session.query(0,Category::Production).buildTimeBP==10000);
         g.facts[0].streak=3; g.step();
-        CHECK(g.session.query(0,Category::Production).buildTimeBP==8000);
+        CHECK(g.session.query(0,Category::Infantry,"GI").buildTimeBP==8000);
+        CHECK(g.session.query(0,Category::Infantry,"DOG").buildTimeBP==10000);
+        CHECK(g.session.query(0,Category::Production,"GI").buildTimeBP==10000);
     }
     { // 流水线量产
         Game g({},subset({"HX_U_ECO_12"}));
         initPick(g,"HX_U_ECO_12");
-        g.facts[0].streak=3; g.step();
-        CHECK(g.session.query(0,Category::Vehicle).priceBP==7500);
+        g.facts[0].streakType="MTNK"; g.facts[0].streak=3; g.step();
+        CHECK(g.session.query(0,Category::Vehicle,"MTNK").priceBP==7500);
+        CHECK(g.session.query(0,Category::Vehicle,"CMIN").priceBP==10000);
     }
     { // 战机加固
         Game g({},subset({"HX_U_UNI_07"}));
@@ -601,8 +604,8 @@ void general() {
         g.act(Operation::Buy,3);
         g.open();
         g.pick("HX_U_STR_08");
-        g.facts[0].streak=3; g.facts[0].batchReady=true; g.step();
-        auto s=g.session.query(0,Category::Vehicle);
+        g.facts[0].streakType="MTNK"; g.facts[0].streak=3; g.facts[0].batchReady=true; g.step();
+        auto s=g.session.query(0,Category::Vehicle,"MTNK");
         CHECK(s.priceBP==7500 && s.buildTimeBP==6000);
     }
     { // 战争巨兽
@@ -620,10 +623,13 @@ void general() {
         g.facts[0].t4Options={"U_T4_A","U_T4_B"};
         g.act(Operation::Buy,3);
         g.open();
-        auto r=g.pick("HX_U_STR_11");
+        const auto slot=unsigned(std::find(g.state().offer.choices.begin(),g.state().offer.choices.end(),"HX_U_STR_11")-g.state().offer.choices.begin());
+        g.command(Operation::Pick,slot,{},Result::Invalid);
+        g.command(Operation::Pick,slot,{"FOREIGN"},Result::Invalid);
+        auto r=g.pickTargets("HX_U_STR_11",{"U_T4_B"});
         bool found=false;
         for (const auto& e:r.events)
-            if (e.kind=="GrantT4" && (e.subject=="U_T4_A"||e.subject=="U_T4_B")) found=true;
+            if (e.kind=="GrantT4" && e.subject=="U_T4_B") found=true;
         CHECK(found);
     }
     { // 逆向工程
@@ -728,7 +734,7 @@ void draftOps() {
         const auto origVersion=g.state().offer.version;
         g.pick("HX_U_STR_21");
         CHECK(g.state().altActive && g.state().chosenUsed && g.state().grants.empty());
-        CHECK(!g.has("HX_U_STR_21") && g.has("HX_U_STR_05"));
+        CHECK(!g.has("HX_U_STR_21") && !g.has("HX_U_STR_05"));
         CHECK(g.state().queue.size()==1 && g.state().offer.version!=origVersion);
         g.command(Operation::Return,0,{});
         CHECK(!g.state().altActive && !g.has("HX_U_STR_21"));
@@ -748,7 +754,7 @@ void draftOps() {
         g.act(Operation::Pick); // Time1 普通令牌：池中仅剩已持有的 ECO_04，吃补位战术
         g.until(7200);
         g.open();
-        g.pick("HX_U_DRF_10");
+        g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
         g.act(Operation::Buy,3);
         g.open();
         CHECK(g.has("HX_U_STR_16"));
@@ -777,7 +783,7 @@ void draftOps() {
         initPick(g,"HX_U_ECO_04");
         reliefToken(g);
         g.open();
-        g.pick("HX_U_DRF_10");
+        g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
         g.act(Operation::Buy,3);
         g.open();
         g.pickTargets("HX_U_STR_18",{"HX_U_ECO_04"});
@@ -799,14 +805,14 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3") throw std::runtime_error("bad recording header");
+    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4") throw std::runtime_error("bad recording header");
     auto defs=catalog;
-    if(tag=="HXF2" || tag=="HXF3") {
+    if(tag!="HXF1") {
         bool mcv=false;
         f>>mcv;
         int side=-1;
-        if(tag=="HXF3") f>>side;
-        defs.restrictTo([&](const Card& c){return runtime::available(c.effect,mcv,side,tag=="HXF2");});
+        if(tag!="HXF2") f>>side;
+        defs.restrictTo([&](const Card& c){return runtime::available(c.effect,mcv,side,tag[3]-'0');});
     }
     std::uint32_t seed = 0, houses = 0, fp = 0; size_t cards = 0;
     f >> seed >> houses >> fp >> cards;
@@ -853,6 +859,17 @@ void replayRecording() {
                     loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
                     facts[h].losses.push_back(loss);
                 }
+                if(tag=="HXF4") {
+                    int count=0;
+                    in>>count;
+                    CHECK(in && count>=0 && count<=65536);
+                    for(int i=0;i<count;++i) {
+                        Kill k;
+                        in>>k.building>>k.cost>>k.t3>>k.epic>>k.type;
+                        CHECK(in && k.cost>=0);
+                        facts[h].kills.push_back(k);
+                    }
+                }
             }
             CHECK(in && session.frame()+1 == frame);
             session.step(facts, std::move(pending));
@@ -891,6 +908,10 @@ void displaySuite() {
     CHECK(seconds(&api,&pool,260)==2 && seconds(nullptr,&pool,260)==17);
     CHECK(estimate(260,8000)==14 && estimate(54,1000)==1);
     CHECK(estimate(269,10000)==17 && estimate(0,1000)==0);
+    api.drain=[](int32_t native)->int32_t{return runtime::powerDrain(native,7500);};
+    CHECK(drain(&api,100)==75 && drain(&api,-100)==-100);
+    api.size=offsetof(Api,drain);
+    CHECK(compatible(&api) && drain(&api,100)==100 && seconds(&api,&pool,260)==2);
     api.version=2;
     CHECK(!compatible(&api) && seconds(&api,&pool,260)==17);
     api.version=1;
@@ -910,7 +931,7 @@ void runtimeSuite() {
     CHECK(watch.probeDue(58));
     for(Frame f=43;f<4500;++f) CHECK(!watch.firstReveal(f));
     CHECK(runtime::available(Effect::AircraftHealth,true,0) && !runtime::available(Effect::AircraftHealth,true,3));
-    CHECK(!runtime::available(Effect::ProductionTime,true,0,true));
+    CHECK(!runtime::available(Effect::ProductionTime,true,0,2));
     CHECK(runtime::available(Effect::ProductionTime,true,0));
     CHECK(runtime::trainVeteran(true,true,true,53) && !runtime::trainVeteran(true,true,false,53));
     CHECK(!runtime::trainVeteran(true,false,true,23) && !runtime::trainVeteran(false,true,true,0));
@@ -1091,6 +1112,118 @@ void panelSuite() {
                 if(i) CHECK(r.cards[i-1].x+r.cards[i-1].w<r.cards[i].x);
             }
         }
+    }
+}
+void universalRuntime() {
+    unsigned enabled=0;
+    for(const auto& entry:catalog.all()) {
+        const auto& c=entry.second;
+        if(!runtime::available(c.effect,true,0)) continue;
+        ++enabled;
+        for(bool star:{false,true}) {
+            auto face=ui::cardFace(c,c.upgradable && star);
+            for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
+        }
+    }
+    CHECK(enabled==34);
+    CHECK(runtime::powerDrain(100,6500)==65 && runtime::powerDrain(30,7500)==23);
+    CHECK(runtime::speedBP(10000,1,0,6)==11667 && runtime::speedBP(12500,3,4000,6)==16000);
+    CHECK(runtime::transport("SEAT") && !runtime::transport("MTNK"));
+    runtime::Order order;
+    CHECK(!order.deploy(0,true,450));
+    order.observe(850);
+    CHECK(!order.deploy(1,false,450) && order.refundBasis()==0);
+    CHECK(order.deploy(50,true,450) && order.refundBasis()==850 && order.until==500);
+    CHECK(!order.deploy(60,true,450) && order.until==500);
+    Report r; r.cashDelta={0}; r.repairs={{0,10,10,3,120}};
+    CHECK(runtime::supportedBatch(r,1));
+    CHECK(runtime::inRadius(r.repairs[0],13,10) && !runtime::inRadius(r.repairs[0],13,11));
+    r.repairs[0].house=1;
+    CHECK(!runtime::supportedBatch(r,1));
+    {
+        Game g({},subset({"HX_U_PRO_01","HX_U_ECO_12","HX_U_STR_08"}));
+        initPick(g,"HX_U_PRO_01");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_ECO_12");
+        g.until(g.state().buyAfter);
+        g.act(Operation::Buy,3); g.open(); g.pick("HX_U_STR_08");
+        ProductionRun run;
+        for(int i=1;i<=8;++i) {
+            auto next=g.session.query(0,Category::Vehicle,"MTNK",&run);
+            CHECK(next.buildTimeBP==(i<3?10000:i%4==0?4800:8000));
+            CHECK(next.priceBP==(i<3?10000:7500));
+            CHECK(g.session.query(0,Category::Vehicle,"CMIN",&run).priceBP==10000);
+            run.finish("MTNK",true);
+        }
+        run.finish("CMIN",false);
+        CHECK(g.session.query(0,Category::Vehicle,"MTNK",&run).priceBP==10000);
+    }
+    {
+        auto defs=subset({"HX_U_DRF_01","HX_U_UNI_09","HX_U_DRF_10"});
+        Game g({},defs);
+        initPick(g,"HX_U_DRF_01");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_UNI_09");
+        reliefToken(g); g.open();
+        auto v=ui::present(g.session,defs,0,10000);
+        int i=int(std::find(g.state().offer.choices.begin(),g.state().offer.choices.end(),"HX_U_DRF_10")-g.state().offer.choices.begin());
+        CHECK(i<4 && v.targets[i].options.size()==2);
+        g.command(Operation::Pick,i,{},Result::Invalid);
+        g.command(Operation::Pick,i,{"HX_U_UNI_09","HX_U_UNI_09"},Result::Invalid);
+        g.command(Operation::Pick,i,{"HX_U_UNI_09","HX_U_DRF_01","bad"},Result::Invalid);
+        CHECK(g.session.query(0,Category::Defense).powerDrainBP==7500);
+        v=ui::present(g.session,defs,0,10000);
+        auto layout=ui::layout({0,0,640,480},4);
+        CHECK(layout.option(3).y+layout.option(3).h<layout.action.y);
+        ui::Controller c;
+        c.select(v,i); CHECK(!c.submit(v,Operation::Pick) && c.targeting);
+        c.choose(v.targets[i],0);
+        c.click(v,layout,layout.action.x,layout.action.y);
+        CHECK(!c.targeting && c.choices.empty() && !c.pending);
+        c.select(v,i); c.submit(v,Operation::Pick);
+        auto mock=v;
+        for(int n=0;n<3;++n) mock.targets[i].options.push_back(ui::reconFace("B01-C",Rarity::Common));
+        c.click(mock,layout,layout.buy[2].x,layout.buy[2].y);
+        CHECK(c.page==1);
+        c.refresh(v);
+        CHECK(!c.targeting);
+        c.select(v,i); c.submit(v,Operation::Pick);
+        c.choose(v.targets[i],0); c.choose(v.targets[i],1);
+        CHECK(c.submit(v,Operation::Pick) && c.pending->targets.size()==2);
+        auto stale=*c.pending; --stale.version;
+        CHECK(g.step({stale}).results.front().second==Result::Stale);
+        g.pickTargets("HX_U_DRF_10",c.pending->targets);
+        CHECK(g.state().rerolls==5 && g.session.query(0,Category::Defense).powerDrainBP==6500);
+    }
+    {
+        Game g({},subset({"HX_U_DRF_01","HX_U_STR_21"}));
+        initPick(g,"HX_U_DRF_01"); g.act(Operation::Buy,3); g.open();
+        auto orig=g.state().offer.choices;
+        g.pick("HX_U_STR_21");
+        for(int i=0;i<4;++i) {
+            auto prev=g.state().offer.choices;
+            g.act(Operation::Reroll);
+            const auto& cur=g.state().offer.choices;
+            CHECK(std::set<Id>(cur.begin(),cur.end()).size()==4);
+            for(auto& id:prev) CHECK(!g.has(id));
+        }
+        g.act(Operation::Return);
+        for(auto& id:orig) if(id!="HX_U_STR_21") CHECK(g.has(id));
+    }
+    {
+        Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_DRF_10","HX_U_STR_18"}));
+        initPick(g,"HX_U_ECO_04"); reliefToken(g); g.open();
+        g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
+        g.act(Operation::Buy,3); g.open();
+        CHECK(!g.has("HX_U_STR_18") && g.session.query(0,Category::Vehicle).priceBP==7000);
+    }
+    {
+        Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_03","HX_U_DRF_11","HX_U_DRF_12"}));
+        initPick(g,"HX_U_ECO_04"); reliefToken(g); g.open();
+        g.pickTargets("HX_U_DRF_11",{"HX_U_ECO_04"});
+        g.act(Operation::Buy,2); g.open(); g.pick("HX_U_DRF_12");
+        g.open(); g.pick("HX_U_UNI_06");
+        CHECK(g.state().refineReserve && g.session.query(0,Category::Infantry).healthBP==13000);
+        g.until(2700); g.open(); g.pick("HX_U_ECO_03");
+        CHECK(!g.state().refineReserve && g.session.query(0,Category::Infantry).priceBP==7000);
     }
 }
 void worldFacts() {
@@ -1320,7 +1453,10 @@ void replay() {
             for (auto g:{&a,&b}) {
                 g->open();
                 g->act(Operation::Reroll);
-                g->act(Operation::Pick,seed%3);
+                const auto& id=g->state().offer.choices[seed%3];
+                auto targets=catalog.all().count(id)?g->session.choicesFor(0,id):std::vector<Id>{};
+                if(targets.size()>1) targets.resize(1);
+                g->command(Operation::Pick,seed%3,targets);
             }
             CHECK(a.session.save()==b.session.save());
             CHECK(a.facts[0].balance==b.facts[0].balance);
@@ -1355,7 +1491,7 @@ int main(int argc,char** argv) {
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
             {"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
-            {"effects",effects},{"general",general},{"draftops",draftOps},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
+            {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();

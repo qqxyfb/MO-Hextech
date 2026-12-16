@@ -10,6 +10,8 @@ void onSaveGameRequest(const char* fileName);
 void onPause();
 void onResume();
 void onFrame();
+int adjustDrain(int drain,void* owner);
+void onDestroyed(void* victim,void* killer);
 void onMainLoop();
 // R06: production price hook (0x711F46). Applies query(house, category).priceBP.
 int adjustProductionPrice(int price, void* house, void* type);

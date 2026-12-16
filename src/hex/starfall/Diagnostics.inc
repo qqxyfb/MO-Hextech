@@ -4,7 +4,7 @@ struct ProductionSample {
     std::string type;
 };
 static bool traceEnabled = false;
-static int lastPower=-1;
+static int lastDrain=-1,lastPower=-1;
 static std::map<int, ProductionSample> products;
 
 static void tracePanel(const char* source) {
@@ -13,6 +13,7 @@ static void tracePanel(const char* source) {
     s << "panel frame=" << gFrames.last-gFrames.zero << " input=" << source
       << " visible=" << gPanel.visible << " selected=" << gPanel.selected
       << " pending=" << (gPanel.pending ? opName(gPanel.pending->op) : "-")
+      << " targeting=" << gPanel.targeting << " checked=" << gPanel.choices.size()
       << " token=" << gView.token << " version=" << gView.version
       << " queue=" << gView.queued << " rerolls=" << gView.rerolls
       << " cooldown=" << gView.cooldown << " collection=" << gPanel.collection.visible
@@ -27,7 +28,8 @@ static void traceProduction(int frame) {
     const auto* local=gHouses[gLocal];
     const int low=local->HasLowPower();
     const bool powerChanged=lastPower!=low;
-    if(powerChanged) {
+    if(powerChanged || local->PowerDrain!=lastDrain) {
+        lastDrain=local->PowerDrain;
         lastPower=low;
         log("power frame="+std::to_string(frame)+" low="+std::to_string(low)+
             " output="+std::to_string(local->PowerOutput)+" drain="+std::to_string(local->PowerDrain));

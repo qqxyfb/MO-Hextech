@@ -1,0 +1,9 @@
+--- a/src/gui/ToolTip.cpp
++++ b/src/gui/ToolTip.cpp
+@@ -164,5 +164,5 @@
+     drain = *(int*)((char*)pType + OFF_PWR_DRAIN);
+     if (bonus < -100000 || bonus > 100000) return 0;
+     if (drain < -100000 || drain > 100000) return 0;
+-    return bonus - drain;
++    return bonus - hxdisplay::drain(HexDisplay(), drain);
+ }

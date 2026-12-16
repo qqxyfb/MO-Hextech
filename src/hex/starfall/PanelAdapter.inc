@@ -146,6 +146,34 @@ void drawPanel() {
         } else center(d,"悬停查看强化详情     ·     左侧为最近选择     ·     滚轮翻页",14,muted);
         return;
     }
+    if(gPanel.targeting && gPanel.selected>=0) {
+        const auto& list=gView.targets[gPanel.selected];
+        const auto page=gPanel.page;
+        const auto pages=(list.options.size()+3)/4;
+        text(p.x+16,p.y+12,p.w-170,16,gold,gView.cards[gPanel.selected].title+
+             (list.exchange?"   选择弃牌":"   选择升级目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
+        for(int i=0;i<4 && page*4+i<list.options.size();++i) {
+            const auto r=l.option(i);
+            const auto& f=list.options[page*4+i];
+            const bool picked=std::find(gPanel.choices.begin(),gPanel.choices.end(),f.id)!=gPanel.choices.end();
+            const bool hover=r.contains(pointer.X,pointer.Y);
+            box(r,picked?color(14,65,71):hover?color(34,64,82):color(15,35,52),picked?gold:hover?cyan:muted);
+            const auto side=std::min(r.h-6,38);
+            paintIcon(r.x+6,r.y+(r.h-side)/2,side,f.icon.c_str(),picked?gold:cyan);
+            text(r.x+52,r.y+4,r.w-62,14,picked?gold:ink,(picked?"◆  ":"◇  ")+f.title);
+            text(r.x+52,r.y+22,r.w-60,12,muted,f.summary);
+        }
+        button(l.action,"返回候选");
+        button(l.confirm,list.exchange?"确认置换":"确认升级",!gPanel.choices.empty(),gold);
+        if(pages>1) {
+            button(l.buy[0],"上一页",page>0);
+            center(l.buy[1],std::to_string(page+1)+" / "+std::to_string(pages),14,ink);
+            button(l.buy[2],"下一页",page+1<pages);
+        }
+        text(p.x+16,p.y+p.h-27,p.w-32,13,muted,list.exchange?
+            "确认后失去所选强化，随机获得符合条件的新卡。":"下方数值为升级后的效果，再次点击可取消勾选。");
+        return;
+    }
     text(p.x+16,p.y+12,132,compact?16:19,gold,"海克斯  × "+std::to_string(gView.queued));
     text(p.x+140,p.y+15,p.w-292,14,ink,"$"+std::to_string(gView.balance)+"   重抽 "+std::to_string(gView.rerolls));
     if(gView.cards.empty()) {
@@ -160,7 +188,8 @@ void drawPanel() {
     }
     button(l.action,gView.version?"重抽候选":"打开卡片",gView.version?gView.rerolls>0:gView.queued>0,cyan);
     if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
-    if(gView.version) button(l.confirm,"确认选择",gPanel.selected>=0,gold);
+    if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
+        "选择目标":"确认选择",gPanel.selected>=0,gold);
     for(int i=0;i<3;++i) {
         const auto& why=gView.disabled[i];
         const auto r=l.buy[i];
@@ -189,6 +218,8 @@ void drawPanel() {
         bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
     text(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
         gPanel.selected>=0?"已预选  "+gView.cards[gPanel.selected].title+"    确认后生效":
+        gView.supply?"海克斯补给   ·   本手普通卡直接升级":
+        gView.reserved?"精炼已预留   ·   下一张可升级普通卡自动升星":
         gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    按住 ~ 速览":gPanelStatus);
 }
 
@@ -223,6 +254,12 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
         if(gPanel.collection.visible) {
             const auto& target=GET_WHEEL_DELTA_WPARAM(key)>0?l.prevPage:l.nextPage;
             gPanel.collection.click(l,target.x,target.y,longestRow());
+        }
+        else if(gPanel.targeting && gPanel.selected>=0) {
+            const auto count=gView.targets[gPanel.selected].options.size();
+            if(GET_WHEEL_DELTA_WPARAM(key)>0) {
+                if(gPanel.page) --gPanel.page;
+            } else if((gPanel.page+1)*4<count) ++gPanel.page;
         }
         tracePanel("wheel");
     }

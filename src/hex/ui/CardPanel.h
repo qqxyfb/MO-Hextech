@@ -25,6 +25,10 @@ struct Layout {
     int columns=0, pitch=0, rowHeight=0, labelWidth=0;
     Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
     Rect cards[4], buy[3];
+    Rect option(int i) const {
+        const int h=(panel.h-154-(buy[0].h-30))/4;
+        return {panel.x+16,panel.y+50+i*h,panel.w-32,h-4};
+    }
 };
 inline Layout layout(Rect v,int count) {
     Layout l{};
@@ -69,13 +73,15 @@ struct Face {Id id; std::string title,summary,icon; Rarity rarity;};
 inline Face cardFace(const Card& c,bool upgraded=false) {
     const auto* b=runtime::binding(c.effect);
     if(!b || c.deferred) throw std::logic_error("Unbound offer");
-    return {c.id,c.name+(upgraded?" ★":""),runtime::describe(*b,upgraded?c.up:c.base),b->icon,c.rarity};
+    auto summary=runtime::describe(*b,upgraded?c.up:c.base);
+    if(c.effect==Effect::RadarNetwork && upgraded) summary+=" 全军视野 +1。";
+    return {c.id,c.name+(upgraded?" ★":""),summary,b->icon,c.rarity};
 }
-inline Face reconFace(const Id& id,Rarity tier) {
+inline Face reconFace(const Id& id,Rarity tier,bool supply=false) {
     static const char* names[]={"北","东北","东","东南","南","西南","西","西北"};
     const int sector=id.at(2)-'1';
     return {id,std::string(names[sector])+"向侦察",
-        "探查该方向 7 格区域，持续 "+std::to_string(reconSeconds(sector,tier))+" 秒。","侦",tier};
+        "探查该方向 7 格区域，持续 "+std::to_string(reconSeconds(sector,tier)+(supply?15:0))+" 秒。","侦",tier};
 }
 struct Picked {Face face; Frame when;};
 // A public projection of committed cards only. Never expose another seat's hand or finances.
@@ -94,6 +100,11 @@ struct Collection {
         else if(l.nextPage.contains(x,y) && l.columns>0 && (page+1)*l.columns<cards) ++page;
     }
 };
+struct TargetList {
+    unsigned limit=0;
+    bool exchange=false;
+    std::vector<Face> options;
+};
 struct View {
     House house=0;
     Key token=0,version=0,sequence=0;
@@ -103,10 +114,13 @@ struct View {
     std::int64_t balance=0;
     std::array<std::string,3> disabled;
     std::vector<Face> cards;
+    std::array<TargetList,4> targets;
+    bool reserved=false,supply=false;
 };
 inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash) {
     const auto& p=game.view(h);
     View v;
+    v.reserved=p.refineReserve; v.supply=p.offer.supply;
     v.house=h; v.balance=cash; v.sequence=p.lastSequence+1;
     v.version=p.offer.version; v.alt=p.altActive;
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
@@ -120,9 +134,27 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     v.token=p.queue.front().id;
     for(const auto& id:p.offer.choices) {
         if(catalog.all().count(id)) {
-            v.cards.push_back(cardFace(catalog.at(id)));
+            const auto& c=catalog.at(id);
+            auto& list=v.targets.at(v.cards.size());
+            list.exchange=c.effect==Effect::AllIn || c.effect==Effect::FateAscension;
+            const bool upgrade=c.effect==Effect::FateReforge || c.effect==Effect::CardRefine;
+            if(list.exchange || upgrade) {
+                for(const auto& option:game.choicesFor(h,id)) {
+                    const auto& item=catalog.at(option);
+                    const bool star=upgrade || std::any_of(p.grants.begin(),p.grants.end(),
+                        [&](const Grant& g){return g.card==option && g.upgraded;});
+                    list.options.push_back(cardFace(item,star));
+                }
+                list.limit=std::min<unsigned>(unsigned(list.options.size()),c.effect==Effect::FateReforge?
+                    unsigned(std::clamp(c.base.v1,1,2)):1u);
+            }
+            auto face=cardFace(c,c.upgradable && (p.master || p.refineReserve || v.supply));
+            if(c.effect==Effect::CardRefine && list.options.empty()) face.summary="预留下次升级，下一张可升级普通卡自动升星。";
+            if(c.effect==Effect::CardRefine && !list.options.empty() && !game.canReserve(h))
+                face.summary="立即升级一张普通卡。本局没有后续普通卡机会。";
+            v.cards.push_back(std::move(face));
         } else {
-            v.cards.push_back(reconFace(id,p.queue.front().rarity));
+            v.cards.push_back(reconFace(id,p.queue.front().rarity,v.supply));
         }
     }
     return v;
@@ -143,18 +175,39 @@ struct Controller {
     int selected=-1;
     std::optional<Intent> pending;
     Key selectedToken=0, selectedVersion=0;
-    void clear() {selected=-1;}
+    bool targeting=false;
+    unsigned page=0;
+    std::vector<Id> choices;
+    void clear() {selected=-1; targeting=false; page=0; choices.clear();}
+    void choose(const TargetList& list,unsigned index) {
+        if(index>=list.options.size()) return;
+        const auto& id=list.options[index].id;
+        auto it=std::find(choices.begin(),choices.end(),id);
+        if(it!=choices.end()) choices.erase(it);
+        else if(list.limit==1) choices={id};
+        else if(choices.size()<list.limit) choices.push_back(id);
+    }
     void close() {visible=false; collection={}; clear();}
     void refresh(const View& v) {
-        if(v.token!=selectedToken || v.version!=selectedVersion) clear();
+        if(v.token!=selectedToken || v.version!=selectedVersion || selected>=int(v.cards.size())) clear();
+        if(targeting && selected>=0) {
+            const auto& list=v.targets[selected];
+            if(!list.limit || page*4>=list.options.size()) {clear();return;}
+            for(const auto& id:choices) {
+                if(std::none_of(list.options.begin(),list.options.end(),[&](const Face& f){return f.id==id;})) {
+                    clear(); return;
+                }
+            }
+        }
     }
     void select(const View& v,int index) {
         if(collection.visible || pending || index<0 || size_t(index)>=v.cards.size()) return;
-        selected=index; selectedToken=v.token; selectedVersion=v.version;
+        clear(); selected=index; selectedToken=v.token; selectedVersion=v.version;
     }
     bool submit(const View& v,Operation op,unsigned arg=0) {
         if(collection.visible || pending) return false;
         refresh(v);
+        if(targeting && op!=Operation::Pick) return false;
         if(op==Operation::Buy) {
             if(arg<1 || arg>3 || !v.disabled[arg-1].empty()) return false;
         } else if(op==Operation::Open) {
@@ -162,10 +215,14 @@ struct Controller {
         } else if(op==Operation::Pick) {
             if(selected<0 || size_t(selected)>=v.cards.size()) return false;
             arg=unsigned(selected);
+            if(v.targets[arg].limit) {
+                if(!targeting) {targeting=true;return false;}
+                if(choices.empty() || choices.size()>v.targets[arg].limit) return false;
+            }
         } else if(op==Operation::Reroll) {
             if(!v.version || !v.rerolls) return false;
         } else if(op!=Operation::Return || !v.alt) return false;
-        pending=Intent{v.house,v.sequence,op,v.token,v.version,arg,{}};
+        pending=Intent{v.house,v.sequence,op,v.token,v.version,arg,choices};
         clear();
         return true;
     }
@@ -179,6 +236,16 @@ struct Controller {
             return;
         }
         if(collection.visible) {collection.click(l,x,y,cards);return;}
+        refresh(v);
+        if(targeting) {
+            const auto& list=v.targets[selected];
+            if(l.action.contains(x,y)) clear();
+            else if(l.confirm.contains(x,y)) submit(v,Operation::Pick);
+            else if(l.buy[0].contains(x,y) && page) --page;
+            else if(l.buy[2].contains(x,y) && (page+1)*4<list.options.size()) ++page;
+            else for(int i=0;i<4;++i) if(l.option(i).contains(x,y)) choose(list,page*4+i);
+            return;
+        }
         for(unsigned i=0;i<3;++i)
             if(l.buy[i].contains(x,y)) {submit(v,Operation::Buy,i+1); return;}
         if(l.action.contains(x,y)) submit(v,v.version?Operation::Reroll:Operation::Open);

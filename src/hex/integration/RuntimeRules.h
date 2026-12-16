@@ -71,6 +71,7 @@ struct Binding {
     Effect effect;
     const char* icon;
     const char* description;
+    int since=2;
 };
 inline constexpr Binding bindings[] = {
     {Effect::Allowance,"资","每 10 秒获得 $%1。"},
@@ -78,19 +79,35 @@ inline constexpr Binding bindings[] = {
     {Effect::InfantryDiscount,"训","步兵造价降低 %1%。训练时间不变。"},
     {Effect::InfantryHealth,"兵","步兵最大生命增加 %1%。"},
     {Effect::VehicleHealth,"甲","载具最大生命增加 %1%。"},
-    {Effect::AircraftHealth,"翼","战机最大生命增加 %1%。"},
-    {Effect::ProductionTime,"建","兵营、战争工厂、机场与船坞建造时间缩短 %1%。"},
-    {Effect::EliteConscription,"锐","步兵训练时间缩短 %1%，可晋升步兵出厂至少为老兵。"},
+    {Effect::AircraftHealth,"翼","战机最大生命增加 %1%。",3},
+    {Effect::ProductionTime,"建","兵营、战争工厂、机场与船坞建造时间缩短 %1%。",3},
+    {Effect::EliteConscription,"锐","步兵训练时间缩短 %1%，可晋升步兵出厂至少为老兵。",3},
     {Effect::DefenseTime,"速","防御建筑、围墙和闸门建造时间缩短 %1%。"},
     {Effect::Fortify,"防","防御建筑火力增加 %1%，生命增加 %2%。"},
-    {Effect::StructureHealth,"固","建筑最大生命增加 %1%。"},
+    {Effect::StructureHealth,"固","非防御建筑生命 +%1%，建造场除外。"},
     {Effect::RadarNetwork,"图","揭示全图，免疫雷达干扰和黑雾箱。"},
     {Effect::Intuition,"抽","获得 %1 次重抽。此后每手多一个选择。"},
     {Effect::Blitz,"闪","载具速度 +%1%，火力 +%2%，生命 %3%。"},
     {Effect::Heavy,"重","载具生命 +%1%，速度 %2%。"},
     {Effect::CaptureMCV,"援","在己方基地附近获得一辆其他阵营的基地车。"},
     {Effect::Bonds,"债","立即获得 $%1。%2 分钟后生产和建造价格翻倍。"},
-    {Effect::ChosenOne,"选","另看一手炫彩。可返回原页，最终只选一张。"}
+    {Effect::ChosenOne,"选","另看一手炫彩。可返回原页，最终只选一张。"},
+    {Effect::FateReforge,"铸","选 1 至 %1 张已有普通卡，立即升星。",4},
+    {Effect::CardRefine,"炼","选一张普通卡升星，下一张可升级普通卡也升星。",4},
+    {Effect::HexSupply,"补","额外选一张普通卡并升星。补位侦察延长 %1 秒。",4},
+    {Effect::Master,"师","已有和未来可升级普通卡全部升星。",4},
+    {Effect::FateAscension,"升","消耗机动名额，弃一张稀有卡，随机获得一张炫彩卡。",4},
+    {Effect::AllIn,"赌","弃一张普通或稀有卡，随机获得两张同品质卡。",4},
+    {Effect::LogisticsEngine,"运","采矿车速度 +%1，气垫运输艇速度 +%2%。",4},
+    {Effect::RapidDeploy,"疾","地面单位出厂后 %2 秒内速度 +%1%。",4},
+    {Effect::PowerSaving,"电","所有建筑耗电降低 %1%，发电量不变。",4},
+    {Effect::Loot,"赏","摧毁敌方单位获得造价的 %1%，建筑为 %2%。",4},
+    {Effect::Debt,"血","建筑被敌方摧毁时全军火力 +%1%，持续 %2 秒，最多 %3 层。",4},
+    {Effect::Mantis,"螳","载具阵亡时，%2 格内每辆友军载具恢复阵亡者最大生命的 %1%。",4},
+    {Effect::Immortal,"魂","载具阵亡返还实付的 %1%，%3 格内每辆友军载具恢复阵亡者最大生命的 %2%。",4},
+    {Effect::StreakTime,"拍","同一产线连续生产同型号单位，第 3 个起工时 −%1%。",4},
+    {Effect::StreakCost,"量","同一产线连续生产同型号单位，第 3 个起造价 −%1%。",4},
+    {Effect::BatchProduction,"批","连续付费生产 3 辆同型号作战载具，下一辆同型工时 −%1%。",4}
 };
 inline const Binding* binding(Effect effect) {
     for (const auto& b : bindings) if (b.effect == effect) return &b;
@@ -98,15 +115,43 @@ inline const Binding* binding(Effect effect) {
 }
 
 // HXF2 recordings were made before these factory and aircraft bindings.
-inline bool available(Effect e,bool mcv,int side,bool legacy=false) {
-    if(!binding(e)) return false;
+inline bool available(Effect e,bool mcv,int side,int version=4) {
+    const auto* b=binding(e);
+    if(!b || b->since>version) return false;
     switch(e) {
     case Effect::CaptureMCV: return mcv;
-    case Effect::AircraftHealth: return !legacy && side>=0 && side<3;
-    case Effect::ProductionTime: case Effect::EliteConscription: return !legacy;
+    case Effect::AircraftHealth: return side>=0 && side<3;
     default: return true;
     }
 }
+inline int powerDrain(int cost,int bp) {
+    return cost<=0 ? cost : int((std::int64_t(cost)*bp+5000)/10000);
+}
+inline bool transport(std::string_view id) {
+    return id=="LCRF" || id=="SAPC" || id=="YHVR" || id=="SEAT";
+}
+inline int speedBP(int base,int flat,int extra,int speed) {
+    const int fixed=speed>0 ? (flat*10000+speed/2)/speed : 0;
+    return std::clamp(base+extra+fixed,1000,16000);
+}
+inline bool inRadius(const Repair& r,int x,int y) {
+    const auto dx=std::int64_t(x)-r.x,dy=std::int64_t(y)-r.y;
+    return dx*dx+dy*dy<=std::int64_t(r.radius)*r.radius;
+}
+struct Order {
+    int price=0;
+    bool queued=false,delivered=false;
+    Frame until=-1;
+    void observe(int paid) {
+        if(!delivered) {price=std::max(0,paid); queued=true;}
+    }
+    bool deploy(Frame now,bool onMap,int duration) {
+        if(!queued || !onMap) return false;
+        queued=false; delivered=true; until=now+duration;
+        return true;
+    }
+    int refundBasis() const {return delivered?price:0;}
+};
 inline bool fortification(bool baseDefense,bool wall,bool gate) {
     return baseDefense || wall || gate;
 }
@@ -123,8 +168,20 @@ inline std::string describe(const Binding& b, const Params& p) {
         auto token = "%" + std::to_string(i+1);
         const auto at = result.find(token);
         if (at == std::string::npos) continue;
-        const int divisor = b.effect == Effect::Bonds ? (i == 1 ? 900 : 1) :
-            (b.effect == Effect::Allowance || b.effect == Effect::Intuition ? 1 : 100);
+        int divisor=100;
+        switch(b.effect) {
+        case Effect::Allowance: case Effect::Intuition: case Effect::FateReforge:
+        case Effect::HexSupply: divisor=1; break;
+        case Effect::Bonds: divisor=i==1 ? 60*TicksPerSecond : 1; break;
+        case Effect::LogisticsEngine: if(i==0) divisor=1; break;
+        case Effect::Immortal: if(i==2) divisor=1; break;
+        case Effect::Mantis: if(i==1) divisor=1; break;
+        case Effect::Debt: case Effect::RapidDeploy:
+            if(i==1) divisor=TicksPerSecond;
+            if(i==2) divisor=1;
+            break;
+        default: break;
+        }
         result.replace(at, token.size(), std::to_string(values[i]/divisor));
     }
     return result;
@@ -139,7 +196,10 @@ inline const char* foreignVehicle(int side, int roll) {
 // The single-player adapter admits at most one fallible spawn per frame.
 // Refuse unbound operations before touching a wallet or an engine object.
 inline bool supportedBatch(const Report& report, size_t seats) {
-    if (report.cashDelta.size()!=seats || report.events.size()>1 || !report.repairs.empty()) return false;
+    if (report.cashDelta.size()!=seats || report.events.size()>1) return false;
+    for (const auto& r:report.repairs)
+        if (r.house>=seats || r.radius<0 || r.radius>511 || r.amount<=0 ||
+            r.x<0 || r.y<0 || r.x>511 || r.y>511) return false;
     for (const auto& r:report.recon)
         if (r.house>=seats || r.sector < -1 || r.sector>7 || r.frames<=0) return false;
     for (const auto& e:report.events)

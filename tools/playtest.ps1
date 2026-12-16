@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
-    [ValidateSet('Focus','Full','Training','Health')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3n',
+    [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory')] [string]$Pool='Focus',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3p',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
@@ -46,6 +46,12 @@ function Start-IsolatedSession {
         if ($Pool -ne 'Full') {
             $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } elseif ($Pool -eq 'Health') {
                 'UNI_06','UNI_08','PRO_02'
+            } elseif ($Pool -eq 'Factory') {
+                'PRO_01','ECO_12','UNI_05','TAC_10','STR_08'
+            } elseif ($Pool -eq 'Upgrade') {
+                'UNI_09','UNI_05','DRF_01','DRF_10','DRF_11','DRF_12','STR_15','STR_18','STR_21'
+            } elseif ($Pool -eq 'Salvage') {
+                'ECO_04','ECO_05','UNI_05','UNI_11','GAM_11','TAC_10','STR_13'
             } else { 'PRO_03','UNI_07','ECO_03','INF_10' }
             $cards=[regex]::Matches($config,'(?ms)^\[HX_U_('+($ids -join '|')+')\].*?(?=^\[|\z)')
             if ($cards.Count -ne $ids.Count) { throw "$Pool cards missing" }
@@ -79,7 +85,7 @@ function Start-IsolatedSession {
 }
 if ($Defense90 -and ($Mode -eq 'Moee' -or $Pool -eq 'Training' -or $Review -or $PrepareOnly)) { throw 'Defense90 requires a live HEX session.' }
 if ($Review) {
-    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health)$') { throw 'Expected a session folder name' }
+    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health|Upgrade|Salvage|Factory)$') { throw 'Expected a session folder name' }
     $Mode=$Matches[1]
     $run=Join-Path $root "build\evidence\$Review"
 } else {
@@ -91,7 +97,7 @@ $summary="$run\summary.txt"
 if (Test-Path "$run\modules.txt") { Get-Content "$run\modules.txt" | Add-Content $summary }
 foreach ($file in 'syringe.log','MOExperience.log','HEXCore.log') {
     if (Test-Path -LiteralPath "$run\$file") {
-        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (display |power |qa |tooltip |fast-step |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
+        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (display |power |factory |kill |loss |repair |qa |tooltip |fast-step |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
             ForEach-Object { $_.Line } | Add-Content $summary
     }
 }
