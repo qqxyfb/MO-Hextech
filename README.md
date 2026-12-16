@@ -4,9 +4,9 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-**单人及私人联机测试版**　[下载 v0.1.0-beta.2](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.2) · [通用卡实测清单](docs/28_通用卡集中测试.md)
+**单人及私人联机测试版**　[下载 v0.1.0-beta.3](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.3) · [通用卡实测清单](docs/28_通用卡集中测试.md)
 
-请解压到游戏目录外，先运行 `check_install.ps1`，再用 `install_bundle.ps1` 安装。仅复制 `files` 会跳过启动器配置。需要已有 SyringeEx.exe。联机限同版私人房，首批 18 张，待双机验证。
+关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。游戏目录需已有 `SyringeEx.exe`。联机限同版私人房，首批 18 张，待双机验证。
 
 **整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。hx3n 集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
 
@@ -37,7 +37,7 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改游戏主程序和原�
 ## 二、兼容性与安装方式
 
 1. **不修改 `gamemd.exe`**，不改 MO 的任何 MIX / `rulesmo.ini`。所有配置走独立 `HEXCore.ini`。
-2. **同包安装**。MOEE 从固定的授权源码构建，补丁与玩法逻辑独立维护。安装器备份旧文件并保留已有设置。
+2. **同包安装**。MOEE 从固定的授权源码构建，补丁与玩法逻辑独立维护。直接覆盖会替换 `Resources/ClientDefinitions.ini` 和两份插件 INI，保留个人设置请先备份。
 3. **可单独游玩**：不装 MOEE 也能完整运行；反之卸载本插件也不影响 MOEE。
 
 | 环境 | 说明 |
@@ -153,7 +153,7 @@ python tools/build_moee.py hx3n
 .\tools\playtest.cmd -Mode Both -Pool Focus
 ```
 
-按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。`-Pool Health` 验证步兵体格、载具体格和工事速成。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。当前版本仅用于单人遭遇战测试。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
+按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。`-Pool Health` 验证步兵体格、载具体格和工事速成。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。隔离测试仅用于单人遭遇战。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
 
 ### 5.4 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
 

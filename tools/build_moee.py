@@ -55,31 +55,49 @@ def build(name, compiler):
     package(name)
 
 
-def package(name):
+def package(name, version=None):
+    """Build a ZIP that can be extracted directly beside MentalOmegaClient.exe."""
+    for label in (name, version or name):
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,60}", label):
+            raise ValueError("Invalid package label")
     out = ROOT / "build" / name
     art = out / "artifacts/integrated"
-    bundle = out / ("MO-Hextech-" + name + ".zip")
-    entries = {"files/" + f: art / f for f in (
+    bundle = out / ("MO-Hextech-" + (version or name) + ".zip")
+    entries = {f: art / f for f in (
         "HEXCore.dll", "HEXCore.mix", "HEXCore.ini", "MOExperience.dll", "MOExperience.ini",
         "MOExperienceResources/en-US.ini", "MOExperienceResources/zh-CN.ini")}
-    entries.update({"check_install.ps1": ROOT / "tools/check_install.ps1",
-                    "install_bundle.ps1": ROOT / "tools/install_bundle.ps1",
-                    "README.md": ROOT / "docs/27_MOEE整合与显示接口.md",
-                    "LICENSE": ROOT / "LICENSE", "COPYING": ROOT / "COPYING",
-                    "MOEE-version.txt": out / "logs/moee-source.txt"})
-    hashes = []
+    client = "Resources/ClientDefinitions.ini"
+    entries[client] = ROOT / "config/overlay" / client
+    # Keep generic license and manifest names out of the game's root.
+    entries.update({"MO-Hextech/README.md": ROOT / "docs/27_MOEE整合与显示接口.md",
+                    "MO-Hextech/LICENSE": ROOT / "LICENSE", "MO-Hextech/COPYING": ROOT / "COPYING",
+                    "MO-Hextech/MOEE-version.txt": out / "logs/moee-source.txt"})
+    files = {path: source.read_bytes() for path, source in entries.items()}
+    settings = files[client].splitlines()
+    for line in (b"GameLauncherExecutableName=SyringeEx.exe",
+                 b'ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:4095" --nodetach'):
+        key = line.split(b"=", 1)[0] + b"="
+        if [s for s in settings if s.startswith(key)] != [line]:
+            raise ValueError("Unexpected launcher settings in " + client)
+    hashes = [hashlib.sha256(data).hexdigest() + "  " + path for path, data in files.items()]
+    files["MO-Hextech/SHA256SUMS"] = ("\n".join(hashes) + "\n").encode()
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, file in entries.items():
-            data = file.read_bytes()
-            hashes.append(hashlib.sha256(data).hexdigest() + "  " + path)
+        for path, data in files.items():
             z.writestr(path, data)
-        z.writestr("SHA256SUMS", "\n".join(hashes) + "\n")
-    print("Verified MOEE companion and packaged", bundle.relative_to(ROOT))
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    (out / "SHA256SUMS.txt").write_text(f"{digest}  {bundle.name}\n", encoding="ascii")
+    print("Packaged", bundle.relative_to(ROOT), digest)
+    return bundle
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("name")
     parser.add_argument("--mingw", default=os.environ.get("MOE_MINGW", r"C:\Tools\msys64\mingw32\bin"))
+    parser.add_argument("--package-only", metavar="VERSION",
+                        help="Package existing integrated artifacts under this release version")
     args = parser.parse_args()
-    build(args.name, args.mingw)
+    if args.package_only:
+        package(args.name, args.package_only)
+    else:
+        build(args.name, args.mingw)

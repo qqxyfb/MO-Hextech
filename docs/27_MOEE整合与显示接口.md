@@ -1,35 +1,12 @@
 # MO-Hextech 整合版
 
-适用于《心灵终结》3.3.6 的单人遭遇战及私人联机测试。本包包含海克斯玩法和 MagicShiba 的 MO_ExperienceEnhancements 适配版。玩家只安装一次。无需另外下载 MOEE，也不要把旧版改名留在游戏目录中，启动器可能同时加载两份。
+**从 beta.3 起，关闭游戏和客户端，将 ZIP 全部内容解压到 `MentalOmegaClient.exe` 所在目录，合并同名文件夹并选择覆盖。** 重新打开客户端即可，无需运行脚本。
 
-## 安装和还原
+适用于已带 `SyringeEx.exe` 的《心灵终结》3.3.6。包内包含适配版 MOEE 和启动配置。若游戏目录缺少该启动器，请先补齐再覆盖。联机请所有玩家使用同一版本。
 
-**先检查启动器**　请解压到游戏目录外，保留整个压缩包目录结构。只复制 `files` 会跳过启动配置和备份。请在解压根目录打开 PowerShell，将示例路径换成实际路径。
+直接覆盖不会自动备份。若需保留自定义设置，请先备份 `Resources\ClientDefinitions.ini`、`HEXCore.ini`、`MOExperience.ini`。完整回退还需备份原有的 `HEXCore.dll`、`HEXCore.mix`、`MOExperience.dll` 和 `MOExperienceResources` 下的 `zh-CN.ini`、`en-US.ini`。卸载时恢复备份，仅删除本次新增的文件。`MO-Hextech` 子目录存放说明、许可和校验清单。
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\check_install.ps1 -Game 'D:\Mental Omega'
-```
-
-此脚本只在本机打印启动配置、文件哈希和日志位置。游戏根目录须已有 `SyringeEx.exe`，压缩包不含启动器。若缺失，请暂停安装并反馈检查结果。若有该文件，关闭客户端和游戏后运行下方安装命令。曾经手动覆盖的文件只能从覆盖前的备份恢复。
-
-启动弹窗时先记录弹窗原文。保留同一次启动的 `HEXCore.log`、`MOExperience.log`、`syringe.log`、`Client\client.log`，如有 `debug\snapshot-时间\except.txt` 和同目录 `debug.log` 也一并保存，私下发送前遮盖个人路径和网络地址。第 0 帧读访问冲突只说明启动早期崩溃。`unsupported Ares permanent mind-control guard` 在正常进图时也可能出现。
-
-关闭游戏和客户端，解压到游戏目录外。在解压目录打开 PowerShell，将下面的游戏路径替换为自己的路径。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install_bundle.ps1 -Game 'D:\Mental Omega'
-```
-
-游戏目录需已有 `SyringeEx.exe`。安装器识别本项目测试过的默认客户端参数和已配置的 SyringeEx 参数。遇到自定义参数会停止，避免覆盖个人设置。安装器保留已有的 `HEXCore.ini` 和 `MOExperience.ini`，缺失时写入默认值。新装包括两份 DLL、两份 INI、`HEXCore.mix`、`MOExperienceResources` 下的中英文本。仅在匹配默认配置时切换 `Resources\ClientDefinitions.ini` 中的两行启动参数。
-
-脚本在游戏目录同级的 `MO-Hextech-backups` 下创建带时间戳的备份，输出 `Backup` 路径。还原时关闭游戏和客户端，使用对应备份目录中的脚本。
-
-```powershell
-$backup = Read-Host '粘贴 Backup 路径'
-& "$backup\install_bundle.ps1" -Game 'D:\Mental Omega' -Restore $backup
-```
-
-恢复只处理这次安装改变的文件。遇到后来更新的 DLL 或改过的待还原配置会停止，避免覆盖新内容。无需恢复存档或日志。安装包不包含游戏、启动器或存档。
+进图后可通过右上角入口选卡。若启动失败，请核对是否多解压了一层文件夹，以及 `Resources\ClientDefinitions.ini` 中的 `GameLauncherExecutableName=SyringeEx.exe`。请保留游戏根目录的 `HEXCore.log`、`MOExperience.log`、`syringe.log` 和 `Client\client.log`。
 
 ## 联机验收
 
@@ -64,7 +41,7 @@ $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
 .\tools\build_core.cmd
 .\tools\build_runtime.cmd hx3x1 integrated
 python tools/build_moee.py hx3x1
-.\tests\BundleTests.ps1 -Artifacts build\hx3x1\artifacts\integrated
+python tools/build_moee.py hx3x1 --package-only v0.1.0-beta.3
 ```
 
 ## 来源和授权
