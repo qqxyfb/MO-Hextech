@@ -55,6 +55,36 @@ def build(name, compiler):
     package(name)
 
 
+# The official distribution calls its launcher Syringe.exe. Keep the
+# original MO launcher intact by installing the verified build separately.
+LAUNCHER_VERSION = "v0.1.0.4"
+LAUNCHER_ZIP = "Syringe-" + LAUNCHER_VERSION + ".zip"
+LAUNCHER_HASH = "0cbc8723c7f0c6ba0c91bf6f0cd6945f6afe533b7a60c0c09c625c10bb2d9f88"
+LAUNCHER_EXE_HASH = "cda64be81b86d99ebefa4fe21b54bf71158f639f9f4baa9b3c92d9de5f22b972"
+
+
+def launcher_files(out):
+    archive = out / LAUNCHER_ZIP
+    if not archive.exists():
+        with tempfile.TemporaryDirectory(dir=out) as temp:
+            candidate = Path(temp) / LAUNCHER_ZIP
+            subprocess.run(["gh", "release", "download", LAUNCHER_VERSION, "--repo",
+                            "Phobos-developers/SyringeEx", "--pattern", LAUNCHER_ZIP,
+                            "--output", str(candidate)], check=True)
+            if hashlib.sha256(candidate.read_bytes()).hexdigest() != LAUNCHER_HASH:
+                raise ValueError("Unexpected SyringeEx download")
+            candidate.replace(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != LAUNCHER_HASH:
+        raise ValueError("SyringeEx archive checksum mismatch: " + str(archive))
+    with zipfile.ZipFile(archive) as upstream:
+        exe = upstream.read("Syringe.exe")
+        if hashlib.sha256(exe).hexdigest() != LAUNCHER_EXE_HASH:
+            raise ValueError("Unexpected SyringeEx executable")
+        return {"SyringeEx.exe": exe,
+                "MO-Hextech/SyringeEx/LICENSE": upstream.read("LICENSE"),
+                "MO-Hextech/SyringeEx/NOTICE.txt": (ROOT / "config/overlay/SyringeEx-NOTICE.txt").read_bytes()}
+
+
 def package(name, version=None):
     """Build a ZIP that can be extracted directly beside MentalOmegaClient.exe."""
     for label in (name, version or name):
@@ -73,6 +103,7 @@ def package(name, version=None):
                     "MO-Hextech/LICENSE": ROOT / "LICENSE", "MO-Hextech/COPYING": ROOT / "COPYING",
                     "MO-Hextech/MOEE-version.txt": out / "logs/moee-source.txt"})
     files = {path: source.read_bytes() for path, source in entries.items()}
+    files.update(launcher_files(out))
     settings = files[client].splitlines()
     for line in (b"GameLauncherExecutableName=SyringeEx.exe",
                  b'ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:4095" --nodetach'):

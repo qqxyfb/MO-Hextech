@@ -2,15 +2,15 @@
 
 **从 beta.3 起，关闭游戏和客户端，将 ZIP 全部内容解压到 `MentalOmegaClient.exe` 所在目录，合并同名文件夹并选择覆盖。** 重新打开客户端即可，无需运行脚本。
 
-适用于已带 `SyringeEx.exe` 的《心灵终结》3.3.6。包内包含适配版 MOEE 和启动配置。若游戏目录缺少该启动器，请先补齐再覆盖。联机请所有玩家使用同一版本。
+适用于《心灵终结》3.3.6。beta.4 已包含 `SyringeEx.exe`、启动配置和适配版 MOEE。原版 `Syringe.exe` 会保留。联机请所有玩家使用同一版本。
 
-直接覆盖不会自动备份。若需保留自定义设置，请先备份 `Resources\ClientDefinitions.ini`、`HEXCore.ini`、`MOExperience.ini`。完整回退还需备份原有的 `HEXCore.dll`、`HEXCore.mix`、`MOExperience.dll` 和 `MOExperienceResources` 下的 `zh-CN.ini`、`en-US.ini`。卸载时恢复备份，仅删除本次新增的文件。`MO-Hextech` 子目录存放说明、许可和校验清单。
+直接覆盖不会自动备份。如已有 `SyringeEx.exe`，请先备份该文件。若需保留自定义设置，请先备份 `Resources\ClientDefinitions.ini`、`HEXCore.ini`、`MOExperience.ini`。完整回退还需备份原有的 `HEXCore.dll`、`HEXCore.mix`、`MOExperience.dll` 和 `MOExperienceResources` 下的 `zh-CN.ini`、`en-US.ini`。卸载时恢复备份，仅删除本次新增的文件。`MO-Hextech` 子目录存放说明、许可和校验清单。
 
-进图后可通过右上角入口选卡。若启动失败，请核对是否多解压了一层文件夹，以及 `Resources\ClientDefinitions.ini` 中的 `GameLauncherExecutableName=SyringeEx.exe`。请保留游戏根目录的 `HEXCore.log`、`MOExperience.log`、`syringe.log` 和 `Client\client.log`。
+若出现“Error launching SyringeEx.exe”，先关闭客户端。在资源管理器中显示文件扩展名，核对 `MentalOmegaClient.exe`、`gamemd.exe`、`SyringeEx.exe` 位于同一层。包内启动器为 1,127,424 字节，文件版本 0.1.0.4。请勿把旧版 `Syringe.exe` 改名。若仍报错，请保留本次 `Client\client.log` 中的 `Launch executable`、`Launch arguments` 和随后几行错误，分享时遮盖个人路径和地址。
 
 ## 联机验收
 
-**hx3y 联机测试**　所有玩家使用相同的 beta.2 整合包、配置和地图。先建无观察者的私人房，至少两位真人，允许加电脑。游戏原生事件队列回送操作后才结算，等待期间无需重复点击。请勿混装旧版或邀请未安装插件的玩家。尚未完成双机实测。
+**hx3y 联机测试**　所有玩家使用相同的 beta.4 整合包、配置和地图。先建无观察者的私人房，至少两位真人，允许加电脑。游戏原生事件队列回送操作后才结算，等待期间无需重复点击。请勿混装旧版或邀请未安装插件的玩家。尚未完成双机实测。
 
 联机首轮开放 18 张通用卡，单人沿用完整卡池。可用卡为战时津贴、战利品、轻装征召、装甲折扣、步兵体格、载具体格、加固结构、后勤引擎、要塞化、海克斯直觉、闪电战、重型装甲、螳螂协议、血债、海克斯补给、战争债券、海克斯大师和天选之子。候选不足时仍有内置侦察补位。生产工时、掉箱、超武、指定目标等效果暂留单人。
 
@@ -41,9 +41,13 @@ $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
 .\tools\build_core.cmd
 .\tools\build_runtime.cmd hx3x1 integrated
 python tools/build_moee.py hx3x1
-python tools/build_moee.py hx3x1 --package-only v0.1.0-beta.3
+python tools/build_moee.py hx3x1 --package-only v0.1.0-beta.4
 ```
 
+构建覆盖包会通过 GitHub CLI 下载固定版本的 SyringeEx 并核对 SHA256。离线构建可预先把 `Syringe-v0.1.0.4.zip` 放到对应的构建目录。
+
 ## 来源和授权
+
+[SyringeEx 源码](https://github.com/Phobos-developers/SyringeEx/tree/7dbb780dfa7441f8d9b2ae89300540f1cf5f854e) 由 Phobos-developers 发布。随包保留上游许可和第三方声明。
 
 [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) 由 MagicShiba 开发。本项目按项目负责人确认的作者授权进行整合和适配，固定 `v1.05.796`（`a529eeea932ac778df6b30516fe3b068926833ac`）。保留原作者署名。MO-Hextech 自有代码采用 LGPL-3.0-only。MOEE 的授权范围独立，不能从本项目许可推导其再分发权限。上游玩法运行时为 windswhisper 的 [Starfall](https://github.com/windswhisper/starfall)，版本和构建说明见仓库 `third_party/README.md`。

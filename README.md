@@ -4,9 +4,9 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-**单人及私人联机测试版**　[下载 v0.1.0-beta.3](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.3) · [通用卡实测清单](docs/28_通用卡集中测试.md)
+**单人及私人联机测试版**　[下载 v0.1.0-beta.4](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.4) · [通用卡实测清单](docs/28_通用卡集中测试.md)
 
-关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。游戏目录需已有 `SyringeEx.exe`。联机限同版私人房，首批 18 张，待双机验证。
+关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。已附带 `SyringeEx.exe`，如有同名文件请先备份。联机限同版私人房，首批 18 张，待双机验证。
 
 **整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。hx3n 集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
 
@@ -44,7 +44,7 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改游戏主程序和原�
 |---|---|
 | `gamemd.exe` | YR 1.001。上游存在 CRC 校验，已加入本地版本白名单（实测本机为换壳版 `0x1B499086`，而 hook 落点 322/322 全部合法，代码映像一致） |
 | `Ares.dll` | MO 自带的 Ares 3.0 系 |
-| `SyringeEx.exe` | 本机正式客户端使用的启动器，整合包不包含启动器 |
+| `SyringeEx.exe` | 整合包附带 v0.1.0.4，保留原版 `Syringe.exe` |
 | `MOExperience.dll` | MagicShiba 的 MOEE 适配版，动态读取海克斯生命和工时 |
 | `AutoLoad_nolog.dll` | MO_AutoLoad，若安装 |
 
