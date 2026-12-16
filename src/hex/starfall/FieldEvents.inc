@@ -54,6 +54,8 @@ static bool placeBox(hex::Event& e) {
     }
     return nearby(center,18,[&](CellStruct pos) {
         if(!freeCell(pos,SpeedType::Wheel,MovementZone::Normal)) return false;
+        auto* cell=MapClass::Instance.TryGetCellAt(pos);
+        if(!cell || cell->OverlayTypeIndex>=0) return false;
         for(const auto& box:st.boxes) if(box.cell.X==pos.X && box.cell.Y==pos.Y) return false;
         st.boxes.push_back({pos,e.value,e.subject});
         log("crate placed x="+std::to_string(pos.X)+" y="+std::to_string(pos.Y)+" value="+std::to_string(e.value)+" type="+e.subject);
@@ -79,6 +81,14 @@ static void pickups() {
             const auto bonus=claimant==gHouses[gLocal]?gDriver->current().query(gLocal,hex::Category::Other).incomeBP:10000;
             claimant->GiveMoney(int(std::int64_t(it->cash)*bonus/10000));
         } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell)) {++it;continue;}
+        // Keep the fixed reward. The native random crate path would pay a second time.
+        const int anim=Powerups::Anims[int(it->cash?Powerup::Money:Powerup::Unit)];
+        auto* cell=MapClass::Instance.TryGetCellAt(it->cell);
+        if(cell && anim>=0 && anim<AnimTypeClass::Array.Count && AnimTypeClass::Array.Items[anim])
+            GameCreate<AnimClass>(AnimTypeClass::Array.Items[anim],cell->GetCoordsWithBridge());
+        const int sound=it->cash?RulesClass::Instance->CrateMoneySound:RulesClass::Instance->CrateUnitSound;
+        if(claimant==gHouses[gLocal] && sound>=0 && sound<VocClass::Array.Count)
+            VocClass::PlayGlobal(sound,0x2000,1.0f);
         log("crate collected house="+std::to_string(claimant->ArrayIndex)+" value="+std::to_string(it->cash)+" type="+it->model);
         it=boxes.erase(it);
     }

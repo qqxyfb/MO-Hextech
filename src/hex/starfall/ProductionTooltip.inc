@@ -5,7 +5,7 @@
 // Duplicate localized names are safe only if all matches use the same rule.
 static TechnoTypeClass* tooltipType(std::wstring_view text,int defense,int facility,int infantry) {
     const int tab=SidebarClass::Instance.ActiveTabIndex;
-    if(tab<0 || tab>2) return nullptr;
+    if(tab<0 || tab>3) return nullptr;
     wchar_t title[256]{};
     size_t n=0;
     for(wchar_t c:text) {
@@ -29,7 +29,10 @@ static TechnoTypeClass* tooltipType(std::wstring_view text,int defense,int facil
         found=type;
         return true;
     };
-    if(tab==2) {
+    if(tab==3) {
+        for(auto* type:UnitTypeClass::Array) if(!match(type)) return nullptr;
+        for(auto* type:AircraftTypeClass::Array) if(!match(type)) return nullptr;
+    } else if(tab==2) {
         for(auto* type:InfantryTypeClass::Array) if(!match(type)) return nullptr;
     } else {
         for(auto* type:BuildingTypeClass::Array) if(!match(type)) return nullptr;
@@ -38,7 +41,9 @@ static TechnoTypeClass* tooltipType(std::wstring_view text,int defense,int facil
 }
 
 void beforeTooltipDraw(void* data) {
-    if(gDisplayV1 || !gMoee || gState!=State::Active || !gDriver || !data) return;
+    if(!gMoee || gState!=State::Active || !gDriver || !data) return;
+    if(gDisplayV1 && (!gameCards.hoverType || !gameCards.batchActive ||
+       SidebarClass::Instance.ActiveTabIndex!=3)) return;
     auto* tip=CCToolTip::Instance;
     if(!tip || !tip->CurrentToolTip || !tip->IsActive) return;
     // Use the exact data about to be drawn, including the first paint.
@@ -55,11 +60,10 @@ void beforeTooltipDraw(void* data) {
         return;
     }
     const auto& session=gDriver->current();
-    if(text==gTooltip.shown && gTooltip.gadget==gadget && gTooltip.version==gView.version) return;
     const int defense=session.query(gLocal,hex::Category::Defense).buildTimeBP;
     const int facility=session.query(gLocal,hex::Category::Production).buildTimeBP;
     const int infantry=session.query(gLocal,hex::Category::Infantry).buildTimeBP;
-    if(!traceEnabled && defense==10000 && facility==10000 && infantry==10000) return;
+    if(SidebarClass::Instance.ActiveTabIndex<2 && !traceEnabled && defense==10000 && facility==10000 && infantry==10000) return;
     auto* type=tooltipType(text,defense,facility,infantry);
     if(!type) {
         if(traceEnabled && gadget!=gTooltip.gadget) {
@@ -72,6 +76,15 @@ void beforeTooltipDraw(void* data) {
         return;
     }
     const int bp=timeFactor(type,defense,facility);
+    // MOEE can reuse the same tooltip while the pointer stays over a queued unit.
+    // Recompute from the unscaled engine frames, never from the formatted seconds.
+    if(gDisplayV1) {
+        if(type==gameCards.hoverType && gameCards.hoverFrames>0) {
+            const auto seconds=displaySeconds(type,gameCards.hoverFrames);
+            if(seconds>=0 && seconds!=displayed) hex::runtime::putSeconds(end-5,seconds);
+        }
+        return;
+    }
     const int base=text==gTooltip.shown ? gTooltip.original : displayed;
     if(base<=0 || bp<=0 || bp>10000) return;
     // Native estimates have already been rounded down to whole seconds.

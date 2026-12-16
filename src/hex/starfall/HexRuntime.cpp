@@ -33,6 +33,12 @@
 #include <CCToolTip.h>
 #include <SidebarClass.h>
 #include <RulesClass.h>
+#include <OverlayTypeClass.h>
+#include <Powerups.h>
+#include <FileSystem.h>
+#include <AnimClass.h>
+#include <AnimTypeClass.h>
+#include <VocClass.h>
 #include <SuperClass.h>
 #include <SuperWeaponTypeClass.h>
 #include <TacticalClass.h>
@@ -96,7 +102,7 @@ std::map<hex::Key, UnitMods> gUnitMods;
 std::map<hex::Key,hex::runtime::Order> gOrders;
 std::set<hex::Key> gDeaths;
 std::vector<hex::Kill> gKills;
-std::vector<hex::Loss> gLosses;
+std::array<std::vector<hex::Loss>,8> gLosses;
 int gDrainBP=10000;
 std::array<hex::ProductionRun,4> gRuns;
 
@@ -185,6 +191,7 @@ const char* resultName(hex::Result r) {
     case hex::Result::Stale: return "Stale";
     case hex::Result::NoFunds: return "NoFunds";
     case hex::Result::Cooldown: return "Cooldown";
+    case hex::Result::MissingTech: return "MissingTech";
     case hex::Result::Used: return "Used";
     }
     return "?";
@@ -340,7 +347,7 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
-    gOrders.clear(); gDeaths.clear(); gKills.clear(); gLosses.clear();
+    gOrders.clear(); gDeaths.clear(); gKills.clear(); for(auto& losses:gLosses) losses.clear();
     gDrainBP=10000;
     gRuns={}; gAmmo={}; gAmmoSamples=0; gSteel=false; gEpicBonus=0;
     gLocal = 0;
@@ -609,6 +616,7 @@ static void applyBuildTime() {
         const int duration=hex::runtime::stageDuration(stage.Rate,stage.Value,bp);
         if(!hex::runtime::freshStage(stage.Rate,stage.Timer.TimeLeft,stage.Timer.GetTimeLeft(),duration)) continue;
         stage.Timer.TimeLeft=duration;
+        if(auto it=gOrders.find(object->UniqueID);it!=gOrders.end()) ++it->second.adjustedSteps;
         if(traceEnabled && stage.Value%9==0)
             log("buildtime type="+std::string(type->ID)+" base="+std::to_string(stage.Rate)+
                 " adjusted="+std::to_string(duration)+" bp="+std::to_string(bp)+
@@ -650,7 +658,8 @@ void observeFactories() {
         if(!f || !f->Object || f->Owner!=gHouses[gLocal] || f->Object->Owner!=f->Owner) continue;
         const auto kind=f->Object->WhatAmI();
         if(kind==AbstractType::Unit || kind==AbstractType::Infantry || kind==AbstractType::Aircraft)
-            gOrders[f->Object->UniqueID].observe(f->Balance);
+            gOrders[f->Object->UniqueID].observe(f->OriginalBalance>0?f->OriginalBalance:f->Balance,
+                gDriver->current().frame());
     }
 }
 void applyStatsToEngine() {
@@ -702,10 +711,32 @@ void applyStatsToEngine() {
                 if(order.deploy(session.frame(),unit->IsOnMap && !unit->InLimbo && unit->Health>0,
                     ground?stats.rapidDeployFrames:0)) {
                     auto& run=gRuns[lineOf(type)];
-                    const bool combat=category==hex::Category::Vehicle && type->HasPrimary &&
+                    const bool combat=category==hex::Category::Vehicle && unit->IsArmed() &&
                         !static_cast<UnitTypeClass*>(type)->Harvester;
                     if(order.price>0) {
                         run.finish(type->ID,combat);
+                        if(category==hex::Category::Vehicle && gameCards.batchActive) {
+                            const auto bp=orderStats(type).buildTimeBP;
+                            if(gameCards.batchLogs<120) {
+                                ++gameCards.batchLogs;
+                                log("batch delivered type="+std::string(type->ID)+" id="+std::to_string(id)+
+                                    " paid="+std::to_string(order.price)+" combat="+std::to_string(combat)+
+                                    " frame="+std::to_string(session.frame())+" elapsed="+std::to_string(session.frame()-order.started)+
+                                    " adjustedSteps="+std::to_string(order.adjustedSteps)+" batch="+std::to_string(run.batch)+
+                                    " nextBP="+std::to_string(bp));
+                            }
+                            if(run.batch==3) {
+                                gameCards.noteLine=lineOf(type);
+                                gameCards.batchNote=std::string(type->ID)+"  批次生产就绪  ·  下一辆工时 −40%";
+                                gameCards.noteUntil=session.frame()+60;
+                            } else if(gameCards.noteLine==lineOf(type))
+                                gameCards.noteUntil=0;
+                        }
+                        auto* tip=CCToolTip::Instance;
+                        if(tip && tip->IsActive && tip->CurrentToolTip && SidebarClass::Instance.ActiveTabIndex>=2) {
+                            tip->FullRedraw=true;
+                            tip->MarkToRedraw(tip->CurrentToolTipData);
+                        }
                         if(gameCards.quota>0 && gameCards.reverseId==type->ID) {
                             --gameCards.quota;
                             unit->Owner->RecheckTechTree=true;
@@ -781,7 +812,8 @@ void applyStatsToEngine() {
         seen[unit->UniqueID] = true;
     }
     for(auto it=gOrders.begin();it!=gOrders.end();) {
-        if(!seen.count(it->first)) it=gOrders.erase(it);
+        if(!seen.count(it->first) && (!it->second.queued || session.frame()-it->second.observed>90))
+            it=gOrders.erase(it);
         else ++it;
     }
     for (auto it = gUnitMods.begin(); it != gUnitMods.end(); ) {
@@ -948,6 +980,8 @@ struct EngineWorldPort final : hex::WorldPort {
                 const auto& before=gDriver->current().view(intent.house);
                 if(intent.argument<before.offer.choices.size() && !before.queue.empty()) {
                     const auto& id=before.offer.choices[intent.argument];
+                    if(intent.house!=gLocal) log("AI pick house="+std::to_string(intent.house)+" id="+id+
+                        " source="+std::to_string(int(before.queue.front().source))+" frame="+std::to_string(frame));
                     if(!gCatalog->all().count(id))
                         gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity,before.offer.supply),frame});
                 }
@@ -1025,6 +1059,12 @@ hex::WorldSnapshot sampleWorld() {
         o.aircraft = aircraft;
         o.fighter = fighter;
         o.constructionYard = kind == hex::ObjectKind::Building && isConstructionYard(o.type);
+        if(kind==hex::ObjectKind::Building) {
+            auto* b=static_cast<BuildingClass*>(t);
+            o.operational=operational(b);
+            for(unsigned i=0;i<3;++i)
+                if(b->Upgrades[i]) o.upgrades[i]=b->Upgrades[i]->ID;
+        }
         snap.objects.push_back(o);
     };
     for (BuildingClass* b : BuildingClass::Array) add(b, hex::ObjectKind::Building, false, false);
@@ -1123,7 +1163,7 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3v local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3w local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     // Localized launchers use different display names. Also check whether
@@ -1144,6 +1184,8 @@ void activateScenario() {
     initModels(*local,seed,match.infantryOnly);
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
+    for(unsigned h=0;h<match.houses;++h)
+        if(!gHouses[h]->IsHumanPlayer) match.aiMask|=1u<<h;
     gTracker = std::make_unique<hex::FactsTracker>();
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
@@ -1158,7 +1200,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF6 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << "\n";
+        gRecord << "HXF7 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
         gRecord.flush();
     }
 
@@ -1252,16 +1294,15 @@ void onFrame() {
             for (const auto& note : result.notes) log("fact house=" + std::to_string(note.house) + " " + note.text);
             gFrameFacts = result.facts;
             // Disappearance is ambiguous (sale, conversion, embarkation).
-            for(auto& f:gFrameFacts) f.losses.clear();
+            for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].losses=gLosses[i];
             gFrameFacts[gLocal].kills=gKills;
-            gFrameFacts[gLocal].losses=gLosses;
             collectExtra(driverFrame,gFrameFacts[gLocal]);
         }
         if (gDriver) {
             auto commands = collectCommands(driverFrame);
             const bool submit=gPanel.pending && commands.empty();
             if (submit) commands.push_back(*gPanel.pending);
-            if(driverFrame<8) openingPicks(commands);
+            gDriver->current().appendAiCommands(gFrameFacts,commands);
             EngineWorldPort port;
             auto adv = gDriver->advance(driverFrame, port, commands);
             if (adv==hex::Advance::Rejected && !commands.empty()) {
@@ -1274,11 +1315,15 @@ void onFrame() {
             }
             if (adv == hex::Advance::Applied) {
                 *gTracker=std::move(tracker);
-                gKills.clear(); gLosses.clear();
+                gKills.clear(); for(auto& losses:gLosses) losses.clear();
                 gDeaths.clear();
                 gLoadReset=false;
                 if(submit) gPanel.pending.reset();
                 dispatchEvents(driverFrame);
+                if(!gameCards.batchActive && !commands.empty()) {
+                    for(const auto& grant:gDriver->current().view(gLocal).grants)
+                        if(gCatalog->at(grant.card).effect==hex::Effect::BatchProduction) gameCards.batchActive=true;
+                }
                 applyStatsToEngine();
                 syncResearch();
                 gameCards.cash=gHouses[gLocal]->Available_Money();
@@ -1298,6 +1343,7 @@ void onFrame() {
                     for(auto& opt:list.options) if(gameCards.models.count(opt.id))
                         opt.title=std::string(gameCards.models.at(opt.id)->name)+"  "+opt.id;
                 gPanel.refresh(gView);
+                gPanel.openNext(gView);
                 if(gNotice.observe(gView.queued,GetTickCount64())) {
                     // Delay the initial cue until the loading screen has closed.
                     gAudioDue=driverFrame+((driverFrame==0)?18:1);
@@ -1432,8 +1478,8 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     if(!v || !k || v==k || !v->Owner || !k->Owner || v->Owner==k->Owner ||
        v->Owner->IsAlliedWith(k->Owner) || k->Owner->IsAlliedWith(v->Owner)) return;
     const auto local=gHouses[gLocal];
-    if(v->Owner!=local && k->Owner!=local) return;
-    if(std::find(gHouses.begin(),gHouses.end(),v->Owner==local?k->Owner:v->Owner)==gHouses.end()) return;
+    const auto victim=std::find(gHouses.begin(),gHouses.end(),v->Owner);
+    if(victim==gHouses.end() || std::find(gHouses.begin(),gHouses.end(),k->Owner)==gHouses.end()) return;
     auto* type=v->GetTechnoType();
     if(!type || !gDeaths.insert(v->UniqueID).second) return;
     const auto kind=v->WhatAmI();
@@ -1442,12 +1488,13 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         const bool eligible=!building && type->TechLevel>=8 && type->TechLevel<=10 &&
             gameCards.models.count(type->ID) && (kind==AbstractType::Infantry || (kind==AbstractType::Unit && !type->Naval));
         gKills.push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
-    } else if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft) {
+    }
+    if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft) {
         const auto cell=v->GetMapCoords();
         if(cell.X<0 || cell.Y<0 || cell.X>511 || cell.Y>511) return;
         const auto it=gOrders.find(v->UniqueID);
         const int paid=it==gOrders.end()?0:it->second.refundBasis();
-        gLosses.push_back({building,UnitHealth::snapshot(v).maximum,paid,cell.X,cell.Y,
+        gLosses[victim-gHouses.begin()].push_back({building,UnitHealth::snapshot(v).maximum,paid,cell.X,cell.Y,
             kind==AbstractType::Aircraft,kind==AbstractType::Aircraft &&
             static_cast<AircraftTypeClass*>(type)->Fighter && gameCards.models.count(type->ID),
             hex::runtime::epic(type->ID),type->TechLevel>=8,type->ID});
@@ -1465,7 +1512,10 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
         if (gHouses[i] == house) { mapped = int(i); break; }
     }
     if (mapped < 0) return price;
-    if(hex::House(mapped)!=gLocal) return price;
+    if(hex::House(mapped)!=gLocal) {
+        const auto bp=gDriver->current().query(hex::House(mapped),categoryOf(type)).priceBP;
+        return int(std::min<std::int64_t>(INT_MAX,std::int64_t(price)*bp/10000));
+    }
     // The next queued order can be priced before this frame's post-update
     // scan sees the preceding delivery. Preview it without mutating the run.
     auto stats=orderStats(type);

@@ -127,6 +127,7 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     for (unsigned i=0;i<3;++i) {
         if(p.used & (1u<<(unsigned(Source::Buy1)+i))) v.disabled[i]="已购";
         else if(v.cooldown) v.disabled[i]=std::to_string(v.cooldown)+" 秒";
+        else if(!facts || !facts->nodes[i]) v.disabled[i]=i==0?"需要 T2":i==1?"需要 T3":"需要 T3.5";
         else if(cash<BuyPrices[i]) v.disabled[i]="资金不足";
     }
     if(p.queue.empty()) return v;
@@ -231,6 +232,11 @@ struct Controller {
         clear();
         return true;
     }
+    void openNext(const View& v) {
+        if(visible && !collection.visible && !targeting && !pending && v.token && !v.version)
+            submit(v,Operation::Open);
+    }
+    void show(const View& v) { visible=true; openNext(v); }
     void click(const View& v,const Layout& l,int x,int y,size_t cards=0) {
         if(pending) return;
         if(collection.held) return;

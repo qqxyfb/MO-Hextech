@@ -21,6 +21,8 @@ struct WorldObject {
     int x = 0, y = 0;
     bool aircraft = false, fighter = false, epic = false, t3 = false;
     bool constructionYard = false;
+    bool operational = true;
+    std::array<Id,3> upgrades{};
 };
 struct WorldHouse {
     bool active = true;

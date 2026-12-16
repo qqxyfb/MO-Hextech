@@ -39,5 +39,5 @@ void firstFrame(hex::WorldPort& world) {
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、升级标记、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
 - 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 登记 57 种处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
 - [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车、区域维修与侦察。其他未接入事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。
-- 新录制使用 HXF6，头部末尾新增纯步兵模式标志，每席损失列表后追加击杀数和每次击杀的建筑标志、造价、科技标志、史诗标志和型号。HXF6 在击杀列表后增加本帧收入、逐车卸矿、试产与镜像目标。回放时使用当局的配置。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 按版本恢复 HXF1 至 HXF5 的旧卡池。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
+- 新录制使用 HXF7，头部保存纯步兵模式标志和电脑席位掩码，HXF6 及以前按旧购买规则回放，每席损失列表后追加击杀数和每次击杀的建筑标志、造价、科技标志、史诗标志和型号。HXF6 在击杀列表后增加本帧收入、逐车卸矿、试产与镜像目标。回放时使用当局的配置。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 按版本恢复 HXF1 至 HXF6 的旧卡池。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
 - 实机证据与缺口见[验收记录](../../docs/25_运行时重构与实机验收.md)。原生存档流、完整 AI 和网络传输仍待接入。

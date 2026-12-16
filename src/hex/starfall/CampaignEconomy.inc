@@ -4,6 +4,17 @@ struct Model { const char* id; const char* name; int side; const char* country; 
 constexpr Model roster[]={
 #include "UnitRoster.inc"
 };
+// The infiltration rewards are shared across the three countries of each side.
+constexpr Model infiltration[]={
+    {"QUICK","跃迁载具",0,""},{"LIONH","狮心王轰炸机",0,""},
+    {"CHRP","超时空监狱",0,""},{"AHVYBOT2","未来坦克阿尔法",0,""},
+    {"GRUMBLE","轰鸣防空导弹",1,""},{"MAMM","天启坦克",1,""},
+    {"SYCKLE","镰刃摩托车",1,""},{"IDRAG","铁龙坦克",1,""},
+    {"TRACTOR","清道夫坦克",2,""},{"WORMQ","虫群女王",2,""},
+    {"SEIZER","恶灵摄魂师",2,""},{"SALA","火蜥蜴空中战舰",2,""},
+    {"PHNT","幻光多管火箭炮",3,""},{"SEITAAD","塞泰龙弩炮",3,""},
+    {"ARCH","恐龟突击炮",3,""},{"RAMW","公羊",3,""}
+};
 struct Box { CellStruct cell; int cash; std::string model; };
 struct Campaign {
     std::map<hex::Key,hex::runtime::Cargo> cargo;
@@ -16,7 +27,13 @@ struct Campaign {
     std::string trialId,reverseId;
     int quota=0, spent=0, cash=0;
     bool sampled=false, t2=false, support=false,offense=false;
-    bool needOptions=true;
+    bool needOptions=true, batchActive=false;
+    int batchLogs=0, displayLogs=0;
+    int lastBP=-1, noteLine=-1;
+    TechnoTypeClass* hoverType=nullptr;
+    int hoverFrames=0;
+    std::string batchNote,lastModel;
+    hex::Frame noteUntil=0;
     unsigned random=1;
 } gameCards;
 int gSuperDrain=10000;
@@ -32,8 +49,13 @@ static void initModels(HouseClass* house,unsigned seed,bool infantry) {
            (infantry && t->WhatAmI()!=AbstractType::InfantryType)) continue;
         gameCards.models.emplace(item.id,&item);
         if(item.side<0 && t->TechLevel<10) gameCards.supply.push_back(t);
-        if(item.side==house->Type->SideIndex && t->TechLevel==10 &&
-           (!*item.country || std::string_view(house->Type->ID)==item.country)) gameCards.trial.push_back(t);
+    }
+    if(infantry) return;
+    for(const auto& item:infiltration) {
+        auto* t=TechnoTypeClass::Find(item.id);
+        if(!t || t->TechLevel<0 || t->Cost<=0) continue;
+        gameCards.models.emplace(item.id,&item);
+        if(item.side==house->Type->SideIndex) gameCards.trial.push_back(t);
     }
 }
 static void syncResearch() {
@@ -117,7 +139,7 @@ static void collectExtra(hex::Frame frame,hex::Facts& f) {
     if(st.needOptions || frame%15==0 || gPanel.pending) {
         st.available.clear();
         for(auto* t:st.trial)
-            if(t->TechLevel==10 && st.trialId!=t->ID && st.reverseId!=t->ID &&
+            if(t->TechLevel>=0 && st.trialId!=t->ID && !(st.quota>0 && st.reverseId==t->ID) &&
                owner->CanBuild(t,false,false)==CanBuildResult::Unbuildable) st.available.emplace_back(t->ID);
         st.needOptions=false;
     }
@@ -125,30 +147,5 @@ static void collectExtra(hex::Frame frame,hex::Facts& f) {
     for(unsigned h=0;h<gHouses.size();++h) {
         if(h==gLocal || !gFrameFacts[h].active || owner->IsAlliedWith(gHouses[h])) continue;
         for(const auto& grant:gDriver->current().view(h).grants) f.mirrorable.push_back(grant.card);
-    }
-}
-static void openingPicks(std::vector<hex::Intent>& commands) {
-    // The single-player AI uses only effects that the per-seat stat pass applies.
-    for(unsigned h=0;h<gHouses.size();++h) {
-        const auto& p=gDriver->current().view(h);
-        if(h==gLocal || !gFrameFacts[h].active || p.queue.empty() ||
-           p.queue.front().source!=hex::Source::Initial || !p.grants.empty()) continue;
-        if(!p.offer.version) {
-            commands.push_back({h,p.lastSequence+1,hex::Operation::Open,p.queue.front().id,0});
-            continue;
-        }
-        for(unsigned i=0;i<p.offer.choices.size();++i) {
-            const auto& id=p.offer.choices[i];
-            if(!gCatalog->all().count(id)) continue;
-            const auto e=gCatalog->at(id).effect;
-            if(e==hex::Effect::InfantryHealth || e==hex::Effect::VehicleHealth ||
-               e==hex::Effect::AircraftHealth || e==hex::Effect::StructureHealth || e==hex::Effect::Fortify ||
-               e==hex::Effect::Allowance) {
-                commands.push_back({h,p.lastSequence+1,hex::Operation::Pick,p.queue.front().id,p.offer.version,i});
-                break;
-            }
-            if(i+1==p.offer.choices.size() && p.rerolls)
-                commands.push_back({h,p.lastSequence+1,hex::Operation::Reroll,p.queue.front().id,p.offer.version});
-        }
     }
 }

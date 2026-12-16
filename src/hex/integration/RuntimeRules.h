@@ -85,7 +85,7 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponAccel,"耀","超武剩余倒计时与后续冷却 −%1%，超武建筑生命 +%2%。",6},
     {Effect::DeathMarch,"爆","载具生命 −15%，阵亡 3 秒后对 1.5 格内敌军造成最大生命 %1% 的伤害。",6},
     {Effect::AirSupremacy,"翔","飞行器造价和工时 −%1%。战机被击毁有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
-    {Effect::T4Trial,"研","选择一种尚未解锁的本家 T4 单位，本局可生产。",6},
+    {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
     {Effect::ReverseEngineering,"逆","随机获得已击毁的敌方 T3 及以上非史诗型号生产权，可生产 %1 件。",6},
     {Effect::MirrorProtocol,"镜","选择并复制一张己方可用的敌方非炫彩持续卡。",6},
     {Effect::AntiInfantryAmmo,"靶","对步兵原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
@@ -165,10 +165,15 @@ inline bool inRadius(const Repair& r,int x,int y) {
 struct Order {
     int price=0;
     bool queued=false,delivered=false;
-    Frame until=-1;
-    void observe(int paid) {
+    Frame until=-1, started=-1, observed=-1;
+    int adjustedSteps=0;
+    void observe(int paid,Frame now=0) {
         // Balance holds the full price at stage zero and falls to zero.
-        if(!delivered && !queued) {price=std::max(0,paid); queued=true;}
+        if(delivered) return;
+        if(!queued) started=now;
+        observed=now;
+        queued=true;
+        if(!price && paid>0) price=paid;
     }
     bool deploy(Frame now,bool onMap,int duration) {
         if(!queued || !onMap) return false;

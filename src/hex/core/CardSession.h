@@ -11,7 +11,7 @@ using Frame = std::int64_t;
 using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
-inline constexpr int BuyPrices[]={5000,7500,10000};
+inline constexpr int BuyPrices[]={7500,12500,20000};
 inline int reconSeconds(int sector, Rarity tier) {
     static constexpr int durations[8][3] = {
         {35,70,120},{40,80,140},{45,90,150},{40,80,140},
@@ -21,7 +21,7 @@ inline int reconSeconds(int sector, Rarity tier) {
 }
 enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
 enum class Operation { Open, Reroll, Pick, Buy, Gift, Return };
-enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used };
+enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech };
 enum class Category {
     Infantry, Vehicle, Other,
     Aircraft, Building, Defense, Production, Superweapon,
@@ -131,6 +131,8 @@ struct Match {
     unsigned houses = 1;
     bool noBases = false, infantryOnly = false;
     bool campaign = false, disabled = false;
+    bool legacyPurchases = false; // Replay HXF1–6 only.
+    unsigned aiMask = 0;
 };
 struct Repair { House house; int x, y, radius, amount; };
 struct Recon { House house; int sector, radius, frames; int x = -1, y = -1; }; // sector=-1 表示出生点侦察；x,y 为目标地格
@@ -197,6 +199,7 @@ public:
     const HouseState& view(House h) const { return players_.at(h); }
     bool enabled() const { return !players_.empty(); }
     bool canReserve(House h) const {return hasFutureCommon(players_.at(h));}
+    void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::string save() const;

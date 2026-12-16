@@ -179,7 +179,10 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         auto slot = static_cast<Source>(unsigned(Source::Buy1) + c.argument - 1);
         if (p.used & (1u << unsigned(slot))) return Result::Used;
         if (frame_ < p.buyAfter) return Result::Cooldown;
-        int cost = BuyPrices[c.argument-1];
+        const unsigned tier=c.argument-1;
+        if(!match_.legacyPurchases && !facts.nodes[tier]) return Result::MissingTech;
+        constexpr int oldPrices[]={5000,7500,10000};
+        const int cost=match_.legacyPurchases?oldPrices[tier]:BuyPrices[tier];
         if (world[c.house].balance < cost - out.cashDelta[c.house]) return Result::NoFunds;
         issue(c.house,slot);
         out.cashDelta[c.house] -= cost;

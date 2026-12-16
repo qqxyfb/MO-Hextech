@@ -25,7 +25,14 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
             session.query(gLocal,hex::Category::Production).buildTimeBP);
         const int seconds=hxdisplay::estimate(frames,bp);
-        if(traceEnabled && bp!=10000 && gTimeSamples<12) {
+        gameCards.hoverType=type;
+        gameCards.hoverFrames=frames;
+        if((traceEnabled && bp!=10000 && gTimeSamples<12) ||
+           (gameCards.batchActive && type->WhatAmI()==AbstractType::UnitType &&
+            gameCards.displayLogs<60 && (bp!=gameCards.lastBP || gameCards.lastModel!=type->ID))) {
+            gameCards.lastBP=bp;
+            gameCards.lastModel=type->ID;
+            ++gameCards.displayLogs;
             ++gTimeSamples;
             log("display time type="+std::string(type->ID)+" frames="+std::to_string(frames)+
                 " bp="+std::to_string(bp)+" seconds="+std::to_string(seconds));

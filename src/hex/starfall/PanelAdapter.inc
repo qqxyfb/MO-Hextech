@@ -65,7 +65,18 @@ void drawPanel() {
         Point2D xy{};
         if(!TacticalClass::Instance->CoordsToClient(&pos,&xy) || xy.X<18 || xy.Y<35 ||
            xy.X>DSurface::ViewBounds.Width-18 || xy.Y>DSurface::ViewBounds.Height-6) continue;
-        paintIcon(xy.X-15,xy.Y-27,30,item.cash?"箱":"降",item.cash?gold:cyan);
+        auto* overlay=RulesClass::Instance->WoodCrateImg;
+        if(!overlay || !overlay->GetImage()) overlay=OverlayTypeClass::Find("WCRATE");
+        auto* shp=overlay?overlay->GetImage():nullptr;
+        auto* image=shp?shp->GetData():nullptr;
+        if(!image || image->Frames<=0) {
+            paintIcon(xy.X-15,xy.Y-27,30,item.cash?"箱":"降",item.cash?gold:cyan);
+            continue;
+        }
+        auto bounds=surface->GetRect();
+        TacticalClass::Instance->RegisterDirtyArea({xy.X-image->Width/2,xy.Y-image->Height/2,image->Width,image->Height},false);
+        surface->DrawSHP(FileSystem::UNITx_PAL,image,(Unsorted::CurrentFrame/4)%image->Frames,&xy,&bounds,
+            BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
     }
     const bool arrival=gNotice.bright(GetTickCount64());
     const auto tierColor=[&](int tier){return tier==2?gold:tier==1?cyan:color(197,213,232);};
@@ -74,6 +85,8 @@ void drawPanel() {
         return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 1 帧。"):c.summary;
     };
     if(!gPanel.visible) {
+        if(gDriver && gameCards.noteUntil>gDriver->current().frame())
+            text(std::max(0,l.tab.x+l.tab.w-330),l.tab.y+l.tab.h+6,330,15,gold,gameCards.batchNote);
         if(gView.queued) {
             const int glow=color(165+pulse,115+pulse,35+pulse);
             box({l.tab.x-3,l.tab.y-3,l.tab.w+6,l.tab.h+6},color(32,34,39),glow);
@@ -195,7 +208,7 @@ void drawPanel() {
         paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),summary(c).c_str(),
                   int(c.rarity),i==gPanel.selected,r.contains(pointer.X,pointer.Y));
     }
-    button(l.action,gView.version?"重抽候选":"打开卡片",gView.version?gView.rerolls>0:gView.queued>0,cyan);
+    button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0,cyan);
     if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
     if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
         "选择目标":"确认选择",gPanel.selected>=0,gold);
@@ -242,7 +255,7 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='H' &&
        (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000)) {
         if(!(coordinates & (1L<<30))) {
-            if(gPanel.visible) gPanel.close(); else gPanel.visible=true;
+            if(gPanel.visible) gPanel.close(); else gPanel.show(gView);
             tracePanel("shortcut");
         }
         return true;
@@ -255,7 +268,7 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(!hit.contains(p.X,p.Y)) return false;
     if(msg==WM_LBUTTONDOWN) {
         gCaptured=true;
-        if(!gPanel.visible) gPanel.visible=true;
+        if(!gPanel.visible) gPanel.show(gView);
         else if(!gPaused) gPanel.click(gView,l,p.X,p.Y,longestRow());
         tracePanel("click");
     }

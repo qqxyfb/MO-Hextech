@@ -75,9 +75,41 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     return true;
 }
 
+// Only effects settled per house can be offered to the single-player AI.
+// In particular no local-only world events or interactive target pickers.
+static bool aiEffect(Effect e) {
+    switch(e) {
+    case Effect::InfantryHealth: case Effect::VehicleHealth: case Effect::AircraftHealth:
+    case Effect::StructureHealth: case Effect::Fortify: case Effect::Allowance:
+    case Effect::Blitz: case Effect::Heavy: case Effect::Master: case Effect::Intuition:
+    case Effect::Mantis: case Effect::Debt: case Effect::Bonds:
+    case Effect::HexSupply:
+        return true;
+    default: return false;
+    }
+}
+
+void CardSession::appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const {
+    for(House h=0;h<players_.size();++h) {
+        const auto& p=players_[h];
+        if(!(match_.aiMask & (1u<<h)) || !world.at(h).active || p.queue.empty() ||
+           std::any_of(commands.begin(),commands.end(),[h](const Intent& c){return c.house==h;})) continue;
+        Intent next{h,p.lastSequence+1,Operation::Open,p.queue.front().id,p.offer.version};
+        if(p.offer.version) {
+            next.op=Operation::Pick;
+            // Real cards precede reserve tactics. Exhausted pools still resolve.
+            for(unsigned i=0;i<p.offer.choices.size();++i)
+                if(rules_->all().count(p.offer.choices[i])) { next.argument=i; break; }
+        }
+        commands.push_back(next);
+    }
+}
+
 void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     auto& offer = p.offer;
     const auto& token = p.queue.front();
+    const auto seat=std::find_if(players_.begin(),players_.end(),[&](const HouseState& s){return &s==&p;});
+    const bool ai=seat!=players_.end() && (match_.aiMask & (1u<<unsigned(seat-players_.begin())));
     const bool supply = token.source == Source::Supply;
     offer.supply = supply;
     const unsigned width = owns(p,Effect::Intuition) ? 4 : 3;
@@ -88,6 +120,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     std::vector<const Card*> pool;
     for (const auto& entry : rules_->all()) {
         auto& c = entry.second;
+        if (ai && !aiEffect(c.effect)) continue;
         if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
         if (supply && !c.upgradable) continue;
         pool.push_back(&c);

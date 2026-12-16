@@ -132,7 +132,8 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
             const auto& want = snap.houses[h].nodeTypes[n];
             if (!want.empty()) {
                 for (const auto& o : snap.objects) {
-                    if (o.owner == h && o.kind == ObjectKind::Building && o.type == want) {
+                    if (o.owner == h && o.kind == ObjectKind::Building && o.operational &&
+                        (o.type == want || std::find(o.upgrades.begin(),o.upgrades.end(),want)!=o.upgrades.end())) {
                         present = true;
                         break;
                     }

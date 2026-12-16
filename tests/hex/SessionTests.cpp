@@ -39,7 +39,11 @@ struct Game {
     }
     Report act(Operation op, unsigned argument=0, Result expected=Result::Ok) {
         const auto& p = state();
+        const auto previous=facts[0].nodes;
+        if(op==Operation::Buy && argument>=1 && argument<=3 && expected!=Result::MissingTech)
+            facts[0].nodes[argument-1]=true;
         auto out = step({{0,p.lastSequence+1,op,p.queue.empty()?0:p.queue.front().id,p.offer.version,argument}});
+        facts[0].nodes=previous;
         CHECK(out.results.at(0).second == expected);
         return out;
     }
@@ -159,6 +163,62 @@ void catalogSuite() {
     CHECK(disabled.step().cashDelta.empty() && disabled.session.save().empty());
 }
 void timeline() {
+    for(unsigned tier=1;tier<=3;++tier) {
+        Game gated;
+        gated.facts[0].nodes[tier%3]=true;
+        auto denied=gated.act(Operation::Buy,tier,Result::MissingTech);
+        CHECK(!denied.cashDelta[0] && !gated.state().buyAfter && gated.state().queue.size()==1);
+        gated.facts[0].nodes[tier-1]=true;
+        gated.facts[0].balance=BuyPrices[tier-1]-1;
+        gated.act(Operation::Buy,tier,Result::NoFunds);
+        gated.facts[0].nodes[tier-1]=false;
+        gated.facts[0].balance++;
+        gated.act(Operation::Buy,tier,Result::MissingTech);
+        gated.facts[0].nodes[tier-1]=true;
+        gated.act(Operation::Buy,tier);
+        CHECK(!gated.facts[0].balance && gated.state().queue.size()==2);
+    }
+    {
+        Match match;
+        match.houses=4; match.aiMask=14;
+        Game bots(match);
+        for(unsigned h=1;h<4;++h) bots.facts[h].nodes={true,true,true};
+        std::array<int,4> picks{};
+        for(int frame=0;frame<12615;++frame) {
+            std::vector<Intent> commands;
+            if(frame==1) commands.push_back({0,1,Operation::Open,bots.state().queue.front().id,0});
+            bots.session.appendAiCommands(bots.facts,commands);
+            auto report=bots.step(commands);
+            CHECK(report.events.empty());
+            for(const auto& [cmd,result]:report.results) {
+                CHECK(result==Result::Ok);
+                if(cmd.op==Operation::Pick) ++picks[cmd.house];
+            }
+        }
+        CHECK(!picks[0] && bots.state().offer.version);
+        for(unsigned h=1;h<4;++h) CHECK(picks[h]>=7 && bots.session.view(h).queue.empty());
+    }
+    {
+        Game chain;
+        chain.until(2700);
+        CHECK(chain.state().queue.size()==2);
+        ui::Controller panel;
+        auto view=ui::present(chain.session,catalog,0,0);
+        panel.peek(true); panel.openNext(view); CHECK(!panel.pending);
+        panel.peek(false); panel.show(view);
+        for(int n=2;n>=1;--n) {
+            CHECK(panel.pending && panel.pending->op==Operation::Open);
+            chain.step({*panel.pending}); panel.pending.reset();
+            view=ui::present(chain.session,catalog,0,0);
+            panel.openNext(view); CHECK(!panel.pending && !view.cards.empty());
+            panel.select(view,0); CHECK(panel.submit(view,Operation::Pick));
+            chain.step({*panel.pending}); panel.pending.reset();
+            view=ui::present(chain.session,catalog,0,0);
+            panel.refresh(view); panel.openNext(view);
+            CHECK(view.queued==unsigned(n-1) && panel.visible);
+        }
+        CHECK(!panel.pending);
+    }
     Game g;
     for (int f=0; f<=12600; ++f) {
         if (f==100 || f==200 || f==300) g.facts[0].nodes[f/100-1]=true;
@@ -171,7 +231,7 @@ void timeline() {
         if (f==4599) CHECK(g.state().queue.size()==5);
         if (f==4600 || f==4700 || f==4800) CHECK(g.state().queue.size()==unsigned(f/100-40));
     }
-    CHECK(g.facts[0].balance==77500);
+    CHECK(g.facts[0].balance==60000);
     CHECK(g.state().queue.size()==10 && g.state().used==1023);
     std::array<int,3> tiers{};
     for (const auto& t:g.state().queue) ++tiers[unsigned(t.rarity)];
@@ -196,10 +256,11 @@ void timeline() {
     Game buy;
     buy.facts[0].balance=1;
     buy.act(Operation::Buy,1,Result::NoFunds);
-    buy.facts[0].balance=5000;
+    buy.facts[0].nodes[0]=true;
+    buy.facts[0].balance=7500;
     Intent same{0,2,Operation::Buy,0,0,1};
     auto r=buy.step({same,same});
-    CHECK(r.cashDelta[0]==-5000 && r.results[1].second==Result::Duplicate);
+    CHECK(r.cashDelta[0]==-7500 && r.results[1].second==Result::Duplicate);
     buy.act(Operation::Buy,1,Result::Used);
     Match m;
     m.houses=2;
@@ -306,7 +367,7 @@ void effects() {
     g.act(Operation::Buy,3);
     g.open();
     g.pick("HX_U_STR_01");
-    CHECK(g.facts[0].balance==135100);
+    CHECK(g.facts[0].balance==125100);
     const auto due=g.session.frame()+9000;
     g.until(due-1);
     CHECK(g.session.query(0,Category::Vehicle).price(1000)==1000);
@@ -834,7 +895,7 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4" && tag != "HXF5" && tag != "HXF6") throw std::runtime_error("bad recording header");
+    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4" && tag != "HXF5" && tag != "HXF6" && tag != "HXF7") throw std::runtime_error("bad recording header");
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -847,7 +908,9 @@ void replayRecording() {
     f >> seed >> houses >> fp >> cards;
     CHECK(fp == defs.fingerprint() && cards == defs.all().size());
     Match m; m.seed = seed; m.houses = houses;
-    if(tag=="HXF5" || tag=="HXF6") { f>>m.infantryOnly; CHECK(f); }
+    if(tag=="HXF5" || tag=="HXF6" || tag=="HXF7") { f>>m.infantryOnly; CHECK(f); }
+    m.legacyPurchases=tag!="HXF7";
+    if(!m.legacyPurchases) { f>>m.aiMask; CHECK(f); }
     CardSession session(defs, m);
     std::string line; int frames = 0; bool matched = false;
     std::vector<Intent> pending;
@@ -889,7 +952,7 @@ void replayRecording() {
                     loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
                     facts[h].losses.push_back(loss);
                 }
-                if(tag=="HXF4" || tag=="HXF5" || tag=="HXF6") {
+                if(tag=="HXF4" || tag=="HXF5" || tag=="HXF6" || tag=="HXF7") {
                     int count=0;
                     in>>count;
                     CHECK(in && count>=0 && count<=65536);
@@ -900,7 +963,7 @@ void replayRecording() {
                         facts[h].kills.push_back(k);
                     }
                 }
-                if(tag=="HXF6") {
+                if(tag=="HXF6" || tag=="HXF7") {
                     auto& entry=facts[h];
                     int items=0;
                     in>>entry.income>>items;
@@ -1089,7 +1152,8 @@ void runtimeSuite() {
 void panelSuite() {
     Match m; m.houses=2;
     Game g(m); g.step();
-    auto v=ui::present(g.session,catalog,1,5000);
+    g.facts[1].nodes[0]=true;
+    auto v=ui::present(g.session,catalog,1,7500,&g.facts[1]);
     auto l=ui::layout({0,0,1280,720},0);
     ui::Controller panel; panel.visible=true;
     panel.click(v,l,l.buy[1].x+4,l.buy[1].y+4);
@@ -1215,6 +1279,10 @@ void universalRuntime() {
     CHECK(runtime::powerDrain(100,6500)==65 && runtime::powerDrain(30,7500)==23);
     CHECK(runtime::speedBP(10000,1,0,6)==11667 && runtime::speedBP(12500,3,4000,6)==16000);
     CHECK(runtime::transport("SEAT") && !runtime::transport("MTNK"));
+    runtime::Order delayed;
+    delayed.observe(0,4); delayed.observe(800,5); delayed.observe(0,10);
+    CHECK(delayed.price==800 && delayed.started==4 && !delayed.deploy(10,false,0));
+    CHECK(delayed.deploy(11,true,0) && !delayed.deploy(12,true,0));
     runtime::Order order;
     CHECK(!order.deploy(0,true,450));
     order.observe(850);
@@ -1338,6 +1406,22 @@ void worldFacts() {
             CHECK(r.facts[h].nodes[1] == (h % 3 == 0));
             CHECK(!r.facts[h].nodes[0] && !r.facts[h].nodes[2]);
         }
+    }
+    {
+        FactsTracker tracker;
+        WorldSnapshot world;
+        world.houses.resize(1);
+        world.houses[0].nodeTypes={"YATECH","YAPVLT","NACLON"};
+        WorldObject host;
+        host.owner=0; host.uniqueId=1; host.kind=ObjectKind::Building;
+        host.type="YATECH"; host.upgrades[2]="YAPVLT"; host.operational=false;
+        world.objects.push_back(host);
+        CHECK(!tracker.step(world).facts[0].nodes[1]);
+        world.objects[0].operational=true;
+        auto online=tracker.step(world).facts[0];
+        CHECK(online.nodes[0] && online.nodes[1] && !online.nodes[2]);
+        world.objects[0].upgrades[2].clear();
+        CHECK(!tracker.step(world).facts[0].nodes[1]);
     }
     { // 节点最后实例 / 易主 / 初始基地失守 / 死亡去重 / 出售 / 读档重建 / 代次
         FactsTracker t;
@@ -1509,18 +1593,19 @@ void integration() {
             return true;
         }
     } world;
-    world.facts.balance=8000;
+    world.facts.balance=13000; world.facts.nodes[1]=true;
     FrameDriver driver(CardSession(catalog,{}));
     const auto before=driver.current().save();
     Intent buy{0,1,Operation::Buy,0,0,2};
     CHECK(driver.advance(1,world)==Advance::Gap);
     CHECK(driver.advance(0,world,{buy})==Advance::Rejected);
-    CHECK(driver.current().save()==before && world.facts.balance==8000);
+    CHECK(driver.current().save()==before && world.facts.balance==13000);
     world.accept=true;
     CHECK(driver.advance(0,world,{buy})==Advance::Applied);
     CHECK(driver.advance(0,world,{buy})==Advance::Duplicate);
     CHECK(world.calls==2 && world.facts.balance==500);
     Game direct;
+    direct.facts[0].nodes[1]=true;
     direct.step({buy});
     CHECK(direct.session.save()==driver.current().save());
 }
@@ -1532,8 +1617,10 @@ void replay() {
         m.houses=2;
         Game a(m),b(m);
         std::vector<Intent> buy{{0,1,Operation::Buy,0,0,2},{1,1,Operation::Buy,0,0,1}};
+        a.facts[0].nodes[1]=b.facts[0].nodes[1]=true;
+        a.facts[1].nodes[0]=b.facts[1].nodes[0]=true;
         auto purchase=a.step(buy);
-        CHECK(purchase.cashDelta[0]==-7500 && purchase.cashDelta[1]==-5000);
+        CHECK(purchase.cashDelta[0]==-12500 && purchase.cashDelta[1]==-7500);
         std::reverse(buy.begin(),buy.end());
         b.step(buy);
         if (a.state().flexUsed) ++elevated;
