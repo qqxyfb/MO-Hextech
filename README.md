@@ -147,7 +147,7 @@ ctest --test-dir build/cmake-x86 --output-on-failure
 .\tools\build_runtime.cmd build\runtime2
 ```
 
-脚本先校验两个检出的提交号与干净状态，再只在输出目录（默认 `build/runtime`）用 `git archive` 准备构建副本、初始化副本内的 YRpp、应用 `patches/*.patch`（若有），以 MSVC x86 编译未改动上游基线；缺依赖、版本不符、缺工具链或编译失败时返回非零并标明阶段。产物位于 `artifacts\baseline\Starfall.dll` 与 `Starfall.mix`，日志、依赖提交、工具集版本、补丁清单、导出表与 SHA256 摘要写入 `manifest.txt`。脚本不向游戏目录复制文件，也不改动 `repos/` 原检出。
+脚本先校验两个检出的提交号与干净状态，再只在输出目录（默认 `build/runtime`）用 `git archive` 准备构建副本、初始化副本内的 YRpp、应用 `patches/*.patch`，以 MSVC x86 分别编译未改动上游基线（`artifacts\baseline\Starfall.dll`）与接入版本（`artifacts\integrated\HEXCore.dll`、`HEXCore.mix`）；缺依赖、版本不符、缺工具链或编译失败时返回非零并标明阶段。日志、依赖提交、工具集版本、补丁清单、导出表与 SHA256 摘要写入 `manifest.txt`。脚本不向游戏目录复制文件，也不改动 `repos/` 原检出。隔离加载需支持同址钩子链与指令重定位的 SyringeEx（MO 自带 Syringe 0.7.3.0 mo 实测无法加载上游 0.48，详见 [patches/README.md](patches/README.md)）。
 
 ### 5.4 部署与回滚
 

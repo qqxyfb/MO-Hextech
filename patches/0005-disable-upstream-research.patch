@@ -1,0 +1,30 @@
+diff --git a/src/Starfall.cpp b/src/Starfall.cpp
+index df6bad6..a03b970 100644
+--- a/src/Starfall.cpp
++++ b/src/Starfall.cpp
+@@ -1804,6 +1804,7 @@ DEFINE_HOOK(0x68AD2F, SF_MapPassiveBindings, 5) {
+     ActSp::Decoys::pendingMapBind=true;
+     if(ready) {TypeRecipes::bindTurretTypes();TypeRecipes::bindGlobalRules();}
+     mapRules=std::move(rules);
++    mapRules.erase("starfall.testlab"); // HEXCore: disable upstream test lab entry.
+     ActionSequence::mapFields.clear();ActionSequence::collect(ini,ActionSequence::mapFields);
+     if(ready) {ActionSequence::load();ActSp::Decoys::readRules();EquipmentRecipes::rebind();ArtSp::TipsLabel::readRules();Logistics::readRules();Training::read();}
+     mapPassiveBindings.clear();mapPassengersBySize.clear();bindings.clear();
+diff --git a/src/runtime/PassiveRegistration.inc b/src/runtime/PassiveRegistration.inc
+index 93fd94b..4c9d03a 100644
+--- a/src/runtime/PassiveRegistration.inc
++++ b/src/runtime/PassiveRegistration.inc
+@@ -634,6 +634,13 @@ void readSkills() {
+     GetFullPathNameA("Starfall.ini",MAX_PATH,configPath,nullptr);
+     Research::readConfiguration(configPath,loadPassiveDefinitions);
+     ActionSequence::load();
++    // HEXCore: keep upstream example rewards and the original research entry off.
++    Research::enabled=false;
++    Research::options.clear();
++    grantPresets.clear();
++    ActionSequence::mapScripts.clear();
++    ResearchLab::setGlobalEnabled(false);
++    configLog("loaded version=" STARFALL_VERSION " config=" + string(configPath) + " assets=HEXCore.mix");
+     ActSp::Decoys::readRules();
+     EquipmentRecipes::rebind();
+     TypeRecipes::bindTurretTypes();
