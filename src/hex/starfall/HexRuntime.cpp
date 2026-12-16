@@ -1,7 +1,8 @@
-// R03/R04：场景判定、席位映射、只读帧序与战局事实转换（不向引擎提交资金/单位变化）。
+// R03/R04/R05：场景判定、席位映射、只读帧序、战局事实转换与整帧命令提交。
 #include "hex/starfall/HexRuntime.h"
 #include "hex/catalog/Catalog.h"
 #include "hex/world/FactsTracker.h"
+#include "hex/integration/FrameDriver.h"
 
 #include <Windows.h>
 #include <Unsorted.h>
@@ -15,14 +16,17 @@
 #include <MapClass.h>
 #include <TechnoClass.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <exception>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace HexRuntime {
@@ -50,8 +54,18 @@ FrameStats gFrames;
 
 std::shared_ptr<hex::Catalog> gCatalog;
 std::unique_ptr<hex::FactsTracker> gTracker;
-std::unique_ptr<hex::CardSession> gSession;
+std::unique_ptr<hex::FrameDriver> gDriver;
 std::ofstream gRecord;
+std::vector<HouseClass*> gHouses;
+std::vector<hex::Facts> gFrameFacts;
+
+struct TestCommand {
+    std::int64_t frame = 0;
+    hex::Intent intent;
+    bool autoRef = false;
+};
+std::vector<TestCommand> gTestCommands;
+size_t gTestCursor = 0;
 
 void log(const std::string& message) {
     std::ofstream out("HEXCore.log", std::ios::app);
@@ -77,6 +91,44 @@ std::string lower(std::string s) {
     for (char& c : s)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return s;
+}
+
+const char* opName(hex::Operation op) {
+    switch (op) {
+    case hex::Operation::Open: return "Open";
+    case hex::Operation::Reroll: return "Reroll";
+    case hex::Operation::Pick: return "Pick";
+    case hex::Operation::Buy: return "Buy";
+    case hex::Operation::Gift: return "Gift";
+    case hex::Operation::Return: return "Return";
+    }
+    return "?";
+}
+
+const char* resultName(hex::Result r) {
+    switch (r) {
+    case hex::Result::Ok: return "Ok";
+    case hex::Result::Duplicate: return "Duplicate";
+    case hex::Result::NotActive: return "NotActive";
+    case hex::Result::Invalid: return "Invalid";
+    case hex::Result::Stale: return "Stale";
+    case hex::Result::NoFunds: return "NoFunds";
+    case hex::Result::Cooldown: return "Cooldown";
+    case hex::Result::Used: return "Used";
+    }
+    return "?";
+}
+
+const char* advanceName(hex::Advance a) {
+    switch (a) {
+    case hex::Advance::Applied: return "Applied";
+    case hex::Advance::Disabled: return "Disabled";
+    case hex::Advance::Duplicate: return "Duplicate";
+    case hex::Advance::Gap: return "Gap";
+    case hex::Advance::Rejected: return "Rejected";
+    case hex::Advance::Busy: return "Busy";
+    }
+    return "?";
 }
 
 std::uint32_t stateDigest(const std::string& bytes) {
@@ -169,13 +221,14 @@ bool isConstructionYard(const std::string& type) {
 }
 
 std::string sessionDigestHex() {
-    if (!gSession) return "0";
+    if (!gDriver) return "0";
     std::ostringstream s;
-    s << std::hex << stateDigest(gSession->save());
+    s << std::hex << stateDigest(gDriver->current().save());
     return s.str();
 }
 
 void logFrameSummary(const char* tag) {
+    const std::int64_t driverFrame = static_cast<std::int64_t>(gFrames.last) - gFrames.zero;
     std::ostringstream s;
     s << tag << " zero=" << gFrames.zero << " last=" << gFrames.last
       << " ticks=" << gFrames.ticks << " duplicates=" << gFrames.duplicates
@@ -183,15 +236,19 @@ void logFrameSummary(const char* tag) {
       << " digest=" << sessionDigestHex();
     log(s.str());
     if (gRecord.is_open()) {
-        gRecord << "D " << sessionDigestHex() << " " << gFrames.last << "\n";
+        gRecord << "D " << sessionDigestHex() << " " << driverFrame << "\n";
         gRecord.flush();
     }
 }
 
 void closeSession() {
     gTracker.reset();
-    gSession.reset();
+    gDriver.reset();
     gCatalog.reset();
+    gHouses.clear();
+    gFrameFacts.clear();
+    gTestCommands.clear();
+    gTestCursor = 0;
     if (gRecord.is_open()) gRecord.close();
 }
 
@@ -211,8 +268,90 @@ void disable(const std::string& reason) {
     log("match disabled reason=" + reason);
 }
 
-void recordFrame(int frame, const std::vector<hex::Facts>& facts) {
+void loadTestCommands() {
+    gTestCommands.clear();
+    gTestCursor = 0;
+    std::ifstream in("HEXCore.testcmds");
+    if (!in) return;
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        std::istringstream ss(line);
+        std::vector<std::string> tokens;
+        for (std::string token; ss >> token;) tokens.push_back(token);
+        if (tokens.size() < 5) continue;
+        try {
+            TestCommand tc;
+            tc.frame = std::stoll(tokens[0]);
+            tc.intent.house = static_cast<hex::House>(std::stoul(tokens[1]));
+            tc.intent.sequence = static_cast<hex::Key>(std::stoul(tokens[2]));
+            const std::string op = lower(tokens[3]);
+            if (op == "open") tc.intent.op = hex::Operation::Open;
+            else if (op == "reroll") tc.intent.op = hex::Operation::Reroll;
+            else if (op == "pick") tc.intent.op = hex::Operation::Pick;
+            else if (op == "buy") tc.intent.op = hex::Operation::Buy;
+            else if (op == "gift") tc.intent.op = hex::Operation::Gift;
+            else if (op == "return") tc.intent.op = hex::Operation::Return;
+            else continue;
+            tc.intent.argument = static_cast<unsigned>(std::stoul(tokens[4]));
+            if (tokens.size() >= 7) {
+                tc.intent.token = static_cast<hex::Key>(std::stoul(tokens[5]));
+                tc.intent.version = static_cast<hex::Key>(std::stoul(tokens[6]));
+                tc.autoRef = false;
+            } else {
+                tc.autoRef = true;
+            }
+            for (size_t i = 7; i < tokens.size(); ++i) tc.intent.targets.push_back(tokens[i]);
+            gTestCommands.push_back(std::move(tc));
+        } catch (...) {
+            log("testcmd parse error: " + line);
+        }
+    }
+    std::stable_sort(gTestCommands.begin(), gTestCommands.end(), [](const TestCommand& a, const TestCommand& b) {
+        return std::tie(a.frame, a.intent.house, a.intent.sequence) < std::tie(b.frame, b.intent.house, b.intent.sequence);
+    });
+}
+
+std::vector<hex::Intent> collectCommands(std::int64_t driverFrame) {
+    std::vector<hex::Intent> commands;
+    std::set<hex::House> seen;
+    while (gTestCursor < gTestCommands.size()) {
+        const TestCommand& tc = gTestCommands[gTestCursor];
+        if (tc.frame < driverFrame) {
+            ++gTestCursor; // 暂停或未激活帧的命令不补发
+            continue;
+        }
+        if (tc.frame > driverFrame) break;
+        ++gTestCursor;
+        if (seen.count(tc.intent.house)) {
+            log("cmd rejected frame=" + std::to_string(driverFrame) + " house=" + std::to_string(tc.intent.house) +
+                " seq=" + std::to_string(tc.intent.sequence) + " reason=multiple-per-frame");
+            continue;
+        }
+        seen.insert(tc.intent.house);
+        hex::Intent it = tc.intent;
+        if (tc.autoRef && gDriver && it.house < gHouses.size()) {
+            const auto& state = gDriver->current().view(it.house);
+            if (!state.queue.empty()) it.token = state.queue.front().id;
+            it.version = state.offer.version;
+        }
+        commands.push_back(std::move(it));
+    }
+    return commands;
+}
+
+void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, const std::vector<hex::Facts>& facts) {
     if (!gRecord.is_open()) return;
+    if (!commands.empty()) {
+        gRecord << "C " << frame << " " << commands.size();
+        for (const auto& c : commands) {
+            gRecord << " " << c.house << " " << c.sequence << " " << static_cast<int>(c.op) << " "
+                    << c.argument << " " << c.token << " " << c.version << " " << c.targets.size();
+            for (const auto& t : c.targets) gRecord << " " << t;
+        }
+        gRecord << "\n";
+    }
     gRecord << "F " << frame << " " << facts.size();
     for (const auto& f : facts) {
         const int mask = (f.nodes[0] ? 1 : 0) | (f.nodes[1] ? 2 : 0) | (f.nodes[2] ? 4 : 0);
@@ -228,29 +367,56 @@ void recordFrame(int frame, const std::vector<hex::Facts>& facts) {
     if (gFrames.ticks % 15 == 0) gRecord.flush();
 }
 
+struct EngineWorldPort final : hex::WorldPort {
+    std::vector<hex::Facts> read(hex::Frame) const override {
+        return gFrameFacts;
+    }
+    bool tryCommit(hex::Frame frame, const hex::Report& report) override {
+        // 先校验全部目标席位，失败时不产生任何副作用
+        for (size_t h = 0; h < report.cashDelta.size(); ++h) {
+            if (report.cashDelta[h] != 0 && (h >= gHouses.size() || !gHouses[h])) return false;
+        }
+        for (const auto& [intent, result] : report.results) {
+            std::ostringstream s;
+            s << "cmd frame=" << frame << " house=" << intent.house << " seq=" << intent.sequence
+              << " op=" << opName(intent.op) << " arg=" << intent.argument
+              << " result=" << resultName(result);
+            log(s.str());
+        }
+        for (size_t h = 0; h < report.cashDelta.size(); ++h) {
+            const std::int64_t delta = report.cashDelta[h];
+            if (!delta) continue;
+            HouseClass* house = gHouses[h];
+            const long before = house->Available_Money();
+            if (delta > 0) house->GiveMoney(static_cast<int>(delta));
+            else house->TakeMoney(static_cast<int>(-delta));
+            const long after = house->Available_Money();
+            std::ostringstream s;
+            s << "commit frame=" << frame << " house=" << h << " cash=" << delta
+              << " balance=" << before << "->" << after;
+            log(s.str());
+        }
+        return true;
+    }
+};
+
 hex::WorldSnapshot sampleWorld() {
     hex::WorldSnapshot snap;
-    std::vector<HouseClass*> houses;
     std::map<int, int> ownerMap;
-    for (int i = 0; i < HouseClass::Array.Count; ++i) {
-        HouseClass* h = HouseClass::Array.GetItem(i);
-        if (!h || !h->Type || h->IsObserver() || h->IsNeutral()) continue;
-        ownerMap[h->ArrayIndex] = int(houses.size());
-        houses.push_back(h);
-    }
-    for (size_t i = 0; i < houses.size(); ++i) {
-        HouseClass* h = houses[i];
+    for (size_t i = 0; i < gHouses.size(); ++i) ownerMap[gHouses[i]->ArrayIndex] = int(i);
+    for (size_t i = 0; i < gHouses.size(); ++i) {
+        HouseClass* h = gHouses[i];
         hex::WorldHouse wh;
         wh.active = !h->Defeated && !h->LostConnection;
         int team = -1;
-        for (size_t j = 0; j < houses.size(); ++j) {
-            if (j == i || !h->IsAlliedWith(houses[j])) continue;
+        for (size_t j = 0; j < gHouses.size(); ++j) {
+            if (j == i || !h->IsAlliedWith(gHouses[j])) continue;
             const int low = int(i < j ? i : j);
             team = team < 0 ? low : (team < low ? team : low);
         }
         wh.team = team;
         wh.balance = static_cast<std::int64_t>(h->Available_Money());
-        wh.nodeTypes = nodeTypesFor(h->Type->ID);
+        wh.nodeTypes = nodeTypesFor(h->Type ? h->Type->ID : nullptr);
         snap.houses.push_back(wh);
     }
     auto add = [&](TechnoClass* t, hex::ObjectKind kind, bool aircraft, bool fighter) {
@@ -323,23 +489,24 @@ void activateScenario() {
         return;
     }
 
+    gHouses.clear();
     std::vector<std::string> mapping;
-    unsigned seats = 0, humans = 0;
+    unsigned humans = 0;
     for (int i = 0; i < HouseClass::Array.Count; ++i) {
         HouseClass* house = HouseClass::Array.GetItem(i);
         if (!house || !house->Type || house->IsObserver() || house->IsNeutral()) continue;
-        if (seats >= 8) {
+        if (gHouses.size() >= 8) {
             disable("houses>8");
             return;
         }
         std::ostringstream entry;
-        entry << seats << ":" << house->ArrayIndex << ":" << (house->Type->ID ? house->Type->ID : "?")
+        entry << gHouses.size() << ":" << house->ArrayIndex << ":" << (house->Type->ID ? house->Type->ID : "?")
               << ":" << (house->IsHumanPlayer ? "human" : "ai");
         mapping.push_back(entry.str());
         if (house->IsHumanPlayer) ++humans;
-        ++seats;
+        gHouses.push_back(house);
     }
-    if (seats == 0) {
+    if (gHouses.empty()) {
         disable("houses=0");
         return;
     }
@@ -351,21 +518,23 @@ void activateScenario() {
     gCatalog = config.catalog;
     hex::Match match;
     match.seed = seed;
-    match.houses = seats;
+    match.houses = static_cast<unsigned>(gHouses.size());
     gTracker = std::make_unique<hex::FactsTracker>();
-    gSession = std::make_unique<hex::CardSession>(*gCatalog, match);
+    gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
+    gFrameFacts.clear();
     gLoadReset = true;
+    loadTestCommands();
     if (gRecord.is_open()) gRecord.close();
     gRecord.open("HEXCore.facts", std::ios::binary | std::ios::trunc);
     if (gRecord.is_open()) {
-        gRecord << "HXF1 " << seed << " " << seats << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
+        gRecord << "HXF1 " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
         gRecord.flush();
     }
 
     gState = State::Active;
     std::ostringstream s;
     s << "match active kind=" << (load ? "load" : "new") << " mode=Skirmish seed=" << seed
-      << " houses=" << seats << " config_cards=" << gCatalog->all().size()
+      << " houses=" << match.houses << " config_cards=" << gCatalog->all().size()
       << " fingerprint=" << gCatalog->fingerprint() << " map=[";
     for (size_t i = 0; i < mapping.size(); ++i) {
         if (i) s << ",";
@@ -417,23 +586,8 @@ void onFrame() {
         activateScenario();
     }
     if (gState != State::Active) return;
-    if (gPaused) return; // 暂停期间不推进计时
+    if (gPaused) return; // 暂停期间拒绝提交且不推进
     const int current = Unsorted::CurrentFrame;
-    try {
-        if (gTracker && gSession) {
-            hex::WorldSnapshot snap = sampleWorld();
-            snap.loadReset = gLoadReset;
-            gLoadReset = false;
-            const hex::WorldResult result = gTracker->step(snap);
-            for (const auto& note : result.notes) log("fact " + note.text);
-            gSession->step(result.facts); // R04 只读影子会话：不向引擎提交资金/单位
-            recordFrame(current, result.facts);
-        }
-    } catch (const std::exception& e) {
-        log(std::string("adapter error: ") + e.what());
-        teardown("scenario error");
-        return;
-    }
     if (!gFrames.started) {
         gFrames.started = true;
         gFrames.zero = current;
@@ -441,17 +595,44 @@ void onFrame() {
         gFrames.ticks = 1;
         gFrames.lastSummaryTick = 1;
         log("frames zero=" + std::to_string(current));
+    } else {
+        ++gFrames.ticks;
+        if (current == gFrames.last) {
+            ++gFrames.duplicates;
+        } else if (current > gFrames.last + 1) {
+            gFrames.gaps += static_cast<unsigned long long>(current - gFrames.last - 1);
+        } else if (current < gFrames.last) {
+            log("frames reset last=" + std::to_string(gFrames.last) + " current=" + std::to_string(current));
+        }
+        gFrames.last = current;
+    }
+    const std::int64_t driverFrame = static_cast<std::int64_t>(current) - gFrames.zero;
+    try {
+        if (gTracker) {
+            hex::WorldSnapshot snap = sampleWorld();
+            snap.loadReset = gLoadReset;
+            gLoadReset = false;
+            const hex::WorldResult result = gTracker->step(snap);
+            for (const auto& note : result.notes) log("fact " + note.text);
+            gFrameFacts = result.facts;
+        }
+        if (gDriver) {
+            std::vector<hex::Intent> commands = collectCommands(driverFrame);
+            EngineWorldPort port;
+            const hex::Advance adv = gDriver->advance(driverFrame, port, commands);
+            if (adv == hex::Advance::Applied) {
+                recordFrame(driverFrame, commands, gFrameFacts);
+            } else {
+                std::ostringstream s;
+                s << "advance rejected frame=" << driverFrame << " result=" << advanceName(adv);
+                log(s.str());
+            }
+        }
+    } catch (const std::exception& e) {
+        log(std::string("adapter error: ") + e.what());
+        teardown("scenario error");
         return;
     }
-    ++gFrames.ticks;
-    if (current == gFrames.last) {
-        ++gFrames.duplicates;
-    } else if (current > gFrames.last + 1) {
-        gFrames.gaps += static_cast<unsigned long long>(current - gFrames.last - 1);
-    } else if (current < gFrames.last) {
-        log("frames reset last=" + std::to_string(gFrames.last) + " current=" + std::to_string(current));
-    }
-    gFrames.last = current;
     if (gFrames.ticks - gFrames.lastSummaryTick >= 900) {
         gFrames.lastSummaryTick = gFrames.ticks;
         logFrameSummary("frames");

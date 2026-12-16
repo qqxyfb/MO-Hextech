@@ -777,10 +777,22 @@ void replayRecording() {
     Match m; m.seed = seed; m.houses = houses;
     CardSession session(catalog, m);
     std::string line; int frames = 0; bool matched = false;
+    std::vector<Intent> pending;
     while (std::getline(f, line)) {
         std::istringstream in(line);
         std::string kind; in >> kind;
-        if (kind == "F") {
+        if (kind == "C") {
+            Frame frame; int n;
+            in >> frame >> n;
+            pending.clear();
+            for (int i = 0; i < n; ++i) {
+                Intent it; int op = 0, targetCount = 0;
+                in >> it.house >> it.sequence >> op >> it.argument >> it.token >> it.version >> targetCount;
+                it.op = static_cast<Operation>(op);
+                for (int t = 0; t < targetCount; ++t) { std::string target; in >> target; it.targets.push_back(target); }
+                pending.push_back(std::move(it));
+            }
+        } else if (kind == "F") {
             Frame frame; int n;
             in >> frame >> n;
             CHECK(n == int(houses));
@@ -799,7 +811,8 @@ void replayRecording() {
                     facts[h].losses.push_back(loss);
                 }
             }
-            session.step(facts);
+            session.step(facts, std::move(pending));
+            pending.clear();
             ++frames;
         } else if (kind == "D") {
             std::string hexDigest; Frame frame;
