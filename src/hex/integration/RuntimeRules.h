@@ -74,6 +74,15 @@ struct Binding {
     int since=2;
 };
 inline constexpr Binding bindings[] = {
+    {Effect::AntiInfantryAmmo,"靶","对步兵原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
+    {Effect::AntiArmorAmmo,"破","对载具原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
+    {Effect::AceProduction,"冠","英雄和史诗单位享受多厂加速。",5},
+    {Effect::MedicalProtocol,"医","己方步兵脱战 30 秒后持续恢复生命。",5},
+    {Effect::NanoRepair,"纳","现有和新造的载具持续自我修复。",5},
+    {Effect::AirSuperiority,"空","战机和空中载具造价 −%1%，工时 −%2%，视野 +%3。",5},
+    {Effect::TotalMobilization,"众","普通战斗步兵造价、工时 −%1%。载具涨价 %2%，矿车和基地车除外。",5},
+    {Effect::SteelTorrent,"钢","载具造价和工时 −%1%，各类生产建筑限 1 座，已有建筑保留。",5},
+    {Effect::WarBehemoth,"兽","每种史诗单位上限 +%2，造价 −%1%。仍需解锁科技。",5},
     {Effect::Allowance,"资","每 10 秒获得 $%1。"},
     {Effect::Discount,"产","载具造价降低 %1%。生产时间不变。"},
     {Effect::InfantryDiscount,"训","步兵造价降低 %1%。训练时间不变。"},
@@ -115,11 +124,12 @@ inline const Binding* binding(Effect effect) {
 }
 
 // HXF2 recordings were made before these factory and aircraft bindings.
-inline bool available(Effect e,bool mcv,int side,int version=4) {
+inline bool available(Effect e,bool mcv,int side,int version=5) {
     const auto* b=binding(e);
     if(!b || b->since>version) return false;
     switch(e) {
     case Effect::CaptureMCV: return mcv;
+    case Effect::AirSuperiority: case Effect::AirSupremacy:
     case Effect::AircraftHealth: return side>=0 && side<3;
     default: return true;
     }
@@ -171,6 +181,9 @@ inline std::string describe(const Binding& b, const Params& p) {
         if (at == std::string::npos) continue;
         int divisor=100;
         switch(b.effect) {
+        case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo: divisor=1; break;
+        case Effect::AirSuperiority: if(i==2) divisor=1; break;
+        case Effect::WarBehemoth: if(i==1) divisor=1; break;
         case Effect::Allowance: case Effect::Intuition: case Effect::FateReforge:
         case Effect::HexSupply: divisor=1; break;
         case Effect::Bonds: divisor=i==1 ? 60*TicksPerSecond : 1; break;
@@ -185,10 +198,40 @@ inline std::string describe(const Binding& b, const Params& p) {
         }
         result.replace(at, token.size(), std::to_string(values[i]/divisor));
     }
+    if(b.effect==Effect::AceProduction && p.v1>0)
+        result+="工时再降 "+std::to_string(p.v1/100)+"%。";
+    if(b.effect==Effect::RadarNetwork && p.v1>0)
+        result+="全军视野 +"+std::to_string(p.v1)+"。";
     return result;
 }
 
 inline constexpr const char* baseVehicles[]{"AMCV","SMCV","PCV","FMCV"};
+inline bool epic(std::string_view id) {
+    return id=="CNTR" || id=="GOTTER" || id=="MAD" || id=="BOID";
+}
+inline bool hero(std::string_view id) {
+    for(auto name:{"TANY","SIEG","ARMR","VOLKOV","CHITZ","MORALES","YUNRU","ASSN",
+                   "UNDER","LIBRA","SIBFIN","SICALI","EUREKA","URAGAN"})
+        if(id==name) return true;
+    return false;
+}
+inline bool logistics(std::string_view id,bool harvester) {
+    if(harvester) return true;
+    for(auto base:baseVehicles) if(id==base) return true;
+    return false;
+}
+struct Recovery {
+    Frame lastCombat=-1, next=-1;
+    void hit(Frame now) { lastCombat=now; next=-1; }
+    int tick(Frame now,bool infantry,int interval,int amount,int hp,int cap) {
+        if(hp<=0 || hp>=cap || interval<=0 || amount<=0) { next=-1; return 0; }
+        if(infantry && lastCombat>=0 && now-lastCombat<30*TicksPerSecond) return 0;
+        if(next<0) next=infantry && lastCombat>=0 ? lastCombat+30*TicksPerSecond : now+interval;
+        if(now<next) return 0;
+        next=now+interval;
+        return std::min(cap-hp,amount);
+    }
+};
 inline const char* foreignVehicle(int side, int roll) {
     if (side<0 || side>=4 || roll<0 || roll>=3) return nullptr;
     return baseVehicles[roll >= side ? roll+1 : roll];

@@ -47,6 +47,7 @@
 #include <tuple>
 #include <vector>
 
+namespace Research::Detail { void installBuildLimitChecks(); }
 namespace HexRuntime {
 namespace {
 
@@ -79,7 +80,14 @@ std::vector<hex::Facts> gFrameFacts;
 std::array<std::uint32_t, 8> gQueryState{};
 int gPriceLogCount = 0;
 int gStatLogCount = 0;
-struct UnitMods { double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
+hex::Stats gAmmo;
+int gAmmoSamples=0;
+bool gSteel=false;
+int gEpicBonus=0;
+struct UnitMods {
+    hex::runtime::Recovery recovery;
+    int sight=0, x=-1, y=-1;
+    double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
 std::map<hex::Key, UnitMods> gUnitMods;
 std::map<hex::Key,hex::runtime::Order> gOrders;
 std::set<hex::Key> gDeaths;
@@ -328,7 +336,7 @@ void closeSession() {
     gUnitMods.clear();
     gOrders.clear(); gDeaths.clear(); gKills.clear(); gLosses.clear();
     gDrainBP=10000;
-    gRuns={};
+    gRuns={}; gAmmo={}; gAmmoSamples=0; gSteel=false; gEpicBonus=0;
     gLocal = 0;
     gPanel = {};
     gView = {};
@@ -521,9 +529,10 @@ static int lineOf(TechnoTypeClass* type) {
     default: return -1;
     }
 }
+#include "ProductionTags.inc"
 static hex::Stats orderStats(TechnoTypeClass* type) {
     const int line=lineOf(type);
-    return gDriver->current().query(gLocal,categoryOf(type),type->ID,line>=0 ? &gRuns[line] : nullptr);
+    return gDriver->current().query(gLocal,categoryOf(type),type->ID,line>=0 ? &gRuns[line] : nullptr,productTags(type));
 }
 static int timeFactor(TechnoTypeClass* type,int defense,int facility) {
     if(lineOf(type)>=0) return orderStats(type).buildTimeBP;
@@ -639,6 +648,15 @@ void applyStatsToEngine() {
         gHouses[gLocal]->RecheckPower=true;
         log("power drainBP="+std::to_string(drain));
     }
+    gAmmo=session.query(gLocal,hex::Category::Other);
+    const auto limits=session.query(gLocal,hex::Category::Epic);
+    if(gSteel!=limits.productionLimitOne || gEpicBonus!=limits.buildLimitBonus) {
+        gSteel=limits.productionLimitOne;
+        gEpicBonus=limits.buildLimitBonus;
+        Research::Detail::installBuildLimitChecks();
+        gHouses[gLocal]->RecheckTechTree=true;
+        log("production limits steel="+std::to_string(gSteel)+" epic="+std::to_string(gEpicBonus));
+    }
     observeFactories();
     const auto miner=session.query(gLocal,hex::Category::Harvester);
     const auto hover=session.query(gLocal,hex::Category::Amphibious);
@@ -654,7 +672,9 @@ void applyStatsToEngine() {
         const int strength = type->Strength;
         if (strength <= 0) continue;
         const auto category=categoryOf(type);
-        auto stats = session.query(hex::House(mapped),category);
+        hex::ProductTags tags;
+        tags.flying=category==hex::Category::Vehicle && airVehicle(type);
+        auto stats = session.query(hex::House(mapped),category,{},nullptr,tags);
         if(hex::House(mapped)==gLocal && lineOf(type)>=0) {
             const auto id=unit->UniqueID;
             int flat=0,extra=0;
@@ -709,6 +729,7 @@ void applyStatsToEngine() {
         }
         // 火力与移速：原生单位倍率字段（与 Starfall 被动属性修饰同一入口）
         auto& mods = gUnitMods[unit->UniqueID];
+        if(mapped==int(gLocal)) updateFieldUnit(unit,type,stats,mods,session.frame());
         const double fireFactor = stats.firepowerBP / 10000.0;
         if (!mods.fireInit) {
             mods.fireBase = mods.fireLast = unit->FirepowerMultiplier;
@@ -1074,9 +1095,24 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3r local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3t local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
+    // Localized launchers use different display names. Also check whether
+    // all four standard war factories were disabled by the scenario.
+    std::ifstream spawn("spawn.ini",std::ios::binary);
+    for(std::string line;std::getline(spawn,line);) {
+        const auto value=trim(line);
+        if(value=="UIGameMode=Infantry Only" || value=="UIGameMode=步兵战" ||
+           value=="UIGameMode=纯步兵" || value=="UIGameMode=步兵模式" ||
+           value=="UIGameMode=步兵作战") match.infantryOnly=true;
+    }
+    int disabled=0;
+    for(auto id:{"GAWEAP","NAWEAP","YAWEAP","FAWEAP"}) {
+        auto* factory=BuildingTypeClass::Find(id);
+        if(factory && factory->TechLevel<0) ++disabled;
+    }
+    match.infantryOnly=match.infantryOnly || disabled==4;
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
     gTracker = std::make_unique<hex::FactsTracker>();
@@ -1093,7 +1129,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF4 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
+        gRecord << "HXF5 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << "\n";
         gRecord.flush();
     }
 
@@ -1291,6 +1327,53 @@ int adjustDrain(int drain,void* owner) {
     return hex::runtime::powerDrain(drain,gDrainBP);
 }
 
+int buildLimit(const void* owner,void* ptr,int base) {
+    if(gState!=State::Active || !gDriver || !ptr || gLocal>=gHouses.size() || owner!=gHouses[gLocal]) return base;
+    auto* type=static_cast<TechnoTypeClass*>(ptr);
+    if(gEpicBonus && hex::runtime::epic(type->ID) && base>0 && base<INT_MAX-gEpicBonus)
+        return base+gEpicBonus;
+    if(gSteel && base>1 && type->WhatAmI()==AbstractType::BuildingType) {
+        auto* b=static_cast<BuildingTypeClass*>(type);
+        if(b->Factory==AbstractType::InfantryType || b->Factory==AbstractType::UnitType ||
+           b->Factory==AbstractType::AircraftType || b->Helipad) return 1;
+    }
+    return base;
+}
+bool ammoActive() {
+    return gState==State::Active && (gAmmo.antiInfantry || gAmmo.antiArmor);
+}
+int adjustDamage(int amount,void* source,void* target,void* warhead) {
+    if(!ammoActive() || !source || !target || !warhead || amount<=0 || gLocal>=gHouses.size()) return amount;
+    auto* from=static_cast<TechnoClass*>(source);
+    auto* to=static_cast<TechnoClass*>(target);
+    if(from->Owner!=gHouses[gLocal] || !to->Owner || to->Owner==from->Owner ||
+       from->Owner->IsAlliedWith(to->Owner)) return amount;
+    const bool inf=to->WhatAmI()==AbstractType::Infantry;
+    if(!inf && to->WhatAmI()!=AbstractType::Unit) return amount;
+    if(!(inf?gAmmo.antiInfantry:gAmmo.antiArmor)) return amount;
+    auto* type=to->GetTechnoType();
+    if(!type) return amount;
+    // Use the game's armor table, including Ares custom armor indices.
+    const int bp=MapClass::GetTotalDamage(10000,static_cast<WarheadTypeClass*>(warhead),type->Armor,0);
+    const int pct=gAmmo.ammoPercent(inf,bp);
+    const int scaled=int(std::clamp<std::int64_t>((std::int64_t(amount)*pct+50)/100,1,INT_MAX));
+    if(traceEnabled && gAmmoSamples<30) {
+        ++gAmmoSamples;
+        log("ammo target="+std::string(type->ID)+" ratio="+std::to_string(bp)+" pct="+std::to_string(pct)+
+            " damage="+std::to_string(amount)+"->"+std::to_string(scaled));
+    }
+    return scaled;
+}
+
+void onCombat(void* victim,void* attacker) {
+    if(gState!=State::Active || !gDriver || gLocal>=gHouses.size()) return;
+    for(void* ptr:{victim,attacker}) {
+        auto* unit=static_cast<TechnoClass*>(ptr);
+        if(unit && unit->Owner==gHouses[gLocal] && unit->WhatAmI()==AbstractType::Infantry)
+            gUnitMods[unit->UniqueID].recovery.hit(gDriver->current().frame());
+    }
+}
+
 void onDestroyed(void* victimPtr,void* killerPtr) {
     if(gState!=State::Active || !gDriver || gLocal>=gHouses.size()) return;
     auto* v=static_cast<TechnoClass*>(victimPtr);
@@ -1344,7 +1427,7 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
             if(prev && lineOf(prev)==line) preview.finish(prev->ID,false);
         }
         if(preview.model!=gRuns[line].model || preview.completed!=gRuns[line].completed)
-            stats=gDriver->current().query(gLocal,categoryOf(type),type->ID,&preview);
+            stats=gDriver->current().query(gLocal,categoryOf(type),type->ID,&preview,productTags(type));
     }
     if (stats.priceBP == 10000) return price;
     const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);

@@ -156,6 +156,11 @@ struct ProductionRun {
         batch=combat ? (batch+1)%4 : 0;
     }
 };
+// Tags augment the primary class without dropping vehicle or infantry modifiers.
+struct ProductTags {
+    bool ace=false, epic=false, flying=false, logistics=false, nonCombat=false;
+    int factories=1, multipleBP=10000;
+};
 struct Stats {
     int priceBP = 10000, healthBP = 10000, speedBP = 10000, firepowerBP = 10000;
     int buildTimeBP = 10000, powerDrainBP = 10000, cooldownBP = 10000, superCooldownBP = 10000;
@@ -174,6 +179,8 @@ struct Stats {
     Frame rapidDeployFrames = 0;  // 快速部署持续帧数
     std::int64_t price(int base) const { return std::int64_t(base) * priceBP / 10000; }
     // 反步兵弹 / 穿甲弹芯：按原修正比（基点）分档乘算
+    Params infantryAmmo{},armorAmmo{};
+    int ammoPercent(bool vsInfantry,int originalBP) const;
     int ammoBP(bool vsInfantry, int originalBP) const;
 };
 
@@ -186,7 +193,7 @@ public:
     const HouseState& view(House h) const { return players_.at(h); }
     bool enabled() const { return !players_.empty(); }
     bool canReserve(House h) const {return hasFutureCommon(players_.at(h));}
-    Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr) const;
+    Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
     std::vector<Id> choicesFor(House h, const Id& card) const;
     std::string save() const;
     bool restore(const std::string& bytes);

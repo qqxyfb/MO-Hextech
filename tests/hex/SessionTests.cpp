@@ -452,6 +452,9 @@ void general() {
         g.pick("HX_U_AIR_10");
         auto s=g.session.query(0,Category::Aircraft);
         CHECK(s.priceBP==8000 && s.buildTimeBP==8000 && s.visionBonus==2 && s.healthBP==15000);
+        ProductTags t; t.flying=true;
+        auto air=g.session.query(0,Category::Vehicle,"SHAD",nullptr,t);
+        CHECK(air.priceBP==8000 && air.buildTimeBP==8000 && air.visionBonus==2 && air.healthBP==10000);
     }
     { // 指挥加速
         Game g({},subset({"HX_U_PRO_10"}));
@@ -546,6 +549,10 @@ void general() {
         auto i=g.session.query(0,Category::Infantry);
         CHECK(i.priceBP==6500 && i.buildTimeBP==6500);
         CHECK(g.session.query(0,Category::Vehicle).priceBP==12000);
+        ProductTags t; t.logistics=true;
+        CHECK(g.session.query(0,Category::Vehicle,"UMIN",nullptr,t).priceBP==10000);
+        t.nonCombat=true;
+        CHECK(g.session.query(0,Category::Infantry,"ENGINEER",nullptr,t).buildTimeBP==10000);
         CHECK(g.session.query(0,Category::MCV).priceBP==10000);
         CHECK(g.session.query(0,Category::Harvester).priceBP==10000);
     }
@@ -616,6 +623,14 @@ void general() {
         g.pick("HX_U_STR_14");
         auto s=g.session.query(0,Category::Epic);
         CHECK(s.priceBP==8500 && s.buildLimitBonus==1 && s.heroEpicMultiFactory);
+        ProductTags t; t.epic=true; t.multipleBP=8500;
+        CHECK(g.session.query(0,Category::Vehicle,"CNTR",nullptr,t).buildTimeBP==10000);
+        t.factories=3;
+        const auto epic=g.session.query(0,Category::Vehicle,"CNTR",nullptr,t);
+        CHECK(epic.priceBP==8500 && epic.buildTimeBP==7225 && epic.buildLimitBonus==1);
+        t.epic=false; t.ace=true;
+        CHECK(g.session.query(0,Category::Infantry,"TANY",nullptr,t).buildTimeBP==7225);
+        CHECK(g.session.query(0,Category::Vehicle,"MWF").buildLimitBonus==0);
     }
     { // T4 试产
         Game g({},subset({"HX_U_STR_11"}));
@@ -652,6 +667,8 @@ void general() {
         g.open();
         g.pick("HX_U_UNI_02");
         auto s=g.session.query(0,Category::Vehicle);
+        CHECK(s.ammoPercent(true,0)==100 && s.ammoPercent(true,1999)==150);
+        CHECK(s.ammoPercent(false,5001)==105 && s.ammoPercent(false,5000)==120);
         CHECK(s.ammoBP(true,0)==0);
         CHECK(s.ammoBP(true,1000)==1500);
         CHECK(s.ammoBP(true,2000)==2400);
@@ -805,7 +822,7 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4") throw std::runtime_error("bad recording header");
+    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4" && tag != "HXF5") throw std::runtime_error("bad recording header");
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -818,6 +835,7 @@ void replayRecording() {
     f >> seed >> houses >> fp >> cards;
     CHECK(fp == defs.fingerprint() && cards == defs.all().size());
     Match m; m.seed = seed; m.houses = houses;
+    if(tag=="HXF5") { f>>m.infantryOnly; CHECK(f); }
     CardSession session(defs, m);
     std::string line; int frames = 0; bool matched = false;
     std::vector<Intent> pending;
@@ -859,7 +877,7 @@ void replayRecording() {
                     loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
                     facts[h].losses.push_back(loss);
                 }
-                if(tag=="HXF4") {
+                if(tag=="HXF4" || tag=="HXF5") {
                     int count=0;
                     in>>count;
                     CHECK(in && count>=0 && count<=65536);
@@ -1125,7 +1143,18 @@ void universalRuntime() {
             for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
         }
     }
-    CHECK(enabled==34);
+    CHECK(enabled==43);
+    CHECK(!runtime::available(Effect::AceProduction,true,0,4));
+    CHECK(!runtime::available(Effect::AirSuperiority,true,3));
+    CHECK(runtime::epic("GOTTER") && !runtime::epic("MWF") && runtime::hero("TANY"));
+    CHECK(runtime::logistics("AMCV",false) && runtime::logistics("UMIN",true));
+    runtime::Recovery med;
+    med.hit(5);
+    CHECK(!med.tick(454,true,100,20,55,100));
+    CHECK(med.tick(455,true,100,20,55,100)==20);
+    CHECK(!med.tick(456,true,100,20,75,100));
+    CHECK(med.tick(555,true,100,20,95,100)==5);
+    CHECK(!med.tick(655,true,100,20,0,100));
     CHECK(runtime::powerDrain(100,6500)==65 && runtime::powerDrain(30,7500)==23);
     CHECK(runtime::speedBP(10000,1,0,6)==11667 && runtime::speedBP(12500,3,4000,6)==16000);
     CHECK(runtime::transport("SEAT") && !runtime::transport("MTNK"));

@@ -42,16 +42,16 @@ CardSession::Exchanges CardSession::exchanges(const HouseState& p,Effect effect,
     return result;
 }
 
-int Stats::ammoBP(bool vsInfantry, int originalBP) const {
-    const int level = vsInfantry ? antiInfantry : antiArmor;
-    if (!level || originalBP <= 0) return originalBP;
-    int mul;
-    if (level == 2) mul = originalBP > 5000 ? 110 : (originalBP >= 2000 ? 130 : 160);
-    else mul = originalBP > 5000 ? 105 : (originalBP >= 2000 ? 120 : 150);
-    return originalBP * mul / 100;
+int Stats::ammoPercent(bool vsInfantry,int originalBP) const {
+    const auto& pr=vsInfantry?infantryAmmo:armorAmmo;
+    if(originalBP<=0 || !(vsInfantry?antiInfantry:antiArmor)) return 100;
+    return originalBP>5000 ? pr.v1 : originalBP>=2000 ? pr.v2 : pr.v3;
+}
+int Stats::ammoBP(bool vsInfantry,int originalBP) const {
+    return int(std::int64_t(originalBP)*ammoPercent(vsInfantry,originalBP)/100);
 }
 
-Stats CardSession::query(House h, Category category,const Id& model,const ProductionRun* run) const {
+Stats CardSession::query(House h, Category category,const Id& model,const ProductionRun* run,ProductTags tags) const {
     Stats s;
     if (players_.empty()) return s;
     const auto& p = players_.at(h);
@@ -129,7 +129,7 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             }
             break;
         case Effect::AirSuperiority:
-            if (category == Category::Aircraft) {
+            if (category == Category::Aircraft || tags.flying) {
                 mul(priceBP, 10000 - pr.v1);
                 mul(timeBP, 10000 - pr.v2);
                 vision += pr.v3;
@@ -163,7 +163,7 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             fireAdd += int(p.debtExpiry.size()) * pr.v1;
             break;
         case Effect::AirSupremacy:
-            if (category == Category::Aircraft) {
+            if (category == Category::Aircraft || tags.flying) {
                 mul(priceBP, 10000 - pr.v1);
                 mul(timeBP, 10000 - pr.v1);
             }
@@ -172,7 +172,7 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             if (category == Category::Vehicle && batch) mul(timeBP, 10000 - pr.v1);
             break;
         case Effect::WarBehemoth:
-            if (category == Category::Epic) {
+            if (category == Category::Epic || tags.epic) {
                 mul(priceBP, 10000 - pr.v1);
                 s.buildLimitBonus += pr.v2;
             }
@@ -189,14 +189,17 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             break;
         case Effect::AceProduction:
             s.heroEpicMultiFactory = true;
-            if (up && (category == Category::Hero || category == Category::Epic))
-                mul(timeBP, 10000 - pr.v1);
+            if (tags.ace || tags.epic || category == Category::Hero || category == Category::Epic) {
+                if(tags.multipleBP>0 && tags.multipleBP<10000)
+                    for(int n=1;n<tags.factories && timeBP>1;++n) mul(timeBP,tags.multipleBP);
+                if(up) mul(timeBP, 10000 - pr.v1);
+            }
             break;
         case Effect::TotalMobilization:
-            if (category == Category::Infantry) {
+            if (category == Category::Infantry && !tags.ace && !tags.nonCombat) {
                 mul(priceBP, 10000 - pr.v1);
                 mul(timeBP, 10000 - pr.v1);
-            } else if (category == Category::Vehicle) {
+            } else if (category == Category::Vehicle && !tags.logistics) {
                 mul(priceBP, 10000 + pr.v2);
             }
             break;
@@ -210,8 +213,8 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
         case Effect::DeathMarch:
             if (category == Category::Vehicle) healthAdd += pr.v4;
             break;
-        case Effect::AntiInfantryAmmo: s.antiInfantry = up ? 2 : 1; break;
-        case Effect::AntiArmorAmmo: s.antiArmor = up ? 2 : 1; break;
+        case Effect::AntiInfantryAmmo: s.infantryAmmo=pr; s.antiInfantry = up ? 2 : 1; break;
+        case Effect::AntiArmorAmmo: s.armorAmmo=pr; s.antiArmor = up ? 2 : 1; break;
         case Effect::RapidDeploy:
             if (category == Category::Infantry || category == Category::Vehicle) {
                 s.rapidDeployBP = pr.v1;

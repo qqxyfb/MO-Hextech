@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw
 from math import sin, cos, pi
 
 root = Path(__file__).resolve().parents[1]
-atlas = Image.new("RGB", (600, 960), "#081320")
+atlas = Image.new("RGB", (600, 1080), "#081320")
 styles = ["#081320","#112b41","#31617a","#58cdee","#f0fbff","#ffc868","#f07142","#61ecaf"]
 icons = []
 def poly(points, ink=3):
@@ -101,8 +101,20 @@ def build(key):
     if key=="拍":tread();clock(15,12,10)
     if key=="量":tread();coin(11,12);coin(21,12)
     if key=="批":tread();chevron(10,3);chevron(4,5)
+    if key=="靶":
+        for r,c in [(12,4),(9,1),(6,3),(3,5)]:disk(16,16,r,c)
+        line([(16,3),(16,10)],5);line([(22,16),(29,16)],5)
+    if key=="破":shield(16,16,12,3);line([(26,4),(13,17),(20,17),(9,28)],5,3)
+    if key=="冠":tread();star(16,11,10,5);gem(16,11,4,4)
+    if key=="医":disk(16,16,13,7);disk(16,16,10,1);cross(16,16)
+    if key=="纳":tread();gem(16,11,9,7);cross(16,11)
+    if key=="空":chevron(14,3);chevron(8,4);gem(16,9,6,5)
+    if key=="众":
+        for x,y,c in [(8,13,3),(24,13,3),(16,9,5)]:disk(x,y,4,c);box(x-4,y+5,9,10,c)
+    if key=="钢":tread();box(6,10,15,8,4);box(19,10,10,3,5);chevron(3,3)
+    if key=="兽":shield(16,16,14,5);tread();star(16,12,8,4)
     if key=="徽":shield(16,16,13);gem(16,16,7)
-for n,key in enumerate("资产训兵甲翼建锐速防固图抽闪重援债选侦铸炼补师升赌运疾电赏血螳魂拍量批徽"):
+for n,key in enumerate("资产训兵甲翼建锐速防固图抽闪重援债选侦铸炼补师升赌运疾电赏血螳魂拍量批靶破冠医纳空众钢兽徽"):
     im=Image.new("P",(32,32));d=ImageDraw.Draw(im)
     poly([(16,0),(30,8),(30,24),(16,31),(1,24),(1,8)],2)
     poly([(16,2),(28,9),(28,23),(16,29),(3,23),(3,9)],1)

@@ -37,7 +37,7 @@ void firstFrame(hex::WorldPort& world) {
 
 - 57 张通用卡全部有固定处理器，数值与升级在 [HEXCore.ini](../../config/HEXCore.ini)，升级结算遵循 11 号 §6.1（海克斯大师 > 海克斯补给自带升级 > 卡牌精炼预留；海克斯直觉只补差额）。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*/Upgrade*` 参数。尚未加入阵营池映射、时机权重、落后升档和八种主战术的原生执行。
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、升级标记、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
-- 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 限定 15 种处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
-- [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车与侦察。未接入的维修与其他事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。
-- 新录制使用 HXF4，每席损失列表后追加击杀数和每次击杀的建筑标志、造价、科技标志、史诗标志和型号。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 按版本恢复 HXF1 至 HXF3 的旧卡池。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
+- 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 限定 43 种处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
+- [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车、区域维修与侦察。其他未接入事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。
+- 新录制使用 HXF5，头部末尾新增纯步兵模式标志，每席损失列表后追加击杀数和每次击杀的建筑标志、造价、科技标志、史诗标志和型号。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 按版本恢复 HXF1 至 HXF4 的旧卡池。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
 - 实机证据与缺口见[验收记录](../../docs/25_运行时重构与实机验收.md)。原生存档流、AI 和网络传输仍待接入。

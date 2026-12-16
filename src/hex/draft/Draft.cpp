@@ -19,7 +19,7 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     }
     if (match_.infantryOnly) {
         switch (c.effect) {
-        case Effect::VehicleHealth: case Effect::Discount: case Effect::Blitz: case Effect::Heavy:
+        case Effect::AntiArmorAmmo: case Effect::VehicleHealth: case Effect::Discount: case Effect::Blitz: case Effect::Heavy:
         case Effect::Mantis: case Effect::Immortal: case Effect::AirSuperiority:
         case Effect::AirSupremacy: case Effect::SteelTorrent: case Effect::DeathMarch:
         case Effect::WarBehemoth: case Effect::TotalMobilization: case Effect::AircraftHealth:

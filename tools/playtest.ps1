@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
-    [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3r',
+    [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory','Combat','Industry')] [string]$Pool='Focus',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3t',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
@@ -46,6 +46,10 @@ function Start-IsolatedSession {
         if ($Pool -ne 'Full') {
             $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } elseif ($Pool -eq 'Health') {
                 'UNI_06','UNI_08','PRO_02'
+            } elseif ($Pool -eq 'Combat') {
+                'UNI_01','UNI_02','UNI_07','UNI_10','UNI_12','AIR_10','STR_02','UNI_06','UNI_08','ECO_03'
+            } elseif ($Pool -eq 'Industry') {
+                'PRO_04','UNI_07','ECO_03','ARM_11','AIR_10','STR_14','STR_03','STR_02','ECO_04'
             } elseif ($Pool -eq 'Factory') {
                 'PRO_01','ECO_12','UNI_05','TAC_10','STR_08'
             } elseif ($Pool -eq 'Upgrade') {
@@ -85,7 +89,7 @@ function Start-IsolatedSession {
 }
 if ($Defense90 -and ($Mode -eq 'Moee' -or $Pool -eq 'Training' -or $Review -or $PrepareOnly)) { throw 'Defense90 requires a live HEX session.' }
 if ($Review) {
-    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health|Upgrade|Salvage|Factory)$') { throw 'Expected a session folder name' }
+    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health|Upgrade|Salvage|Factory|Combat|Industry)$') { throw 'Expected a session folder name' }
     $Mode=$Matches[1]
     $run=Join-Path $root "build\evidence\$Review"
 } else {

@@ -11,6 +11,10 @@ void onPause();
 void onResume();
 void onFrame();
 int adjustDrain(int drain,void* owner);
+int buildLimit(const void* owner,void* type,int base);
+bool ammoActive();
+int adjustDamage(int amount,void* source,void* target,void* warhead);
+void onCombat(void* victim,void* attacker);
 void onDestroyed(void* victim,void* killer);
 void onMainLoop();
 // R06: production price hook (0x711F46). Applies query(house, category).priceBP.
