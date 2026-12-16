@@ -6,6 +6,7 @@
 #include "hex/world/FactsTracker.h"
 #include "hex/integration/FrameDriver.h"
 #include "UnitHealth.h"
+#include "hex/integration/DisplayApi.h"
 #include "ResearchText.h"
 #include "ConfigText.h"
 
@@ -92,6 +93,9 @@ bool gInFrame = false;
 bool gCaptured = false;
 bool gDefenseTest = false;
 bool gMoee = false;
+bool gDisplayV1 = false;
+int gDisplaySamples = 0, gTimeSamples = 0;
+hxdisplay::Health gLastDisplay{};
 struct TooltipState {
     std::wstring shown;
     int original=-1, bp=0;
@@ -302,6 +306,9 @@ void closeSession() {
     products.clear();
     gTooltip={};
     gMoee=false;
+    gDisplayV1=false;
+    gDisplaySamples=gTimeSamples=0;
+    gLastDisplay={};
     lastPower=-1;
     traceEnabled=false;
     gTracker.reset();
@@ -971,9 +978,11 @@ void activateScenario() {
     gDefenseTest=traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
         GetEnvironmentVariableA("HEX_QA_DEFENSE90",trace,sizeof(trace))==1 && trace[0]=='1';
     if(gDefenseTest) log("qa defense override=1000 minimum=1");
-    gMoee=GetModuleHandleW(L"MOExperience.dll")!=nullptr;
-    log("runtime profile=HX3 build=hx3m local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
-        " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee));
+    const auto moee=GetModuleHandleW(L"MOExperience.dll");
+    gMoee=moee!=nullptr;
+    gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
+    log("runtime profile=HX3 build=hx3n local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+        " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
@@ -1174,6 +1183,7 @@ void onMainLoop() {
 }
 
 
+#include "hex/starfall/DisplayApi.inc"
 #include "hex/starfall/ProductionTooltip.inc"
 #include "hex/starfall/PanelAdapter.inc"
 

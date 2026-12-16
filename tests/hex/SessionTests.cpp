@@ -1,4 +1,5 @@
 #include "hex/ui/CardPanel.h"
+#include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
 #include "hex/world/FactsTracker.h"
@@ -873,6 +874,35 @@ void replayRecording() {
     }
     CHECK(frames > 0 && matched);
 }
+void displaySuite() {
+    using namespace hxdisplay;
+    Health hp{135,135,135}, pool{148,148,135};
+    Api api{1,sizeof(Api),[](void* obj,Health* value) -> int32_t {
+        *value=*static_cast<Health*>(obj);
+        return 1;
+    },[](void*,int32_t frames) -> int32_t { return estimate(frames,1000); }};
+    CHECK(!read(nullptr,&pool,hp) && hp.maximum==135);
+    CHECK(!read(&api,nullptr,hp));
+    CHECK(read(&api,&pool,hp) && hp.maximum==148 && hp.maximum-hp.base==13);
+    pool.current=71;
+    CHECK(read(&api,&pool,hp) && hp.current==71 && hp.maximum==148);
+    pool.current=150;
+    CHECK(!read(&api,&pool,hp) && hp.current==71);
+    CHECK(seconds(&api,&pool,260)==2 && seconds(nullptr,&pool,260)==17);
+    CHECK(estimate(260,8000)==14 && estimate(54,1000)==1);
+    CHECK(estimate(269,10000)==17 && estimate(0,1000)==0);
+    api.version=2;
+    CHECK(!compatible(&api) && seconds(&api,&pool,260)==17);
+    api.version=1;
+    api.size=4;
+    CHECK(!compatible(&api));
+    api.size=sizeof(Api);
+    api.seconds=[](void*,int32_t) -> int32_t { return -1; };
+    CHECK(seconds(&api,&pool,260)==17);
+    api.health=nullptr;
+    CHECK(!compatible(&api));
+}
+
 void runtimeSuite() {
     runtime::RadarWatch watch;
     CHECK(!watch.probeDue(0) && watch.firstReveal(42));
@@ -1325,7 +1355,7 @@ int main(int argc,char** argv) {
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
             {"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
-            {"effects",effects},{"general",general},{"draftops",draftOps},{"worldfacts",worldFacts},{"runtime",runtimeSuite},{"panel",panelSuite},
+            {"effects",effects},{"general",general},{"draftops",draftOps},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();

@@ -35,7 +35,7 @@ static TechnoTypeClass* tooltipType(std::wstring_view text,int defense,int facil
 }
 
 void beforeTooltipDraw(void* data) {
-    if(!gMoee || gState!=State::Active || !gDriver || !data) return;
+    if(gDisplayV1 || !gMoee || gState!=State::Active || !gDriver || !data) return;
     auto* tip=CCToolTip::Instance;
     if(!tip || !tip->CurrentToolTip || !tip->IsActive) return;
     // Use the exact data about to be drawn, including the first paint.

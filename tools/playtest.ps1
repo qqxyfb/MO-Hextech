@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
-    [ValidateSet('Focus','Full','Training')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3m',
+    [ValidateSet('Focus','Full','Training','Health')] [string]$Pool='Focus',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3n',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
@@ -33,13 +33,20 @@ function Start-IsolatedSession {
     function Get-SessionFiles {
         Get-ChildItem -LiteralPath $qa -File | Where-Object Name -Match '^(HEXCore\.log|HEXCore-HX3(-\d+-\d+)?\.facts|syringe\.log|MOExperience\.log)$'
     }
+    if ($Mode -ne 'Hex' -and (Test-Path -LiteralPath "$art\MOExperience.dll")) {
+        Copy-Item -LiteralPath "$qa\MOExperience.dll" -Destination $prior.FullName
+        Copy-Item -LiteralPath "$art\MOExperience.dll" -Destination $qa
+        'displayV1=1' | Set-Content "$run\display.txt"
+    }
     Get-SessionFiles | Move-Item -Destination $prior.FullName
     if ($Mode -ne 'Moee') {
         $modules+=' -i=HEXCore.dll'
         foreach ($file in 'HEXCore.dll','HEXCore.mix') { Copy-Item -LiteralPath "$art\$file" -Destination $qa }
         $config=[IO.File]::ReadAllText("$art\HEXCore.ini")
         if ($Pool -ne 'Full') {
-            $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } else { 'PRO_03','UNI_07','ECO_03','INF_10' }
+            $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } elseif ($Pool -eq 'Health') {
+                'UNI_06','UNI_08','PRO_02'
+            } else { 'PRO_03','UNI_07','ECO_03','INF_10' }
             $cards=[regex]::Matches($config,'(?ms)^\[HX_U_('+($ids -join '|')+')\].*?(?=^\[|\z)')
             if ($cards.Count -ne $ids.Count) { throw "$Pool cards missing" }
             $config=($cards | ForEach-Object { $_.Value.TrimEnd() }) -join "`r`n`r`n"
@@ -72,7 +79,7 @@ function Start-IsolatedSession {
 }
 if ($Defense90 -and ($Mode -eq 'Moee' -or $Pool -eq 'Training' -or $Review -or $PrepareOnly)) { throw 'Defense90 requires a live HEX session.' }
 if ($Review) {
-    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training)$') { throw 'Expected a session folder name' }
+    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health)$') { throw 'Expected a session folder name' }
     $Mode=$Matches[1]
     $run=Join-Path $root "build\evidence\$Review"
 } else {
@@ -84,7 +91,7 @@ $summary="$run\summary.txt"
 if (Test-Path "$run\modules.txt") { Get-Content "$run\modules.txt" | Add-Content $summary }
 foreach ($file in 'syringe.log','MOExperience.log','HEXCore.log') {
     if (Test-Path -LiteralPath "$run\$file") {
-        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (power |qa |tooltip |fast-step |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
+        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (display |power |qa |tooltip |fast-step |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
             ForEach-Object { $_.Line } | Add-Content $summary
     }
 }
@@ -92,6 +99,13 @@ $failed=!(Select-String -LiteralPath $summary -SimpleMatch 'Done with exit code 
 if ($Mode -ne 'Hex' -and !(Select-String -LiteralPath $summary -Pattern 'MOExperience .+ start' -Quiet)) { $failed=$true }
 if ($Mode -ne 'Moee') {
     if ($Mode -eq 'Both' -and !(Select-String -LiteralPath $summary -SimpleMatch 'moee=1' -Quiet)) { $failed=$true }
+    if ($Mode -eq 'Both' -and (Test-Path "$run\display.txt")) {
+        if (!(Select-String -LiteralPath $summary -SimpleMatch 'moee=1 displayV1=1' -Quiet)) { $failed=$true }
+        if ($run -like '*-Health' -and !(Select-String -LiteralPath $summary -SimpleMatch 'display health id=' -Quiet)) {
+            'REVIEW: no health callback. Pick a health card and select a matching unit.' | Add-Content $summary
+            $failed=$true
+        }
+    }
     if (Select-String -LiteralPath $summary -Pattern 'HEXCore: (reject|advance rejected|match disabled|adapter error|cmd frame=.*result=(?!Ok))' -Quiet) {
         'REVIEW: rejected or failed commands. Replay checks core state only.' | Add-Content $summary
         $failed=$true

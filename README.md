@@ -2,7 +2,9 @@
 
 **《心灵终结 3.3.6》（Mental Omega，基于 YR 1.001 + Ares 3.0）的玩法扩展插件**—— 用「海克斯卡片」给遭遇战加一层可配置的构筑玩法。
 
-> **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. Designed to run **standalone** and to **coexist with [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements)** without touching either the game binary or the other plugin.
+> **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
+
+**整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。hx3n 集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
 
 | 项 | 状态 |
 |---|---|
@@ -17,7 +19,7 @@
 
 ## 一、这个项目做什么
 
-MO 的乐趣是"按阵营打套路"；本项目在**不改任何游戏文件**的前提下，给一局遭遇战加一层"构筑"：
+MO 的乐趣是"按阵营打套路"；本项目在**不改游戏主程序和原版资源**的前提下，给一局遭遇战加一层"构筑"：
 
 - **拿卡**：开局 1 张；3 个时间点各 1 张（3:00 / 8:00 / 14:00）；建成 3 个科技节点（T2 / T3 / T3.5）后各充能 5 分钟领取；再自费买 3 档。
 - **品质**：普通 / 稀有 / 炫彩。十个基础槽在未升档时为 **4 普 / 3 稀 / 3 炫**。
@@ -28,35 +30,35 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改任何游戏文件**�
 
 ---
 
-## 二、兼容性立场（三条红线）
+## 二、兼容性与安装方式
 
 1. **不修改 `gamemd.exe`**，不改 MO 的任何 MIX / `rulesmo.ini`。所有配置走独立 `HEXCore.ini`。
-2. **不修改其它插件**：与 MOEE 共存时，MOEE 的二进制零改动；冲突点由独立桥 DLL 独占转发。
+2. **同包安装**。MOEE 从固定的授权源码构建，补丁与玩法逻辑独立维护。安装器备份旧文件并保留已有设置。
 3. **可单独游玩**：不装 MOEE 也能完整运行；反之卸载本插件也不影响 MOEE。
 
 | 环境 | 说明 |
 |---|---|
 | `gamemd.exe` | YR 1.001。上游存在 CRC 校验，已加入本地版本白名单（实测本机为换壳版 `0x1B499086`，而 hook 落点 322/322 全部合法，代码映像一致） |
 | `Ares.dll` | MO 自带的 Ares 3.0 系 |
-| `Syringe.exe` | 扫游戏根目录 `*.dll`，读 PE 段 `.syhks00` 逐条挂钩 → **新 DLL 丢根目录即生效，无需改启动参数/`.inj`** |
-| `MOExperience.dll` | MOEE，仅做只读参考与共测，不改其二进制 |
+| `SyringeEx.exe` | 本机正式客户端使用的启动器，整合包不包含启动器 |
+| `MOExperience.dll` | MagicShiba 的 MOEE 适配版，动态读取海克斯生命和工时 |
 | `AutoLoad_nolog.dll` | MO_AutoLoad，若安装 |
 
 ---
 
 ## 三、目标架构
 
-下图为目标部署结构。单机 DLL 已在隔离副本运行，兼容桥仍处于设计阶段。
+当前单机整合版不需要独立桥。客户端启动配置见[安装说明](docs/26_安装与还原.md)。
 
 ```
 gamemd.exe                 原样，不修改
 ├─ Ares.dll                MO 自带
 ├─ AutoLoad_nolog.dll      MO_AutoLoad（可选）
-├─ MOExperience.dll        MOEE（二进制零改动）
+├─ MOExperience.dll        MOEE 适配版，随包提供
 ├─ HEXCore.dll             ★ 玩法运行时（Starfall 上游 fork，裁剪版）
 ├─ HEXCore.mix             ★ UI 资源（不覆盖任何 MO MIX）
 ├─ HEXCore.ini             ★ 玩法配置（独立文件）
-└─ HEXBridge.dll           ★ 独立冲突桥（仅在两扩展同时存在时转发生效）
+└─ MOExperienceResources/  MOEE 语言文件，设置保存在 MOExperience.ini
 ```
 
 **运行时分三层借用上游 [Starfall Lab](https://github.com/windswhisper/starfall)**（LGPL-3.0）：
@@ -67,9 +69,7 @@ gamemd.exe                 原样，不修改
 | 表达层 | 被动 / 持续状态 / 主动技能 / 科研项目的 INI 描述语言与执行器 | 复用语法，**配置全部为 MO 原创** |
 | 状态层 | 自有存档流、每帧子系统顺序、场景重置 | 复用（联机同步与读档的地基） |
 
-**冲突桥**：与 MOEE 的地址级冲突仅 1 处 —— `0x6DD8B0`（`TActionClass::Execute`，6 字节）。
-计划由桥独占该地址，按序转发 MOEE 的 `TAction_UISkin`（`ActionKind=900`）与我们的处理（`9600–9602`），
-独占、转发与降级条件待 C01 验证。详见 [docs/00_实施方案.md](docs/00_实施方案.md) §4。
+当前 HEXCore 已让出双方上游重叠的地图动作入口。显示接口独立于地图动作转发，旧版桥设计见 [docs/00_实施方案.md](docs/00_实施方案.md)。
 
 ---
 
@@ -112,6 +112,7 @@ third_party/                上游依赖版本固定与许可说明（源码不�
 | 测试 | 自备正版 YR + MO 3.3.6 的一份游戏目录 |
 
 ```bash
+git clone https://github.com/MagicShiba/MO_ExperienceEnhancements.git repos/MOEE
 git clone https://github.com/windswhisper/starfall.git repos/starfall
 cd repos/starfall && git checkout 661d1847a101a5b42f8a65a8e11c774df09e6afd
 git submodule update --init -- references/Phobos/YRpp
@@ -128,7 +129,7 @@ git submodule update --init -- references/Phobos/YRpp
 .\tools\build_core.cmd
 ```
 
-脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部 12 组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
+脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部 13 组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
 
 ```powershell
 cmake -S . -B build/cmake-x86 -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -140,14 +141,15 @@ ctest --test-dir build/cmake-x86 --output-on-failure
 
 ### 5.3 单机隔离测试
 
-先按[实机验收说明](docs/25_运行时重构与实机验收.md)准备独立测试副本。以下命令使用 PowerShell 7。构建目录必须是新名称，已构建时直接执行第二行。
+先按[实机验收说明](docs/25_运行时重构与实机验收.md)准备独立测试副本。以下命令使用 PowerShell 7。构建目录必须是新名称，构建整合版需要 MinGW i686，环境变量 `MOE_MINGW` 指向其 bin 目录。已有完整构建时直接执行最后一行。
 
 ```powershell
-.\tools\build_runtime.cmd hx3m integrated
+.\tools\build_runtime.cmd hx3n integrated
+python tools/build_moee.py hx3n
 .\tools\playtest.cmd -Mode Both -Pool Focus
 ```
 
-按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。当前版本仅用于单人遭遇战测试。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
+按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。`-Pool Health` 验证步兵体格、载具体格和工事速成。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。当前版本仅用于单人遭遇战测试。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
 
 ### 5.4 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
 
@@ -229,7 +231,7 @@ python tools/hook_audit.py \
 |---|---|
 | DLL 放进去没反应 | ① 文件名/路径不对；② DLL 未含 `.syhks00` 段（Syringe 靠扫描该段挂钩）；③ 看 `HEXCore.log` |
 | 加载即退出，日志 `E_FAIL` | 检查 0001 支持的两个版本以及加载日志，保留原始游戏文件 |
-| 侧栏皮肤/MOEE 某项设置突然失效 | 典型的"同址 hook 被覆盖"。删掉 `HEXBridge.dll` 会回到"后挂钩者生效"，或跑一次审计看冲突 |
+| 侧栏皮肤/MOEE 某项设置突然失效 | 检查是否重复加载了不同版本，核对 MOExperience.ini 和 HEXCore.log 中的 displayV1 标志 |
 | 中文乱码（脚本输出） | `.bat` 需 CRLF + 纯 ASCII；源码 UTF-8 无 BOM |
 | 联机不同步 | 双方 DLL / 配置 / 资源必须完全一致；本插件不支持"单边安装" |
 | 战役里没反应 | 有意为之：战役内全部玩法入口静默，避免污染 MO 战役脚本 |
@@ -248,5 +250,5 @@ python tools/hook_audit.py \
 - 自有代码与补丁：**LGPL-3.0-only**（[LICENSE](LICENSE) / [COPYING](COPYING)），与上游保持一致。
 - 上游：[Starfall Lab](https://github.com/windswhisper/starfall)（windswhisper）、
   [YRpp](https://github.com/Phobos-developers/YRpp)（Phobos Developers）、
-  [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements)（MagicShiba，共存对象，未修改）。
+  [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements)（MagicShiba，按作者授权整合，适配补丁位于 `patches/moee/`）。
 - 《心灵终结》版权归 Mentalmeisters 所有；本项目与官方无关。
