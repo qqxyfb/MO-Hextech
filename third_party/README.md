@@ -19,15 +19,21 @@ git submodule update --init -- references/Phobos/YRpp
 
 `repos/` 已在 `.gitignore` 中排除。
 
-## 计划中的改动
+## 补丁状态（R02–R07 已落地，详见 patches/README.md）
 
-改动计划以补丁形式存放于 `patches/`，每个补丁只做一件事，便于上游升级时 rebase：
+实际补丁位于 `patches/`，由 `tools/build_runtime.cmd` 在构建副本上按文件名顺序 `git apply`：
 
-| 补丁 | 目的 |
-|---|---|
-| `0001-relax-exe-crc-gate` | 放宽 `SYRINGE_HANDSHAKE` 的 `exeCRC` 硬校验（本机为换壳版 `0x1B499086`），改为白名单 + 日志；**不改 `gamemd.exe`** |
-| `0002-detach-taction-hook` | 去掉 `0x6DD8B0` 的自挂钩，改为导出 `HEXCore_OnTAction`，把该地址让给独立桥 |
-| `0003-trim-modules` | 只编核心运行时（去掉 ActSp / ArtSp / Logistics），实际数量待构建验证 |
-| `0004-rename-hexcore` | 产物改名 `HEXCore.dll` / `HEXCore.mix`，避免与上游同名覆盖 |
+| 补丁 | 状态 | 目的 |
+|---|---|---|
+| `0001-relax-exe-crc-gate` | 已应用 | 放宽 `SYRINGE_HANDSHAKE` 的 `exeCRC` 校验为白名单 + 日志；不改 `gamemd.exe` |
+| `0002-detach-taction-hook` | 已应用 | 去掉 `0x6DD8B0` 自挂钩，改为导出 `HEXCore_OnTAction` |
+| `0003-trim-modules` | 未应用（评审后保留模块） | 裁剪需同步改存档流与 80+ 处引用，暂保留 |
+| `0004-rename-hexcore` | 已应用 | 产物/日志/资源改名 `HEXCore.*` |
+| `0005-disable-upstream-research` | 已应用 | 关闭上游科研入口与示例奖励 |
+| `0006-log-scenario-lifecycle` | 已应用 | 进程启动记录 `runtime init` |
+| `0007-hex-runtime-adapter` | 已应用 | 场景/暂停/读档/存档/帧钩子与 `HexRuntime` 接入 |
+| `0008-hex-production-price` | 已应用 | `0x711F46` 按 `priceBP` 调整生产价格 |
+| `0009-hex-buildtime-hook` | 已应用 | `0x4C9FB0` 按 `buildTimeBP` 调整建造时间 |
+| `0010-hex-panel-hooks` | 已应用 | `ResearchUI` 绘制/鼠标入口调用 `drawPanel/panelMouse` |
 
-> 补丁尚未落地（P0 阶段工作）。补丁生成后此处会更新为可直接 `git apply` 的文件清单。
+隔离加载必需 **SyringeEx v0.1.0.4**（<https://github.com/Phobos-developers/SyringeEx>）：MO 自带 Syringe 0.7.3.0 mo 与 Starfall 0.48 不兼容，加载即崩。
