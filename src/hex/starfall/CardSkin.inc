@@ -5,9 +5,21 @@ void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* 
     auto* surface=DSurface::Composite;
     RectangleStruct rect{x,y,w,h};
     drawCardSkin(rect,surface);
-    const int accent=tier==2?color(251,198,106):tier==1?color(91,209,255):color(220,231,239);
+    const int accent=tier==2?color(253,194,113):tier==1?color(91,209,255):color(200,219,238);
+    auto strip=[&](int px,int py,int width,int height,int tint) {
+        RectangleStruct line{px,py,width,height};surface->FillRect(&line,tint);
+    };
+    const int phase=int((GetTickCount64()/18+x)%144);
+    const int pulse=std::abs(72-phase);
+    const int light=selected?color(90,175+pulse,160+pulse):hover?color(176+pulse,192+pulse/2,240):accent;
     const int edge=selected?color(88,254,191):hover?color(252,250,220):accent;
     surface->DrawRect(&rect,edge);
+    for(int side:{0,1}) {
+        strip(x+(side?w-6:4),y+12,2,28,light);
+        strip(x+(side?w-38:10),y+h-7,28,2,light);
+    }
+    if(selected || hover || tier==2)
+        strip(x+10+(w-46)*phase/144,y+5,26,2,light);
     if(selected || hover) {
         RectangleStruct inset{x+3,y+3,w-6,h-6};
         surface->DrawRect(&inset,edge);
@@ -19,6 +31,9 @@ void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* 
     const int glyphSize=std::clamp(size/3,13,28);
     centered(ConfigText::displayText(icon),badge,badge.Y+(size-glyphSize)/2-2,accent,glyphSize,surface);
     const int titleY=y+h*43/100;
+    const int wing=std::max(4,(w-104)/2);
+    strip(x+14,titleY+33,wing,1,accent);
+    strip(x+w-14-wing,titleY+33,wing,1,accent);
     centered(ConfigText::displayText(title),rect,titleY,color(252,251,241),w<162?16:20,surface);
     centered(tier==2?L"★  炫彩":tier==1?L"◆  稀有":L"●  普通",
              rect,y+h*43/100+26,accent,14,surface);

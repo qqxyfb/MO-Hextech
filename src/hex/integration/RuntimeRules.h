@@ -3,6 +3,20 @@
 #include <algorithm>
 
 namespace hex::runtime {
+// SpySatActive belongs to the engine. An unpowered or absent satellite must
+// never cause repeated satellite acquisition and loss notifications.
+struct RadarWatch {
+    Frame first=-1,next=0;
+    bool firstReveal(Frame now) {
+        if(first>=0) return false;
+        first=now; next=now+1; return true;
+    }
+    bool probeDue(Frame now) {
+        if(first<0 || now<next) return false;
+        next=now+TicksPerSecond;
+        return true;
+    }
+};
 // Round cumulative time instead of truncating the discount on every step.
 // The engine still handles spending, suspension, low power and completion.
 inline int stageDuration(int rate,int stage,int bp) {

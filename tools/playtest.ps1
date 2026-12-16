@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
     [ValidateSet('Focus','Full')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3e',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3f',
     [switch]$PrepareOnly,
     [string]$Review
 )
@@ -77,7 +77,7 @@ $summary="$run\summary.txt"
 if (Test-Path "$run\modules.txt") { Get-Content "$run\modules.txt" | Add-Content $summary }
 foreach ($file in 'syringe.log','MOExperience.log','HEXCore.log') {
     if (Test-Path -LiteralPath "$run\$file") {
-        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
+        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (visibility |panel .*collection=1|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
             ForEach-Object { $_.Line } | Add-Content $summary
     }
 }

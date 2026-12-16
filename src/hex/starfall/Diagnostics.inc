@@ -14,7 +14,9 @@ static void tracePanel(const char* source) {
       << " pending=" << (gPanel.pending ? opName(gPanel.pending->op) : "-")
       << " token=" << gView.token << " version=" << gView.version
       << " queue=" << gView.queued << " rerolls=" << gView.rerolls
-      << " cooldown=" << gView.cooldown << " cards=";
+      << " cooldown=" << gView.cooldown << " collection=" << gPanel.collection.visible
+      << " seat=" << gPanel.collection.seat << " page=" << gPanel.collection.page
+      << " picked=" << gPicked[gPanel.collection.seat].size() << " cards=";
     for (const auto& card : gView.cards) s << card.id << ',';
     log(s.str());
 }

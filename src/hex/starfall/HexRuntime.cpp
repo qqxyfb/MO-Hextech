@@ -80,13 +80,15 @@ hex::House gLocal{};
 hex::ui::Controller gPanel;
 hex::ui::View gView;
 std::string gPanelStatus;
-bool gRadarApplied = false;
+hex::runtime::RadarWatch gRadar;
+std::array<std::vector<hex::ui::Picked>,8> gTactics;
+std::array<std::vector<hex::ui::Picked>,8> gPicked;
 bool gInFrame = false;
 bool gCaptured = false;
 
 struct ActiveRecon {
     int house = 0, sector = 0, x = 0, y = 0, radius = 0;
-    std::int64_t expireFrame = 0;
+    std::int64_t expireFrame = 0, nextCheck = 0;
 };
 std::vector<ActiveRecon> gActiveRecon;
 
@@ -296,7 +298,10 @@ void closeSession() {
     gPanel = {};
     gView = {};
     gPanelStatus.clear();
-    gRadarApplied = gCaptured = false;
+    gRadar = {};
+    gTactics = {};
+    gPicked = {};
+    gCaptured = false;
     gQueryState.fill(0);
     gPriceLogCount = 0;
     gStatLogCount = 0;
@@ -613,6 +618,8 @@ CellStruct reconCenter(const hex::Recon& rc, HouseClass* owner, bool& usedDefaul
     return best;
 }
 
+#include "hex/starfall/Vision.inc"
+
 void applyRecon(std::int64_t frame, const hex::Report& report) {
     for (const auto& rc : report.recon) {
         if (rc.house >= gHouses.size() || !gHouses[rc.house]) {
@@ -630,16 +637,14 @@ void applyRecon(std::int64_t frame, const hex::Report& report) {
             log(s.str());
             continue;
         }
-        CoordStruct center = CellClass::Cell2Coord(centerCell, 0);
-        if (CellClass* cell = MapClass::Instance.TryGetCellAt(centerCell)) center = cell->GetCoordsWithBridge();
-        // 原生 RevealArea2 两次 pass（与 Starfall revealarea 一致）；不消除隐形
-        for (BYTE pass : {0, 1}) MapClass::Instance.RevealArea2(&center, rc.radius, owner, 0, 0, 0, 1, pass);
-        gActiveRecon.push_back({int(rc.house), rc.sector, centerCell.X, centerCell.Y, rc.radius, frame + rc.frames});
+        ActiveRecon spot{int(rc.house),rc.sector,centerCell.X,centerCell.Y,rc.radius,frame+rc.frames,frame+15};
+        refreshRecon(spot,frame,true);
+        gActiveRecon.push_back(spot);
         std::ostringstream s;
         s << "recon frame=" << frame << " house=" << rc.house << " sector=" << rc.sector
           << " radius=" << rc.radius << " frames=" << rc.frames << " center=" << centerCell.X << "," << centerCell.Y
           << " target=" << (explicitTarget ? (std::to_string(rc.x) + "," + std::to_string(rc.y)) : std::string("-"))
-          << " default=" << (usedDefault ? 1 : 0) << " result=ok";
+          << " default=" << (usedDefault ? 1 : 0) << " result=scheduled";
         log(s.str());
     }
 }
@@ -666,24 +671,6 @@ void logQueryCache(std::int64_t frame) {
           << " def.time=" << def.buildTimeBP << " def.health=" << def.healthBP
           << " def.fire=" << def.firepowerBP << " oth.price=" << oth.priceBP;
         log(s.str());
-    }
-}
-
-void applyRadar() {
-    auto* house = gHouses[gLocal];
-    const auto status = gDriver->current().query(gLocal,hex::Category::Other);
-    if (!status.radarFull) return;
-    if (!gRadarApplied || !house->SpySatActive) {
-        MapClass::Instance.Reveal(house);
-        house->SpySatActive=true;
-        house->RecheckRadar=true;
-        if(!gRadarApplied) log("applied radar satellite");
-        gRadarApplied=true;
-    }
-    if(status.radarImmune && house->RadarBlackoutTimer.InProgress()) {
-        house->RadarBlackoutTimer.Stop();
-        house->RecheckRadar=true;
-        if(traceEnabled) log("radar blackout stopped frame="+std::to_string(gDriver->current().frame()));
     }
 }
 
@@ -744,6 +731,14 @@ struct EngineWorldPort final : hex::WorldPort {
               << " op=" << opName(intent.op) << " arg=" << intent.argument
               << " result=" << resultName(result);
             log(s.str());
+            if (intent.op==hex::Operation::Pick && result==hex::Result::Ok && intent.house<gHouses.size()) {
+                const auto& before=gDriver->current().view(intent.house);
+                if(intent.argument<before.offer.choices.size() && !before.queue.empty()) {
+                    const auto& id=before.offer.choices[intent.argument];
+                    if(!gCatalog->all().count(id))
+                        gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity),frame});
+                }
+            }
             if (intent.house == gLocal) {
                 gPanelStatus = result==hex::Result::Ok ? "操作成功" : "操作失败，请重新选择";
                 if(intent.op==hex::Operation::Pick) {
@@ -1040,7 +1035,12 @@ void onFrame() {
                 gLoadReset=false;
                 if(submit) gPanel.pending.reset();
                 applyStatsToEngine();
-                applyRadar();
+                applyRadar(driverFrame);
+                for(const auto& command:commands) {
+                    const auto seat=command.house;
+                    if(seat<gHouses.size() && command.op==hex::Operation::Pick)
+                        gPicked[seat]=hex::ui::picked(gDriver->current().view(seat),*gCatalog,gTactics[seat]);
+                }
                 applyBuildTime();
                 const auto previousQueue=gView.queued;
                 gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money());
@@ -1061,6 +1061,10 @@ void onFrame() {
                         log(s.str());
                         it = gActiveRecon.erase(it);
                     } else {
+                        if(driverFrame>=it->nextCheck) {
+                            refreshRecon(*it,driverFrame,false);
+                            it->nextCheck=driverFrame+15;
+                        }
                         ++it;
                     }
                 }

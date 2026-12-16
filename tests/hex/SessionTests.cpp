@@ -872,6 +872,11 @@ void replayRecording() {
     CHECK(frames > 0 && matched);
 }
 void runtimeSuite() {
+    runtime::RadarWatch watch;
+    CHECK(!watch.probeDue(0) && watch.firstReveal(42));
+    CHECK(!watch.probeDue(42) && watch.probeDue(43) && !watch.probeDue(44));
+    CHECK(watch.probeDue(58));
+    for(Frame f=43;f<4500;++f) CHECK(!watch.firstReveal(f));
     for(int rate : {1,2,4,6,25,255}) for(int bp : {7000,8000,10000}) {
         int total=0;
         for(int step=0;step<54;++step) total+=runtime::stageDuration(rate,step,bp);
@@ -963,11 +968,34 @@ void panelSuite() {
     panel.select(v,1);
     CHECK(panel.submit(v,Operation::Pick) && !panel.submit(v,Operation::Pick));
     CHECK(panel.pending->argument==1 && panel.pending->version==v.version && panel.pending->token==v.token);
-    for(auto bounds:{ui::Rect{0,0,857,507},ui::Rect{0,0,1280,720},ui::Rect{48,15,1920,1080}}) {
+    filtered.step({*panel.pending});
+    panel.pending.reset();
+    const auto committed=ui::picked(filtered.state(),defs,{});
+    CHECK(committed.size()==1 && committed.front().face.id==v.cards[1].id);
+    CHECK(ui::picked(filtered.session.view(1),defs,{}).empty());
+    const auto withScout=ui::picked(filtered.state(),defs,{{ui::reconFace("B01-C",Rarity::Common),999}});
+    CHECK(withScout.size()==2 && withScout.front().face.title=="北向侦察");
+    panel.visible=true;
+    panel.select(v,2);
+    auto openBook=[&](ui::Rect r){panel.click(v,l,r.x+4,r.y+4,2,7);};
+    openBook(l.collection);
+    CHECK(panel.collection.visible && panel.collection.seat==0);
+    openBook(l.nextPage);openBook(l.nextPage);openBook(l.nextPage);
+    CHECK(panel.collection.page==2);
+    openBook(l.nextSeat);
+    CHECK(panel.collection.seat==1 && panel.collection.page==0);
+    openBook(l.prevSeat);
+    CHECK(panel.collection.seat==0 && !panel.submit(v,Operation::Buy,1));
+    CHECK(!panel.submit(v,Operation::Pick));
+    openBook(l.collection);
+    CHECK(!panel.collection.visible && panel.selected==2 && !panel.pending);
+    for(auto bounds:{ui::Rect{0,0,480,400},ui::Rect{0,0,857,507},ui::Rect{0,0,1280,720},ui::Rect{48,15,1920,1080}}) {
         for(int n:{3,4}) {
             auto r=ui::layout(bounds,n);
             CHECK(bounds.contains(r.panel.x,r.panel.y));
             CHECK(bounds.contains(r.panel.x+r.panel.w-1,r.panel.y+r.panel.h-1));
+            CHECK(r.collection.x+r.collection.w<r.close.x);
+            CHECK(r.nextSeat.x+r.nextSeat.w<=r.prevPage.x);
             for(int i=0;i<n;++i) {
                 CHECK(r.cards[i].y+r.cards[i].h<r.action.y);
                 if(i) CHECK(r.cards[i-1].x+r.cards[i-1].w<r.cards[i].x);
