@@ -902,6 +902,31 @@ void runtimeSuite() {
     CHECK(runtime::freshStage(4,4,3,1) && runtime::freshStage(9,9,8,1));
     CHECK(!runtime::freshStage(4,4,2,1) && !runtime::freshStage(4,1,0,1));
     CHECK(!runtime::freshStage(4,4,3,4));
+    for(int rate=1;rate<=20;++rate) for(int bp:{1,100,1000,2000,3000,7500,8000,9999,10000}) {
+        int ticks=0, wallet=1000, remaining=403;
+        auto cost=[](int stage,int balance){return balance/(54-stage);};
+        auto pay=[&](int due){if(wallet<due) return false; wallet-=due;return true;};
+        for(int stage=0;stage<54;++stage) {
+            int end=runtime::prepaidEnd(rate,stage,bp);
+            CHECK(end>=stage && end<54);
+            stage=runtime::prepay(stage,end,remaining,cost,pay);
+            ticks+=runtime::stageDuration(rate,stage,bp);
+            const int due=cost(stage,remaining);
+            CHECK(pay(due));
+            remaining-=due;
+        }
+        CHECK(ticks==runtime::orderFrames(rate,bp) && remaining==0 && wallet==597);
+    }
+    int outstanding=400;
+    CHECK(runtime::prepay(0,4,outstanding,[](int,int){return 7;},[](int){return false;})==0);
+    CHECK(outstanding==400 && runtime::orderFrames(4,1000)==22);
+    std::wstring hint=L"Tower\n$500\n\uE00201:09";
+    CHECK(runtime::tooltipSeconds(hint)==69);
+    runtime::putSeconds(hint.data()+hint.size()-5,11);
+    CHECK(hint==L"Tower\n$500\n\uE00200:11");
+    CHECK(runtime::tooltipSeconds(L"Other 00:22")==-1);
+    CHECK(runtime::tooltipSeconds(L"x\uE00200:60")==-1);
+    CHECK(runtime::tooltipSeconds(L"")==-1);
     CHECK(runtime::stageDuration(4,54,8000)==4);
     CHECK(runtime::stageDuration(0,0,8000)==0);
     Match m;

@@ -191,9 +191,9 @@ Stats CardSession::query(House h, Category category) const {
         default: break;
         }
     }
-    // 10 §14 封顶：造价 −60%、工时 −70%、冷却 −65%、伤害/生命 +100%、移速 +60%
+    // 10 §14 封顶：造价 −60%、工时至少一帧、冷却 −65%、伤害/生命 +100%、移速 +60%
     priceBP = std::max<int64_t>(priceBP, 4000);
-    timeBP = std::max<int64_t>(timeBP, 3000);
+    timeBP = std::max<int64_t>(timeBP, 1);
     cdBP = std::max<int64_t>(cdBP, 3500);
     superCdBP = std::max<int64_t>(superCdBP, 3500);
     healthAdd = std::min(healthAdd, 10000);

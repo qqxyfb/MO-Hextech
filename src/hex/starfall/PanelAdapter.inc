@@ -62,7 +62,7 @@ void drawPanel() {
     const auto tierColor=[&](int tier){return tier==2?gold:tier==1?cyan:color(197,213,232);};
     const auto tierName=[](int tier){return tier==2?"炫彩":tier==1?"稀有":"普通";};
     const auto summary=[](const hex::ui::Face& c) {
-        return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 54 帧。"):c.summary;
+        return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 1 帧。"):c.summary;
     };
     if(!gPanel.visible) {
         if(gView.queued) {
@@ -125,7 +125,8 @@ void drawPanel() {
                 if(hover) {focus=&item;focused=i;}
                 box(r,hover?color(46,80,99):color(18,37,52),hover?ink:color(49,72,88));
                 bar(r.x+2,r.y+r.h-3,r.w-4,2,accent);
-                center(r,card.icon,h>32?19:14,hover?ink:accent);
+                const int side=std::min(r.w-4,h-5);
+                paintIcon(r.x+(r.w-side)/2,r.y+(h-side)/2-1,side,card.icon.c_str(),hover?ink:accent);
             }
         }
         const auto& d=l.detail;

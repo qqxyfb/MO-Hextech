@@ -1,6 +1,7 @@
 #pragma once
 #include "hex/core/CardSession.h"
 #include <algorithm>
+#include <string_view>
 
 namespace hex::runtime {
 // SpySatActive belongs to the engine. An unpowered or absent satellite must
@@ -17,8 +18,30 @@ struct RadarWatch {
         return true;
     }
 };
+// Native orders retain 54 progress and payment steps. A fast simulation
+// frame pays the extra steps, then leaves the last one to the factory.
+inline int orderFrames(int rate,int bp) {
+    return std::max(1,int((std::int64_t(rate)*54*bp+5000)/10000));
+}
+inline int prepaidEnd(int rate,int stage,int bp) {
+    if(rate<=0 || stage<0 || stage>=54 || bp>=10000 || bp<=0) return stage;
+    const int frames=orderFrames(rate,bp);
+    if(frames>=54) return stage;
+    const int group=stage*frames/54;
+    return ((group+1)*54+frames-1)/frames-1;
+}
+template<class Cost,class Pay>
+inline int prepay(int stage,int end,int& balance,Cost cost,Pay pay) {
+    while(stage<end && stage<53 && balance>=0) {
+        const int due=cost(stage,balance);
+        if(due<0 || due>balance || (due && !pay(due))) break;
+        balance-=due;
+        ++stage;
+    }
+    return stage;
+}
 // Round cumulative time instead of truncating the discount on every step.
-// The engine still handles spending, suspension, low power and completion.
+// The native timer continues to provide the current power-dependent rate.
 inline int stageDuration(int rate,int stage,int bp) {
     if(rate<=1 || stage<0 || stage>=54 || bp<=0 || bp>=10000) return rate;
     auto elapsed=[&](int steps){return (std::int64_t(rate)*steps*bp+5000)/10000;};
@@ -28,6 +51,19 @@ inline int stageDuration(int rate,int stage,int bp) {
 // A one-tick step must be allowed to finish on the next engine update.
 inline bool freshStage(int rate,int stored,int left,int duration) {
     return rate>1 && stored==rate && left>=rate-1 && left<=rate && duration>0 && duration<rate;
+}
+// MOEE appends a private-use clock glyph and exactly MM:SS. Never
+// reinterpret a price, power value or an arbitrary localized time.
+inline int tooltipSeconds(std::wstring_view text) {
+    if(text.size()<7 || text[text.size()-6]!=0xE002) return -1;
+    auto t=text.substr(text.size()-5);
+    auto digit=[](wchar_t ch){return ch>=L'0' && ch<=L'9';};
+    if(!digit(t[0]) || !digit(t[1]) || t[2]!=L':' || !digit(t[3]) || t[3]>L'5' || !digit(t[4])) return -1;
+    return (t[0]-L'0')*600+(t[1]-L'0')*60+(t[3]-L'0')*10+t[4]-L'0';
+}
+inline void putSeconds(wchar_t* p,int seconds) {
+    p[0]=wchar_t('0'+seconds/600); p[1]=wchar_t('0'+seconds/60%10);
+    p[3]=wchar_t('0'+seconds/10%6); p[4]=wchar_t('0'+seconds%10);
 }
 // A missing binding is a closed gate. Card text and illustration metadata
 // belong to the presenter; the renderer never dispatches an effect.

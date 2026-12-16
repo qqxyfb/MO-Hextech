@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
     [ValidateSet('Focus','Full','Training')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3j',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3m',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
@@ -84,7 +84,7 @@ $summary="$run\summary.txt"
 if (Test-Path "$run\modules.txt") { Get-Content "$run\modules.txt" | Add-Content $summary }
 foreach ($file in 'syringe.log','MOExperience.log','HEXCore.log') {
     if (Test-Path -LiteralPath "$run\$file") {
-        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (power |qa |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
+        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (power |qa |tooltip |fast-step |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
             ForEach-Object { $_.Line } | Add-Content $summary
     }
 }
@@ -98,6 +98,7 @@ if ($Mode -ne 'Moee') {
     }
     if (Select-String -LiteralPath $summary -Pattern '^defense90=1$' -Quiet) {
         # Replay verifies commands and card state. This check needs actual factory samples.
+        $minimum=if(Select-String -LiteralPath $summary -SimpleMatch "override=1000 minimum=1" -Quiet){1}else{54}
         $starts=@{}
         $picked=$false
         $checked=0
@@ -105,14 +106,31 @@ if ($Mode -ne 'Moee') {
             if ($line -match 'match active') { $starts=@{}; $picked=$false }
             if ($line -match 'pick id=HX_U_PRO_02 result=Ok') { $picked=$true }
             if ($line -match 'production frame=(\d+) type=(\S+) id=(\d+) stage=0 rate=(\d+) .* defense=1 ') {
-                $starts[$Matches[3]]=@{Type=$Matches[2]; Rate=[int]$Matches[4]; Active=$picked}
+                $starts[$Matches[3]]=@{Type=$Matches[2]; Rate=[int]$Matches[4]; Active=$picked; Variable=$false}
+            }
+            if ($line -match 'production frame=\d+ type=\S+ id=(\d+) stage=(\d+) rate=(\d+) ' -and [int]$Matches[2] -lt 54) {
+                $partial=$starts[$Matches[1]]
+                if ($partial -and ($partial.Rate -ne [int]$Matches[3] -or $partial.Active -ne $picked -or $line -match 'suspended=1|hold=1')) {
+                    $partial.Variable=$true
+                }
+            }
+            if ($line -match 'fast-step .* walletDelta=(-?\d+) paid=(-?\d+) balance=(-?\d+)') {
+                if ($Matches[1] -ne $Matches[2] -or [int]$Matches[3] -lt 0) {
+                    $failed=$true
+                    "REVIEW: unexpected charge $line" | Add-Content $summary
+                }
             }
             if ($line -notmatch 'production frame=\d+ type=\S+ id=(\d+) stage=54 rate=0 elapsed=(\d+) ') { continue }
             $order=$starts[$Matches[1]]
             if (!$order) { continue }
             $elapsed=[int]$Matches[2]
+            $starts.Remove($Matches[1])
+            if ($order.Variable) {
+                "REVIEW: power, hold or selection changed during $($order.Type), elapsed=$elapsed" | Add-Content $summary
+                continue
+            }
             $base=54*$order.Rate
-            $expected=if ($order.Active) { [Math]::Max(54,[int][Math]::Floor($base/10.0+0.5)) } else { $base }
+            $expected=if ($order.Active) { [Math]::Max($minimum,[int][Math]::Floor($base/10.0+0.5)) } else { $base }
             "Defense90 type=$($order.Type) selected=$($order.Active) base=$base expected=$expected actual=$elapsed" | Add-Content $summary
             if ($order.Active -and $order.Rate -gt 1) {
                 $checked++

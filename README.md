@@ -143,11 +143,11 @@ ctest --test-dir build/cmake-x86 --output-on-failure
 先按[实机验收说明](docs/25_运行时重构与实机验收.md)准备独立测试副本。以下命令使用 PowerShell 7。构建目录必须是新名称，已构建时直接执行第二行。
 
 ```powershell
-.\tools\build_runtime.cmd hx3j integrated
+.\tools\build_runtime.cmd hx3m integrated
 .\tools\playtest.cmd -Mode Both -Pool Focus
 ```
 
-按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。请保留原游戏目录，当前版本仅用于单人遭遇战测试。
+按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。当前版本仅用于单人遭遇战测试。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
 
 ### 5.4 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
 

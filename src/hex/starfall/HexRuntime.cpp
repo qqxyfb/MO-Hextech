@@ -27,7 +27,10 @@
 #include <FactoryClass.h>
 #include <Surface.h>
 #include <Drawing.h>
-#include <VocClass.h>
+#include <GameOptionsClass.h>
+#include <InfantryTypeClass.h>
+#include <CCToolTip.h>
+#include <SidebarClass.h>
 #include <RulesClass.h>
 
 #include <algorithm>
@@ -88,7 +91,16 @@ std::array<std::vector<hex::ui::Picked>,8> gPicked;
 bool gInFrame = false;
 bool gCaptured = false;
 bool gDefenseTest = false;
+bool gMoee = false;
+struct TooltipState {
+    std::wstring shown;
+    int original=-1, bp=0;
+    unsigned gadget=0;
+    std::uint64_t version=0;
+};
+TooltipState gTooltip;
 hex::ui::Notice gNotice;
+hex::Frame gAudioDue=-1;
 
 struct ActiveRecon {
     int house = 0, sector = 0, x = 0, y = 0, radius = 0;
@@ -288,6 +300,8 @@ void logFrameSummary(const char* tag) {
 
 void closeSession() {
     products.clear();
+    gTooltip={};
+    gMoee=false;
     lastPower=-1;
     traceEnabled=false;
     gTracker.reset();
@@ -305,6 +319,7 @@ void closeSession() {
     gPanelStatus.clear();
     gRadar = {};
     gNotice = {};
+    gAudioDue=-1;
     gDefenseTest = false;
     gTactics = {};
     gPicked = {};
@@ -474,8 +489,17 @@ hex::Category categoryOf(TechnoTypeClass* type) {
     return hex::Category::Other;
 }
 
-// Adjust only a fresh native step. Never reset the clock, reapply to a
-// partially elapsed step, or advance the counter without a payment.
+static int timeFactor(TechnoTypeClass* type,int defense,int facility,int infantry) {
+    if(type->WhatAmI()==AbstractType::InfantryType) return infantry;
+    if(type->WhatAmI()!=AbstractType::BuildingType) return 10000;
+    const auto* b=static_cast<BuildingTypeClass*>(type);
+    if(hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate))
+        return hex::runtime::orderBP(defense,true,gDefenseTest);
+    return (b->Factory==AbstractType::InfantryType || b->Factory==AbstractType::UnitType ||
+            b->Factory==AbstractType::AircraftType || b->Helipad) ? facility : 10000;
+}
+// Accelerate a fresh step only. The native factory retains completion,
+// queue advancement, suspension, cancellation and the final payment.
 static void applyBuildTime() {
     const auto& session=gDriver->current();
     const auto defense=session.query(gLocal,hex::Category::Defense).buildTimeBP;
@@ -489,23 +513,41 @@ static void applyBuildTime() {
         auto* object=factory->Object;
         auto* type=object->GetTechnoType();
         if(!type || object->Owner!=gHouses[gLocal]) continue;
-        int bp=10000;
+        const int bp=timeFactor(type,defense,facility,infantry.buildTimeBP);
         if(type->WhatAmI()==AbstractType::InfantryType) {
-            bp=infantry.buildTimeBP;
             // Only the current production object. Leave deployed squads and higher ranks alone.
             if(hex::runtime::trainVeteran(infantry.veteranInfantry,type->Trainable,
                 object->Veterancy.IsRookie(),stage.Value)) {
                 object->Veterancy.SetVeteran();
                 if(traceEnabled) log("veteran type="+std::string(type->ID)+" id="+std::to_string(object->UniqueID));
             }
-        } else if(type->WhatAmI()==AbstractType::BuildingType) {
-            const auto* b=static_cast<BuildingTypeClass*>(type);
-            if(hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate)) bp=hex::runtime::orderBP(defense,true,gDefenseTest);
-            else if(b->Factory==AbstractType::InfantryType || b->Factory==AbstractType::UnitType ||
-                    b->Factory==AbstractType::AircraftType || b->Helipad) bp=facility;
         }
-        if(bp>=10000 || stage.Rate<=1 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
-           stage.Timer.TimeLeft!=stage.Rate) continue;
+        if(bp>=10000 || stage.Rate<=0 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
+           stage.Timer.TimeLeft!=stage.Rate || stage.Timer.GetTimeLeft()<stage.Rate-1) continue;
+        const int start=stage.Value;
+        const int end=hex::runtime::prepaidEnd(stage.Rate,start,bp);
+        if(end>start) {
+            const int old=factory->Balance;
+            const int before=traceEnabled?factory->Owner->Available_Money():0;
+            const int paid=hex::runtime::prepay(start,end,factory->Balance,
+                [&](int progress,int) {
+                    stage.Value=progress;
+                    return factory->GetCostPerStep();
+                },[&](int due) {
+                    if(factory->Owner->Available_Money()<due) return false;
+                    factory->Owner->TakeMoney(due);
+                    return true;
+                });
+            stage.Value=paid;
+            if(paid!=start) {
+                factory->IsDifferent=true;
+                stage.HasChanged=true;
+            }
+            if(traceEnabled) log("fast-step type="+std::string(type->ID)+" id="+std::to_string(object->UniqueID)+
+                " start="+std::to_string(start)+" end="+std::to_string(paid)+
+                " walletDelta="+std::to_string(before-factory->Owner->Available_Money())+
+                " paid="+std::to_string(old-factory->Balance)+" balance="+std::to_string(factory->Balance));
+        }
         const int duration=hex::runtime::stageDuration(stage.Rate,stage.Value,bp);
         if(!hex::runtime::freshStage(stage.Rate,stage.Timer.TimeLeft,stage.Timer.GetTimeLeft(),duration)) continue;
         stage.Timer.TimeLeft=duration;
@@ -928,9 +970,10 @@ void activateScenario() {
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
     gDefenseTest=traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
         GetEnvironmentVariableA("HEX_QA_DEFENSE90",trace,sizeof(trace))==1 && trace[0]=='1';
-    if(gDefenseTest) log("qa defense override=1000 minimum=54");
-    log("runtime profile=HX3 local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
-        " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(GetModuleHandleW(L"MOExperience.dll")!=nullptr));
+    if(gDefenseTest) log("qa defense override=1000 minimum=1");
+    gMoee=GetModuleHandleW(L"MOExperience.dll")!=nullptr;
+    log("runtime profile=HX3 build=hx3m local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+        " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee));
     hex::Match match;
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
@@ -1067,25 +1110,23 @@ void onFrame() {
                     if(seat<gHouses.size() && command.op==hex::Operation::Pick)
                         gPicked[seat]=hex::ui::picked(gDriver->current().view(seat),*gCatalog,gTactics[seat]);
                 }
+                traceProduction(static_cast<int>(driverFrame));
                 applyBuildTime();
                 const auto previousQueue=gView.queued;
                 gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money());
                 gPanel.refresh(gView);
                 if(gNotice.observe(gView.queued,GetTickCount64())) {
-                    int sound=-1;
-                    if(const auto rules=RulesClass::Instance) {
-                        for(int id:{rules->GUIOpenSound,rules->GUITabSound,rules->GenericClick}) {
-                            if(id<0 || id>=VocClass::Array.Count) continue;
-                            sound=id;
-                            VocClass::PlayGlobal(id,0x2000,1.0f);
-                            break;
-                        }
-                    }
-                    if(traceEnabled) log("notice frame="+std::to_string(driverFrame)+" sound="+std::to_string(sound)+
+                    // Delay the initial cue until the loading screen has closed.
+                    gAudioDue=driverFrame+((driverFrame==0)?18:1);
+                }
+                if(gAudioDue>=0 && driverFrame>=gAudioDue && Unsorted::TacticalActive && Game::IsActive) {
+                    gAudioDue=-1;
+                    const bool played=playArrival();
+                    log("notice frame="+std::to_string(driverFrame)+" pcm="+std::to_string(played)+
+                        " volume="+std::to_string(GameOptionsClass::Instance.SoundVolume)+
                         " queued="+std::to_string(gView.queued));
                 }
                 if (previousQueue!=gView.queued || !commands.empty() || submit) tracePanel("settled");
-                traceProduction(static_cast<int>(driverFrame));
                 recordFrame(driverFrame, commands, gFrameFacts);
                 if (gRecord.is_open() && (driverFrame % 150 == 0 || !commands.empty())) {
                     gRecord << "D " << sessionDigestHex() << " " << driverFrame << "\n";
@@ -1133,6 +1174,7 @@ void onMainLoop() {
 }
 
 
+#include "hex/starfall/ProductionTooltip.inc"
 #include "hex/starfall/PanelAdapter.inc"
 
 int adjustProductionPrice(int price, void* housePtr, void* typePtr) {

@@ -1,5 +1,34 @@
 // Included by ResearchUI.cpp so that card skins and text use the same assets
 // and metrics as the stock research overlay, without touching research state.
+void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint) {
+    struct Icon {const char* key; const char* pixels;};
+    static constexpr Icon atlas[]={
+#include "hex/starfall/IconData.inc"
+    };
+    const char* pixels=atlas[std::size(atlas)-1].pixels;
+    for(const auto& entry:atlas) if(!std::strcmp(key,entry.key)) {pixels=entry.pixels;break;}
+    auto* surface=DSurface::Composite;
+    if(!surface || size<=0 || x<0 || y<0 || x+size>surface->Width || y+size>surface->Height ||
+       surface->GetBytesPerPixel()!=2) return;
+    const int palette[]={0,color(17,43,65),color(49,97,122),tint,color(240,251,255),
+                         color(255,200,104),color(240,113,66),color(97,236,175)};
+    auto* data=static_cast<BYTE*>(surface->Lock(x,y));
+    if(!data) return;
+    const int pitch=surface->GetPitch();
+    for(int row=0;row<size;++row) {
+        auto* out=reinterpret_cast<WORD*>(data+row*pitch);
+        for(int col=0;col<size;++col) {
+            const int index=pixels[((row*32+16)/size)*32+(col*32+16)/size]-'0';
+            if(index) out[col]=WORD(palette[index]);
+        }
+    }
+    surface->Unlock();
+}
+bool HexRuntime::playArrival() {
+    ResearchAudio::pump();
+    const auto count=ResearchAudio::voices().size();
+    return ResearchAudio::playPath("builtin:available") && ResearchAudio::voices().size()>count;
+}
 void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* title,
                            const char* text,int tier,bool selected,bool hover) {
     auto* surface=DSurface::Composite;
@@ -28,8 +57,9 @@ void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* 
     const int size=std::min(88,h/4);
     RectangleStruct badge{x+(w-size)/2,y+h/4-size/2,size,size};
     drawSkin(Slot::ResearchIcon,badge,0,rarity);
-    const int glyphSize=std::clamp(size/3,13,28);
-    centered(ConfigText::displayText(icon),badge,badge.Y+(size-glyphSize)/2-2,accent,glyphSize,surface);
+    const int emblem=size*4/5;
+    paintIcon(badge.X+(size-emblem)/2,badge.Y+(size-emblem)/2,emblem,icon,
+              tier==0?color(88,205,238):accent);
     const int titleY=y+h*43/100;
     const int wing=std::max(4,(w-104)/2);
     strip(x+14,titleY+33,wing,1,accent);

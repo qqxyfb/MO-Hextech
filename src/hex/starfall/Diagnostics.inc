@@ -64,7 +64,7 @@ static void traceProduction(int frame) {
                   << " wall=" << b->Wall << " gate=" << b->Gate << " buildCat=" << int(b->BuildCat);
             }
         }
-        s << " low=" << low;
+        s << " low=" << low << " wallet=" << factory->Owner->Available_Money();
         log(s.str());
     }
     for (auto it=products.begin(); it!=products.end();) {

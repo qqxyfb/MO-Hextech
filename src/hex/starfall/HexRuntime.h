@@ -14,7 +14,10 @@ void onMainLoop();
 // R06: production price hook (0x711F46). Applies query(house, category).priceBP.
 int adjustProductionPrice(int price, void* house, void* type);
 // R07: card panel draw (0x4F4583) and HUD mouse hook (0x777627).
+bool playArrival();
+void beforeTooltipDraw(void* data);
 void drawPanel();
+void paintIcon(int x,int y,int size,const char* key,int tint);
 void paintFace(int x,int y,int w,int h,const char* icon,const char* name,const char* text,int tier,bool selected,bool hover);
 bool panelMouse(void* window, unsigned msg, unsigned key, long coordinates);
 }
