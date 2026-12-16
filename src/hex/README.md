@@ -1,10 +1,10 @@
 # 卡片核心开发说明
 
-本目录实现 [20 号方案](../../docs/20_卡片系统架构设计方案.md) 中可以独立运行的部分。首批 [HEXCore.ini](../../config/HEXCore.ini) 配置 12 张通用卡，固定 C++ 处理器实现效果。完整 553 张设计表仍由 `tools/card_pool_audit.py` 审核。运行时只读取 INI。
+本目录实现 [20 号方案](../../docs/20_卡片系统架构设计方案.md) 中可以独立运行的部分。[HEXCore.ini](../../config/HEXCore.ini) 配置通用池全部 57 张卡（普通 22 / 稀有 18 / 炫彩 17，见 [11 号文档](../../docs/11_通用卡片.md) v1.5），固定 C++ 处理器实现效果。完整 553 张设计表仍由 `tools/card_pool_audit.py` 审核。运行时只读取 INI。
 
 ## 构建和复测
 
-在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe timeline config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、save、replay、integration。CMake 入口见[根目录说明](../../README.md)。
+在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe general config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、save、replay、integration。CMake 入口见[根目录说明](../../README.md)。
 
 ## 从一局开始
 
@@ -27,14 +27,15 @@ void firstFrame(hex::WorldPort& world) {
 正式接入时会话随场景存活。示例只演示前两帧。帧号从零起算，按 15 帧每秒推进。每个席位的输入序号从 1 递增。以下规则由调用方负责。
 
 1. 传入初始玩家数、非零同步种子和模式。适配层将有效席位稳定映射到连续索引，跳过观察者。战役或关闭 HX 的场景不读取世界和提交效果。
-2. `WorldPort::read` 按席位返回当前资金、队伍及 N1–N3 是否仍有有效实例。初始基地失守只在满足敌方击毁条件的当帧上报。Loss 仅输入去重且符合卡面条件的建筑损失或载具死亡。每次重试该帧都必须能读取相同事实。
-3. 同一模拟帧提交完整命令批次。Buy 的 argument 为 1–3，Gift 使用接收席位，Pick 使用从 0 开始的格号。Open、Gift 引用令牌编号，Pick、Reroll 还须带当前展示版本。UI 只查看己方数据，引用不能跨帧保留。关闭面板不传命令。
-4. `WorldPort::tryCommit` 原子应用资金差额、区域维修与侦察请求，拒绝时必须没有任何副作用。FrameDriver 只在外部接受后替换会话。重复帧和跳帧均不推进，拒绝的帧可用原输入重试。每帧暂存一份可变状态以便失败时丢弃，规则定义共享。接入游戏前需测量多玩家帧耗时。
-5. `query` 返回价格、最大生命、移速、火力的基点倍率。载具与步兵按类型查询，建筑定价用 Other。原生侧负责保存订单实付、按比例重算当前生命和执行修复。始终在同一原生基值上应用一次。
-6. `save` 仅保存会话并附带版本、规则指纹与校验值。原生资金、单位和输入队列由调用方在同一提交边界保存。载入时先在新 CardSession 上调用 restore，成功后再交给 FrameDriver。摘要用于意外损坏检测，不能作为防作弊机制。
+2. `WorldPort::read` 按席位返回当前资金、队伍及 N1–N3 是否仍有有效实例。初始基地失守只在满足敌方击毁条件的当帧上报。`Loss` 仅输入去重且符合卡面条件的建筑损失或载具死亡（含 `aircraft/fighter/epic/t3/type` 供制空霸权、逆向工程判定）；`kills` 为敌方被摧毁对象（战利品、逆向工程）；`unloads` 为矿车卸载事件（双倍矿脉）；`streak/batchReady` 为连续生产与批次生产上下文；`mirrorable/t4Options` 为镜像协议与 T4 试产可选目标。每次重试该帧都必须能读取相同事实。
+3. 同一模拟帧提交完整命令批次。Buy 的 argument 为 1–3，Gift 使用接收席位，Pick 使用从 0 开始的格号；Open、Gift、Return 引用令牌编号，Pick、Reroll、Return 还须带当前展示版本。`Intent::targets` 供命运重铸（1–2 张）、卡牌精炼（1 张）、命运升格、镜像协议、孤注一掷（各 1 张）指定目标卡；留空时按确定顺序自动选取。`Return` 用于天选之子从新页返回原页。UI 只查看己方数据，引用不能跨帧保留。关闭面板不传命令。
+4. `WorldPort::tryCommit` 原子应用资金差额、区域维修、侦察请求与事件队列，拒绝时必须没有任何副作用。`Report::events` 为需引擎执行的请求：`Crate`/`UnitCrate`（补给箱）、`MCV`（缴获基地车）、`CooldownScale`（超武加速）、`Explode`（死亡行军延时自爆）、`RespawnFighter`（制空霸权）、`GrantT4`（T4 试产）、`ReverseEngineer`（逆向工程）。FrameDriver 只在外部接受后替换会话。重复帧和跳帧均不推进，拒绝的帧可用原输入重试。
+5. `query(house, category)` 按类别返回 `Stats` 基点倍率：`priceBP/buildTimeBP/healthBP/firepowerBP/speedBP/powerDrainBP/cooldownBP/superCooldownBP/orePriceBP/incomeBP`、`speedFlat`、`visionBonus`、`buildLimitBonus` 及能力标记（`radarFull/radarImmune/veteranInfantry/infantryRegen/vehicleNanoRepair/t2SupportSW/t2OffensiveSW/heroEpicMultiFactory/productionLimitOne/rapidDeployBP/rapidDeployFrames`）。类别为 Infantry、Vehicle、Aircraft、Building（非防御非建造场）、Defense、Production（兵营/重工/机场/船坞）、Superweapon、Harvester、Amphibious、MCV、Epic、Hero、Other。减免与涨价按 10 §14 连乘并封顶（造价 −60%、工时 −70%、冷却 −65%、伤害/生命 +100%、移速 +60%）；`ammoBP(vsInfantry, originalBP)` 计算反步兵弹/穿甲弹芯分档倍率。原生侧负责保存订单实付、按比例重算当前生命和执行修复。始终在同一原生基值上应用一次。
+6. `save` 仅保存会话（格式 HX2）并附带版本、规则指纹与校验值。原生资金、单位和输入队列由调用方在同一提交边界保存。载入时先在新 CardSession 上调用 restore，成功后再交给 FrameDriver。摘要用于意外损坏检测，不能作为防作弊机制。
 
 ## 首版范围
 
-- `Effect` 每个处理器只绑定一张卡，数值在 [Effects.cpp](effects/Effects.cpp)。INI 支持品质、正整数权重、开局优先、推荐、硬前置、任选、进化及互斥。首版按品质、开局偏好和最近路线抽取，其余用基础权重。尚未加入全量阵营映射、时机权重和落后升档。
-- 侦察补位按通用卡 §6.2 发出起点与扇区两项请求。仍需引擎侧执行地图揭示，八种主战术尚未接入。
+- 57 张通用卡全部有固定处理器，数值与升级在 [HEXCore.ini](../../config/HEXCore.ini)，升级结算遵循 11 号 §6.1（海克斯大师 > 海克斯补给自带升级 > 卡牌精炼预留；海克斯直觉只补差额）。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*/Upgrade*` 参数。尚未加入阵营池映射、时机权重、落后升档和八种主战术的原生执行。
+- 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、升级标记、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
+- 侦察补位按通用卡 §6.2 发出起点与扇区两项请求，八种主战术仍走侦察替代规则。仍需引擎侧执行地图揭示。
 - 回放测试比较两个独立实例的状态。尚无网络传输、AI、游戏面板、原生存档流或 Starfall DLL。后续接入使用相同 FrameDriver，并在双端验证一帧内的事件顺序和资金提交。

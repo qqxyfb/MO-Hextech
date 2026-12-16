@@ -3,30 +3,95 @@
 #include <stdexcept>
 
 namespace hex {
-bool CardSession::legal(const HouseState& p, const Card& c) const {
+bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) const {
+    if (c.deferred) return false;
     auto has = [&](const Id& id) {
         return std::any_of(p.grants.begin(),p.grants.end(),[&](const Grant& g){return g.card == id;});
     };
     if (has(c.id) || !std::all_of(c.all.begin(), c.all.end(), has) ||
         (!c.any.empty() && !std::any_of(c.any.begin(), c.any.end(), has))) return false;
-    if (!c.group.empty())
-        for (const auto& g : p.grants)
-            if (rules_->at(g.card).group == c.group) return false;
-    if (match_.infantryOnly && (c.effect == Effect::VehicleHealth || c.effect == Effect::Discount ||
-        c.effect == Effect::Blitz || c.effect == Effect::Heavy || c.effect == Effect::Mantis ||
-        c.effect == Effect::Immortal)) return false;
-    if (match_.noBases && (c.effect == Effect::Debt || c.effect == Effect::Discount ||
-        c.effect == Effect::Bonds)) return false;
-    if (c.effect == Effect::Intuition) {
+    for (const auto& g : p.grants) {
+        const auto& o = rules_->at(g.card);
+        for (const auto& grp : c.groups)
+            if (std::find(o.groups.begin(), o.groups.end(), grp) != o.groups.end()) return false;
+        if (std::find(c.exclude.begin(), c.exclude.end(), g.card) != c.exclude.end()) return false;
+        if (std::find(o.exclude.begin(), o.exclude.end(), c.id) != o.exclude.end()) return false;
+    }
+    if (match_.infantryOnly) {
+        switch (c.effect) {
+        case Effect::VehicleHealth: case Effect::Discount: case Effect::Blitz: case Effect::Heavy:
+        case Effect::Mantis: case Effect::Immortal: case Effect::AirSuperiority:
+        case Effect::AirSupremacy: case Effect::SteelTorrent: case Effect::DeathMarch:
+        case Effect::WarBehemoth: case Effect::TotalMobilization: case Effect::AircraftHealth:
+        case Effect::NanoRepair:
+            return false;
+        default:
+            break;
+        }
+    }
+    if (match_.noBases) {
+        switch (c.effect) {
+        case Effect::Debt: case Effect::Discount: case Effect::Bonds:
+        case Effect::StructureHealth: case Effect::ProductionTime: case Effect::DefenseTime:
+        case Effect::Fortify: case Effect::PowerSaving: case Effect::SuperweaponResearch:
+        case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::SupplyCrates:
+        case Effect::FrontlineSupply: case Effect::CaptureMCV:
+            return false;
+        default:
+            break;
+        }
+    }
+    switch (c.effect) {
+    case Effect::Intuition: {
         unsigned allowed = match_.noBases ? 0x38fu : 0x3ffu;
         return p.queue.size() > 1 || (p.used & allowed) != allowed;
+    }
+    case Effect::FateReforge:
+        return !upgradeTargets(p).empty();
+    case Effect::CardRefine:
+        return !upgradeTargets(p).empty() || hasFutureCommon(p);
+    case Effect::HexSupply: {
+        for (const auto& entry : rules_->all()) {
+            const auto& other = entry.second;
+            if (other.rarity == Rarity::Common && other.upgradable && legal(p, other, facts)) return true;
+        }
+        return false;
+    }
+    case Effect::FateAscension: {
+        if (p.flexUsed) return false;
+        for (const auto& g : p.grants) {
+            const auto& gc = rules_->at(g.card);
+            if (gc.rarity == Rarity::Rare && revocable(gc.effect) && canRemove(p, g)) return true;
+        }
+        return false;
+    }
+    case Effect::MirrorProtocol:
+        return facts && !facts->mirrorable.empty();
+    case Effect::AllIn: {
+        for (const auto& g : p.grants) {
+            const auto& gc = rules_->at(g.card);
+            if ((gc.rarity == Rarity::Common || gc.rarity == Rarity::Rare) &&
+                revocable(gc.effect) && canRemove(p, g)) return true;
+        }
+        return false;
+    }
+    case Effect::T4Trial:
+        return facts && !facts->t4Options.empty();
+    case Effect::ReverseEngineering:
+        return !p.killedTypes.empty();
+    case Effect::ChosenOne:
+        return !p.chosenUsed;
+    default:
+        break;
     }
     return true;
 }
 
-void CardSession::fill(HouseState& p, bool refresh) {
+void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     auto& offer = p.offer;
     const auto& token = p.queue.front();
+    const bool supply = token.source == Source::Supply;
+    offer.supply = supply;
     const unsigned width = owns(p,Effect::Intuition) ? 4 : 3;
     std::set<Id> excluded(offer.choices.begin(),offer.choices.end());
     if (refresh) offer.choices.clear();
@@ -34,7 +99,9 @@ void CardSession::fill(HouseState& p, bool refresh) {
     std::vector<const Card*> pool;
     for (const auto& entry : rules_->all()) {
         auto& c = entry.second;
-        if (c.rarity == token.rarity && !excluded.count(c.id) && legal(p,c)) pool.push_back(&c);
+        if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
+        if (supply && !c.upgradable) continue;
+        pool.push_back(&c);
     }
     bool reserved = false;
     for (auto& choice : offer.choices) {
@@ -47,7 +114,7 @@ void CardSession::fill(HouseState& p, bool refresh) {
                 std::find(c.any.begin(),c.any.end(),id) != c.any.end();
         };
         Id route;
-        if (!reserved) {
+        if (!reserved && !supply) {
             for (auto it = p.grants.rbegin(); it != p.grants.rend(); ++it) {
                 if (std::any_of(pool.begin(),pool.end(),[&](auto c){
                     return eligible(c) && linked(*c,it->card);
@@ -79,17 +146,17 @@ void CardSession::fill(HouseState& p, bool refresh) {
         excluded.insert(choice);
         pool.erase(std::remove_if(pool.begin(),pool.end(),[&](auto c){return c->id == choice;}),pool.end());
     }
-    ++offer.version;
+    offer.version = ++p.offerSerial;
 }
 
-void CardSession::repairHand(HouseState& p) {
+void CardSession::repairHand(HouseState& p, const Facts* facts) {
     bool changed = false;
     for (auto& id : p.offer.choices) {
-        if (rules_->all().count(id) && !legal(p,rules_->at(id))) {
+        if (rules_->all().count(id) && !legal(p,rules_->at(id),facts)) {
             id.clear();
             changed = true;
         }
     }
-    if (changed) fill(p,false);
+    if (changed) fill(p,false,facts);
 }
 } // namespace hex

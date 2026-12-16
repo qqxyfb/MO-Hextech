@@ -8,6 +8,11 @@ void CardSession::issue(House h, Source slot) {
         Rarity::Common, Rarity::Rare, Rarity::Prismatic, Rarity::Rare
     };
     auto& p = players_[h];
+    if (slot == Source::Supply) {
+        // 海克斯补给：不占基础槽，不升档
+        p.queue.push_back({nextToken_++, slot, Rarity::Common, h});
+        return;
+    }
     unsigned bit = 1u << unsigned(slot);
     if (p.used & bit) return;
     auto rarity = tiers[unsigned(slot)];

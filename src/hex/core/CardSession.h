@@ -2,6 +2,7 @@
 #include "hex/catalog/Catalog.h"
 #include <array>
 #include <deque>
+#include <map>
 #include <memory>
 #include <set>
 
@@ -10,10 +11,14 @@ using Frame = std::int64_t;
 using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief };
-enum class Operation { Open, Reroll, Pick, Buy, Gift };
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return };
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used };
-enum class Category { Infantry, Vehicle, Other };
+enum class Category {
+    Infantry, Vehicle, Other,
+    Aircraft, Building, Defense, Production, Superweapon,
+    Harvester, Amphibious, MCV, Epic, Hero
+};
 
 struct Token {
     Key id;
@@ -25,10 +30,16 @@ struct Grant {
     Key id;
     Id card;
     Frame start;
+    bool upgraded = false;
 };
 struct Offer {
     Key version = 0;
     std::vector<Id> choices;
+    bool supply = false;   // 海克斯补给：候选仅限可升级普通卡，选中即升级
+};
+struct PendingBlast {
+    Frame due = 0;
+    int x = 0, y = 0, radiusBP = 0, damage = 0;
 };
 struct HouseState {
     Key lastSequence = 0;
@@ -39,9 +50,26 @@ struct HouseState {
     unsigned rerolls = 2;
     std::deque<Token> queue;
     Offer offer;
+    Key offerSerial = 0;              // 展示版本单调递增，避免旧页版本复用
     std::vector<Grant> grants;
     std::vector<Frame> debtExpiry;
     Id previousTactic;
+    // 通用卡架构扩展状态
+    bool master = false;              // 海克斯大师：所有普通卡按升级后结算
+    bool refineReserve = false;       // 卡牌精炼：下一张可升级普通卡预留升级
+    bool chosenUsed = false;          // 天选之子：每局一次
+    unsigned intuitionGranted = 0;    // 海克斯直觉已赠送的重抽次数
+    Frame crateNext = -1;             // 空投补给箱下一次到期帧
+    Frame supplyNext = -1;            // 前线补给下一次到期帧
+    Frame airReady = 0;               // 制空霸权重生冷却
+    int veinCount = 0;                // 双倍矿脉满载卸载计数
+    std::vector<PendingBlast> blasts; // 死亡行军延时自爆
+    int streak = 0;                   // 当前订单的连续生产序号
+    Id streakType;
+    bool batchReady = false;          // 批次生产：下一辆同型号享受工时减免
+    std::vector<Id> killedTypes;      // 逆向工程：已摧毁的敌方 T3+ 单位型号
+    Offer savedOffer;                 // 天选之子：原页
+    bool altActive = false;           // 天选之子：当前展示新页
 };
 struct Intent {
     House house;
@@ -49,11 +77,25 @@ struct Intent {
     Operation op;
     Key token = 0, version = 0;
     unsigned argument = 0; // Buy 1..3, Pick zero-based index, Gift destination
+    std::vector<Id> targets; // 命运重铸/精炼/升格/镜像/孤注一掷的可选目标卡
 };
 struct Loss {
     bool building = false;
     int maximumHealth = 0, paid = 0;
     int x = 0, y = 0;
+    // 引擎补充字段（缺省不影响旧调用）
+    bool aircraft = false, fighter = false, epic = false, t3 = false;
+    Id type;
+};
+struct Kill {
+    bool building = false;
+    int cost = 0;
+    bool t3 = false, epic = false;
+    Id type;
+};
+struct Unload {
+    int baseValue = 0;
+    bool full = false;
 };
 struct Facts {
     bool active = true;
@@ -62,6 +104,14 @@ struct Facts {
     std::array<bool,3> nodes{}; // validated instances after ownership and destruction
     bool initialBaseKilled = false;
     std::vector<Loss> losses; // eligible losses only, once per object
+    // 通用卡所需事实
+    std::vector<Kill> kills;       // 本帧己方摧毁的敌方对象
+    std::vector<Unload> unloads;   // 本帧矿车卸载事件
+    int streak = 0;                // 当前生产订单的连续同型号序号（>=1）
+    Id streakType;
+    bool batchReady = false;       // 批次生产已满足 3 辆条件，下一辆同型号享受减免
+    std::vector<Id> mirrorable;    // 镜像协议可复制的对手卡
+    std::vector<Id> t4Options;     // T4 试产可选型号
 };
 struct Match {
     std::uint32_t seed = 1;
@@ -71,15 +121,42 @@ struct Match {
 };
 struct Repair { House house; int x, y, radius, amount; };
 struct Recon { House house; int sector, radius, frames; }; // -1 = start cell
+struct Event {
+    House house = 0;
+    Id kind;
+    int x = 0, y = 0;
+    int value = 0;     // 现金 / 伤害 / 倍率基点等
+    int count = 0;     // 数量 / 档位
+    int radius = 0;    // 半径基点（1000 = 1 格）
+    Frame due = 0;
+    Id subject;        // 单位型号等
+};
 struct Report {
     std::vector<std::pair<Intent,Result>> results;
     std::vector<std::int64_t> cashDelta;
     std::vector<Repair> repairs;
     std::vector<Recon> recon;
+    std::vector<Event> events;
 };
 struct Stats {
     int priceBP = 10000, healthBP = 10000, speedBP = 10000, firepowerBP = 10000;
+    int buildTimeBP = 10000, powerDrainBP = 10000, cooldownBP = 10000, superCooldownBP = 10000;
+    int speedFlat = 0;
+    int visionBonus = 0;
+    int buildLimitBonus = 0;
+    int orePriceBP = 10000;
+    int incomeBP = 10000;
+    int antiInfantry = 0, antiArmor = 0; // 0 无 / 1 原版 / 2 升级
+    bool radarFull = false, radarImmune = false;
+    bool veteranInfantry = false, infantryRegen = false, vehicleNanoRepair = false;
+    bool t2SupportSW = false, t2OffensiveSW = false;
+    bool heroEpicMultiFactory = false;
+    bool productionLimitOne = false;
+    int rapidDeployBP = 0;        // 快速部署：出厂后移速加成（基点）
+    Frame rapidDeployFrames = 0;  // 快速部署持续帧数
     std::int64_t price(int base) const { return std::int64_t(base) * priceBP / 10000; }
+    // 反步兵弹 / 穿甲弹芯：按原修正比（基点）分档乘算
+    int ammoBP(bool vsInfantry, int originalBP) const;
 };
 
 class CardSession {
@@ -101,13 +178,22 @@ private:
     Key nextToken_ = 1, nextGrant_ = 1, rng_;
     unsigned draw(unsigned bound);
     bool owns(const HouseState&, Effect) const;
-    bool legal(const HouseState&, const Card&) const;
+    const Grant* grantOf(const HouseState&, Effect) const;
+    const Params& paramsOf(const HouseState&, const Grant&) const;
+    bool upgraded(const HouseState&, const Grant&) const;
+    bool legal(const HouseState&, const Card&, const Facts* = nullptr) const;
     void issue(House, Source);
     void acquire(House, const Facts&);
-    void fill(HouseState&, bool refresh);
-    void repairHand(HouseState&);
+    void fill(HouseState&, bool refresh, const Facts* = nullptr);
+    void repairHand(HouseState&, const Facts* = nullptr);
     Result execute(const Intent&, const std::vector<Facts>&, Report&);
-    void activate(House, const Id&, Report&);
+    void grantCard(House, const Id&, bool forceUpgraded, const Intent&, const Facts&, Report&);
+    void activateTactic(House, const Id&, Report&);
+    bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
+    bool canRemove(const HouseState&, const Grant&) const;
+    bool revocable(Effect) const;
+    bool hasFutureCommon(const HouseState&) const;
+    std::vector<Id> upgradeTargets(const HouseState&) const;
     void tick(House, const Facts&, Report&);
     bool validState() const;
 };
