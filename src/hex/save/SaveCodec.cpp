@@ -59,6 +59,9 @@ std::string CardSession::save() const {
         for (const auto& id : p.killedTypes) s << ' ' << id;
         s << '\n';
     }
+    // Leave the original bytes intact for older recordings with no per-miner data.
+    for(size_t i=0;i<players_.size();++i) for(auto [id,n]:players_[i].fullLoads)
+        s<<"M "<<i<<' '<<id<<' '<<n<<'\n';
     const auto body = s.str();
     return body + "#" + std::to_string(checksum(body));
 }
@@ -104,13 +107,19 @@ bool CardSession::restore(const std::string& bytes) {
         if (!(s >> n) || n > 5) return false;
         p.debtExpiry.resize(n);
         for (auto& end : p.debtExpiry) if (!(s >> end)) return false;
-        if (!(s >> n) || n > 16) return false;
+        if (!(s >> n) || n > 1024) return false;
         p.blasts.resize(n);
         for (auto& b : p.blasts)
             if (!(s >> b.due >> b.x >> b.y >> b.radiusBP >> b.damage)) return false;
-        if (!(s >> n) || n > 64) return false;
+        if (!(s >> n) || n > 256) return false;
         p.killedTypes.resize(n);
         for (auto& id : p.killedTypes) if (!(s >> id)) return false;
+    }
+    std::string marker;
+    while(s>>marker) {
+        unsigned seat=0,id=0; int n=0;
+        if(marker!="M" || !(s>>seat>>id>>n) || seat>=houses || !id || n<=0 ||
+           !tmp.players_[seat].fullLoads.emplace(id,n).second) return false;
     }
     if (tmp.save() != bytes || !tmp.validState()) return false;
     *this = std::move(tmp);

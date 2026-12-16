@@ -70,6 +70,7 @@ struct HouseState {
     Frame crateNext = -1;             // 空投补给箱下一次到期帧
     Frame supplyNext = -1;            // 前线补给下一次到期帧
     Frame airReady = 0;               // 制空霸权重生冷却
+    std::map<Key,int> fullLoads;
     int veinCount = 0;                // 双倍矿脉满载卸载计数
     std::vector<PendingBlast> blasts; // 死亡行军延时自爆
     int streak = 0;                   // 当前订单的连续生产序号
@@ -105,6 +106,8 @@ struct Kill {
 struct Unload {
     int baseValue = 0;
     bool full = false;
+    Key miner = 0;
+    int loadValue = 0;
 };
 struct Facts {
     bool active = true;
@@ -115,6 +118,7 @@ struct Facts {
     std::vector<Loss> losses; // eligible losses only, once per object
     // 通用卡所需事实
     std::vector<Kill> kills;       // 本帧己方摧毁的敌方对象
+    std::int64_t income=0; // native credits received since the last commit
     std::vector<Unload> unloads;   // 本帧矿车卸载事件
     int streak = 0;                // 当前生产订单的连续同型号序号（>=1）
     Id streakType;
@@ -194,7 +198,7 @@ public:
     bool enabled() const { return !players_.empty(); }
     bool canReserve(House h) const {return hasFutureCommon(players_.at(h));}
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
-    std::vector<Id> choicesFor(House h, const Id& card) const;
+    std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::string save() const;
     bool restore(const std::string& bytes);
 private:

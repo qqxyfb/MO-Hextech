@@ -6,7 +6,7 @@
      auto building=R->EDI<BuildingClass*>();
 -    R->EAX(powerContribution(building,R->EAX<int>(),R->ESI<HouseClass*>()->PowerDrain));
 +    auto owner=R->ESI<HouseClass*>();
-+    R->EAX(HexRuntime::adjustDrain(powerContribution(building,R->EAX<int>(),owner->PowerDrain),owner));
++    R->EAX(HexRuntime::adjustDrain(powerContribution(building,R->EAX<int>(),owner->PowerDrain),owner,building));
      return 0;
  }
  // The blackout check queries output a second time, outside the accumulation.

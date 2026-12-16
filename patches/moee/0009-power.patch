@@ -5,5 +5,5 @@
      if (bonus < -100000 || bonus > 100000) return 0;
      if (drain < -100000 || drain > 100000) return 0;
 -    return bonus - drain;
-+    return bonus - hxdisplay::drain(HexDisplay(), drain);
++    return bonus - hxdisplay::drain(HexDisplay(), drain, (void*)pType);
  }

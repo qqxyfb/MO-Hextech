@@ -33,6 +33,10 @@
 #include <CCToolTip.h>
 #include <SidebarClass.h>
 #include <RulesClass.h>
+#include <SuperClass.h>
+#include <SuperWeaponTypeClass.h>
+#include <TacticalClass.h>
+#include <AircraftTypeClass.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -316,7 +320,9 @@ void logFrameSummary(const char* tag) {
 
 #include "hex/starfall/Diagnostics.inc"
 
+#include "CampaignEconomy.inc"
 void closeSession() {
+    gameCards=Campaign{}; gSuperDrain=10000;
     products.clear();
     gTooltip={};
     gMoee=false;
@@ -497,6 +503,12 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
         for(const auto& k:f.kills)
             gRecord << " " << k.building << " " << k.cost << " " << k.t3 << " " << k.epic
                     << " " << (k.type.empty()?"-":k.type);
+        gRecord<<" "<<f.income<<" "<<f.unloads.size();
+        for(const auto& u:f.unloads) gRecord<<" "<<u.baseValue<<" "<<u.full<<" "<<u.miner<<" "<<u.loadValue;
+        for(auto* list:{&f.t4Options,&f.mirrorable}) {
+            gRecord<<" "<<list->size();
+            for(const auto& id:*list) gRecord<<" "<<id;
+        }
     }
     gRecord << "\n";
     if (gFrames.ticks % 15 == 0) gRecord.flush();
@@ -511,6 +523,7 @@ hex::Category categoryOf(TechnoTypeClass* type) {
     if (what == AbstractType::UnitType) return hex::Category::Vehicle;
     if (what == AbstractType::BuildingType) {
         auto* b=static_cast<BuildingTypeClass*>(type);
+        if(hex::runtime::superIndex(type->ID)>=0) return hex::Category::Superweapon;
         if (isConstructionYard(type->ID)) return hex::Category::Other;
         return hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate)
             ? hex::Category::Defense : hex::Category::Building;
@@ -537,6 +550,7 @@ static hex::Stats orderStats(TechnoTypeClass* type) {
 static int timeFactor(TechnoTypeClass* type,int defense,int facility) {
     if(lineOf(type)>=0) return orderStats(type).buildTimeBP;
     if(type->WhatAmI()!=AbstractType::BuildingType) return 10000;
+    if(hex::runtime::superIndex(type->ID)>=0) return orderStats(type).buildTimeBP;
     const auto* b=static_cast<BuildingTypeClass*>(type);
     if(hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate))
         return hex::runtime::orderBP(defense,true,gDefenseTest);
@@ -690,7 +704,14 @@ void applyStatsToEngine() {
                     auto& run=gRuns[lineOf(type)];
                     const bool combat=category==hex::Category::Vehicle && type->HasPrimary &&
                         !static_cast<UnitTypeClass*>(type)->Harvester;
-                    if(order.price>0) run.finish(type->ID,combat);
+                    if(order.price>0) {
+                        run.finish(type->ID,combat);
+                        if(gameCards.quota>0 && gameCards.reverseId==type->ID) {
+                            --gameCards.quota;
+                            unit->Owner->RecheckTechTree=true;
+                            log("reverse remaining="+std::to_string(gameCards.quota));
+                        }
+                    }
                     if(traceEnabled) log("factory delivered type="+std::string(type->ID)+" id="+std::to_string(id)+
                         " paid="+std::to_string(order.price)+" until="+std::to_string(order.until)+
                         " streak="+std::to_string(run.completed)+" batch="+std::to_string(run.batch));
@@ -872,6 +893,7 @@ bool placeVehicle(const hex::Event& event) {
     return false;
 }
 
+#include "FieldEvents.inc"
 struct EngineWorldPort final : hex::WorldPort {
     std::vector<hex::Facts> read(hex::Frame) const override {
         return gFrameFacts;
@@ -892,9 +914,15 @@ struct EngineWorldPort final : hex::WorldPort {
             const auto available=gHouses[h]->Available_Money();
             if(amount && (amount < -std::int64_t(available) || amount > std::int64_t(INT_MAX)-available)) return false;
         }
-        if(!report.events.empty() && !placeVehicle(report.events.front())) {
+        for(const auto& e:report.events) {
+            if(e.house!=gLocal) return false;
+            if((e.kind=="GrantT4" || e.kind=="ReverseEngineer" || e.kind=="RespawnFighter") &&
+               !gameCards.models.count(e.subject)) return false;
+        }
+        for(const auto& e:report.events) if(e.kind=="MCV" && !placeVehicle(e)) {
             log("reject reason=vehicle-placement"); return false;
         }
+        for(const auto& e:report.events) if(e.kind!="MCV") gameCards.pending.push_back(e);
         for(const auto& r:report.repairs) {
             auto* owner=gHouses[r.house];
             for(auto* u:UnitClass::Array) {
@@ -1095,7 +1123,7 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3t local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3v local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     // Localized launchers use different display names. Also check whether
@@ -1113,6 +1141,7 @@ void activateScenario() {
         if(factory && factory->TechLevel<0) ++disabled;
     }
     match.infantryOnly=match.infantryOnly || disabled==4;
+    initModels(*local,seed,match.infantryOnly);
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
     gTracker = std::make_unique<hex::FactsTracker>();
@@ -1129,7 +1158,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF5 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << "\n";
+        gRecord << "HXF6 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << "\n";
         gRecord.flush();
     }
 
@@ -1226,11 +1255,13 @@ void onFrame() {
             for(auto& f:gFrameFacts) f.losses.clear();
             gFrameFacts[gLocal].kills=gKills;
             gFrameFacts[gLocal].losses=gLosses;
+            collectExtra(driverFrame,gFrameFacts[gLocal]);
         }
         if (gDriver) {
             auto commands = collectCommands(driverFrame);
             const bool submit=gPanel.pending && commands.empty();
             if (submit) commands.push_back(*gPanel.pending);
+            if(driverFrame<8) openingPicks(commands);
             EngineWorldPort port;
             auto adv = gDriver->advance(driverFrame, port, commands);
             if (adv==hex::Advance::Rejected && !commands.empty()) {
@@ -1247,7 +1278,12 @@ void onFrame() {
                 gDeaths.clear();
                 gLoadReset=false;
                 if(submit) gPanel.pending.reset();
+                dispatchEvents(driverFrame);
                 applyStatsToEngine();
+                syncResearch();
+                gameCards.cash=gHouses[gLocal]->Available_Money();
+                gameCards.spent=gHouses[gLocal]->CreditsSpent;
+                gameCards.sampled=true;
                 applyRadar(driverFrame);
                 for(const auto& command:commands) {
                     const auto seat=command.house;
@@ -1257,7 +1293,10 @@ void onFrame() {
                 traceProduction(static_cast<int>(driverFrame));
                 applyBuildTime();
                 const auto previousQueue=gView.queued;
-                gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money());
+                gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money(),&gFrameFacts[gLocal]);
+                for(auto& list:gView.targets) if(list.trial)
+                    for(auto& opt:list.options) if(gameCards.models.count(opt.id))
+                        opt.title=std::string(gameCards.models.at(opt.id)->name)+"  "+opt.id;
                 gPanel.refresh(gView);
                 if(gNotice.observe(gView.queued,GetTickCount64())) {
                     // Delay the initial cue until the loading screen has closed.
@@ -1322,14 +1361,26 @@ void onMainLoop() {
 #include "hex/starfall/ProductionTooltip.inc"
 #include "hex/starfall/PanelAdapter.inc"
 
-int adjustDrain(int drain,void* owner) {
+bool licensed(const void* owner,void* type) {
+    return type && gState==State::Active && gDriver && gLocal<gHouses.size() && owner==gHouses[gLocal] &&
+        cardLicense(static_cast<TechnoTypeClass*>(type));
+}
+int adjustDrain(int drain,void* owner,void* building) {
     if(gState!=State::Active || !gDriver || gLocal>=gHouses.size() || owner!=gHouses[gLocal]) return drain;
-    return hex::runtime::powerDrain(drain,gDrainBP);
+    auto* b=static_cast<BuildingClass*>(building);
+    return hex::runtime::powerDrain(drain,b && b->Type && hex::runtime::superIndex(b->Type->ID)>=0?gSuperDrain:gDrainBP);
 }
 
 int buildLimit(const void* owner,void* ptr,int base) {
     if(gState!=State::Active || !gDriver || !ptr || gLocal>=gHouses.size() || owner!=gHouses[gLocal]) return base;
     auto* type=static_cast<TechnoTypeClass*>(ptr);
+    if(gameCards.quota>0 && gameCards.reverseId==type->ID && base==INT_MAX) {
+        const auto* h=gHouses[gLocal];
+        const int made=type->WhatAmI()==AbstractType::InfantryType ?
+            h->CountOwnedEver(static_cast<InfantryTypeClass*>(type)) :
+            h->CountOwnedEver(static_cast<UnitTypeClass*>(type));
+        return -(made+gameCards.quota);
+    }
     if(gEpicBonus && hex::runtime::epic(type->ID) && base>0 && base<INT_MAX-gEpicBonus)
         return base+gEpicBonus;
     if(gSteel && base>1 && type->WhatAmI()==AbstractType::BuildingType) {
@@ -1388,14 +1439,18 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     const auto kind=v->WhatAmI();
     const bool building=kind==AbstractType::Building;
     if(k->Owner==local) {
-        gKills.push_back({building,std::max(0,type->Cost),false,false,type->ID});
+        const bool eligible=!building && type->TechLevel>=8 && type->TechLevel<=10 &&
+            gameCards.models.count(type->ID) && (kind==AbstractType::Infantry || (kind==AbstractType::Unit && !type->Naval));
+        gKills.push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
     } else if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft) {
         const auto cell=v->GetMapCoords();
         if(cell.X<0 || cell.Y<0 || cell.X>511 || cell.Y>511) return;
         const auto it=gOrders.find(v->UniqueID);
         const int paid=it==gOrders.end()?0:it->second.refundBasis();
         gLosses.push_back({building,UnitHealth::snapshot(v).maximum,paid,cell.X,cell.Y,
-            kind==AbstractType::Aircraft,false,false,false,type->ID});
+            kind==AbstractType::Aircraft,kind==AbstractType::Aircraft &&
+            static_cast<AircraftTypeClass*>(type)->Fighter && gameCards.models.count(type->ID),
+            hex::runtime::epic(type->ID),type->TechLevel>=8,type->ID});
     } else return;
     if(traceEnabled) log(std::string(k->Owner==local?"kill ":"loss ")+"type="+type->ID+
         " id="+std::to_string(v->UniqueID)+" cost="+std::to_string(type->Cost));

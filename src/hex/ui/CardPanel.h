@@ -74,7 +74,6 @@ inline Face cardFace(const Card& c,bool upgraded=false) {
     const auto* b=runtime::binding(c.effect);
     if(!b || c.deferred) throw std::logic_error("Unbound offer");
     auto summary=runtime::describe(*b,upgraded?c.up:c.base);
-    if(c.effect==Effect::RadarNetwork && upgraded) summary+=" 全军视野 +1。";
     return {c.id,c.name+(upgraded?" ★":""),summary,b->icon,c.rarity};
 }
 inline Face reconFace(const Id& id,Rarity tier,bool supply=false) {
@@ -102,7 +101,7 @@ struct Collection {
 };
 struct TargetList {
     unsigned limit=0;
-    bool exchange=false;
+    bool exchange=false,trial=false,mirror=false;
     std::vector<Face> options;
 };
 struct View {
@@ -117,7 +116,7 @@ struct View {
     std::array<TargetList,4> targets;
     bool reserved=false,supply=false;
 };
-inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash) {
+inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr) {
     const auto& p=game.view(h);
     View v;
     v.reserved=p.refineReserve; v.supply=p.offer.supply;
@@ -138,8 +137,14 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             auto& list=v.targets.at(v.cards.size());
             list.exchange=c.effect==Effect::AllIn || c.effect==Effect::FateAscension;
             const bool upgrade=c.effect==Effect::FateReforge || c.effect==Effect::CardRefine;
-            if(list.exchange || upgrade) {
-                for(const auto& option:game.choicesFor(h,id)) {
+            list.trial=c.effect==Effect::T4Trial;
+            list.mirror=c.effect==Effect::MirrorProtocol;
+            if(list.exchange || upgrade || list.trial || list.mirror) {
+                for(const auto& option:game.choicesFor(h,id,facts)) {
+                    if(list.trial) {
+                        list.options.push_back({option,option,"解锁本局生产权限，仍需对应生产建筑。","研",Rarity::Prismatic});
+                        continue;
+                    }
                     const auto& item=catalog.at(option);
                     const bool star=upgrade || std::any_of(p.grants.begin(),p.grants.end(),
                         [&](const Grant& g){return g.card==option && g.upgraded;});

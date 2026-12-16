@@ -1,0 +1,9 @@
+--- a/src/ResearchEffects.cpp
++++ b/src/ResearchEffects.cpp
+@@ -164,5 +164,5 @@
+ }
+ bool useLicensedProduction(const HouseClass* house,TechnoTypeClass* type) {
+-    return hasProductionLicense(house,type) && type->FindFactory(true,false,false,house);
++    return (HexRuntime::licensed(house,type) || hasProductionLicense(house,type)) && type->FindFactory(true,false,false,house);
+ }
+ bool sidebarTech(int player,const std::string& id,int source) {

@@ -113,13 +113,25 @@ std::vector<Id> CardSession::upgradeTargets(const HouseState& p) const {
     return ids;
 }
 
-std::vector<Id> CardSession::choicesFor(House h,const Id& id) const {
-    return targetsFor(players_.at(h),rules_->at(id).effect,nullptr);
+std::vector<Id> CardSession::choicesFor(House h,const Id& id,const Facts* facts) const {
+    return targetsFor(players_.at(h),rules_->at(id).effect,facts);
 }
 
 std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const Facts* facts) const {
     if (effect==Effect::FateReforge || effect==Effect::CardRefine) return upgradeTargets(p);
     std::vector<Id> result;
+    if(effect==Effect::T4Trial && facts) return facts->t4Options;
+    if(effect==Effect::MirrorProtocol && facts) {
+        for(const auto& id:facts->mirrorable) {
+            if(!rules_->all().count(id)) continue;
+            const auto& c=rules_->at(id);
+            if(c.rarity==Rarity::Prismatic || !revocable(c.effect) ||
+               c.effect==Effect::SuperweaponPrep || c.effect==Effect::SuperweaponResearch ||
+               !legal(p,c,facts) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
+            result.push_back(id);
+        }
+        return result;
+    }
     if (effect!=Effect::FateAscension && effect!=Effect::AllIn) return result;
     if (effect==Effect::FateAscension && p.flexUsed) return result;
     for (const auto& g:p.grants) {
@@ -145,9 +157,10 @@ bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent&
             if (!unique.insert(t).second || std::find(eligible.begin(),eligible.end(),t)==eligible.end()) return false;
         return true;
     }
-    case Effect::MirrorProtocol:
-        return !facts.mirrorable.empty() && (cmd.targets.empty() || (cmd.targets.size()==1 &&
-            std::find(facts.mirrorable.begin(),facts.mirrorable.end(),cmd.targets.front())!=facts.mirrorable.end()));
+    case Effect::MirrorProtocol: {
+        const auto options=targetsFor(p,c.effect,&facts);
+        return cmd.targets.size()==1 && std::find(options.begin(),options.end(),cmd.targets.front())!=options.end();
+    }
     case Effect::T4Trial:
         return cmd.targets.size()==1 && std::find(facts.t4Options.begin(),facts.t4Options.end(),cmd.targets[0])!=facts.t4Options.end();
     case Effect::ReverseEngineering: return !p.killedTypes.empty();

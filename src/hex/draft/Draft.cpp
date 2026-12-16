@@ -62,7 +62,7 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     case Effect::FateAscension: case Effect::AllIn:
         return !targetsFor(p,c.effect,facts).empty();
     case Effect::MirrorProtocol:
-        return facts && !facts->mirrorable.empty();
+        return facts && !targetsFor(p,c.effect,facts).empty();
     case Effect::T4Trial:
         return facts && !facts->t4Options.empty();
     case Effect::ReverseEngineering:

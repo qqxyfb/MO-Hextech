@@ -74,6 +74,20 @@ struct Binding {
     int since=2;
 };
 inline constexpr Binding bindings[] = {
+    {Effect::OrePrice,"矿","矿石价格提高 %1%。",6},
+    {Effect::GlobalPrice,"财","经济收入额外提高 %1%，与矿价乘算。",6},
+    {Effect::DoubleVein,"脉","每辆矿车第 %1 次满载卸矿时，额外获得基础矿值的 %2%。",6},
+    {Effect::SupplyCrates,"箱","每 %1 秒主基地旁出现 1–3 个现金箱，每箱 $%2，双方均可拾取。",6},
+    {Effect::FrontlineSupply,"降","每 %1 秒主基地旁出现一个随机单位箱。排除英雄、T4、基地车及渗透科技。",6},
+    {Effect::CommandAccel,"钟","支援技能冷却 −%1%，超武与渗透重置的当前周期除外。",6},
+    {Effect::SuperweaponResearch,"预","T2 可建造支援超武。所有超武建筑工时 −%1%。",6},
+    {Effect::SuperweaponPrep,"核","T2 可建造攻击超武，所有超武建筑耗电 −%1%。",6},
+    {Effect::SuperweaponAccel,"耀","超武剩余倒计时与后续冷却 −%1%，超武建筑生命 +%2%。",6},
+    {Effect::DeathMarch,"爆","载具生命 −15%，阵亡 3 秒后对 1.5 格内敌军造成最大生命 %1% 的伤害。",6},
+    {Effect::AirSupremacy,"翔","飞行器造价和工时 −%1%。战机被击毁有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
+    {Effect::T4Trial,"研","选择一种尚未解锁的本家 T4 单位，本局可生产。",6},
+    {Effect::ReverseEngineering,"逆","随机获得已击毁的敌方 T3 及以上非史诗型号生产权，可生产 %1 件。",6},
+    {Effect::MirrorProtocol,"镜","选择并复制一张己方可用的敌方非炫彩持续卡。",6},
     {Effect::AntiInfantryAmmo,"靶","对步兵原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
     {Effect::AntiArmorAmmo,"破","对载具原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
     {Effect::AceProduction,"冠","英雄和史诗单位享受多厂加速。",5},
@@ -124,7 +138,7 @@ inline const Binding* binding(Effect effect) {
 }
 
 // HXF2 recordings were made before these factory and aircraft bindings.
-inline bool available(Effect e,bool mcv,int side,int version=5) {
+inline bool available(Effect e,bool mcv,int side,int version=6) {
     const auto* b=binding(e);
     if(!b || b->since>version) return false;
     switch(e) {
@@ -182,6 +196,10 @@ inline std::string describe(const Binding& b, const Params& p) {
         int divisor=100;
         switch(b.effect) {
         case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo: divisor=1; break;
+        case Effect::ReverseEngineering: divisor=1; break;
+        case Effect::SupplyCrates: case Effect::FrontlineSupply: divisor=i==0?TicksPerSecond:1; break;
+        case Effect::DoubleVein: if(i==0) divisor=1; break;
+        case Effect::AirSupremacy: if(i==2) divisor=TicksPerSecond; break;
         case Effect::AirSuperiority: if(i==2) divisor=1; break;
         case Effect::WarBehemoth: if(i==1) divisor=1; break;
         case Effect::Allowance: case Effect::Intuition: case Effect::FateReforge:
@@ -220,6 +238,46 @@ inline bool logistics(std::string_view id,bool harvester) {
     for(auto base:baseVehicles) if(id==base) return true;
     return false;
 }
+inline int superIndex(std::string_view id) {
+    constexpr std::string_view ids[]={"GACSPH","GAWEAT","NAIRON","NAMISL","YAGNTC","YAPPET","FABLST","FAELEV"};
+    for(int i=0;i<8;++i) if(id==ids[i]) return i;
+    return -1;
+}
+inline bool majorPower(std::string_view id) {
+    for(auto name:{"ChronoSphereSpecial","LightningStormSpecial","IronCurtainSpecial","NukeSpecial",
+                   "RageInductorSpecial","PsychicDominatorSpecial","BlasticadeSpecial","GreatTempestSpecial"})
+        if(id==name) return true;
+    return false;
+}
+struct Cycle {
+    int previous=0,applied=10000;
+    bool reset=false,wasReady=false;
+    int observe(int left,int factor,bool ready) {
+        if(ready || left<=0) {
+            previous=0; applied=10000; reset=false; wasReady=ready;
+            return left;
+        }
+        if(previous && left>previous+1 && !wasReady) reset=true;
+        wasReady=false;
+        if(!reset && factor!=applied && factor>0) {
+            left=std::max(1,int((std::int64_t(left)*factor+applied/2)/applied));
+            applied=factor;
+        }
+        previous=left;
+        return left;
+    }
+};
+struct Cargo {
+    int value=0,peak=0;
+    bool full=false;
+    Unload observe(Key key,int next,bool loaded) {
+        Unload result{std::max(0,value-next),full && !next,key,peak};
+        if(next>value) {full=loaded;peak=next;}
+        value=next;
+        if(!next) full=false;
+        return result;
+    }
+};
 struct Recovery {
     Frame lastCombat=-1, next=-1;
     void hit(Frame now) { lastCombat=now; next=-1; }
@@ -240,14 +298,30 @@ inline const char* foreignVehicle(int side, int roll) {
 // The single-player adapter admits at most one fallible spawn per frame.
 // Refuse unbound operations before touching a wallet or an engine object.
 inline bool supportedBatch(const Report& report, size_t seats) {
-    if (report.cashDelta.size()!=seats || report.events.size()>1) return false;
+    if (report.cashDelta.size()!=seats) return false;
+    bool vehicle=false;
     for (const auto& r:report.repairs)
         if (r.house>=seats || r.radius<0 || r.radius>511 || r.amount<=0 ||
             r.x<0 || r.y<0 || r.x>511 || r.y>511) return false;
     for (const auto& r:report.recon)
         if (r.house>=seats || r.sector < -1 || r.sector>7 || r.frames<=0) return false;
-    for (const auto& e:report.events)
-        if (e.kind!="MCV" || e.house>=seats || e.count!=1 || e.value<0 || e.value>2) return false;
+    for (const auto& e:report.events) {
+        if(e.house>=seats) return false;
+        if(e.kind=="MCV") {
+            if(vehicle || e.count!=1 || e.value<0 || e.value>2) return false;
+            vehicle=true;
+        } else if(e.kind=="Crate") {
+            if(e.value<=0 || e.count<1 || e.count>3) return false;
+        } else if(e.kind=="UnitCrate") {
+            if(e.count!=1) return false;
+        } else if(e.kind=="CooldownScale") {
+            if(e.value<=0 || e.value>10000) return false;
+        } else if(e.kind=="Explode") {
+            if(e.value<0 || e.radius<=0 || e.radius>32000 || e.x<0 || e.x>511 || e.y<0 || e.y>511) return false;
+        } else if(e.kind=="ReverseEngineer" || e.kind=="GrantT4" || e.kind=="RespawnFighter") {
+            if(e.subject.empty() || e.count<=0) return false;
+        } else return false;
+    }
     return true;
 }
 } // namespace hex::runtime

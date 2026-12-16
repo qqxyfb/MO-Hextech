@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
-    [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory','Combat','Industry')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3t',
+    [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory','Combat','Industry','Economy','Supply','Tech','Flight','License','March')] [string]$Pool='Focus',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3v',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
@@ -46,6 +46,18 @@ function Start-IsolatedSession {
         if ($Pool -ne 'Full') {
             $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } elseif ($Pool -eq 'Health') {
                 'UNI_06','UNI_08','PRO_02'
+            } elseif ($Pool -eq 'Economy') {
+                'ECO_01','ECO_02','UNI_06','ECO_10','STR_05'
+            } elseif ($Pool -eq 'Supply') {
+                'ECO_02','UNI_06','UNI_08','ECO_11','PRO_11'
+            } elseif ($Pool -eq 'Tech') {
+                'TEC_02','UNI_09','UNI_03','TEC_10','PRO_10','STR_06'
+            } elseif ($Pool -eq 'Flight') {
+                'UNI_07','UNI_06','UNI_08','AIR_10','STR_19'
+            } elseif ($Pool -eq 'License') {
+                'INT_01','DRF_01','UNI_06','STR_10','STR_11','STR_17'
+            } elseif ($Pool -eq 'March') {
+                'ECO_04','UNI_06','UNI_08','ARM_10','STR_07'
             } elseif ($Pool -eq 'Combat') {
                 'UNI_01','UNI_02','UNI_07','UNI_10','UNI_12','AIR_10','STR_02','UNI_06','UNI_08','ECO_03'
             } elseif ($Pool -eq 'Industry') {
@@ -89,7 +101,7 @@ function Start-IsolatedSession {
 }
 if ($Defense90 -and ($Mode -eq 'Moee' -or $Pool -eq 'Training' -or $Review -or $PrepareOnly)) { throw 'Defense90 requires a live HEX session.' }
 if ($Review) {
-    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health|Upgrade|Salvage|Factory|Combat|Industry)$') { throw 'Expected a session folder name' }
+    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training|Health|Upgrade|Salvage|Factory|Combat|Industry|Economy|Supply|Tech|Flight|License|March)$') { throw 'Expected a session folder name' }
     $Mode=$Matches[1]
     $run=Join-Path $root "build\evidence\$Review"
 } else {

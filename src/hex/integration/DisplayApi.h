@@ -21,6 +21,7 @@ struct Api {
     BuildSeconds seconds;
     // Optional extension. V1 clients and cores with the original prefix still work.
     int32_t (HX_DISPLAY_CALL *drain)(int32_t)=nullptr;
+    int32_t (HX_DISPLAY_CALL *typedDrain)(void*,int32_t)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -34,9 +35,9 @@ inline bool read(const Api* api, void* unit, Health& out) {
     out=value;
     return true;
 }
-inline int drain(const Api* api,int native) {
-    if(native<=0 || !compatible(api) || api->size<sizeof(Api) || !api->drain) return native;
-    const auto adjusted=api->drain(native);
+inline int drain(const Api* api,int native,void* type=nullptr) {
+    if(native<=0 || !compatible(api) || api->size<offsetof(Api,typedDrain) || !api->drain) return native;
+    const auto adjusted=type && api->size>=sizeof(Api) && api->typedDrain ? api->typedDrain(type,native) : api->drain(native);
     return adjusted>=0 && adjusted<=native ? adjusted : native;
 }
 inline int estimate(int frames,int bp) {

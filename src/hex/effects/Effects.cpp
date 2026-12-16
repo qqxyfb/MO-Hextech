@@ -350,8 +350,7 @@ void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Int
         break;
     }
     case Effect::MirrorProtocol: {
-        Id target = cmd.targets.empty() ? (facts.mirrorable.empty() ? Id{} : facts.mirrorable[0]) : cmd.targets[0];
-        if (!target.empty() && rules_->all().count(target)) grantCard(h, target, false, Intent{}, facts, out);
+        grantCard(h,cmd.targets.at(0),false,Intent{},facts,out);
         break;
     }
     default:
@@ -420,7 +419,7 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
         if (!loss.aircraft) {
             if (const Grant* dm = grantOf(p, Effect::DeathMarch)) {
                 const Params& pr = paramsOf(p, *dm);
-                p.blasts.push_back({frame_ + pr.v2, loss.x, loss.y, pr.v3, loss.maximumHealth * pr.v1 / 10000});
+                p.blasts.push_back({frame_ + (pr.v2==450 ? 45 : pr.v2), loss.x, loss.y, pr.v3, int(int64_t(loss.maximumHealth) * pr.v1 / 10000)});
             }
         }
         if (loss.aircraft && loss.fighter) {
@@ -444,14 +443,24 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             p.killedTypes.push_back(k.type); // 逆向工程：本局敌方 T3+ 非史诗单位型号去重记录
         }
     }
-    if (const Grant* dv = grantOf(p, Effect::DoubleVein)) {
-        const Params& pr = paramsOf(p, *dv);
-        for (const auto& u : facts.unloads) {
-            if (!u.full) continue;
-            ++p.veinCount;
-            if (p.veinCount % std::max(1, pr.v1) == 0)
-                out.cashDelta[h] += int64_t(u.baseValue) * pr.v2 / 10000;
+    const auto* dv=grantOf(p,Effect::DoubleVein);
+    const auto* ore=grantOf(p,Effect::OrePrice);
+    for(const auto& u:facts.unloads) {
+        if(u.baseValue<=0) continue;
+        if(ore) out.cashDelta[h]+=int64_t(u.baseValue)*paramsOf(p,*ore).v1/10000;
+        if(!dv || !u.full) continue;
+        const auto& pr=paramsOf(p,*dv);
+        auto& n=u.miner?p.fullLoads[u.miner]:p.veinCount;
+        if(++n>=std::max(1,pr.v1)) {
+            n=0;
+            out.cashDelta[h]+=int64_t(u.loadValue>0?u.loadValue:u.baseValue)*pr.v2/10000;
+            if(u.miner) p.fullLoads.erase(u.miner);
         }
+    }
+    // Card earnings are added before commands can subtract a purchase.
+    if(const auto* global=grantOf(p,Effect::GlobalPrice)) {
+        const auto credits=std::max<int64_t>(0,facts.income)+std::max<int64_t>(0,out.cashDelta[h]);
+        out.cashDelta[h]+=credits*paramsOf(p,*global).v1/10000;
     }
 }
 } // namespace hex

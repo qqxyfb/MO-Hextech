@@ -38,7 +38,13 @@ static int32_t __cdecl displayDrain(int32_t base) noexcept {
     return gState==State::Active && gDriver ? hex::runtime::powerDrain(base,gDrainBP) : base;
 }
 
+static int32_t __cdecl displayTypedDrain(void* ptr,int32_t base) noexcept {
+    if(gState==State::Active && gDriver && ptr &&
+       hex::runtime::superIndex(static_cast<TechnoTypeClass*>(ptr)->ID)>=0)
+        return hex::runtime::powerDrain(base,gSuperDrain);
+    return displayDrain(base);
+}
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain};
     return &api;
 }

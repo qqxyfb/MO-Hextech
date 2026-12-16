@@ -425,6 +425,11 @@ void general() {
         g.open();
         g.pick("HX_U_ECO_10");
         CHECK(g.session.query(0,Category::Vehicle).incomeBP==12000);
+        g.facts[0].income=1000;
+        g.facts[0].unloads={{1000,true,42}};
+        CHECK(g.step().cashDelta[0]==680);
+        g.facts[0].income=0;
+        CHECK(g.step().cashDelta[0]==0);
         CHECK(g.session.query(0,Category::Vehicle).orePriceBP==14000);
     }
     { // 精锐征召
@@ -581,7 +586,7 @@ void general() {
         auto start=g.session.frame();
         g.facts[0].losses.push_back({false,800,600,2,3});
         CHECK(g.step().events.empty());
-        g.until(start+450);
+        g.until(start+45);
         auto r=g.step();
         CHECK(r.events.size()==1 && r.events[0].kind=="Explode" && r.events[0].value==400 &&
               r.events[0].radius==1500 && r.events[0].x==2);
@@ -641,6 +646,10 @@ void general() {
         const auto slot=unsigned(std::find(g.state().offer.choices.begin(),g.state().offer.choices.end(),"HX_U_STR_11")-g.state().offer.choices.begin());
         g.command(Operation::Pick,slot,{},Result::Invalid);
         g.command(Operation::Pick,slot,{"FOREIGN"},Result::Invalid);
+        const auto defs=subset({"HX_U_STR_11"});
+        auto v=ui::present(g.session,defs,0,0,&g.facts[0]);
+        CHECK(v.targets[slot].trial && v.targets[slot].limit==1 && v.targets[slot].options.size()==2);
+        CHECK(v.targets[slot].options[1].id=="U_T4_B");
         auto r=g.pickTargets("HX_U_STR_11",{"U_T4_B"});
         bool found=false;
         for (const auto& e:r.events)
@@ -788,10 +797,13 @@ void draftOps() {
     { // 镜像协议：复制对手可用的持续卡
         Game g({},subset({"HX_U_DRF_01","HX_U_ARM_10","HX_U_STR_17"}));
         initPick(g,"HX_U_DRF_01");
-        g.facts[0].mirrorable={"HX_U_ARM_10"};
+        g.facts[0].mirrorable={"HX_U_DRF_01","HX_U_STR_17","HX_U_ARM_10","HX_U_ARM_10"};
+        const auto copies=g.session.choicesFor(0,"HX_U_STR_17",&g.facts[0]);
+        CHECK(copies.size()==1 && copies.front()=="HX_U_ARM_10");
         g.act(Operation::Buy,3);
         g.open();
-        g.pick("HX_U_STR_17");
+        g.command(Operation::Pick,0,{"HX_U_STR_17"},Result::Invalid);
+        g.pickTargets("HX_U_STR_17",{"HX_U_ARM_10"});
         CHECK(g.state().grants.size()==3 && g.state().grants.back().card=="HX_U_ARM_10");
         CHECK(g.session.query(0,Category::Vehicle).speedBP==12500);
     }
@@ -822,7 +834,7 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4" && tag != "HXF5") throw std::runtime_error("bad recording header");
+    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3" && tag != "HXF4" && tag != "HXF5" && tag != "HXF6") throw std::runtime_error("bad recording header");
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -835,7 +847,7 @@ void replayRecording() {
     f >> seed >> houses >> fp >> cards;
     CHECK(fp == defs.fingerprint() && cards == defs.all().size());
     Match m; m.seed = seed; m.houses = houses;
-    if(tag=="HXF5") { f>>m.infantryOnly; CHECK(f); }
+    if(tag=="HXF5" || tag=="HXF6") { f>>m.infantryOnly; CHECK(f); }
     CardSession session(defs, m);
     std::string line; int frames = 0; bool matched = false;
     std::vector<Intent> pending;
@@ -877,7 +889,7 @@ void replayRecording() {
                     loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
                     facts[h].losses.push_back(loss);
                 }
-                if(tag=="HXF4" || tag=="HXF5") {
+                if(tag=="HXF4" || tag=="HXF5" || tag=="HXF6") {
                     int count=0;
                     in>>count;
                     CHECK(in && count>=0 && count<=65536);
@@ -886,6 +898,20 @@ void replayRecording() {
                         in>>k.building>>k.cost>>k.t3>>k.epic>>k.type;
                         CHECK(in && k.cost>=0);
                         facts[h].kills.push_back(k);
+                    }
+                }
+                if(tag=="HXF6") {
+                    auto& entry=facts[h];
+                    int items=0;
+                    in>>entry.income>>items;
+                    CHECK(in && items>=0 && items<=65536);
+                    entry.unloads.resize(items);
+                    for(auto& u:entry.unloads) in>>u.baseValue>>u.full>>u.miner>>u.loadValue;
+                    for(auto* list:{&entry.t4Options,&entry.mirrorable}) {
+                        in>>items;
+                        CHECK(in && items>=0 && items<=256);
+                        list->resize(items);
+                        for(auto& id:*list) in>>id;
                     }
                 }
             }
@@ -928,6 +954,10 @@ void displaySuite() {
     CHECK(estimate(269,10000)==17 && estimate(0,1000)==0);
     api.drain=[](int32_t native)->int32_t{return runtime::powerDrain(native,7500);};
     CHECK(drain(&api,100)==75 && drain(&api,-100)==-100);
+    api.typedDrain=[](void*,int32_t native)->int32_t{return runtime::powerDrain(native,3750);};
+    CHECK(drain(&api,200,&pool)==75);
+    api.size=offsetof(Api,typedDrain);
+    CHECK(drain(&api,200,&pool)==150);
     api.size=offsetof(Api,drain);
     CHECK(compatible(&api) && drain(&api,100)==100 && seconds(&api,&pool,260)==2);
     api.version=2;
@@ -1042,7 +1072,7 @@ void runtimeSuite() {
     CHECK(!runtime::supportedBatch(bad,2));
     auto defs=catalog;
     defs.restrictTo([](const Card& c){return runtime::binding(c.effect)!=nullptr;});
-    CHECK(defs.at("HX_U_ECO_01").deferred && !defs.at("HX_U_INT_01").deferred);
+    CHECK(!defs.at("HX_U_ECO_01").deferred && !defs.at("HX_U_INT_01").deferred);
     CHECK(!CardSession(defs,m).restore(g.session.save()));
     for(unsigned seed=1;seed<=100;++seed) {
         m.seed=seed; Game x(m,defs); x.step(); x.open();
@@ -1143,7 +1173,34 @@ void universalRuntime() {
             for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
         }
     }
-    CHECK(enabled==43);
+    CHECK(enabled==57);
+    CHECK(!runtime::available(Effect::OrePrice,true,0,5));
+    runtime::Cycle sw;
+    CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
+    CHECK(sw.observe(100,6000,false)==100 && sw.observe(99,6000,false)==99);
+    CHECK(sw.observe(0,6000,true)==0 && sw.observe(200,6000,false)==120);
+    CHECK(runtime::majorPower("NukeSpecial") && !runtime::majorPower("ParadropSpecial"));
+    runtime::Cargo cargo;
+    CHECK(!cargo.observe(9,1000,true).baseValue);
+    CHECK(!cargo.observe(9,500,false).full);
+    auto drop=cargo.observe(9,0,false);
+    CHECK(drop.full && drop.loadValue==1000 && drop.baseValue==500);
+    Game vein({},subset({"HX_U_STR_05"}));
+    prismaticPick(vein,"HX_U_STR_05");
+    for(unsigned id:{1u,2u,1u,2u}) {
+        vein.facts[0].unloads={{1000,true,id}};
+        CHECK(vein.step().cashDelta[0]==0);
+    }
+    CHECK(vein.session.restore(vein.session.save()));
+    vein.facts[0].unloads={{500,true,1,1000},{1000,false,2}};
+    CHECK(vein.step().cashDelta[0]==1000);
+    vein.facts[0].unloads={{800,true,2}};
+    CHECK(vein.step().cashDelta[0]==800);
+    Report mixed; mixed.cashDelta={0};
+    mixed.events={{0,"Explode",2,2,200,0,1500},{0,"Crate",0,0,2000,3},{0,"MCV",0,0,1,1}};
+    CHECK(runtime::supportedBatch(mixed,1));
+    mixed.events.push_back(mixed.events.back());
+    CHECK(!runtime::supportedBatch(mixed,1));
     CHECK(!runtime::available(Effect::AceProduction,true,0,4));
     CHECK(!runtime::available(Effect::AirSuperiority,true,3));
     CHECK(runtime::epic("GOTTER") && !runtime::epic("MWF") && runtime::hero("TANY"));

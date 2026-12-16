@@ -89,6 +89,8 @@ $rows=foreach ($name in $names) {
         if ((Get-BundleHash "$backup\$name") -ne $before) { throw "Invalid backup: $name" }
     }
     $sources[$name]=if ($name -eq $client) { "$backup\launcher.new" }
+        elseif ($name -eq 'HEXCore.ini' -and $before -eq '3C2B0E6C81CBC5211D69B3AB206A9569238710CC1779D9BCE12DCEDA3DD262D8' -and
+            (Get-BundleHash "$Artifacts\$name") -eq 'DC20CC01248FD65D346857AA8012D2369316DADE465A0490EA5D82D97F079CCC') { "$Artifacts\$name" }
         elseif ($before -ne '-' -and $name -in 'HEXCore.ini','MOExperience.ini') { $path }
         else { "$Artifacts\$name" }
     [pscustomobject]@{Game=$Game;Name=$name;Original=$before;Installed=Get-BundleHash $sources[$name]}

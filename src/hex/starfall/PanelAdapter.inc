@@ -58,6 +58,15 @@ void drawPanel() {
     };
     const int phase=int((GetTickCount64()/16)%180);
     const int pulse=std::abs(90-phase);
+    if(TacticalClass::Instance) for(const auto& item:gameCards.boxes) {
+        auto* cell=MapClass::Instance.TryGetCellAt(item.cell);
+        if(!cell || cell->IsShrouded() || cell->IsFogged()) continue;
+        auto pos=cell->GetCoordsWithBridge();
+        Point2D xy{};
+        if(!TacticalClass::Instance->CoordsToClient(&pos,&xy) || xy.X<18 || xy.Y<35 ||
+           xy.X>DSurface::ViewBounds.Width-18 || xy.Y>DSurface::ViewBounds.Height-6) continue;
+        paintIcon(xy.X-15,xy.Y-27,30,item.cash?"箱":"降",item.cash?gold:cyan);
+    }
     const bool arrival=gNotice.bright(GetTickCount64());
     const auto tierColor=[&](int tier){return tier==2?gold:tier==1?cyan:color(197,213,232);};
     const auto tierName=[](int tier){return tier==2?"炫彩":tier==1?"稀有":"普通";};
@@ -151,7 +160,7 @@ void drawPanel() {
         const auto page=gPanel.page;
         const auto pages=(list.options.size()+3)/4;
         text(p.x+16,p.y+12,p.w-170,16,gold,gView.cards[gPanel.selected].title+
-             (list.exchange?"   选择弃牌":"   选择升级目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
+             (list.trial?"   选择型号":list.mirror?"   选择复制目标":list.exchange?"   选择弃牌":"   选择升级目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
         for(int i=0;i<4 && page*4+i<list.options.size();++i) {
             const auto r=l.option(i);
             const auto& f=list.options[page*4+i];
@@ -164,13 +173,13 @@ void drawPanel() {
             text(r.x+52,r.y+22,r.w-60,12,muted,f.summary);
         }
         button(l.action,"返回候选");
-        button(l.confirm,list.exchange?"确认置换":"确认升级",!gPanel.choices.empty(),gold);
+        button(l.confirm,list.trial?"确认试产":list.mirror?"确认复制":list.exchange?"确认置换":"确认升级",!gPanel.choices.empty(),gold);
         if(pages>1) {
             button(l.buy[0],"上一页",page>0);
             center(l.buy[1],std::to_string(page+1)+" / "+std::to_string(pages),14,ink);
             button(l.buy[2],"下一页",page+1<pages);
         }
-        text(p.x+16,p.y+p.h-27,p.w-32,13,muted,list.exchange?
+        text(p.x+16,p.y+p.h-27,p.w-32,13,muted,list.trial?"本局可持续生产所选型号，仍受限造约束。":list.mirror?"复制一张符合条件的敌方持续卡。":list.exchange?
             "确认后失去所选强化，随机获得符合条件的新卡。":"下方数值为升级后的效果，再次点击可取消勾选。");
         return;
     }
