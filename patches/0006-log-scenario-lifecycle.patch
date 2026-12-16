@@ -1,5 +1,5 @@
 diff --git a/src/Starfall.cpp b/src/Starfall.cpp
-index a03b970..5d065d9 100644
+index a03b970..ad7f8b1 100644
 --- a/src/Starfall.cpp
 +++ b/src/Starfall.cpp
 @@ -1823,6 +1823,8 @@ DEFINE_HOOK(0x68AD2F, SF_MapPassiveBindings, 5) {
@@ -7,7 +7,7 @@ index a03b970..5d065d9 100644
  }
  DEFINE_HOOK(0x683549, SF_ScenarioStart, 9) {
 +    GetFullPathNameA("Starfall.ini",MAX_PATH,configPath,nullptr);
-+    configLog("scenario start version=" STARFALL_VERSION " config=" + string(configPath) + " assets=HEXCore.mix");
++    configLog("runtime init version=" STARFALL_VERSION " config=" + string(configPath) + " assets=HEXCore.mix");
      ResearchLab::newScenario();
      reset();
      installAresMindGuards();

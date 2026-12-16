@@ -96,9 +96,12 @@ for %%p in ("%ROOT%\patches\*.patch") do (
 popd
 set "GIT_CEILING_DIRECTORIES="
 findstr /m /c:"HEXCore_OnTAction" "%OUT%\src-integrated\src\Starfall.cpp" >nul || (echo [patches] patch marker missing & exit /b 49)
+findstr /m /c:"HexRuntime::onFrame" "%OUT%\src-integrated\src\Starfall.cpp" >nul || (echo [patches] adapter marker missing & exit /b 49)
+xcopy /E /I /Q /Y "%ROOT%\src\hex" "%OUT%\src-integrated\src\hex" >nul || (echo [stage] failed to copy src\hex & exit /b 50)
 if not exist "%OUT%\artifacts\integrated" mkdir "%OUT%\artifacts\integrated" || exit /b 48
 call :build_tree "%OUT%\src-integrated" "%OUT%\artifacts\integrated" integrated HEXCore.dll HEXCore.mix
 if errorlevel 1 exit /b %errorlevel%
+copy /y "%ROOT%\config\HEXCore.ini" "%OUT%\artifacts\integrated\HEXCore.ini" >nul || exit /b 51
 
 :after_patches
 echo [6/6] collecting artifact manifest
@@ -129,12 +132,18 @@ set "ART=%~2"
 set "LABEL=%~3"
 set "DLLNAME=%~4"
 set "MIXNAME=%~5"
+set "HEX_INC="
+set "HEX_SRC="
+if /i "%LABEL%"=="integrated" (
+    set "HEX_INC=/Isrc"
+    set "HEX_SRC=src\hex\core\CardSession.cpp src\hex\catalog\Catalog.cpp src\hex\acquisition\Acquisition.cpp src\hex\draft\Draft.cpp src\hex\effects\Effects.cpp src\hex\save\SaveCodec.cpp src\hex\starfall\HexRuntime.cpp"
+)
 pushd "%SRC%" || exit /b 70
 call tools\module-sources.cmd || (popd & exit /b 71)
 if not exist build\obj mkdir build\obj
 call tools\build-lua.cmd build\obj\lua > "%OUT%\logs\%LABEL%-lua.log" 2>&1 || (popd & exit /b 72)
 call tools\build-resources.cmd build\obj build\%MIXNAME% > "%OUT%\logs\%LABEL%-resources.log" 2>&1 || (popd & exit /b 73)
-cl /nologo /std:c++20 /EHsc /O2 /MT /LD /utf-8 /DSYR_VER=2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Ireferences\Phobos\YRpp /Fobuild\obj\ /Febuild\%DLLNAME% src\Starfall.cpp src\ResearchUI.cpp %starfallModules% build\obj\lua\lua.lib build\obj\research.res /link /IMPLIB:build\obj\%DLLNAME:.dll=.lib% /INCREMENTAL:NO /OPT:REF /OPT:NOICF > "%OUT%\logs\%LABEL%-cl.log" 2>&1 || (popd & exit /b 74)
+cl /nologo /std:c++20 /EHsc /O2 /MT /LD /utf-8 /DSYR_VER=2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Ireferences\Phobos\YRpp %HEX_INC% /Fobuild\obj\ /Febuild\%DLLNAME% src\Starfall.cpp src\ResearchUI.cpp %starfallModules% %HEX_SRC% build\obj\lua\lua.lib build\obj\research.res /link /IMPLIB:build\obj\%DLLNAME:.dll=.lib% /INCREMENTAL:NO /OPT:REF /OPT:NOICF > "%OUT%\logs\%LABEL%-cl.log" 2>&1 || (popd & exit /b 74)
 copy /y build\%DLLNAME% "%ART%\%DLLNAME%" >nul || (popd & exit /b 75)
 copy /y build\%MIXNAME% "%ART%\%MIXNAME%" >nul || (popd & exit /b 76)
 popd
