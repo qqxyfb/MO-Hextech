@@ -1,7 +1,8 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
-    [ValidateSet('Focus','Full')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3f',
+    [ValidateSet('Focus','Full','Training')] [string]$Pool='Focus',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3j',
+    [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
 )
@@ -37,9 +38,10 @@ function Start-IsolatedSession {
         $modules+=' -i=HEXCore.dll'
         foreach ($file in 'HEXCore.dll','HEXCore.mix') { Copy-Item -LiteralPath "$art\$file" -Destination $qa }
         $config=[IO.File]::ReadAllText("$art\HEXCore.ini")
-        if ($Pool -eq 'Focus') {
-            $cards=[regex]::Matches($config,'(?ms)^\[HX_U_(INT_01|PRO_02|SPC_10)\].*?(?=^\[|\z)')
-            if ($cards.Count -ne 3) { throw 'Focus cards missing' }
+        if ($Pool -ne 'Full') {
+            $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } else { 'PRO_03','UNI_07','ECO_03','INF_10' }
+            $cards=[regex]::Matches($config,'(?ms)^\[HX_U_('+($ids -join '|')+')\].*?(?=^\[|\z)')
+            if ($cards.Count -ne $ids.Count) { throw "$Pool cards missing" }
             $config=($cards | ForEach-Object { $_.Value.TrimEnd() }) -join "`r`n`r`n"
         }
         [IO.File]::WriteAllText("$qa\HEXCore.ini",$config,(New-Object Text.UTF8Encoding($false)))
@@ -54,18 +56,23 @@ function Start-IsolatedSession {
     "modules=$modules" | Set-Content "$run\modules.txt"
     if ($PrepareOnly) { return $run }
     $oldTrace=$env:HEX_TRACE
+    $oldStress=$env:HEX_QA_DEFENSE90
     try {
         $env:HEX_TRACE='1'
+        $env:HEX_QA_DEFENSE90=if ($Defense90) {'1'} else {'0'}
+        if ($Defense90) { 'defense90=1' | Add-Content "$run\modules.txt" }
         $launch=Start-Process -FilePath "$qa\SyringeEx.exe" -WorkingDirectory $qa -WindowStyle Hidden -PassThru -ArgumentList "gamemd.exe $modules --args=-SPAWN -LOG -CD --nodetach"
         $launch.WaitForExit()
     } finally {
         $env:HEX_TRACE=$oldTrace
+        $env:HEX_QA_DEFENSE90=$oldStress
         Get-SessionFiles | Copy-Item -Destination $run
     }
     return $run
 }
+if ($Defense90 -and ($Mode -eq 'Moee' -or $Pool -eq 'Training' -or $Review -or $PrepareOnly)) { throw 'Defense90 requires a live HEX session.' }
 if ($Review) {
-    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus)$') { throw 'Expected a session folder name' }
+    if ($Review -notmatch '^\d{8}-\d{6}-\d{3}-(Both|Hex|Moee)-(Full|Focus|Training)$') { throw 'Expected a session folder name' }
     $Mode=$Matches[1]
     $run=Join-Path $root "build\evidence\$Review"
 } else {
@@ -77,7 +84,7 @@ $summary="$run\summary.txt"
 if (Test-Path "$run\modules.txt") { Get-Content "$run\modules.txt" | Add-Content $summary }
 foreach ($file in 'syringe.log','MOExperience.log','HEXCore.log') {
     if (Test-Path -LiteralPath "$run\$file") {
-        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (visibility |panel .*collection=1|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
+        Select-String -LiteralPath "$run\$file" -Pattern 'Exception \(Code:|Done with exit code|MOExperience .+ start|HEXCore: (power |qa |notice |veteran |health |visibility |panel .*collection=1|panel .*input=board-|runtime profile|match active|match disabled|pick |cmd frame|applied |commit |buildtime |production .* stage=54 rate=0 |adapter error|reject|advance rejected|frames |paused |resumed |recon frame|fact .* deployed )' |
             ForEach-Object { $_.Line } | Add-Content $summary
     }
 }
@@ -88,6 +95,34 @@ if ($Mode -ne 'Moee') {
     if (Select-String -LiteralPath $summary -Pattern 'HEXCore: (reject|advance rejected|match disabled|adapter error|cmd frame=.*result=(?!Ok))' -Quiet) {
         'REVIEW: rejected or failed commands. Replay checks core state only.' | Add-Content $summary
         $failed=$true
+    }
+    if (Select-String -LiteralPath $summary -Pattern '^defense90=1$' -Quiet) {
+        # Replay verifies commands and card state. This check needs actual factory samples.
+        $starts=@{}
+        $picked=$false
+        $checked=0
+        foreach ($line in Get-Content -LiteralPath "$run\HEXCore.log") {
+            if ($line -match 'match active') { $starts=@{}; $picked=$false }
+            if ($line -match 'pick id=HX_U_PRO_02 result=Ok') { $picked=$true }
+            if ($line -match 'production frame=(\d+) type=(\S+) id=(\d+) stage=0 rate=(\d+) .* defense=1 ') {
+                $starts[$Matches[3]]=@{Type=$Matches[2]; Rate=[int]$Matches[4]; Active=$picked}
+            }
+            if ($line -notmatch 'production frame=\d+ type=\S+ id=(\d+) stage=54 rate=0 elapsed=(\d+) ') { continue }
+            $order=$starts[$Matches[1]]
+            if (!$order) { continue }
+            $elapsed=[int]$Matches[2]
+            $base=54*$order.Rate
+            $expected=if ($order.Active) { [Math]::Max(54,[int][Math]::Floor($base/10.0+0.5)) } else { $base }
+            "Defense90 type=$($order.Type) selected=$($order.Active) base=$base expected=$expected actual=$elapsed" | Add-Content $summary
+            if ($order.Active -and $order.Rate -gt 1) {
+                $checked++
+                if ($expected -ne $elapsed) { $failed=$true; 'REVIEW: check power, holds and production timers.' | Add-Content $summary }
+            }
+        }
+        if (!$checked -or !(Select-String -LiteralPath $summary -SimpleMatch 'qa defense override=1000' -Quiet)) {
+            $failed=$true
+            'REVIEW: no completed accelerated defense order or missing test override.' | Add-Content $summary
+        }
     }
     $facts=@(Get-ChildItem -LiteralPath $run -Filter 'HEXCore-HX3-*.facts')
     if (!$facts.Count -or !(Select-String -LiteralPath $summary -SimpleMatch 'match active' -Quiet)) { $failed=$true }

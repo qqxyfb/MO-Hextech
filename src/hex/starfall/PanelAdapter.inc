@@ -1,7 +1,14 @@
 // Native surface/input boundary. Layout and command selection live in ui/CardPanel.h.
 static hex::ui::Layout panelLayout() {
     const auto& r=DSurface::ViewBounds;
-    return hex::ui::layout({r.X,r.Y,r.Width,r.Height},gPanel.collection.visible?3:int(gView.cards.size()));
+    const hex::ui::Rect viewport{r.X,r.Y,r.Width,r.Height};
+    if(gPanel.collection.visible) return hex::ui::scoreboard(viewport,int(gHouses.size()));
+    return hex::ui::layout(viewport,int(gView.cards.size()));
+}
+static size_t longestRow() {
+    size_t longest=0;
+    for(const auto& row:gPicked) longest=std::max(longest,row.size());
+    return longest;
 }
 static bool panelReady() {
     return gState==State::Active && gDriver && gView.sequence && DSurface::Composite &&
@@ -11,6 +18,14 @@ static bool panelReady() {
 
 void drawPanel() {
     if(!panelReady() || !WWMouseClass::Instance) return;
+    // Some game hotkeys bypass the window message handler. Sample only
+    // the unassigned grave key while the tactical viewport owns input.
+    const bool down=GetForegroundWindow()==Game::hWnd && !Unsorted::UserInputLocked &&
+        ScenarioClass::Instance && !ScenarioClass::Instance->UserInputLocked &&
+        (GetAsyncKeyState(VK_OEM_3)&0x8000)!=0;
+    const bool held=gPanel.collection.held;
+    gPanel.peek(down);
+    if(held!=gPanel.collection.held) tracePanel(down?"board-down":"board-up");
     const auto l=panelLayout();
     auto* surface=DSurface::Composite;
     const auto color=[](int r,int g,int b){return Drawing::RGB_To_Int(r,g,b);};
@@ -41,7 +56,25 @@ void drawPanel() {
         if(hover) bar(r.x+5,r.y+r.h-3,r.w-10,2,cyan);
         center(r,label,14,!enabled?muted:accent&&!hover?accent:ink);
     };
+    const int phase=int((GetTickCount64()/16)%180);
+    const int pulse=std::abs(90-phase);
+    const bool arrival=gNotice.bright(GetTickCount64());
+    const auto tierColor=[&](int tier){return tier==2?gold:tier==1?cyan:color(197,213,232);};
+    const auto tierName=[](int tier){return tier==2?"炫彩":tier==1?"稀有":"普通";};
+    const auto summary=[](const hex::ui::Face& c) {
+        return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 54 帧。"):c.summary;
+    };
     if(!gPanel.visible) {
+        if(gView.queued) {
+            const int glow=color(165+pulse,115+pulse,35+pulse);
+            box({l.tab.x-3,l.tab.y-3,l.tab.w+6,l.tab.h+6},color(32,34,39),glow);
+            bar(l.tab.x+(l.tab.w-32)*phase/180,l.tab.y-3,32,3,ink);
+            if(arrival) {
+                const hex::ui::Rect toast{l.tab.x-147,l.tab.y,139,l.tab.h};
+                box(toast,color(56,39,19),glow);
+                center(toast,"新强化已就绪  ›",16,gold);
+            }
+        }
         button(l.tab,"海克斯   × "+std::to_string(gView.queued),true,gView.queued?gold:cyan);
         return;
     }
@@ -49,7 +82,6 @@ void drawPanel() {
     const auto& book=gPanel.collection;
     const auto& mine=gPicked[gLocal];
     const bool compact=p.w<575;
-    const int phase=int((GetTickCount64()/16)%180);
     box(p,color(6,15,26),color(58,114,148));
     for(int row=0;row<8;++row) bar(p.x+1,p.y+1+row*5,p.w-2,5,color(13-row,36-row*2,53-row*3));
     bar(p.x+2,p.y+1,p.w-4,2,color(37,96,127));
@@ -62,29 +94,55 @@ void drawPanel() {
     button(l.close,"×");
     button(l.collection,book.visible?"返回选卡":"已选卡 "+std::to_string(mine.size()),true,cyan);
     if(book.visible) {
-        const auto& items=gPicked[book.seat];
-        const size_t pages=std::max<size_t>(1,(items.size()+2)/3);
+        const size_t columns=l.columns, pages=std::max<size_t>(1,(longestRow()+columns-1)/columns);
         const size_t page=std::min<size_t>(book.page,pages-1);
-        const auto label=std::wstring(gHouses[book.seat]->UIName,wcsnlen_s(gHouses[book.seat]->UIName,20));
-        text(p.x+16,p.y+13,122,17,gold,"P"+std::to_string(book.seat+1)+(book.seat==gLocal?"  我方":"  玩家"));
-        ResearchText::draw(label.c_str(),p.x+125,p.y+14,ink,16,p.w-284,surface);
-        for(size_t j=0;j<3 && 3*page+j<items.size();++j) {
-            const auto& choice=items[3*page+j];
-            const auto& c=choice.face;
-            const auto& r=l.cards[j];
-            paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),c.summary.c_str(),
-                int(c.rarity),false,r.contains(pointer.X,pointer.Y));
-            const auto seconds=choice.when/hex::TicksPerSecond;
-            center({r.x,r.y+6,r.w,20},std::to_string(seconds/60)+":"+
-                (seconds%60<10?"0":"")+std::to_string(seconds%60),12,muted);
+        text(p.x+16,p.y+12,p.w-295,17,gold,compact?"已选强化":"已选强化     /     按住 ~ 键速览");
+        button(l.prevPage,"‹",page>0);
+        button(l.nextPage,"›",page+1<pages);
+        center({p.x+p.w-233,p.y+9,36,26},std::to_string(page+1)+"/"+std::to_string(pages),12,ink);
+        const hex::ui::Picked* focus=nullptr;
+        unsigned focused=0;
+        for(unsigned i=0;i<gHouses.size();++i) {
+            const auto* house=gHouses[i];
+            const auto& items=gPicked[i];
+            const auto swatch=house->Color;
+            const int stripe=color(swatch.R,swatch.G,swatch.B);
+            const int y=l.slot(i,0).y, h=l.rowHeight-4;
+            bar(p.x+12,y,p.w-24,h,i==gLocal?color(22,57,75):color(12,29,43));
+            bar(p.x+12,y,5,h,stripe);
+            const int mid=y+(h-14)/2-1;
+            text(p.x+22,mid,42,14,i==gLocal?cyan:ink,"P"+std::to_string(i+1));
+            const auto label=std::wstring(house->UIName,wcsnlen_s(house->UIName,20));
+            ResearchText::draw(label.c_str(),p.x+46,mid,ink,14,l.labelWidth-84,surface);
+            text(p.x+l.labelWidth-36,mid,34,13,muted,i==gLocal?"自己":house->IsHumanPlayer?"玩家":"AI");
+            if(items.empty()) text(p.x+l.labelWidth+6,mid,160,13,muted,"尚未选择");
+            for(size_t j=0;j<columns && page*columns+j<items.size();++j) {
+                const auto& item=items[page*columns+j];
+                const auto& card=item.face;
+                const auto r=l.slot(i,int(j));
+                const auto accent=tierColor(int(card.rarity));
+                const bool hover=r.contains(pointer.X,pointer.Y);
+                if(hover) {focus=&item;focused=i;}
+                box(r,hover?color(46,80,99):color(18,37,52),hover?ink:color(49,72,88));
+                bar(r.x+2,r.y+r.h-3,r.w-4,2,accent);
+                center(r,card.icon,h>32?19:14,hover?ink:accent);
+            }
         }
-        if(items.empty()) center({p.x,p.y+60,p.w,p.h-180},"该玩家尚未选择卡片",18,muted);
-        button(l.prevSeat,"上位玩家",gHouses.size()>1);
-        button(l.nextSeat,"下位玩家",gHouses.size()>1);
-        button(l.prevPage,"上一页",page>0);
-        button(l.nextPage,"下一页",page+1<pages);
-        center({p.x,p.y+p.h-53,p.w,32},"已选 "+std::to_string(items.size())+" 张     "+
-            std::to_string(page+1)+" / "+std::to_string(pages)+" 页     按选择时间倒序",14,muted);
+        const auto& d=l.detail;
+        box(d,color(11,26,39),color(42,81,103));
+        if(focus) {
+            const auto& c=focus->face;
+            const auto sec=focus->when/hex::TicksPerSecond;
+            text(d.x+12,d.y+9,d.w-24,16,tierColor(int(c.rarity)),
+                "P"+std::to_string(focused+1)+"   "+tierName(int(c.rarity))+"   "+c.title+"     "+
+                std::to_string(sec/60)+":"+(sec%60<10?"0":"")+std::to_string(sec%60));
+            auto desc=ConfigText::displayText(summary(c));
+            const auto chars=size_t((d.w-26)/15);
+            for(int line=0;line<2 && !desc.empty();++line) {
+                ResearchText::draw(desc.substr(0,chars).c_str(),d.x+12,d.y+32+17*line,ink,14,d.w-24,surface);
+                desc.erase(0,chars);
+            }
+        } else center(d,"悬停查看强化详情     ·     左侧为最近选择     ·     滚轮翻页",14,muted);
         return;
     }
     text(p.x+16,p.y+12,132,compact?16:19,gold,"海克斯  × "+std::to_string(gView.queued));
@@ -96,7 +154,7 @@ void drawPanel() {
     for(int i=0;i<int(gView.cards.size());++i) {
         const auto& r=l.cards[i];
         const auto& c=gView.cards[i];
-        paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),c.summary.c_str(),
+        paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),summary(c).c_str(),
                   int(c.rarity),i==gPanel.selected,r.contains(pointer.X,pointer.Y));
     }
     button(l.action,gView.version?"重抽候选":"打开卡片",gView.version?gView.rerolls>0:gView.queued>0,cyan);
@@ -104,18 +162,39 @@ void drawPanel() {
     if(gView.version) button(l.confirm,"确认选择",gPanel.selected>=0,gold);
     for(int i=0;i<3;++i) {
         const auto& why=gView.disabled[i];
-        button(l.buy[i],std::string(i==0?"普通":i==1?"稀有":"炫彩")+"   "+
-            (why.empty()?"$"+std::to_string(hex::BuyPrices[i]):why),why.empty(),i==2?gold:i==1?cyan:ink);
+        const auto r=l.buy[i];
+        const bool live=why.empty(),hover=live && r.contains(pointer.X,pointer.Y);
+        const int accent=tierColor(i), tone=live?accent:muted;
+        const int fill=hover?color(34,71,91):!live?color(17,27,37):
+            i==2?color(57,39,23):i==1?color(12,46,62):color(25,37,51);
+        box(r,fill,hover?ink:live?accent:color(44,63,78));
+        bar(r.x+3,r.y+2,r.w-6,2,live?accent:color(44,63,78));
+        // A stack of one, two or three miniature cards marks the purchase tier.
+        const int cw=r.h>36?19:12, ch=cw*4/3, cy=r.y+(r.h-ch)/2;
+        for(int k=i;k>=0;--k) {
+            const int cx=r.x+9+4*k;
+            box({cx,cy-2*k,cw,ch},fill,tone);
+            if(k==0) for(int t=-3;t<=3;++t)
+                bar(cx+cw/2-3+std::abs(t),cy+ch/2+t,7-2*std::abs(t),1,tone);
+        }
+        const int offset=r.h>36?39:31;
+        const auto cost="$"+std::to_string(hex::BuyPrices[i]);
+        if(r.h>36) {
+            center({r.x+offset,r.y+r.h/2-21,r.w-offset,20},std::string(tierName(i))+"  "+cost,14,tone);
+            center({r.x+offset,r.y+r.h/2,r.w-offset,20},live?"购买一次":why,13,live?ink:muted);
+        } else center({r.x+offset,r.y,r.w-offset,r.h},std::string(tierName(i))+" "+(live?cost:why),12,tone);
     }
+    if(arrival && gView.queued)
+        bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
     text(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
         gPanel.selected>=0?"已预选  "+gView.cards[gPanel.selected].title+"    确认后生效":
-        gPanelStatus.empty()?"Ctrl + Alt + H    收起或打开面板":gPanelStatus);
+        gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    按住 ~ 速览":gPanelStatus);
 }
 
 bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(!window || window!=Game::hWnd) return false;
     if(msg==WM_KILLFOCUS || msg==WM_CANCELMODE || msg==WM_CAPTURECHANGED) {
-        gCaptured=false; gPanel.clear(); return false;
+        gCaptured=false; gPanel.peek(false); gPanel.clear(); return false;
     }
     if(!panelReady() || !WWMouseClass::Instance || Unsorted::UserInputLocked ||
        !ScenarioClass::Instance || ScenarioClass::Instance->UserInputLocked) return false;
@@ -136,13 +215,13 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(msg==WM_LBUTTONDOWN) {
         gCaptured=true;
         if(!gPanel.visible) gPanel.visible=true;
-        else if(!gPaused) gPanel.click(gView,l,p.X,p.Y,unsigned(gHouses.size()),gPicked[gPanel.collection.seat].size());
+        else if(!gPaused) gPanel.click(gView,l,p.X,p.Y,longestRow());
         tracePanel("click");
     }
     if(msg==WM_MOUSEWHEEL) {
         if(gPanel.collection.visible) {
             const auto& target=GET_WHEEL_DELTA_WPARAM(key)>0?l.prevPage:l.nextPage;
-            gPanel.click(gView,l,target.x,target.y,unsigned(gHouses.size()),gPicked[gPanel.collection.seat].size());
+            gPanel.collection.click(l,target.x,target.y,longestRow());
         }
         tracePanel("wheel");
     }

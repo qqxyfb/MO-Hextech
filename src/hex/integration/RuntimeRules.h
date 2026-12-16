@@ -24,6 +24,11 @@ inline int stageDuration(int rate,int stage,int bp) {
     auto elapsed=[&](int steps){return (std::int64_t(rate)*steps*bp+5000)/10000;};
     return std::max(1,int(elapsed(stage+1)-elapsed(stage)));
 }
+// At the end-of-frame callback the first tick has already elapsed.
+// A one-tick step must be allowed to finish on the next engine update.
+inline bool freshStage(int rate,int stored,int left,int duration) {
+    return rate>1 && stored==rate && left>=rate-1 && left<=rate && duration>0 && duration<rate;
+}
 // A missing binding is a closed gate. Card text and illustration metadata
 // belong to the presenter; the renderer never dispatches an effect.
 struct Binding {
@@ -37,7 +42,10 @@ inline constexpr Binding bindings[] = {
     {Effect::InfantryDiscount,"训","步兵造价降低 %1%。训练时间不变。"},
     {Effect::InfantryHealth,"兵","步兵最大生命增加 %1%。"},
     {Effect::VehicleHealth,"甲","载具最大生命增加 %1%。"},
-    {Effect::DefenseTime,"速","防御建筑建造时间缩短 %1%。"},
+    {Effect::AircraftHealth,"翼","战机最大生命增加 %1%。"},
+    {Effect::ProductionTime,"建","兵营、战争工厂、机场与船坞建造时间缩短 %1%。"},
+    {Effect::EliteConscription,"锐","步兵训练时间缩短 %1%，可晋升步兵出厂至少为老兵。"},
+    {Effect::DefenseTime,"速","防御建筑、围墙和闸门建造时间缩短 %1%。"},
     {Effect::Fortify,"防","防御建筑火力增加 %1%，生命增加 %2%。"},
     {Effect::StructureHealth,"固","建筑最大生命增加 %1%。"},
     {Effect::RadarNetwork,"图","揭示全图，免疫雷达干扰和黑雾箱。"},
@@ -53,6 +61,25 @@ inline const Binding* binding(Effect effect) {
     return nullptr;
 }
 
+// HXF2 recordings were made before these factory and aircraft bindings.
+inline bool available(Effect e,bool mcv,int side,bool legacy=false) {
+    if(!binding(e)) return false;
+    switch(e) {
+    case Effect::CaptureMCV: return mcv;
+    case Effect::AircraftHealth: return !legacy && side>=0 && side<3;
+    case Effect::ProductionTime: case Effect::EliteConscription: return !legacy;
+    default: return true;
+    }
+}
+inline bool fortification(bool baseDefense,bool wall,bool gate) {
+    return baseDefense || wall || gate;
+}
+inline int orderBP(int bp,bool defense,bool stress) {
+    return stress && defense && bp<10000 ? 1000 : bp;
+}
+inline bool trainVeteran(bool enabled,bool trainable,bool rookie,int progress) {
+    return enabled && trainable && rookie && progress>=0 && progress<54;
+}
 inline std::string describe(const Binding& b, const Params& p) {
     std::string result = b.description;
     int values[] = {p.v1, p.v2, p.v3};

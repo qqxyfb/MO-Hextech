@@ -8,32 +8,61 @@ struct Rect {
     int x=0,y=0,w=0,h=0;
     bool contains(int px,int py) const {return px>=x && px<x+w && py>=y && py<y+h;}
 };
+struct Notice {
+    unsigned last=0;
+    std::uint64_t until=0;
+    bool observe(unsigned count,std::uint64_t now) {
+        const bool increased=count>last;
+        if(increased) until=now+6000;
+        if(!count) until=0;
+        last=count;
+        return increased;
+    }
+    bool bright(std::uint64_t now) const {return last && now<until;}
+};
 struct Layout {
-    Rect panel, tab, close, action, back, confirm, collection, prevSeat, nextSeat, prevPage, nextPage;
+    Rect panel, tab, close, action, back, confirm, collection, prevPage, nextPage, detail;
+    int columns=0, pitch=0, rowHeight=0, labelWidth=0;
+    Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
     Rect cards[4], buy[3];
 };
 inline Layout layout(Rect v,int count) {
     Layout l{};
     const int n=std::clamp(count,3,4);
     const int gap=v.w<800?8:14;
-    const int width=std::min({228,(v.w-60-gap*(n-1))/n,(v.h-190)*2/3});
-    const int w=n*width+(n-1)*gap+32, h=164+(count?width*3/2:72);
+    const int extra=count?(v.h>=500?22:0):44;
+    const int width=std::min({228,(v.w-60-gap*(n-1))/n,(v.h-190-(count?extra:0))*2/3});
+    const int w=n*width+(n-1)*gap+32, h=164+extra+(count?width*3/2:72);
     const int x=v.x+(v.w-w)/2,y=v.y+(v.h-h)/2;
     l.tab={v.x+v.w-130,v.y+18,116,34};
     l.panel={x,y,w,h};
     l.close={x+w-42,y+9,28,26};
     l.collection={x+w-148,y+9,98,26};
-    l.prevSeat={x+16,y+h-94,84,30};
-    l.nextSeat={x+106,y+h-94,84,30};
-    l.prevPage={x+w-190,y+h-94,84,30};
-    l.nextPage={x+w-100,y+h-94,84,30};
     for(int i=0;i<count && i<4;++i) l.cards[i]={x+16+i*(width+gap),y+51,width,width*3/2};
-    const int row=y+h-100;
+    const int row=y+h-100-extra;
     l.action={x+16,row,132,30};
     l.back={x+154,row,94,30};
     l.confirm={x+w-150,row,134,30};
     const int bw=(w-44)/3;
-    for(int i=0;i<3;++i) l.buy[i]={x+16+i*(bw+6),row+38,bw,30};
+    for(int i=0;i<3;++i) l.buy[i]={x+16+i*(bw+6),row+38,bw,30+extra};
+    return l;
+}
+inline Layout scoreboard(Rect v,int seats) {
+    Layout l{};
+    seats=std::clamp(seats,1,8);
+    const int w=std::min(882,v.w-24);
+    l.rowHeight=std::min(55,(v.h-166)/seats);
+    const int h=146+seats*l.rowHeight;
+    const int x=v.x+(v.w-w)/2, y=v.y+(v.h-h)/2;
+    l.panel={x,y,w,h};
+    l.close={x+w-42,y+9,28,26};
+    l.collection={x+w-148,y+9,98,26};
+    l.prevPage={x+w-273,y+9,40,26};
+    l.nextPage={x+w-197,y+9,40,26};
+    l.detail={x+14,y+h-85,w-28,73};
+    l.labelWidth=w<620?138:198;
+    l.columns=std::min(12,(w-l.labelWidth-12)/35);
+    l.pitch=(w-l.labelWidth-12)/l.columns;
     return l;
 }
 struct Face {Id id; std::string title,summary,icon; Rarity rarity;};
@@ -57,15 +86,12 @@ inline std::vector<Picked> picked(const HouseState& p,const Catalog& catalog,std
 }
 struct Collection {
     bool visible=false;
-    unsigned seat=0,page=0;
-    void open(House h) {visible=true;seat=h;page=0;}
-    void click(const Layout& l,int x,int y,unsigned seats,size_t cards) {
-        if(!seats) return;
-        if(l.prevSeat.contains(x,y) || l.nextSeat.contains(x,y)) {
-            seat=(seat+(l.prevSeat.contains(x,y)?seats-1:1))%seats;
-            page=0;
-        } else if(l.prevPage.contains(x,y) && page) --page;
-        else if(l.nextPage.contains(x,y) && (page+1)*3<cards) ++page;
+    bool held=false;
+    unsigned page=0;
+    void open() {visible=true;page=0;}
+    void click(const Layout& l,int x,int y,size_t cards) {
+        if(l.prevPage.contains(x,y) && page) --page;
+        else if(l.nextPage.contains(x,y) && l.columns>0 && (page+1)*l.columns<cards) ++page;
     }
 };
 struct View {
@@ -106,12 +132,19 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
 // simulation tick changes seats, advances the queue or repairs a stale slot.
 struct Controller {
     Collection collection;
-    bool visible=false;
+    bool visible=false,restorePanel=false;
+    void peek(bool down) {
+        if(down && !collection.visible && !pending) {
+            restorePanel=visible; visible=true; collection.open(); collection.held=true;
+        } else if(!down && collection.held) {
+            visible=restorePanel; collection={};
+        }
+    }
     int selected=-1;
     std::optional<Intent> pending;
     Key selectedToken=0, selectedVersion=0;
     void clear() {selected=-1;}
-    void close() {visible=false; collection.visible=false; clear();}
+    void close() {visible=false; collection={}; clear();}
     void refresh(const View& v) {
         if(v.token!=selectedToken || v.version!=selectedVersion) clear();
     }
@@ -136,15 +169,16 @@ struct Controller {
         clear();
         return true;
     }
-    void click(const View& v,const Layout& l,int x,int y,unsigned seats=1,size_t cards=0) {
+    void click(const View& v,const Layout& l,int x,int y,size_t cards=0) {
         if(pending) return;
+        if(collection.held) return;
         if(l.close.contains(x,y)) {close(); return;}
         if(l.collection.contains(x,y)) {
             if(collection.visible) collection.visible=false;
-            else collection.open(v.house);
+            else collection.open();
             return;
         }
-        if(collection.visible) {collection.click(l,x,y,seats,cards);return;}
+        if(collection.visible) {collection.click(l,x,y,cards);return;}
         for(unsigned i=0;i<3;++i)
             if(l.buy[i].contains(x,y)) {submit(v,Operation::Buy,i+1); return;}
         if(l.action.contains(x,y)) submit(v,v.version?Operation::Reroll:Operation::Open);

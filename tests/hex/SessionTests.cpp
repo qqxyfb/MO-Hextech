@@ -798,12 +798,14 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if (tag != "HXF1" && tag != "HXF2") throw std::runtime_error("bad recording header");
+    if (tag != "HXF1" && tag != "HXF2" && tag != "HXF3") throw std::runtime_error("bad recording header");
     auto defs=catalog;
-    if(tag=="HXF2") {
+    if(tag=="HXF2" || tag=="HXF3") {
         bool mcv=false;
         f>>mcv;
-        defs.restrictTo([&](const Card& c){return runtime::binding(c.effect) && (mcv || c.effect!=Effect::CaptureMCV);});
+        int side=-1;
+        if(tag=="HXF3") f>>side;
+        defs.restrictTo([&](const Card& c){return runtime::available(c.effect,mcv,side,tag=="HXF2");});
     }
     std::uint32_t seed = 0, houses = 0, fp = 0; size_t cards = 0;
     f >> seed >> houses >> fp >> cards;
@@ -822,7 +824,7 @@ void replayRecording() {
             for (int i = 0; i < n; ++i) {
                 Intent it; int op = 0, targetCount = 0;
                 in >> it.house >> it.sequence >> op >> it.argument >> it.token >> it.version;
-                if(tag=="HXF2") in >> it.targetX >> it.targetY;
+                if(tag!="HXF1") in >> it.targetX >> it.targetY;
                 in >> targetCount;
                 CHECK(in && targetCount>=0 && targetCount<=64);
                 it.op = static_cast<Operation>(op);
@@ -837,7 +839,7 @@ void replayRecording() {
             for (int h = 0; h < n; ++h) {
                 int active, team, nodes, lossCount; long long balance;
                 in >> active >> team >> balance >> nodes;
-                if(tag=="HXF2") in >> facts[h].initialBaseKilled;
+                if(tag!="HXF1") in >> facts[h].initialBaseKilled;
                 in >> lossCount;
                 CHECK(in && lossCount>=0);
                 facts[h].active = active != 0; facts[h].team = team; facts[h].balance = balance;
@@ -877,11 +879,29 @@ void runtimeSuite() {
     CHECK(!watch.probeDue(42) && watch.probeDue(43) && !watch.probeDue(44));
     CHECK(watch.probeDue(58));
     for(Frame f=43;f<4500;++f) CHECK(!watch.firstReveal(f));
-    for(int rate : {1,2,4,6,25,255}) for(int bp : {7000,8000,10000}) {
+    CHECK(runtime::available(Effect::AircraftHealth,true,0) && !runtime::available(Effect::AircraftHealth,true,3));
+    CHECK(!runtime::available(Effect::ProductionTime,true,0,true));
+    CHECK(runtime::available(Effect::ProductionTime,true,0));
+    CHECK(runtime::trainVeteran(true,true,true,53) && !runtime::trainVeteran(true,true,false,53));
+    CHECK(!runtime::trainVeteran(true,false,true,23) && !runtime::trainVeteran(false,true,true,0));
+    CHECK(runtime::orderBP(8000,true,true)==1000 && runtime::orderBP(10000,true,true)==10000);
+    CHECK(runtime::orderBP(8000,false,true)==8000 && runtime::orderBP(8000,true,false)==8000);
+    for(int rate : {1,2,4,6,10,25,255}) for(int bp : {1000,7000,8000,10000}) {
         int total=0;
         for(int step=0;step<54;++step) total+=runtime::stageDuration(rate,step,bp);
         CHECK(total==std::max(54,(rate*54*bp+5000)/10000));
     }
+    CHECK(runtime::fortification(true,false,false) && runtime::fortification(false,true,false));
+    CHECK(runtime::fortification(false,false,true) && !runtime::fortification(false,false,false));
+    int mixed=0;
+    for(int step=0;step<54;++step) {
+        const int nativeRate=step>=15 && step<35 ? 9:4;
+        mixed+=runtime::stageDuration(nativeRate,step,8000);
+    }
+    CHECK(mixed==253); // 34 normal and 20 low-power steps, once at 80%.
+    CHECK(runtime::freshStage(4,4,3,1) && runtime::freshStage(9,9,8,1));
+    CHECK(!runtime::freshStage(4,4,2,1) && !runtime::freshStage(4,1,0,1));
+    CHECK(!runtime::freshStage(4,4,3,4));
     CHECK(runtime::stageDuration(4,54,8000)==4);
     CHECK(runtime::stageDuration(0,0,8000)==0);
     Match m;
@@ -977,25 +997,40 @@ void panelSuite() {
     CHECK(withScout.size()==2 && withScout.front().face.title=="北向侦察");
     panel.visible=true;
     panel.select(v,2);
-    auto openBook=[&](ui::Rect r){panel.click(v,l,r.x+4,r.y+4,2,7);};
-    openBook(l.collection);
-    CHECK(panel.collection.visible && panel.collection.seat==0);
-    openBook(l.nextPage);openBook(l.nextPage);openBook(l.nextPage);
-    CHECK(panel.collection.page==2);
-    openBook(l.nextSeat);
-    CHECK(panel.collection.seat==1 && panel.collection.page==0);
-    openBook(l.prevSeat);
-    CHECK(panel.collection.seat==0 && !panel.submit(v,Operation::Buy,1));
+    ui::Notice cue;
+    CHECK(!cue.observe(0,0) && cue.observe(1,0) && cue.bright(5999));
+    CHECK(!cue.observe(1,6000) && !cue.bright(6000) && cue.observe(2,7000));
+    CHECK(!cue.observe(1,7010) && !cue.observe(0,7011) && !cue.bright(7012));
+    auto board=ui::scoreboard({0,0,1280,720},2);
+    panel.peek(true);panel.peek(true);
+    CHECK(panel.collection.held && panel.collection.visible && panel.visible);
+    panel.peek(false);
+    CHECK(panel.visible && !panel.collection.visible && panel.selected==2);
+    panel.click(v,l,l.collection.x+1,l.collection.y+1);
+    CHECK(panel.collection.visible);
+    auto next=board.nextPage;
+    for(int i=0;i<3;++i) panel.click(v,board,next.x,next.y,25);
+    CHECK(panel.collection.page==2 && !panel.submit(v,Operation::Buy,1));
     CHECK(!panel.submit(v,Operation::Pick));
-    openBook(l.collection);
+    panel.click(v,board,board.collection.x,board.collection.y);
     CHECK(!panel.collection.visible && panel.selected==2 && !panel.pending);
+    panel.close(); panel.peek(true); panel.peek(false);
+    CHECK(!panel.visible && !panel.collection.visible);
     for(auto bounds:{ui::Rect{0,0,480,400},ui::Rect{0,0,857,507},ui::Rect{0,0,1280,720},ui::Rect{48,15,1920,1080}}) {
+        for(int seats=1;seats<=8;++seats) {
+            const auto table=ui::scoreboard(bounds,seats);
+            const auto last=table.slot(seats-1,table.columns-1);
+            CHECK(table.columns>=8 && table.prevPage.x+table.prevPage.w<table.nextPage.x);
+            CHECK(last.y+last.h<table.detail.y && last.x+last.w<table.panel.x+table.panel.w);
+            CHECK(bounds.contains(table.panel.x,table.panel.y));
+            CHECK(bounds.contains(table.panel.x+table.panel.w-1,table.panel.y+table.panel.h-1));
+        }
         for(int n:{3,4}) {
             auto r=ui::layout(bounds,n);
             CHECK(bounds.contains(r.panel.x,r.panel.y));
             CHECK(bounds.contains(r.panel.x+r.panel.w-1,r.panel.y+r.panel.h-1));
             CHECK(r.collection.x+r.collection.w<r.close.x);
-            CHECK(r.nextSeat.x+r.nextSeat.w<=r.prevPage.x);
+            CHECK(r.buy[0].y+r.buy[0].h<=r.panel.y+r.panel.h-30);
             for(int i=0;i<n;++i) {
                 CHECK(r.cards[i].y+r.cards[i].h<r.action.y);
                 if(i) CHECK(r.cards[i-1].x+r.cards[i-1].w<r.cards[i].x);

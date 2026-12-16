@@ -4,6 +4,7 @@ struct ProductionSample {
     std::string type;
 };
 static bool traceEnabled = false;
+static int lastPower=-1;
 static std::map<int, ProductionSample> products;
 
 static void tracePanel(const char* source) {
@@ -15,14 +16,22 @@ static void tracePanel(const char* source) {
       << " token=" << gView.token << " version=" << gView.version
       << " queue=" << gView.queued << " rerolls=" << gView.rerolls
       << " cooldown=" << gView.cooldown << " collection=" << gPanel.collection.visible
-      << " seat=" << gPanel.collection.seat << " page=" << gPanel.collection.page
-      << " picked=" << gPicked[gPanel.collection.seat].size() << " cards=";
+      << " seat=" << gLocal << " page=" << gPanel.collection.page
+      << " picked=" << gPicked[gLocal].size() << " cards=";
     for (const auto& card : gView.cards) s << card.id << ',';
     log(s.str());
 }
 
 static void traceProduction(int frame) {
     if (!traceEnabled) return;
+    const auto* local=gHouses[gLocal];
+    const int low=local->HasLowPower();
+    const bool powerChanged=lastPower!=low;
+    if(powerChanged) {
+        lastPower=low;
+        log("power frame="+std::to_string(frame)+" low="+std::to_string(low)+
+            " output="+std::to_string(local->PowerOutput)+" drain="+std::to_string(local->PowerDrain));
+    }
     std::set<int> active;
     for (auto* factory : FactoryClass::Array) {
         if (!factory || factory->Owner != gHouses[gLocal] || !factory->Object) continue;
@@ -37,7 +46,7 @@ static void traceProduction(int frame) {
             it = products.emplace(id, ProductionSample{frame,-1,-1,type->ID}).first;
         }
         auto& p = it->second;
-        if (p.rate == rate && p.progress/9 == progress/9 && p.progress >= 0) continue;
+        if (!powerChanged && p.rate == rate && p.progress/9 == progress/9 && p.progress >= 0) continue;
         p.progress = progress;
         p.rate = rate;
         std::ostringstream s;
@@ -51,9 +60,11 @@ static void traceProduction(int frame) {
             auto* type=object->GetTechnoType();
             if(type && type->WhatAmI()==AbstractType::BuildingType) {
                 auto* b=static_cast<BuildingTypeClass*>(type);
-                s << " defense=" << b->IsBaseDefense << " buildCat=" << int(b->BuildCat);
+                s << " defense=" << hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate)
+                  << " wall=" << b->Wall << " gate=" << b->Gate << " buildCat=" << int(b->BuildCat);
             }
         }
+        s << " low=" << low;
         log(s.str());
     }
     for (auto it=products.begin(); it!=products.end();) {

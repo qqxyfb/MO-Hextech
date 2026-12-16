@@ -27,6 +27,8 @@
 #include <FactoryClass.h>
 #include <Surface.h>
 #include <Drawing.h>
+#include <VocClass.h>
+#include <RulesClass.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -85,6 +87,8 @@ std::array<std::vector<hex::ui::Picked>,8> gTactics;
 std::array<std::vector<hex::ui::Picked>,8> gPicked;
 bool gInFrame = false;
 bool gCaptured = false;
+bool gDefenseTest = false;
+hex::ui::Notice gNotice;
 
 struct ActiveRecon {
     int house = 0, sector = 0, x = 0, y = 0, radius = 0;
@@ -284,6 +288,7 @@ void logFrameSummary(const char* tag) {
 
 void closeSession() {
     products.clear();
+    lastPower=-1;
     traceEnabled=false;
     gTracker.reset();
     gDriver.reset();
@@ -299,6 +304,8 @@ void closeSession() {
     gView = {};
     gPanelStatus.clear();
     gRadar = {};
+    gNotice = {};
+    gDefenseTest = false;
     gTactics = {};
     gPicked = {};
     gCaptured = false;
@@ -470,20 +477,37 @@ hex::Category categoryOf(TechnoTypeClass* type) {
 // Adjust only a fresh native step. Never reset the clock, reapply to a
 // partially elapsed step, or advance the counter without a payment.
 static void applyBuildTime() {
-    const int bp=gDriver->current().query(gLocal,hex::Category::Defense).buildTimeBP;
-    if(bp>=10000) return;
+    const auto& session=gDriver->current();
+    const auto defense=session.query(gLocal,hex::Category::Defense).buildTimeBP;
+    const auto facility=session.query(gLocal,hex::Category::Production).buildTimeBP;
+    const auto infantry=session.query(gLocal,hex::Category::Infantry);
+    if(defense>=10000 && facility>=10000 && !infantry.veteranInfantry) return;
     for(auto* factory:FactoryClass::Array) {
         if(!factory || factory->Owner!=gHouses[gLocal] || !factory->Object ||
            factory->IsSuspended || factory->OnHold) continue;
         auto& stage=factory->Production;
-        if(stage.Rate<=1 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
+        auto* object=factory->Object;
+        auto* type=object->GetTechnoType();
+        if(!type || object->Owner!=gHouses[gLocal]) continue;
+        int bp=10000;
+        if(type->WhatAmI()==AbstractType::InfantryType) {
+            bp=infantry.buildTimeBP;
+            // Only the current production object. Leave deployed squads and higher ranks alone.
+            if(hex::runtime::trainVeteran(infantry.veteranInfantry,type->Trainable,
+                object->Veterancy.IsRookie(),stage.Value)) {
+                object->Veterancy.SetVeteran();
+                if(traceEnabled) log("veteran type="+std::string(type->ID)+" id="+std::to_string(object->UniqueID));
+            }
+        } else if(type->WhatAmI()==AbstractType::BuildingType) {
+            const auto* b=static_cast<BuildingTypeClass*>(type);
+            if(hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate)) bp=hex::runtime::orderBP(defense,true,gDefenseTest);
+            else if(b->Factory==AbstractType::InfantryType || b->Factory==AbstractType::UnitType ||
+                    b->Factory==AbstractType::AircraftType || b->Helipad) bp=facility;
+        }
+        if(bp>=10000 || stage.Rate<=1 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
            stage.Timer.TimeLeft!=stage.Rate) continue;
-        auto* type=factory->Object->GetTechnoType();
-        if(!type || type->WhatAmI()!=AbstractType::BuildingType) continue;
-        const auto* building=static_cast<BuildingTypeClass*>(type);
-        if(!building->IsBaseDefense) continue;
         const int duration=hex::runtime::stageDuration(stage.Rate,stage.Value,bp);
-        if(duration==stage.Rate || stage.Timer.GetTimeLeft()<=stage.Rate-duration) continue;
+        if(!hex::runtime::freshStage(stage.Rate,stage.Timer.TimeLeft,stage.Timer.GetTimeLeft(),duration)) continue;
         stage.Timer.TimeLeft=duration;
         if(traceEnabled && stage.Value%9==0)
             log("buildtime type="+std::string(type->ID)+" base="+std::to_string(stage.Rate)+
@@ -898,11 +922,13 @@ void activateScenario() {
         if(!id || !UnitTypeClass::Find(id)) mcvReady=false;
     }
     gCatalog->restrictTo([&](const hex::Card& card){
-        return hex::runtime::binding(card.effect) &&
-            (card.effect!=hex::Effect::CaptureMCV || mcvReady);
+        return hex::runtime::available(card.effect,mcvReady,side);
     });
     char trace[2]{};
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
+    gDefenseTest=traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
+        GetEnvironmentVariableA("HEX_QA_DEFENSE90",trace,sizeof(trace))==1 && trace[0]=='1';
+    if(gDefenseTest) log("qa defense override=1000 minimum=54");
     log("runtime profile=HX3 local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(GetModuleHandleW(L"MOExperience.dll")!=nullptr));
     hex::Match match;
@@ -922,7 +948,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF2 " << mcvReady << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
+        gRecord << "HXF3 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << "\n";
         gRecord.flush();
     }
 
@@ -1045,6 +1071,19 @@ void onFrame() {
                 const auto previousQueue=gView.queued;
                 gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money());
                 gPanel.refresh(gView);
+                if(gNotice.observe(gView.queued,GetTickCount64())) {
+                    int sound=-1;
+                    if(const auto rules=RulesClass::Instance) {
+                        for(int id:{rules->GUIOpenSound,rules->GUITabSound,rules->GenericClick}) {
+                            if(id<0 || id>=VocClass::Array.Count) continue;
+                            sound=id;
+                            VocClass::PlayGlobal(id,0x2000,1.0f);
+                            break;
+                        }
+                    }
+                    if(traceEnabled) log("notice frame="+std::to_string(driverFrame)+" sound="+std::to_string(sound)+
+                        " queued="+std::to_string(gView.queued));
+                }
                 if (previousQueue!=gView.queued || !commands.empty() || submit) tracePanel("settled");
                 traceProduction(static_cast<int>(driverFrame));
                 recordFrame(driverFrame, commands, gFrameFacts);
