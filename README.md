@@ -128,7 +128,7 @@ git submodule update --init -- references/Phobos/YRpp
 .\tools\build_core.cmd
 ```
 
-脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部七组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
+脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部九组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
 
 ```powershell
 cmake -S . -B build/cmake-x86 -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -138,7 +138,18 @@ ctest --test-dir build/cmake-x86 --output-on-failure
 
 [核心接口说明](src/hex/README.md) 列出了已实现规则和集成约束。当前构建不会部署或启动游戏。下节为未来 DLL 的部署计划。
 
-### 5.3 部署与回滚
+### 5.3 构建运行时基线（R01）
+
+在 `repos/starfall` 固定到 `661d1847a101a5b42f8a65a8e11c774df09e6afd` 并初始化 YRpp 子模块（`8d7e43ef26add6bdf593a2469b64cf75e4a841f8`）后运行：
+
+```powershell
+.\tools\build_runtime.cmd
+.\tools\build_runtime.cmd build\runtime2
+```
+
+脚本先校验两个检出的提交号与干净状态，再只在输出目录（默认 `build/runtime`）用 `git archive` 准备构建副本、初始化副本内的 YRpp、应用 `patches/*.patch`（若有），以 MSVC x86 编译未改动上游基线；缺依赖、版本不符、缺工具链或编译失败时返回非零并标明阶段。产物位于 `artifacts\baseline\Starfall.dll` 与 `Starfall.mix`，日志、依赖提交、工具集版本、补丁清单、导出表与 SHA256 摘要写入 `manifest.txt`。脚本不向游戏目录复制文件，也不改动 `repos/` 原检出。
+
+### 5.4 部署与回滚
 
 1. 备份游戏根目录现有 `*.dll` / `*.ini`。
 2. 把 `HEXCore.dll`、`HEXCore.mix`、`HEXCore.ini`（以及可选 `HEXBridge.dll`）放入游戏根目录。
@@ -146,7 +157,7 @@ ctest --test-dir build/cmake-x86 --output-on-failure
 4. 日志：`HEXCore.log`（原 `Starfall.log`）—— 首行应含版本与实测 `exeCRC`。
 5. 回滚：删除上述文件即可，不影响 MO 与 MOEE。
 
-### 5.4 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
+### 5.5 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
 
 ```bash
 python -m pip install capstone

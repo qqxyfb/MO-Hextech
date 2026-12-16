@@ -694,7 +694,6 @@ void draftOps() {
         g.act(Operation::Buy,3);
         g.open();
         CHECK(g.has("HX_U_STR_21"));
-        const auto token=g.state().queue.front().id;
         const auto origVersion=g.state().offer.version;
         g.pick("HX_U_STR_21");
         CHECK(g.state().altActive && g.state().chosenUsed && g.state().grants.empty());
