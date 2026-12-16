@@ -6,7 +6,7 @@
 
 | 项 | 状态 |
 |---|---|
-| 阶段 | **M1 基础架构**（可编译独立 C++ 核心，游戏 DLL 尚未接入） |
+| 阶段 | **M1 单机实测中** · [运行时与实机验收](docs/25_运行时重构与实机验收.md) |
 | 目标游戏 | Mental Omega 3.3.6 / YR 1.001 / Ares 3.0 系 |
 | 运行平台 | Windows（32 位 DLL，Syringe 加载） |
 | 许可 | LGPL-3.0-only（自有代码） |
@@ -36,7 +36,7 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改任何游戏文件**�
 
 | 环境 | 说明 |
 |---|---|
-| `gamemd.exe` | YR 1.001。上游存在 CRC 校验，兼容补丁待开发（实测本机为换壳版 `0x1B499086`，而 hook 落点 322/322 全部合法，代码映像一致） |
+| `gamemd.exe` | YR 1.001。上游存在 CRC 校验，已加入本地版本白名单（实测本机为换壳版 `0x1B499086`，而 hook 落点 322/322 全部合法，代码映像一致） |
 | `Ares.dll` | MO 自带的 Ares 3.0 系 |
 | `Syringe.exe` | 扫游戏根目录 `*.dll`，读 PE 段 `.syhks00` 逐条挂钩 → **新 DLL 丢根目录即生效，无需改启动参数/`.inj`** |
 | `MOExperience.dll` | MOEE，仅做只读参考与共测，不改其二进制 |
@@ -46,7 +46,7 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改任何游戏文件**�
 
 ## 三、目标架构
 
-下图是计划中的游戏部署结构。当前只交付独立核心库、配置与测试程序，游戏 DLL 和兼容桥均待实现。
+下图为目标部署结构。单机 DLL 已在隔离副本运行，兼容桥仍处于设计阶段。
 
 ```
 gamemd.exe                 原样，不修改
@@ -88,12 +88,12 @@ docs/                       设计文档（archive/ 存历史版本）
   20_卡片系统架构设计方案.md  核心架构和回放用例
   21_Starfall接入与首个可运行版本开发方案.md  单机接入步骤和实机验收
 src/hex/                    独立 C++17 核心与 FrameDriver 适配接口
-config/HEXCore.ini          首批 12 张通用卡配置
+config/HEXCore.ini          57 张通用卡配置，游戏按处理器能力过滤
 tests/hex/                  模拟战局与回放测试
 tools/build_core.cmd        MSVC x86 一键构建和测试
 tools/hook_audit.py         hook 审计：提取 → 落点校验 → 冲突矩阵（构建门禁）
 reports/hooks.csv           实测明细（Starfall 322 + MOEE 70 条）
-patches/                    对上游 Starfall 的最小补丁清单（0001–0004）
+patches/                    对上游 Starfall 的集成补丁，详见 patches/README.md
 bridge/                     HEXBridge 共存设计（待实现）
 third_party/                上游依赖版本固定与许可说明（源码不入库）
 ```
@@ -118,7 +118,7 @@ git submodule update --init -- references/Phobos/YRpp
 ```
 
 > 上游 Starfall 自带的 `build.cmd` 会用 `vswhere` 找 MSVC。若你只有"生成工具"而无完整 IDE，
-> 需要确认 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 组件已装（`patches/0004` 会记录该适配）。
+> 需要确认 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 组件已装。
 
 ### 5.2 构建卡片核心
 
@@ -128,7 +128,7 @@ git submodule update --init -- references/Phobos/YRpp
 .\tools\build_core.cmd
 ```
 
-脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部七组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
+脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部 12 组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
 
 ```powershell
 cmake -S . -B build/cmake-x86 -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -136,15 +136,18 @@ cmake --build build/cmake-x86
 ctest --test-dir build/cmake-x86 --output-on-failure
 ```
 
-[核心接口说明](src/hex/README.md) 列出了已实现规则和集成约束。当前构建不会部署或启动游戏。下节为未来 DLL 的部署计划。
+[核心接口说明](src/hex/README.md) 列出了已实现规则和集成约束。核心构建不会部署或启动游戏。
 
-### 5.3 部署与回滚
+### 5.3 单机隔离测试
 
-1. 备份游戏根目录现有 `*.dll` / `*.ini`。
-2. 把 `HEXCore.dll`、`HEXCore.mix`、`HEXCore.ini`（以及可选 `HEXBridge.dll`）放入游戏根目录。
-3. 用 MO 客户端正常启动（`Syringe.exe` 会自动扫描并加载）。
-4. 日志：`HEXCore.log`（原 `Starfall.log`）—— 首行应含版本与实测 `exeCRC`。
-5. 回滚：删除上述文件即可，不影响 MO 与 MOEE。
+先按[实机验收说明](docs/25_运行时重构与实机验收.md)准备独立测试副本。以下命令使用 PowerShell 7。构建目录必须是新名称，已构建时直接执行第二行。
+
+```powershell
+.\tools\build_runtime.cmd hx3e integrated
+.\tools\playtest.cmd -Mode Both -Pool Focus
+```
+
+按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。默认只测三张问题卡和侦察补位。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。请保留原游戏目录，当前版本仅用于单人遭遇战测试。
 
 ### 5.4 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
 
@@ -169,7 +172,7 @@ python tools/hook_audit.py \
 | 文档 | 版本 | 状态 |
 |---|---|---|
 | [00_实施方案](docs/00_实施方案.md) | v2 | 已定稿（随实现更新） |
-| [01_项目待办与开发进度](docs/01_项目待办与开发进度.md) | 持续更新 | M1 进行中，下一项为 R01 |
+| [01_项目待办与开发进度](docs/01_项目待办与开发进度.md) | 持续更新 | M1 单机接入与实机回归 |
 | [10_玩法系统](docs/10_海克斯卡片玩法设计.md) | v0.10 | **评审中** |
 | [11_通用卡片](docs/11_通用卡片.md) | v1.5 | **评审中** |
 | [12_盟军篇卡片设计](docs/12_盟军篇卡片设计.md) | v0.10 | **评审中** |
@@ -177,7 +180,7 @@ python tools/hook_audit.py \
 | [14_厄普西隆篇卡片设计](docs/14_厄普西隆篇卡片设计.md) | v0.4 | **评审中** |
 | [15_焚风篇卡片设计](docs/15_焚风篇卡片设计.md) | v1.0 | **评审中** |
 | [20_卡片系统架构设计方案](docs/20_卡片系统架构设计方案.md) | v0.1 | 独立核心可测试 |
-| [21_Starfall 接入方案](docs/21_Starfall接入与首个可运行版本开发方案.md) | v0.1 | R01–R09 待开发 |
+| [21_Starfall 接入方案](docs/21_Starfall接入与首个可运行版本开发方案.md) | v0.1 | R01–R09 验收标准 |
 
 选牌验证见 [19 号文档](docs/19_选卡容量验证.md)。正式卡优先，推荐路线可独立入池，缺格时使用同品质战术。
 
@@ -211,7 +214,7 @@ python tools/hook_audit.py \
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 方案 + 兼容实测 + 文档 | ✅ |
-| M1 | 首个可运行 `HEXCore.dll`：10 次获取全链路 + 12 张通用卡 | 进行中，独立核心及 12 张卡可测试，待接入引擎与面板 |
+| M1 | 首个可运行 `HEXCore.dll`：10 次获取全链路 + 12 张通用卡 | 已接入面板和部分执行器，十槽及读档待验 |
 | M2 | 通用池 57 张 + 盟军篇 129 张 + 苏系篇 125 张 + 厄普西隆篇 120 张 + 焚风篇 122 张按机制分批开放 | 待 M1 |
 | M3 | 联机确定性 + 团队赠送 + 翻盘馈赠验证 | 待 M2 |
 | M4 | 数值校准、AI 三档、模式适配 | 待 M3 |
@@ -225,7 +228,7 @@ python tools/hook_audit.py \
 | 现象 | 原因 / 处理 |
 |---|---|
 | DLL 放进去没反应 | ① 文件名/路径不对；② DLL 未含 `.syhks00` 段（Syringe 靠扫描该段挂钩）；③ 看 `HEXCore.log` |
-| 加载即退出，日志 `E_FAIL` | 上游 CRC 门禁（`0x54CC0A13`）。兼容补丁尚未生成，不修改 `gamemd.exe` |
+| 加载即退出，日志 `E_FAIL` | 检查 0001 支持的两个版本以及加载日志，保留原始游戏文件 |
 | 侧栏皮肤/MOEE 某项设置突然失效 | 典型的"同址 hook 被覆盖"。删掉 `HEXBridge.dll` 会回到"后挂钩者生效"，或跑一次审计看冲突 |
 | 中文乱码（脚本输出） | `.bat` 需 CRLF + 纯 ASCII；源码 UTF-8 无 BOM |
 | 联机不同步 | 双方 DLL / 配置 / 资源必须完全一致；本插件不支持"单边安装" |

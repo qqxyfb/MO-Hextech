@@ -12,21 +12,81 @@ std::string trim(const std::string& s) {
 }
 std::vector<Id> refs(const std::string& s) {
     std::vector<Id> ids;
+    if (s.empty()) return ids;
     for (size_t start = 0; start < s.size();) {
         auto sep = s.find(',', start);
-        ids.push_back(trim(s.substr(start, sep - start)));
+        auto item = trim(s.substr(start, sep - start));
+        if (item.empty()) throw std::invalid_argument("Empty reference in list");
+        ids.push_back(item);
         if (sep == s.npos) break;
         start = sep + 1;
     }
     return ids;
 }
-const std::map<std::string,Effect> handlers{
-    {"Allowance",Effect::Allowance}, {"Discount",Effect::Discount},
+int number(const std::string& key, const std::string& text) {
+    if (text.empty() || text.size() > 9) throw std::invalid_argument("Invalid number for " + key);
+    size_t i = text[0] == '-' ? 1 : 0;
+    if (i == text.size() || text.find_first_not_of("0123456789", i) != text.npos)
+        throw std::invalid_argument("Invalid number for " + key);
+    return std::stoi(text);
+}
+const std::map<std::string, Effect> handlers{
+    {"OrePrice",Effect::OrePrice}, {"Allowance",Effect::Allowance}, {"Loot",Effect::Loot},
+    {"StreakTime",Effect::StreakTime}, {"ProductionTime",Effect::ProductionTime},
+    {"AceProduction",Effect::AceProduction}, {"StreakCost",Effect::StreakCost},
+    {"InfantryDiscount",Effect::InfantryDiscount}, {"AntiInfantryAmmo",Effect::AntiInfantryAmmo},
+    {"Discount",Effect::Discount}, {"AntiArmorAmmo",Effect::AntiArmorAmmo},
     {"InfantryHealth",Effect::InfantryHealth}, {"VehicleHealth",Effect::VehicleHealth},
-    {"Intuition",Effect::Intuition}, {"Blitz",Effect::Blitz}, {"Heavy",Effect::Heavy},
-    {"Mantis",Effect::Mantis}, {"Debt",Effect::Debt}, {"Bonds",Effect::Bonds},
-    {"Immortal",Effect::Immortal}, {"Master",Effect::Master}
+    {"AircraftHealth",Effect::AircraftHealth}, {"StructureHealth",Effect::StructureHealth},
+    {"LogisticsEngine",Effect::LogisticsEngine}, {"DefenseTime",Effect::DefenseTime},
+    {"Fortify",Effect::Fortify}, {"PowerSaving",Effect::PowerSaving},
+    {"SuperweaponResearch",Effect::SuperweaponResearch}, {"RadarNetwork",Effect::RadarNetwork},
+    {"Intuition",Effect::Intuition},
+    {"GlobalPrice",Effect::GlobalPrice}, {"SupplyCrates",Effect::SupplyCrates},
+    {"FrontlineSupply",Effect::FrontlineSupply}, {"EliteConscription",Effect::EliteConscription},
+    {"MedicalProtocol",Effect::MedicalProtocol}, {"NanoRepair",Effect::NanoRepair},
+    {"Blitz",Effect::Blitz}, {"Heavy",Effect::Heavy}, {"Mantis",Effect::Mantis},
+    {"AirSuperiority",Effect::AirSuperiority}, {"CommandAccel",Effect::CommandAccel},
+    {"SuperweaponPrep",Effect::SuperweaponPrep}, {"CaptureMCV",Effect::CaptureMCV},
+    {"RapidDeploy",Effect::RapidDeploy}, {"Debt",Effect::Debt},
+    {"FateReforge",Effect::FateReforge}, {"CardRefine",Effect::CardRefine},
+    {"HexSupply",Effect::HexSupply},
+    {"Bonds",Effect::Bonds}, {"DoubleVein",Effect::DoubleVein},
+    {"TotalMobilization",Effect::TotalMobilization}, {"SteelTorrent",Effect::SteelTorrent},
+    {"DeathMarch",Effect::DeathMarch}, {"Immortal",Effect::Immortal},
+    {"AirSupremacy",Effect::AirSupremacy}, {"BatchProduction",Effect::BatchProduction},
+    {"WarBehemoth",Effect::WarBehemoth}, {"SuperweaponAccel",Effect::SuperweaponAccel},
+    {"T4Trial",Effect::T4Trial}, {"ReverseEngineering",Effect::ReverseEngineering},
+    {"Master",Effect::Master}, {"FateAscension",Effect::FateAscension},
+    {"MirrorProtocol",Effect::MirrorProtocol}, {"AllIn",Effect::AllIn},
+    {"ChosenOne",Effect::ChosenOne}
 };
+struct Defaults {
+    Params base, up;
+    bool upgradable;
+};
+Defaults defaultsFor(Effect e) {
+    switch (e) {
+    case Effect::Allowance: return {{100,0,0,0},{150,0,0,0},true};
+    case Effect::Discount: return {{1500,0,0,0},{3000,0,0,0},true};
+    case Effect::InfantryHealth: return {{1000,0,0,0},{3000,0,0,0},true};
+    case Effect::VehicleHealth: return {{1000,0,0,0},{3000,0,0,0},true};
+    case Effect::Intuition: return {{2,0,0,0},{3,0,0,0},true};
+    case Effect::Blitz: return {{2500,1000,-1000,0},{2500,1000,-1000,0},false};
+    case Effect::Heavy: return {{3000,-1000,0,0},{3000,-1000,0,0},false};
+    case Effect::Mantis: return {{2000,3,0,0},{2000,3,0,0},false};
+    case Effect::Debt: return {{500,900,5,0},{500,900,5,0},false};
+    case Effect::Bonds: return {{45000,9000,10000,0},{45000,9000,10000,0},false};
+    case Effect::Immortal: return {{5000,2500,3,0},{5000,2500,3,0},false};
+    default: return {{0,0,0,0},{0,0,0,0},false};
+    }
+}
+void applyParam(Params& p, const std::string& key, int value) {
+    if (key == "Value") p.v1 = value;
+    else if (key == "Value2") p.v2 = value;
+    else if (key == "Value3") p.v3 = value;
+    else if (key == "Value4") p.v4 = value;
+}
 } // namespace
 
 Catalog Catalog::parse(std::istream& ini) {
@@ -34,9 +94,9 @@ Catalog Catalog::parse(std::istream& ini) {
     using Fields = std::map<std::string,std::string>;
     std::map<Id,Fields> sections;
     std::string line, id;
-    int number = 0;
+    int lineNo = 0;
     while (std::getline(ini, line)) {
-        if (++number == 1 && line.compare(0,3,"\xef\xbb\xbf") == 0) line.erase(0,3);
+        if (++lineNo == 1 && line.compare(0,3,"\xef\xbb\xbf") == 0) line.erase(0,3);
         line = trim(line.substr(0,line.find(';')));
         if (line.empty()) continue;
         if (line.front() == '[' && line.back() == ']') {
@@ -50,7 +110,7 @@ Catalog Catalog::parse(std::istream& ini) {
         auto pos = line.find('=');
         if (id.empty() || pos == line.npos || trim(line.substr(pos+1)).empty() ||
             !sections.at(id).emplace(trim(line.substr(0,pos)), trim(line.substr(pos+1))).second)
-            throw std::invalid_argument("Invalid field at line " + std::to_string(number));
+            throw std::invalid_argument("Invalid field at line " + std::to_string(lineNo));
     }
     if (ini.bad() || sections.empty()) throw std::invalid_argument("Cannot read card catalog");
     out.fingerprint_ = 2166136261u;
@@ -65,9 +125,10 @@ Catalog Catalog::parse(std::istream& ini) {
         Card c;
         c.id = entry.first;
         hash(c.id);
+        static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
+            "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom",
+            "Value","Value2","Value3","Value4","Upgrade","Upgrade2","Upgrade3","Upgrade4"};
         for (const auto& pair : f) {
-            static const std::set<std::string> known{"Name","Rarity","Effect","Weight","Early",
-                "BranchOf","ExcludeGroup","Prereq","PrereqAny","EvolveFrom"};
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
             hash(pair.second);
@@ -81,6 +142,8 @@ Catalog Catalog::parse(std::istream& ini) {
         else if (f["Rarity"] == "Rare") c.rarity = Rarity::Rare;
         else if (f["Rarity"] == "Prismatic") c.rarity = Rarity::Prismatic;
         else throw std::invalid_argument("Invalid rarity " + c.id);
+        if (f.count("Pool")) c.pool = f.at("Pool");
+        if (c.pool != "Universal") throw std::invalid_argument("Unknown pool " + c.id);
         if (f.count("Weight")) {
             auto w = f.at("Weight");
             if (w.size() > 5 || w.find_first_not_of("0123456789") != w.npos || std::stoi(w) == 0)
@@ -90,12 +153,45 @@ Catalog Catalog::parse(std::istream& ini) {
         if (f.count("Early") && f.at("Early") != "1" && f.at("Early") != "0")
             throw std::invalid_argument("Invalid Early " + c.id);
         c.early = f["Early"] == "1";
-        c.group = f["ExcludeGroup"];
+        if (f.count("Deferred") && f.at("Deferred") != "1" && f.at("Deferred") != "0")
+            throw std::invalid_argument("Invalid Deferred " + c.id);
+        c.deferred = f["Deferred"] == "1";
+        if (f.count("MaxStack")) {
+            c.maxStack = number("MaxStack", f.at("MaxStack"));
+            if (c.maxStack < 1 || c.maxStack > 9) throw std::invalid_argument("Invalid MaxStack " + c.id);
+        }
+        c.groups = refs(f["ExcludeGroup"]);
+        if (!c.groups.empty()) c.group = c.groups.front();
         c.branch = f["BranchOf"];
         c.all = refs(f["Prereq"]);
         c.any = refs(f["PrereqAny"]);
+        c.exclude = refs(f["Exclude"]);
         c.evolves = f["EvolveFrom"];
-        out.cards_.emplace(c.id,c);
+        const auto defaults = defaultsFor(c.effect);
+        c.base = defaults.base;
+        for (int i = 1; i <= 4; ++i) {
+            const std::string key = i == 1 ? "Value" : "Value" + std::to_string(i);
+            if (f.count(key)) applyParam(c.base, key, number(key, f.at(key)));
+        }
+        bool hasUpgrade = false;
+        for (int i = 1; i <= 4; ++i) {
+            const std::string key = i == 1 ? "Upgrade" : "Upgrade" + std::to_string(i);
+            if (f.count(key)) hasUpgrade = true;
+        }
+        if (hasUpgrade) {
+            c.upgradable = true;
+            c.up = c.base;
+            for (int i = 1; i <= 4; ++i) {
+                const std::string key = i == 1 ? "Upgrade" : "Upgrade" + std::to_string(i);
+                if (f.count(key)) applyParam(c.up, i == 1 ? "Value" : "Value" + std::to_string(i), number(key, f.at(key)));
+            }
+        } else if (defaults.upgradable) {
+            c.upgradable = true;
+            c.up = defaults.up;
+        } else {
+            c.up = c.base;
+        }
+        out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;
     std::function<void(const Id&)> visit = [&](const Id& key) {
@@ -106,12 +202,18 @@ Catalog Catalog::parse(std::istream& ini) {
             throw std::invalid_argument("Bad recommendation " + key);
         if (!c.evolves.empty() && std::find(c.all.begin(), c.all.end(), c.evolves) == c.all.end())
             throw std::invalid_argument("Missing evolution prerequisite " + key);
-        std::set<Id> groups;
-        if (!c.group.empty()) groups.insert(c.group);
+        for (const auto& ref : c.exclude)
+            if (ref == key || !out.all().count(ref)) throw std::invalid_argument("Unknown exclusion " + key);
+        std::set<Id> groups(c.groups.begin(), c.groups.end());
+        auto conflicts = [&](const Card& other) {
+            for (const auto& g : other.groups)
+                if (groups.count(g)) return true;
+            return std::find(c.exclude.begin(), c.exclude.end(), other.id) != c.exclude.end() ||
+                   std::find(other.exclude.begin(), other.exclude.end(), c.id) != other.exclude.end();
+        };
         for (const auto& ref : c.all) {
             if (!out.all().count(ref)) throw std::invalid_argument("Unknown prerequisite " + ref);
-            const auto& g = out.at(ref).group;
-            if (!g.empty() && !groups.insert(g).second) throw std::invalid_argument("Exclusive chain " + key);
+            if (conflicts(out.at(ref))) throw std::invalid_argument("Exclusive chain " + key);
             visit(ref);
         }
         for (const auto& ref : c.any) {

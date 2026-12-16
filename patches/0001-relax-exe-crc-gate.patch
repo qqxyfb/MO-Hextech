@@ -1,0 +1,19 @@
+diff --git a/src/Starfall.cpp b/src/Starfall.cpp
+index 85482c1..ef67c79 100644
+--- a/src/Starfall.cpp
++++ b/src/Starfall.cpp
+@@ -2272,8 +2272,12 @@ DEFINE_HOOK(0x6E944B, SF_TeamGrantPassives, 6) {
+ 
+ SYRINGE_HANDSHAKE(info) {
+     if(!info || info->cbSize<sizeof(SyringeHandshakeInfo)) return E_INVALIDARG;
+-    if(info->exeCRC!=0x54CC0A13) return E_FAIL;
++    const bool known=info->exeCRC==0x54CC0A13 || info->exeCRC==0x1B499086;
++    char detail[128];
++    _snprintf_s(detail,sizeof(detail),_TRUNCATE,"handshake version=" STARFALL_VERSION " exeCRC=0x%08X %s",static_cast<unsigned>(info->exeCRC),known?"accepted":"rejected");
++    configLog(detail);
++    if(!known) return E_FAIL;
+     if(info->Message && info->cchMessage>0)
+-        _snprintf_s(info->Message,info->cchMessage,_TRUNCATE,"Starfall Lab " STARFALL_VERSION);
++        _snprintf_s(info->Message,info->cchMessage,_TRUNCATE,"HEXCore " STARFALL_VERSION);
+     return S_OK;
+ }

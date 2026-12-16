@@ -16,9 +16,9 @@ if not exist build\hex mkdir build\hex
 cl /nologo /std:c++17 /EHsc /permissive- /utf-8 /W4 /Isrc /O2 /MT /c /Fobuild\hex\ ^
  src\hex\core\CardSession.cpp src\hex\catalog\Catalog.cpp ^
  src\hex\acquisition\Acquisition.cpp src\hex\draft\Draft.cpp ^
- src\hex\effects\Effects.cpp src\hex\save\SaveCodec.cpp || goto fail
+ src\hex\effects\Effects.cpp src\hex\save\SaveCodec.cpp src\hex\world\FactsTracker.cpp || goto fail
 lib /nologo /OUT:build\hex\hex_core.lib build\hex\CardSession.obj build\hex\Catalog.obj ^
- build\hex\Acquisition.obj build\hex\Draft.obj build\hex\Effects.obj build\hex\SaveCodec.obj || goto fail
+ build\hex\Acquisition.obj build\hex\Draft.obj build\hex\Effects.obj build\hex\SaveCodec.obj build\hex\FactsTracker.obj || goto fail
 cl /nologo /std:c++17 /EHsc /permissive- /utf-8 /W4 /Isrc /O2 /MT /Fobuild\hex\ /Febuild\hex\hex_tests.exe ^
  tests\hex\SessionTests.cpp build\hex\hex_core.lib || goto fail
 build\hex\hex_tests.exe all config\HEXCore.ini || goto fail

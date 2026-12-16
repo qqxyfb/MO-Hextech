@@ -7,7 +7,8 @@ add_library(hex_core STATIC
     src/hex/acquisition/Acquisition.cpp
     src/hex/draft/Draft.cpp
     src/hex/effects/Effects.cpp
-    src/hex/save/SaveCodec.cpp)
+    src/hex/save/SaveCodec.cpp
+    src/hex/world/FactsTracker.cpp)
 target_include_directories(hex_core PUBLIC src)
 target_compile_features(hex_core PUBLIC cxx_std_17)
 set_target_properties(hex_core PROPERTIES CXX_EXTENSIONS OFF)
@@ -25,7 +26,7 @@ if(BUILD_TESTING)
         target_compile_options(hex_tests PRIVATE /W4 /permissive- /utf-8)
     endif()
     configure_file(config/HEXCore.ini HEXCore.ini COPYONLY)
-    foreach(suite catalog timeline draft effects save replay integration)
+    foreach(suite catalog timeline draft effects general draftops worldfacts save replay integration runtime panel)
         add_test(NAME hex_${suite} COMMAND hex_tests ${suite} HEXCore.ini)
     endforeach()
 endif()

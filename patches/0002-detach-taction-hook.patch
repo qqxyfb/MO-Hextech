@@ -1,0 +1,14 @@
+diff --git a/src/Starfall.cpp b/src/Starfall.cpp
+index ef67c79..df6bad6 100644
+--- a/src/Starfall.cpp
++++ b/src/Starfall.cpp
+@@ -2178,7 +2178,8 @@ DEFINE_HOOK(0x55B4E1, SF_Frame, 5) {
+     return 0;
+ }
+ 
+-DEFINE_HOOK(0x6DD8B0, SF_MapAction, 6) {
++// HEXCore: 0x6DD8B0 hook detached; HEXBridge.dll forwards to this export.
++extern "C" __declspec(dllexport) DWORD __cdecl HEXCore_OnTAction(REGISTERS* R) {
+     auto action=R->ECX<TActionClass*>();
+     auto kind=static_cast<int>(action->ActionKind);
+     if(kind!=9600 && kind!=9601 && kind!=9602) return 0;

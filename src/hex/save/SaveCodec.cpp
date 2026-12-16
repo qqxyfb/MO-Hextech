@@ -13,29 +13,50 @@ Key checksum(const std::string& s) {
 bool tactic(const Id& code) {
     return code.size()==3 && code[0]=='B' && code[1]=='0' && code[2]>='1' && code[2]<='8';
 }
+void writeOffer(std::ostringstream& s, const Offer& o) {
+    s << o.version << ' ' << o.supply << ' ' << o.choices.size();
+    for (const auto& id : o.choices) s << ' ' << id;
+    s << '\n';
+}
+bool readOffer(std::istream& s, Offer& o) {
+    unsigned n;
+    if (!(s >> o.version >> o.supply >> n) || n > 4) return false;
+    o.choices.resize(n);
+    for (auto& id : o.choices) if (!(s >> id)) return false;
+    return true;
+}
 } // namespace
 
 std::string CardSession::save() const {
     if (players_.empty()) return {};
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << "HX1 " << rules_->fingerprint() << ' ' << players_.size() << ' '
+    s << "HX2 " << rules_->fingerprint() << ' ' << players_.size() << ' '
       << match_.noBases << ' ' << match_.infantryOnly << ' ' << frame_ << ' '
       << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
           << p.flexUsed << ' ' << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
-          << (p.previousTactic.empty() ? "-" : p.previousTactic) << '\n';
+          << (p.previousTactic.empty() ? "-" : p.previousTactic) << ' '
+          << p.master << ' ' << p.refineReserve << ' ' << p.chosenUsed << ' '
+          << p.intuitionGranted << ' ' << p.crateNext << ' ' << p.supplyNext << ' '
+          << p.airReady << ' ' << p.veinCount << ' ' << p.streak << ' '
+          << p.batchReady << ' ' << (p.streakType.empty() ? "-" : p.streakType) << ' '
+          << p.altActive << ' ' << p.offerSerial << '\n';
         for (auto start : p.since) s << start << ' ';
         s << p.queue.size() << '\n';
         for (const auto& t : p.queue)
             s << t.id << ' ' << unsigned(t.source) << ' ' << unsigned(t.rarity) << ' ' << t.origin << '\n';
-        s << p.offer.version << ' ' << p.offer.choices.size();
-        for (const auto& id : p.offer.choices) s << ' ' << id;
-        s << '\n' << p.grants.size() << '\n';
-        for (const auto& g : p.grants) s << g.id << ' ' << g.card << ' ' << g.start << '\n';
+        writeOffer(s, p.offer);
+        writeOffer(s, p.savedOffer);
+        s << p.grants.size() << '\n';
+        for (const auto& g : p.grants) s << g.id << ' ' << g.card << ' ' << g.start << ' ' << g.upgraded << '\n';
         s << p.debtExpiry.size();
         for (auto end : p.debtExpiry) s << ' ' << end;
+        s << '\n' << p.blasts.size();
+        for (const auto& b : p.blasts) s << ' ' << b.due << ' ' << b.x << ' ' << b.y << ' ' << b.radiusBP << ' ' << b.damage;
+        s << '\n' << p.killedTypes.size();
+        for (const auto& id : p.killedTypes) s << ' ' << id;
         s << '\n';
     }
     const auto body = s.str();
@@ -56,30 +77,40 @@ bool CardSession::restore(const std::string& bytes) {
     bool noBases, infantryOnly;
     if (!(s >> version >> hash >> houses >> noBases >> infantryOnly >> tmp.frame_
             >> tmp.nextToken_ >> tmp.nextGrant_ >> tmp.rng_) ||
-        version != "HX1" || hash != rules_->fingerprint() || houses != players_.size() ||
+        version != "HX2" || hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly) return false;
     for (auto& p : tmp.players_) {
         if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.flexUsed >> p.sent
-              >> p.received >> p.rerolls >> p.previousTactic)) return false;
+              >> p.received >> p.rerolls >> p.previousTactic
+              >> p.master >> p.refineReserve >> p.chosenUsed >> p.intuitionGranted
+              >> p.crateNext >> p.supplyNext >> p.airReady >> p.veinCount >> p.streak
+              >> p.batchReady >> p.streakType >> p.altActive >> p.offerSerial)) return false;
         if (p.previousTactic == "-") p.previousTactic.clear();
+        if (p.streakType == "-") p.streakType.clear();
         for (auto& start : p.since) if (!(s >> start)) return false;
         unsigned n;
-        if (!(s >> n) || n > 12) return false;
+        if (!(s >> n) || n > 16) return false;
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
-            if (!(s >> id >> slot >> tier >> origin) || slot > 10 || tier > 2 || origin >= houses)
+            if (!(s >> id >> slot >> tier >> origin) || slot > 11 || tier > 2 || origin >= houses)
                 return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
-        if (!(s >> p.offer.version >> n) || n > 4) return false;
-        p.offer.choices.resize(n);
-        for (auto& id : p.offer.choices) if (!(s >> id)) return false;
-        if (!(s >> n) || n > 12) return false;
+        if (!readOffer(s, p.offer) || !readOffer(s, p.savedOffer)) return false;
+        if (!(s >> n) || n > 64) return false;
         p.grants.resize(n);
-        for (auto& g : p.grants) if (!(s >> g.id >> g.card >> g.start)) return false;
+        for (auto& g : p.grants)
+            if (!(s >> g.id >> g.card >> g.start >> g.upgraded)) return false;
         if (!(s >> n) || n > 5) return false;
         p.debtExpiry.resize(n);
         for (auto& end : p.debtExpiry) if (!(s >> end)) return false;
+        if (!(s >> n) || n > 16) return false;
+        p.blasts.resize(n);
+        for (auto& b : p.blasts)
+            if (!(s >> b.due >> b.x >> b.y >> b.radiusBP >> b.damage)) return false;
+        if (!(s >> n) || n > 64) return false;
+        p.killedTypes.resize(n);
+        for (auto& id : p.killedTypes) if (!(s >> id)) return false;
     }
     if (tmp.save() != bytes || !tmp.validState()) return false;
     *this = std::move(tmp);
@@ -90,42 +121,58 @@ bool CardSession::validState() const {
     if (frame_ < -1 || frame_ > 0xffffffffLL || !rng_ || !nextToken_ || !nextGrant_) return false;
     std::set<Key> tokens, grants;
     std::set<std::pair<House,Source>> slots;
-    unsigned issued = 0, sent = 0, received = 0;
+    unsigned sent = 0, received = 0;
     for (const auto& p : players_) {
-        if (p.used > 2047 || p.rerolls > 5 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        if (p.used > 2047 || p.rerolls > 8 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
-        for (unsigned bits = p.used; bits; bits >>= 1) issued += bits & 1;
         sent += p.sent;
         received += p.received;
         for (auto start : p.since) if (start < -1 || start > frame_) return false;
         for (const auto& t : p.queue) {
-            if (!t.id || t.id >= nextToken_ || !tokens.insert(t.id).second ||
-                !slots.emplace(t.origin,t.source).second ||
-                !(players_[t.origin].used & (1u << unsigned(t.source)))) return false;
+            if (!t.id || t.id >= nextToken_ || !tokens.insert(t.id).second) return false;
+            if (t.source == Source::Supply) {
+                if (t.rarity != Rarity::Common) return false;
+            } else {
+                if (unsigned(t.source) > unsigned(Source::Relief)) return false;
+                if (!slots.emplace(t.origin,t.source).second ||
+                    !(players_[t.origin].used & (1u << unsigned(t.source)))) return false;
+            }
         }
         std::set<Id> held;
         for (const auto& g : p.grants) {
             if (!g.id || g.id >= nextGrant_ || !grants.insert(g.id).second || g.start < 0 ||
-                g.start > frame_ || !rules_->all().count(g.card) || !held.insert(g.card).second) return false;
+                g.start > frame_ || !rules_->all().count(g.card) || rules_->at(g.card).deferred || !held.insert(g.card).second) return false;
         }
         if (!std::is_sorted(p.debtExpiry.begin(),p.debtExpiry.end())) return false;
         for (auto end : p.debtExpiry) if (end <= frame_ || end > frame_+900) return false;
-        const auto& o = p.offer;
-        if (!o.version) {
-            if (!o.choices.empty()) return false;
-            continue;
+        auto checkOffer = [&](const Offer& o, bool allowEmpty) {
+            if (!o.version) return o.choices.empty();
+            if (o.choices.empty()) return false;
+            if (allowEmpty && p.queue.empty()) return false;
+            if (p.queue.empty()) return false;
+            const auto rarity = p.queue.front().rarity;
+            std::set<Id> seen;
+            for (const auto& id : o.choices) {
+                if (!seen.insert(id).second) return false;
+                if (rules_->all().count(id)) {
+                    const auto& c = rules_->at(id);
+                    if (c.rarity != rarity || c.deferred) return false;
+                    if (o.supply && !c.upgradable) return false;
+                } else if (id.size()!=5 || !tactic(id.substr(0,3)) || id[3]!='-' ||
+                           id[4]!="CRP"[unsigned(rarity)]) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (!checkOffer(p.offer, false)) return false;
+        if (p.altActive) {
+            if (!p.savedOffer.version || p.queue.empty()) return false;
         }
-        if (p.queue.empty() || o.choices.size() != (owns(p,Effect::Intuition) ? 4u : 3u)) return false;
-        std::set<Id> seen;
-        for (const auto& id : o.choices) {
-            if (!seen.insert(id).second) return false;
-            auto rarity = p.queue.front().rarity;
-            if (rules_->all().count(id)) {
-                if (rules_->at(id).rarity != rarity || !legal(p,rules_->at(id))) return false;
-            } else if (id.size()!=5 || !tactic(id.substr(0,3)) || id[3]!='-' ||
-                       id[4]!="CRP"[unsigned(rarity)]) return false;
-        }
+        if (p.savedOffer.version && !checkOffer(p.savedOffer, true)) return false;
+        if (p.offer.version && p.queue.empty()) return false;
+        if (p.offer.version && p.offer.choices.size() != (owns(p,Effect::Intuition) ? 4u : 3u)) return false;
     }
-    return issued+1 == nextToken_ && grants.size()+1 == nextGrant_ && sent == received;
+    return sent == received;
 }
 } // namespace hex

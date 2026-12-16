@@ -1,34 +1,15 @@
-# patches —— 对上游 Starfall 的最小改动
+# Starfall 集成补丁
 
-这里存放 `git apply` 级别的补丁，每个补丁只做一件事，便于上游升级时逐个 rebase。
+[构建脚本](../tools/build_runtime.cmd) 在独立源码副本按文件名排序应用补丁，并核对固定版本、原检出状态和 x86 产物。实机结果见[运行时验收](../docs/25_运行时重构与实机验收.md)。
 
-**当前状态：P0 阶段，补丁尚未生成。** 按[开发方案 R01–R02](../docs/21_Starfall接入与首个可运行版本开发方案.md) 逐项验证，下列目标尚未实测。
+| 编号 | 作用 |
+|---|---|
+| 0001 | 限定已知游戏版本并记录握手结果 |
+| 0002 | 将重叠的地图动作入口独立导出，后续兼容桥仍待开发 |
+| 0004 | 集成产物和日志改名，避免覆盖同名 Starfall 文件 |
+| 0005 | 关闭上游示例科研入口与默认奖励 |
+| 0006、0007 | 连接场景生命周期、帧推进与暂停恢复 |
+| 0008 | 根据席位和类别调整生产报价 |
+| 0010 | 接入卡面绘制与窗口输入 |
 
-## 0001-relax-exe-crc-gate
-
-- 位置：`src/Starfall.cpp` 的 `SYRINGE_HANDSHAKE`
-- 现状：`if(info->exeCRC != 0x54CC0A13) return E_FAIL;`
-- 改为：白名单（`0x54CC0A13` + 本机实测 `0x1B499086`）或"告警放行"，并把实际 `exeCRC` 写进日志
-- **不改 `gamemd.exe`**：本机这份是换壳版（尾部 4064B 附加段 `tsun.dbg`/`SUN.exe`），
-  但 322 条 hook 落点全部合法（见 `reports/hooks.csv`），代码映像与 YR 1.001 一致
-- 验收：`HEXCore.log` 里能看到实际 `exeCRC` 与"已放行"记录
-
-## 0002-detach-taction-hook
-
-- 位置：`src/Starfall.cpp:2181` `DEFINE_HOOK(0x6DD8B0, SF_MapAction, 6)`
-- 改为：`extern "C" __declspec(dllexport) DWORD __cdecl HEXCore_OnTAction(void* regs)`，
-  函数体逻辑不变（从 `regs` 取 ECX / 栈参），由 `HEXBridge.dll` 统一调用
-- 验收：有桥时科研授予与 MOEE 侧栏皮肤同时生效；无桥时各自不影响启动
-
-## 0003-trim-modules
-
-- 位置：`tools/module-sources.cmd`
-- 改为：去掉 `modules\ActSp\*`、`modules\ArtSp\*`、`modules\Logistics\*` 与相关 `.cpp`
-- 先核对存档与其他模块的调用依赖，裁剪后的实际数量随构建记录
-- 验收：`tools/hook_audit.py` 复核 hook 数，编译无未定义符号
-
-## 0004-rename-hexcore
-
-- 位置：`build.cmd`、`BuiltinAssets.cpp`、日志文件名
-- 改为：产物 `HEXCore.dll` / `HEXCore.mix` / `HEXCore.log`；**配置字段名 `Starfall.*` 保持不变**
-- 验收：检查产物和日志无同名覆盖。并行加载未经验证
+0003 模块裁剪尚未采用。0009 工时补丁在实机中未出现预期调用，已移除。当前由 [HexRuntime.cpp](../src/hex/starfall/HexRuntime.cpp) 处理原生生产阶段计时。不要再叠加旧工时补丁。
