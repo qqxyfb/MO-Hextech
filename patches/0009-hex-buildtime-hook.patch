@@ -1,0 +1,15 @@
+diff --git a/src/Starfall.cpp b/src/Starfall.cpp
+index 45493c4..e98db08 100644
+--- a/src/Starfall.cpp
++++ b/src/Starfall.cpp
+@@ -1864,6 +1864,10 @@ DEFINE_HOOK(0x711F46, Hex_ProductionPrice, 5) {
+     R->EAX(HexRuntime::adjustProductionPrice(R->EAX<int>(), R->EDI<HouseClass*>(), R->ESI<TechnoTypeClass*>()));
+     return 0;
+ }
++DEFINE_HOOK(0x4C9FB0, Hex_BuildTimeFrames, 5) {
++    R->EAX(HexRuntime::buildTimeFrames(R->ECX<FactoryClass*>()));
++    return 0x4C9FEA;
++}
+ // New units (including aircraft born off-grid), and units lifted from a cell
+ // between synchronous Lua calls, stay eligible even while no cell lists them.
+ DEFINE_HOOK(0x6F3259,SF_NearbyUnitCreated,7) {

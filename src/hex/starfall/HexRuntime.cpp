@@ -3,6 +3,7 @@
 #include "hex/catalog/Catalog.h"
 #include "hex/world/FactsTracker.h"
 #include "hex/integration/FrameDriver.h"
+#include "UnitHealth.h"
 
 #include <Windows.h>
 #include <Unsorted.h>
@@ -17,6 +18,8 @@
 #include <TechnoClass.h>
 #include <TechnoTypeClass.h>
 #include <CellClass.h>
+#include <FootClass.h>
+#include <FactoryClass.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -62,6 +65,10 @@ std::vector<HouseClass*> gHouses;
 std::vector<hex::Facts> gFrameFacts;
 std::array<std::uint32_t, 8> gQueryState{};
 int gPriceLogCount = 0;
+int gBuildLogCount = 0;
+int gStatLogCount = 0;
+struct UnitMods { double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
+std::map<hex::Key, UnitMods> gUnitMods;
 
 struct ActiveRecon {
     int house = 0, sector = 0, x = 0, y = 0, radius = 0;
@@ -268,8 +275,11 @@ void closeSession() {
     gTestCommands.clear();
     gTestCursor = 0;
     gActiveRecon.clear();
+    gUnitMods.clear();
     gQueryState.fill(0);
     gPriceLogCount = 0;
+    gBuildLogCount = 0;
+    gStatLogCount = 0;
     if (gRecord.is_open()) gRecord.close();
 }
 
@@ -418,6 +428,121 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
 }
 
 
+hex::Category categoryOf(TechnoTypeClass* type) {
+    if (!type) return hex::Category::Other;
+    const AbstractType what = type->WhatAmI();
+    if (what == AbstractType::InfantryType) return hex::Category::Infantry;
+    if (what == AbstractType::UnitType) return hex::Category::Vehicle;
+    return hex::Category::Other;
+}
+
+CellStruct ownerStartCell(HouseClass* owner) {
+    if (ScenarioClass::Instance && owner) {
+        const int pos = owner->GetSpawnPosition();
+        if (pos >= 0 && pos < 8) {
+            const CellStruct c = ScenarioClass::Instance->HouseHomeCells[pos];
+            if ((c.X != 0 || c.Y != 0) && inBounds(c.X, c.Y)) return c;
+        }
+    }
+    if (owner) {
+        for (BuildingClass* b : BuildingClass::Array) {
+            if (!b || !b->IsAlive || b->Owner != owner) continue;
+            CellStruct c{0, 0};
+            if (CellClass* at = MapClass::Instance.TryGetCellAt(b->GetCoords())) c = at->MapCoords;
+            if (inBounds(c.X, c.Y)) return c;
+        }
+        for (UnitClass* u : UnitClass::Array) {
+            if (!u || !u->IsAlive || u->Owner != owner) continue;
+            CellStruct c{0, 0};
+            if (CellClass* at = MapClass::Instance.TryGetCellAt(u->GetCoords())) c = at->MapCoords;
+            if (inBounds(c.X, c.Y)) return c;
+        }
+    }
+    const RectangleStruct& rect = MapClass::Instance.MapRect;
+    return CellStruct{static_cast<short>(rect.X + (rect.Width > 0 ? rect.Width / 2 : 0)),
+                      static_cast<short>(rect.Y + (rect.Height > 0 ? rect.Height / 2 : 0))};
+}
+
+void applyStatsToEngine() {
+    if (!gDriver) return;
+    const auto& session = gDriver->current();
+    std::map<hex::Key, bool> seen;
+    for (TechnoClass* unit : TechnoClass::Array) {
+        if (!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
+        int mapped = -1;
+        for (size_t i = 0; i < gHouses.size(); ++i) {
+            if (gHouses[i] == unit->Owner) { mapped = int(i); break; }
+        }
+        if (mapped < 0) continue;
+        TechnoTypeClass* type = unit->GetTechnoType();
+        const int strength = type->Strength;
+        if (strength <= 0) continue;
+        const auto stats = session.query(hex::House(mapped), categoryOf(type));
+        // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
+        const int targetMax = std::max(1, int(std::int64_t(strength) * stats.healthBP / 10000));
+        auto poolIt = UnitHealth::pools.find(unit->UniqueID);
+        const int oldMax = poolIt != UnitHealth::pools.end() ? poolIt->second.maximum : strength;
+        if (targetMax != oldMax || (poolIt == UnitHealth::pools.end() && targetMax != strength)) {
+            int current = unit->Health;
+            if (poolIt != UnitHealth::pools.end()) {
+                poolIt->second.sync(unit, strength);
+                current = poolIt->second.current;
+            }
+            const int scaled = current <= 0 ? 0 :
+                static_cast<int>(std::clamp<std::int64_t>(std::int64_t(current) * targetMax / oldMax, 1, targetMax));
+            if (targetMax == strength) {
+                if (poolIt != UnitHealth::pools.end()) UnitHealth::pools.erase(poolIt);
+                unit->Health = unit->EstimatedHealth = scaled;
+            } else {
+                auto& p = UnitHealth::pools[unit->UniqueID];
+                p.base = strength;
+                p.maximum = targetMax;
+                p.set(unit, scaled);
+            }
+            if (gStatLogCount < 20) {
+                ++gStatLogCount;
+                log("health type=" + std::string(type->ID ? type->ID : "?") + " unit=" + std::to_string(unit->UniqueID) +
+                    " max=" + std::to_string(oldMax) + "->" + std::to_string(targetMax) +
+                    " current=" + std::to_string(scaled));
+            }
+        }
+        // 火力与移速：原生单位倍率字段（与 Starfall 被动属性修饰同一入口）
+        auto& mods = gUnitMods[unit->UniqueID];
+        const double fireFactor = stats.firepowerBP / 10000.0;
+        if (!mods.fireInit) {
+            mods.fireBase = mods.fireLast = unit->FirepowerMultiplier;
+            mods.fireInit = true;
+        } else if (unit->FirepowerMultiplier != mods.fireLast) {
+            mods.fireBase = unit->FirepowerMultiplier;
+        }
+        unit->FirepowerMultiplier = mods.fireBase * fireFactor;
+        mods.fireLast = unit->FirepowerMultiplier;
+        if ((stats.firepowerBP != 10000 || stats.speedBP != 10000) && gStatLogCount < 20) {
+            ++gStatLogCount;
+            log("stat type=" + std::string(type->ID ? type->ID : "?") + " unit=" + std::to_string(unit->UniqueID) +
+                " fire=" + std::to_string(mods.fireBase) + "->" + std::to_string(unit->FirepowerMultiplier) +
+                " fireBP=" + std::to_string(stats.firepowerBP) + " speedBP=" + std::to_string(stats.speedBP));
+        }
+        if ((unit->AbstractFlags & AbstractFlags::Foot) != AbstractFlags::None) {
+            auto* foot = static_cast<FootClass*>(unit);
+            const double speedFactor = stats.speedBP / 10000.0;
+            if (!mods.speedInit) {
+                mods.speedBase = mods.speedLast = foot->SpeedMultiplier;
+                mods.speedInit = true;
+            } else if (foot->SpeedMultiplier != mods.speedLast) {
+                mods.speedBase = foot->SpeedMultiplier;
+            }
+            foot->SpeedMultiplier = mods.speedBase * speedFactor;
+            mods.speedLast = foot->SpeedMultiplier;
+        }
+        seen[unit->UniqueID] = true;
+    }
+    for (auto it = gUnitMods.begin(); it != gUnitMods.end(); ) {
+        if (!seen.count(it->first)) it = gUnitMods.erase(it);
+        else ++it;
+    }
+}
+
 void applyRepairs(std::int64_t frame, const hex::Report& report) {
     for (const auto& r : report.repairs) {
         if (r.house >= gHouses.size() || !gHouses[r.house] || !gDriver) {
@@ -425,7 +550,6 @@ void applyRepairs(std::int64_t frame, const hex::Report& report) {
             continue;
         }
         HouseClass* owner = gHouses[r.house];
-        const int healthBP = gDriver->current().query(hex::House(r.house), hex::Category::Vehicle).healthBP;
         int targets = 0, healedTotal = 0;
         for (UnitClass* unit : UnitClass::Array) {
             if (!unit || !unit->IsAlive || unit->Owner != owner || !unit->GetTechnoType()) continue;
@@ -434,13 +558,11 @@ void applyRepairs(std::int64_t frame, const hex::Report& report) {
             const int dx = int(cell.X) - r.x, dy = int(cell.Y) - r.y;
             if (dx * dx + dy * dy > r.radius * r.radius) continue;
             ++targets;
-            const int baseMax = unit->GetTechnoType()->Strength;
-            const int maxHealth = std::max(1, int(std::int64_t(baseMax) * healthBP / 10000));
-            const int before = unit->Health;
-            const int after = std::min(maxHealth, before + r.amount);
-            if (after > before) {
-                unit->Health = after;
-                healedTotal += after - before;
+            const auto hp = UnitHealth::read(unit, unit->GetTechnoType()->Strength);
+            const int after = std::min(hp.maximum, hp.current + r.amount);
+            if (after > hp.current) {
+                UnitHealth::heal(unit, after);
+                healedTotal += after - hp.current;
                 unit->MarkForRedraw();
             }
         }
@@ -455,11 +577,7 @@ CellStruct reconCenter(const hex::Recon& rc, HouseClass* owner, bool& usedDefaul
     usedDefault = false;
     if (rc.sector >= 0 && rc.x >= 0 && rc.y >= 0)
         return CellStruct{static_cast<short>(rc.x), static_cast<short>(rc.y)};
-    CellStruct start{0, 0};
-    if (ScenarioClass::Instance) {
-        const int pos = owner ? owner->GetSpawnPosition() : -1;
-        if (pos >= 0 && pos < 8) start = ScenarioClass::Instance->HouseHomeCells[pos];
-    }
+    const CellStruct start = ownerStartCell(owner);
     if (rc.sector < 0) return start;
     usedDefault = true;
     static constexpr int dxs[8] = {0, 1, 1, 1, 0, -1, -1, -1};
@@ -491,12 +609,8 @@ void applyRecon(std::int64_t frame, const hex::Report& report) {
             log(s.str());
             continue;
         }
-        CellClass* cell = MapClass::Instance.TryGetCellAt(centerCell);
-        if (!cell) {
-            log("recon rejected frame=" + std::to_string(frame) + " house=" + std::to_string(rc.house) + " reason=no-cell");
-            continue;
-        }
-        CoordStruct center = cell->GetCoordsWithBridge();
+        CoordStruct center = CellClass::Cell2Coord(centerCell, 0);
+        if (CellClass* cell = MapClass::Instance.TryGetCellAt(centerCell)) center = cell->GetCoordsWithBridge();
         // 原生 RevealArea2 两次 pass（与 Starfall revealarea 一致）；不消除隐形
         for (BYTE pass : {0, 1}) MapClass::Instance.RevealArea2(&center, rc.radius, owner, 0, 0, 0, 1, pass);
         gActiveRecon.push_back({int(rc.house), rc.sector, centerCell.X, centerCell.Y, rc.radius, frame + rc.frames});
@@ -784,6 +898,7 @@ void onFrame() {
             gFrameFacts = result.facts;
         }
         if (gDriver) {
+            applyStatsToEngine();
             std::vector<hex::Intent> commands = collectCommands(driverFrame);
             EngineWorldPort port;
             const hex::Advance adv = gDriver->advance(driverFrame, port, commands);
@@ -850,6 +965,37 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
             " adjusted=" + std::to_string(adjusted) + " bp=" + std::to_string(stats.priceBP));
     }
     return adjusted;
+}
+
+int buildTimeFrames(void* factoryPtr) {
+    auto* factory = static_cast<FactoryClass*>(factoryPtr);
+    TechnoClass* object = factory ? factory->Object : nullptr;
+    if (!object || !object->Owner || !object->GetTechnoType()) return 1;
+    const int raw = object->TimeToBuild();
+    // 复现 FactoryClass::GetBuildTimeFrames：TimeToBuild()/54 并限制在 1..255
+    int frames = static_cast<int>((static_cast<std::int64_t>(raw) * 0x4bda12f7LL) >> 36);
+    if (frames < 1) frames = 1;
+    if (frames > 255) frames = 255;
+    if (gState == State::Active && gDriver) {
+        int mapped = -1;
+        for (size_t i = 0; i < gHouses.size(); ++i) {
+            if (gHouses[i] == object->Owner) { mapped = int(i); break; }
+        }
+        if (mapped >= 0) {
+            const auto stats = gDriver->current().query(hex::House(mapped), categoryOf(object->GetTechnoType()));
+            if (stats.buildTimeBP != 10000) {
+                const int adjusted = std::max(1, static_cast<int>(std::int64_t(frames) * stats.buildTimeBP / 10000));
+                if (gBuildLogCount < 12) {
+                    ++gBuildLogCount;
+                    log("buildtime type=" + std::string(object->GetTechnoType()->ID ? object->GetTechnoType()->ID : "?") +
+                        " base=" + std::to_string(frames) + " adjusted=" + std::to_string(adjusted) +
+                        " bp=" + std::to_string(stats.buildTimeBP));
+                }
+                frames = adjusted;
+            }
+        }
+    }
+    return frames;
 }
 
 } // namespace HexRuntime

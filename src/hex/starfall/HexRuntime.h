@@ -13,4 +13,6 @@ void onFrame();
 void onMainLoop();
 // R06: production price hook (0x711F46). Applies query(house, category).priceBP.
 int adjustProductionPrice(int price, void* house, void* type);
+// R06: factory build time hook (0x4C9FB0). Applies query(house, category).buildTimeBP.
+int buildTimeFrames(void* factory);
 }

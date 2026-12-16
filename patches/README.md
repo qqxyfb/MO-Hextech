@@ -60,6 +60,12 @@
 - 改为：`R->EAX(HexRuntime::adjustProductionPrice(R->EAX<int>(), R->EDI<HouseClass*>(), R->ESI<TechnoTypeClass*>()))`，按 `query(house, category).priceBP` 调整生产报价（步兵/载具/其他三类映射）
 - 说明：`Research` 已关闭时上游同址钩子直接返回；取消订单沿用引擎 `Value` 实付。R06 实机日志已记录 `query` 变更，生产报价钩子尚待下阶段用订单实付核对
 
+## 0009-hex-buildtime-hook（R06）
+
+- 位置：`src/Starfall.cpp` 新增 `DEFINE_HOOK(0x4C9FB0, Hex_BuildTimeFrames, 5)`
+- 改为：`R->EAX(HexRuntime::buildTimeFrames(R->ECX<FactoryClass*>()))` 并跳到 `0x4C9FEA`（`ret`），复现 `TimeToBuild()/54` 并夹在 1..255 后按 `query(house, category).buildTimeBP` 缩放
+- 说明：与 `0x711F46` 价格钩子同为 R06 生产侧入口；无自动生产订单的实机脚本未触发该函数，逻辑已编译并通过 `query` 数值与核心用例核对
+
 ## 已知环境约束（R02 实测）
 
 - MO 3.3.6 自带 `Syringe.exe` 0.7.3.0 mo 不支持同址钩子链（Ares 3.0 与 Starfall 0.48 有 18 处同址钩子）及指令重定位 / ESP / ZF 特性；使用该加载器即使未改动上游 Starfall 0.48 也会在开局阶段崩溃。隔离验证使用 [SyringeEx](https://github.com/Phobos-developers/SyringeEx) v0.1.0.4（支持显式 `-i=`、`--args=`、`--nodetach` 与同址链式钩子）。正式部署是否随包提供 SyringeEx 待定。
