@@ -62,7 +62,8 @@ def package(name):
     entries = {"files/" + f: art / f for f in (
         "HEXCore.dll", "HEXCore.mix", "HEXCore.ini", "MOExperience.dll", "MOExperience.ini",
         "MOExperienceResources/en-US.ini", "MOExperienceResources/zh-CN.ini")}
-    entries.update({"install_bundle.ps1": ROOT / "tools/install_bundle.ps1",
+    entries.update({"check_install.ps1": ROOT / "tools/check_install.ps1",
+                    "install_bundle.ps1": ROOT / "tools/install_bundle.ps1",
                     "README.md": ROOT / "docs/27_MOEE整合与显示接口.md",
                     "LICENSE": ROOT / "LICENSE", "COPYING": ROOT / "COPYING",
                     "MOEE-version.txt": out / "logs/moee-source.txt"})

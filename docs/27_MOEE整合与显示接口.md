@@ -1,13 +1,23 @@
 # MO-Hextech 整合版
 
-适用于《心灵终结》3.3.6 的离线单人遭遇战。本包包含海克斯玩法和 MagicShiba 的 MO_ExperienceEnhancements 适配版。玩家只安装一次。无需另外下载 MOEE，也不要把旧版改名留在游戏目录中，启动器可能同时加载两份。
+适用于《心灵终结》3.3.6 的单人遭遇战及私人联机测试。本包包含海克斯玩法和 MagicShiba 的 MO_ExperienceEnhancements 适配版。玩家只安装一次。无需另外下载 MOEE，也不要把旧版改名留在游戏目录中，启动器可能同时加载两份。
 
 ## 安装和还原
+
+**先检查启动器**　请解压到游戏目录外，保留整个压缩包目录结构。只复制 `files` 会跳过启动配置和备份。请在解压根目录打开 PowerShell，将示例路径换成实际路径。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\check_install.ps1 -Game 'D:\Mental Omega'
+```
+
+此脚本只在本机打印启动配置、文件哈希和日志位置。游戏根目录须已有 `SyringeEx.exe`，压缩包不含启动器。若缺失，请暂停安装并反馈检查结果。若有该文件，关闭客户端和游戏后运行下方安装命令。曾经手动覆盖的文件只能从覆盖前的备份恢复。
+
+启动弹窗时先记录弹窗原文。保留同一次启动的 `HEXCore.log`、`MOExperience.log`、`syringe.log`、`Client\client.log`，如有 `debug\snapshot-时间\except.txt` 和同目录 `debug.log` 也一并保存，私下发送前遮盖个人路径和网络地址。第 0 帧读访问冲突只说明启动早期崩溃。`unsupported Ares permanent mind-control guard` 在正常进图时也可能出现。
 
 关闭游戏和客户端，解压到游戏目录外。在解压目录打开 PowerShell，将下面的游戏路径替换为自己的路径。
 
 ```powershell
-.\install_bundle.ps1 -Game 'F:\program Flie\Mental Omega'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install_bundle.ps1 -Game 'D:\Mental Omega'
 ```
 
 游戏目录需已有 `SyringeEx.exe`。安装器识别本项目测试过的默认客户端参数和已配置的 SyringeEx 参数。遇到自定义参数会停止，避免覆盖个人设置。安装器保留已有的 `HEXCore.ini` 和 `MOExperience.ini`，缺失时写入默认值。新装包括两份 DLL、两份 INI、`HEXCore.mix`、`MOExperienceResources` 下的中英文本。仅在匹配默认配置时切换 `Resources\ClientDefinitions.ini` 中的两行启动参数。
@@ -16,10 +26,20 @@
 
 ```powershell
 $backup = Read-Host '粘贴 Backup 路径'
-& "$backup\install_bundle.ps1" -Game 'F:\program Flie\Mental Omega' -Restore $backup
+& "$backup\install_bundle.ps1" -Game 'D:\Mental Omega' -Restore $backup
 ```
 
 恢复只处理这次安装改变的文件。遇到后来更新的 DLL 或改过的待还原配置会停止，避免覆盖新内容。无需恢复存档或日志。安装包不包含游戏、启动器或存档。
+
+## 联机验收
+
+**hx3y 联机测试**　所有玩家使用相同的 beta.2 整合包、配置和地图。先建无观察者的私人房，至少两位真人，允许加电脑。游戏原生事件队列回送操作后才结算，等待期间无需重复点击。请勿混装旧版或邀请未安装插件的玩家。尚未完成双机实测。
+
+联机首轮开放 18 张通用卡，单人沿用完整卡池。可用卡为战时津贴、战利品、轻装征召、装甲折扣、步兵体格、载具体格、加固结构、后勤引擎、要塞化、海克斯直觉、闪电战、重型装甲、螳螂协议、血债、海克斯补给、战争债券、海克斯大师和天选之子。候选不足时仍有内置侦察补位。生产工时、掉箱、超武、指定目标等效果暂留单人。
+
+1. 双方选不同阵营进图，各自检查游戏目录的 `HEXCore.log`。`net ready` 的帧和签名应一致。`network-signature` 表示配置、种子或席位不一致，`network-timeout` 表示 450 帧内未收齐握手，本局停用卡片。
+2. 同时打开、重抽、选卡，按住 `~` 查看双方记录。建好 T2 后双方购买第一档，确认各扣 7500，排队多次选择，观察电脑后续选牌。
+3. 双方核对 `cmd frame` 和相同帧的 `net digest`，对照现金及单位属性。摘要只覆盖卡片会话。发生不同步时，在开下一局前分别保留 `HEXCore.log` 和 `HEXCore-HX3.facts`，注明谁是房主、最后一次操作和游戏时间。
 
 ## 在游戏中验证
 

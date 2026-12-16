@@ -11,6 +11,25 @@ $original="GameLauncherExecutableName=Syringe.exe`r`nExtraCommandLineParams= -CD
 New-Item -ItemType Directory -Path "$game\Resources" | Out-Null
 New-Item -ItemType File -Path "$game\gamemd.exe","$game\SyringeEx.exe" | Out-Null
 [IO.File]::WriteAllText($ini,$original)
+$fixturePath=(Resolve-Path -LiteralPath $game).Path
+# Only the generated fixture is installed here. A running desktop client
+# belongs to a different game directory and must remain untouched.
+function Get-Process {
+    [CmdletBinding()]
+    param([string[]]$Name)
+    if ($game -ne $fixturePath -or (Get-Item -LiteralPath "$game\gamemd.exe").Length -ne 0) {
+        throw 'Unexpected test fixture'
+    }
+}
+$missing=$false
+Rename-Item -LiteralPath "$game\SyringeEx.exe" -NewName 'Launcher.off'
+try { & $install -Game $game } catch {
+    if ($_.Exception.Message -notlike 'Missing SyringeEx.exe*') { throw }
+    $missing=$true
+}
+if (!$missing -or (Test-Path -LiteralPath "$game\HEXCore.dll") -or [IO.File]::ReadAllText($ini) -cne $original) { throw 'Missing launcher must abort without writes' }
+Rename-Item -LiteralPath "$game\Launcher.off" -NewName 'SyringeEx.exe'
+Write-Output 'PASS missing launcher'
 foreach ($mode in 'New','Update') {
     if ($mode -eq 'Update') {
         foreach ($file in 'HEXCore.dll','MOExperience.dll','HEXCore.ini','MOExperience.ini') {

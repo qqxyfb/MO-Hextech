@@ -4,7 +4,9 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-**单人测试版**　[下载 v0.1.0-beta.1](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.1) · [通用卡实测清单](docs/28_通用卡集中测试.md)
+**单人及私人联机测试版**　[下载 v0.1.0-beta.2](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.2) · [通用卡实测清单](docs/28_通用卡集中测试.md)
+
+请解压到游戏目录外，先运行 `check_install.ps1`，再用 `install_bundle.ps1` 安装。仅复制 `files` 会跳过启动器配置。需要已有 SyringeEx.exe。联机限同版私人房，首批 18 张，待双机验证。
 
 **整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。hx3n 集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
 

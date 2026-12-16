@@ -10,6 +10,7 @@ void onSaveGameRequest(const char* fileName);
 void onPause();
 void onResume();
 void onFrame();
+bool receiveDraft(void* event);
 int adjustDrain(int drain,void* owner,void* building);
 bool licensed(const void* owner,void* type);
 int buildLimit(const void* owner,void* type,int base);

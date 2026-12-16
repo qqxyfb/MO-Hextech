@@ -1,6 +1,8 @@
 // R03/R04/R05：场景判定、席位映射、只读帧序、战局事实转换与整帧命令提交。
 #include "hex/starfall/HexRuntime.h"
 #include "hex/ui/CardPanel.h"
+#include "hex/integration/NetworkDraft.h"
+#include <EventClass.h>
 #include <BuildingTypeClass.h>
 #include <UnitTypeClass.h>
 #include "hex/world/FactsTracker.h"
@@ -76,6 +78,10 @@ struct FrameStats {
 
 State gState = State::Idle;
 bool gPaused = false;
+bool gOnline=false;
+hex::net::Sync gSync;
+int gHelloStart=-1, gSentAt=-1;
+std::array<std::vector<hex::Kill>,8> gPeerKills;
 bool gPending = false;
 bool gPendingLoad = false;
 bool gLoadReset = false;
@@ -329,6 +335,7 @@ void logFrameSummary(const char* tag) {
 
 #include "CampaignEconomy.inc"
 void closeSession() {
+    gOnline=false; gSync={}; gHelloStart=gSentAt=-1; gPeerKills={};
     gameCards=Campaign{}; gSuperDrain=10000;
     products.clear();
     gTooltip={};
@@ -680,7 +687,7 @@ void applyStatsToEngine() {
         gHouses[gLocal]->RecheckTechTree=true;
         log("production limits steel="+std::to_string(gSteel)+" epic="+std::to_string(gEpicBonus));
     }
-    observeFactories();
+    if(!gOnline) observeFactories();
     const auto miner=session.query(gLocal,hex::Category::Harvester);
     const auto hover=session.query(gLocal,hex::Category::Amphibious);
     std::map<hex::Key, bool> seen;
@@ -698,7 +705,14 @@ void applyStatsToEngine() {
         hex::ProductTags tags;
         tags.flying=category==hex::Category::Vehicle && airVehicle(type);
         auto stats = session.query(hex::House(mapped),category,{},nullptr,tags);
-        if(hex::House(mapped)==gLocal && lineOf(type)>=0) {
+        if(gOnline && category==hex::Category::Vehicle) {
+            const auto seat=hex::House(mapped);
+            const int flat=static_cast<UnitTypeClass*>(type)->Harvester ?
+                session.query(seat,hex::Category::Harvester).speedFlat : 0;
+            const int extra=hex::runtime::transport(type->ID) ?
+                session.query(seat,hex::Category::Amphibious).speedBP-10000 : 0;
+            stats.speedBP=hex::runtime::speedBP(stats.speedBP,flat,extra,type->Speed);
+        } else if(!gOnline && hex::House(mapped)==gLocal && lineOf(type)>=0) {
             const auto id=unit->UniqueID;
             int flat=0,extra=0;
             if(category==hex::Category::Vehicle) {
@@ -792,7 +806,7 @@ void applyStatsToEngine() {
         }
         // 火力与移速：原生单位倍率字段（与 Starfall 被动属性修饰同一入口）
         auto& mods = gUnitMods[unit->UniqueID];
-        if(mapped==int(gLocal)) updateFieldUnit(unit,type,stats,mods,session.frame());
+        if(!gOnline && mapped==int(gLocal)) updateFieldUnit(unit,type,stats,mods,session.frame());
         const double fireFactor = stats.firepowerBP / 10000.0;
         if (!mods.fireInit) {
             mods.fireBase = mods.fireLast = unit->FirepowerMultiplier;
@@ -958,7 +972,7 @@ struct EngineWorldPort final : hex::WorldPort {
             if(amount && (amount < -std::int64_t(available) || amount > std::int64_t(INT_MAX)-available)) return false;
         }
         for(const auto& e:report.events) {
-            if(e.house!=gLocal) return false;
+            if(gOnline || e.house!=gLocal) return false;
             if((e.kind=="GrantT4" || e.kind=="ReverseEngineer" || e.kind=="RespawnFighter") &&
                !gameCards.models.count(e.subject)) return false;
         }
@@ -993,7 +1007,7 @@ struct EngineWorldPort final : hex::WorldPort {
                 const auto& before=gDriver->current().view(intent.house);
                 if(intent.argument<before.offer.choices.size() && !before.queue.empty()) {
                     const auto& id=before.offer.choices[intent.argument];
-                    if(intent.house!=gLocal) log("AI pick house="+std::to_string(intent.house)+" id="+id+
+                    if(intent.house!=gLocal) log(std::string(gHouses[intent.house]->IsHumanPlayer?"peer":"AI")+" pick house="+std::to_string(intent.house)+" id="+id+
                         " source="+std::to_string(int(before.queue.front().source))+" frame="+std::to_string(frame));
                     if(!gCatalog->all().count(id))
                         gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity,before.offer.supply),frame});
@@ -1103,11 +1117,8 @@ void activateScenario() {
         disable("campaign");
         return;
     }
-    if (mode == GameMode::LAN || mode == GameMode::Internet) {
-        disable("multiplayer");
-        return;
-    }
-    if (mode != GameMode::Skirmish) {
+    gOnline=mode==GameMode::LAN || mode==GameMode::Internet;
+    if (!gOnline && mode != GameMode::Skirmish) {
         disable("mode=" + std::to_string(static_cast<unsigned>(mode)));
         return;
     }
@@ -1135,6 +1146,7 @@ void activateScenario() {
     unsigned humans = 0;
     for (int i = 0; i < HouseClass::Array.Count; ++i) {
         HouseClass* house = HouseClass::Array.GetItem(i);
+        if(gOnline && house && house->IsObserver()) { disable("network-observer"); return; }
         if (!house || !house->Type || house->IsObserver() || house->IsNeutral()) continue;
         if (gHouses.size() >= 8) {
             disable("houses>8");
@@ -1151,8 +1163,9 @@ void activateScenario() {
         disable("houses=0");
         return;
     }
-    if (humans != 1) {
-        disable(humans == 0 ? "no-human" : "multi-human");
+    if(humans>1) gOnline=true; // Some launchers label private games Skirmish.
+    if (humans == 0 || (gOnline && humans<2)) {
+        disable(humans == 0 ? "no-human" : "network-needs-two");
         return;
     }
 
@@ -1167,7 +1180,7 @@ void activateScenario() {
         if(!id || !UnitTypeClass::Find(id)) mcvReady=false;
     }
     gCatalog->restrictTo([&](const hex::Card& card){
-        return hex::runtime::available(card.effect,mcvReady,side);
+        return gOnline ? hex::net::enabled(card.effect) : hex::runtime::available(card.effect,mcvReady,side);
     });
     char trace[2]{};
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
@@ -1177,7 +1190,7 @@ void activateScenario() {
     const auto moee=GetModuleHandleW(L"MOExperience.dll");
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
-    log("runtime profile=HX3 build=hx3x local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
+    log("runtime profile=HX3 build=hx3y local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
     // Localized launchers use different display names. Also check whether
@@ -1194,12 +1207,19 @@ void activateScenario() {
         auto* factory=BuildingTypeClass::Find(id);
         if(factory && factory->TechLevel<0) ++disabled;
     }
-    match.infantryOnly=match.infantryOnly || disabled==4;
-    initModels(*local,seed,match.infantryOnly);
+    match.infantryOnly=(!gOnline && match.infantryOnly) || disabled==4;
+    if(!gOnline) initModels(*local,seed,match.infantryOnly);
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
     for(unsigned h=0;h<match.houses;++h)
         if(!gHouses[h]->IsHumanPlayer) match.aiMask|=1u<<h;
+    if(gOnline) {
+        std::string seats;
+        for(const auto& row:mapping) seats+=row+"|";
+        gSync.humans=((1u<<match.houses)-1)&~match.aiMask;
+        gSync.expected=hex::net::signature(match,gCatalog->fingerprint(),seats);
+        log("net waiting signature="+std::to_string(gSync.expected)+" humans="+std::to_string(gSync.humans));
+    }
     gTracker = std::make_unique<hex::FactsTracker>();
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
@@ -1214,13 +1234,13 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << "HXF8 " << mcvReady << " " << side << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
+        gRecord << (gOnline?"HXF9 ":"HXF8 ") << (!gOnline && mcvReady) << " " << (gOnline?-1:side) << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
         gRecord.flush();
     }
 
     gState = State::Active;
     std::ostringstream s;
-    s << "match active kind=" << (load ? "load" : "new") << " mode=Skirmish seed=" << seed
+    s << "match active kind=" << (load ? "load" : "new") << (gOnline?" mode=network seed=":" mode=Skirmish seed=") << seed
       << " houses=" << match.houses << " config_cards=" << gCatalog->all().size()
       << " fingerprint=" << gCatalog->fingerprint() << " map=[";
     for (size_t i = 0; i < mapping.size(); ++i) {
@@ -1267,6 +1287,31 @@ void onResume() {
     log("resumed frame=" + std::to_string(Unsorted::CurrentFrame));
 }
 
+static bool sendDraft(hex::net::Packet packet) {
+    const CellStruct payload{short(packet.version),short(packet.version>>16)};
+    EventClass event(gHouses[gLocal]->ArrayIndex,EventType::Place,
+        static_cast<AbstractType>(packet.code),int(packet.sequence),int(packet.token),payload);
+    return EventClass::OutList.Add(event);
+}
+
+bool receiveDraft(void* ptr) {
+    const auto* event=static_cast<EventClass*>(ptr);
+    if(!event || event->Type!=EventType::Place || !hex::net::owns(unsigned(event->Place.RTTIType))) return false;
+    if(!gOnline || gState!=State::Active || !gDriver) return true;
+    const auto& p=event->Place;
+    const hex::net::Packet packet{unsigned(p.RTTIType),unsigned(p.HeapID),unsigned(p.IsNaval),
+        unsigned(std::uint16_t(p.Location.X)) | (unsigned(std::uint16_t(p.Location.Y))<<16)};
+    for(hex::House h=0;h<gHouses.size();++h) {
+        if(gHouses[h]->ArrayIndex!=event->HouseIndex) continue;
+        const bool accepted=gSync.accept(h,packet,gDriver->current().view(h));
+        log("net receive seat="+std::to_string(h)+" code="+std::to_string(packet.code)+
+            " seq="+std::to_string(packet.sequence)+" token="+std::to_string(packet.token)+
+            " version="+std::to_string(packet.version)+" accepted="+std::to_string(accepted));
+        break;
+    }
+    return true;
+}
+
 void onFrame() {
     if (gInFrame) return;
     struct Guard { Guard(){gInFrame=true;} ~Guard(){gInFrame=false;} } guard;
@@ -1275,9 +1320,20 @@ void onFrame() {
         activateScenario();
     }
     if (gState != State::Active) return;
-    if (gPaused) return; // 暂停期间拒绝提交且不推进
+    if (gPaused && !gOnline) return;
     const int current = Unsorted::CurrentFrame;
+    if(gOnline && !gSync.ready()) {
+        if(gSync.mismatch) { disable("network-signature"); return; }
+        if(gHelloStart<0) gHelloStart=current;
+        if(current-gHelloStart>=450) { disable("network-timeout"); return; }
+        if(gSentAt<0 && sendDraft(gSync.greeting())) gSentAt=current;
+        return;
+    }
     if (!gFrames.started) {
+        if(gOnline) {
+            gSentAt=-1;
+            log("net ready frame="+std::to_string(current)+" signature="+std::to_string(gSync.expected));
+        }
         gFrames.started = true;
         gFrames.zero = current;
         gFrames.last = current;
@@ -1309,13 +1365,33 @@ void onFrame() {
             gFrameFacts = result.facts;
             // Disappearance is ambiguous (sale, conversion, embarkation).
             for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].losses=gLosses[i];
-            gFrameFacts[gLocal].kills=gKills;
-            collectExtra(driverFrame,gFrameFacts[gLocal]);
+            if(gOnline) {
+                for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].kills=gPeerKills[i];
+            } else {
+                gFrameFacts[gLocal].kills=gKills;
+                collectExtra(driverFrame,gFrameFacts[gLocal]);
+            }
         }
         if (gDriver) {
-            auto commands = collectCommands(driverFrame);
-            const bool submit=gPanel.pending && commands.empty();
-            if (submit) commands.push_back(*gPanel.pending);
+            std::vector<hex::Intent> commands;
+            bool submit=false;
+            if(gOnline) {
+                commands.swap(gSync.inbox);
+                for(const auto& c:commands)
+                    if(c.house==gLocal && gPanel.pending && gPanel.pending->sequence==c.sequence) submit=true;
+                if(gPanel.pending && !submit) {
+                    const auto packet=hex::net::encode(*gPanel.pending);
+                    if(!packet || (gSentAt>=0 && current-gSentAt>=450)) {
+                        log("net input timeout or invalid packet");
+                        gPanel.pending.reset(); gSentAt=-1;
+                        gPanelStatus="同步未确认，请核对日志";
+                    } else if(gSentAt<0 && sendDraft(*packet)) gSentAt=current;
+                }
+            } else {
+                commands=collectCommands(driverFrame);
+                submit=gPanel.pending && commands.empty();
+                if(submit) commands.push_back(*gPanel.pending);
+            }
             gDriver->current().appendAiCommands(gFrameFacts,commands);
             EngineWorldPort port;
             auto adv = gDriver->advance(driverFrame, port, commands);
@@ -1332,25 +1408,26 @@ void onFrame() {
                 gKills.clear(); for(auto& losses:gLosses) losses.clear();
                 gDeaths.clear();
                 gLoadReset=false;
-                if(submit) gPanel.pending.reset();
-                dispatchEvents(driverFrame);
+                if(submit) { gPanel.pending.reset(); gSentAt=-1; }
+                if(gOnline) for(auto& kills:gPeerKills) kills.clear();
+                if(!gOnline) dispatchEvents(driverFrame);
                 if(!gameCards.batchActive && !commands.empty()) {
                     for(const auto& grant:gDriver->current().view(gLocal).grants)
                         if(gCatalog->at(grant.card).effect==hex::Effect::BatchProduction) gameCards.batchActive=true;
                 }
                 applyStatsToEngine();
-                syncResearch();
+                if(!gOnline) syncResearch();
                 gameCards.cash=gHouses[gLocal]->Available_Money();
                 gameCards.spent=gHouses[gLocal]->CreditsSpent;
                 gameCards.sampled=true;
-                applyRadar(driverFrame);
+                if(!gOnline) applyRadar(driverFrame);
                 for(const auto& command:commands) {
                     const auto seat=command.house;
                     if(seat<gHouses.size() && command.op==hex::Operation::Pick)
                         gPicked[seat]=hex::ui::picked(gDriver->current().view(seat),*gCatalog,gTactics[seat]);
                 }
                 traceProduction(static_cast<int>(driverFrame));
-                applyBuildTime();
+                if(!gOnline) applyBuildTime();
                 const auto previousQueue=gView.queued;
                 gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money(),&gFrameFacts[gLocal]);
                 for(auto& list:gView.targets) if(list.trial)
@@ -1371,6 +1448,8 @@ void onFrame() {
                 }
                 if (previousQueue!=gView.queued || !commands.empty() || submit) tracePanel("settled");
                 recordFrame(driverFrame, commands, gFrameFacts);
+                if(gOnline && (driverFrame%150==0 || !commands.empty()))
+                    log("net digest frame="+std::to_string(driverFrame)+" state="+sessionDigestHex());
                 if (gRecord.is_open() && (driverFrame % 150 == 0 || !commands.empty())) {
                     gRecord << "D " << sessionDigestHex() << " " << driverFrame << "\n";
                     gRecord.flush();
@@ -1411,7 +1490,7 @@ void onFrame() {
 }
 
 void onMainLoop() {
-    if (gState == State::Active && !Unsorted::ScenarioStarted && gFrames.ticks > 0) {
+    if (gState == State::Active && !Unsorted::ScenarioStarted && (gFrames.ticks > 0 || gHelloStart>=0)) {
         teardown("scenario exit");
     }
 }
@@ -1501,9 +1580,13 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         std::find(gHouses.begin(),gHouses.end(),k->Owner)!=gHouses.end() &&
         !v->Owner->IsAlliedWith(k->Owner) && !k->Owner->IsAlliedWith(v->Owner);
     // A confirmed vehicle death can lack a credited killer. Never synthesize a kill.
+    if(gOnline && (!gSync.ready() || !combat)) return;
     if(!combat && (v->Owner!=local || kind!=AbstractType::Unit)) return;
     gDeaths.insert(v->UniqueID);
-    if(combat && k->Owner==local) {
+    if(gOnline && combat) {
+        const auto killer=std::find(gHouses.begin(),gHouses.end(),k->Owner);
+        gPeerKills[killer-gHouses.begin()].push_back({building,std::max(0,type->Cost),false,false,type->ID});
+    } else if(combat && k->Owner==local) {
         const bool eligible=!building && type->TechLevel>=8 && type->TechLevel<=10 &&
             gameCards.models.count(type->ID) && (kind==AbstractType::Infantry || (kind==AbstractType::Unit && !type->Naval));
         gKills.push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
@@ -1536,7 +1619,7 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
         if (gHouses[i] == house) { mapped = int(i); break; }
     }
     if (mapped < 0) return price;
-    if(hex::House(mapped)!=gLocal) {
+    if(gOnline || hex::House(mapped)!=gLocal) {
         const auto bp=gDriver->current().query(hex::House(mapped),categoryOf(type)).priceBP;
         return int(std::min<std::int64_t>(INT_MAX,std::int64_t(price)*bp/10000));
     }

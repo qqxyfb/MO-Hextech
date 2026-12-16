@@ -1,4 +1,5 @@
 #include "hex/ui/CardPanel.h"
+#include "hex/integration/NetworkDraft.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
@@ -915,11 +916,67 @@ std::uint32_t stateDigest(const std::string& bytes) {
     for (unsigned char c : bytes) h = (h ^ c) * 16777619u;
     return h;
 }
+void networkDraft() {
+    auto defs=catalog;
+    defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
+    unsigned active=0;
+    for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
+    CHECK(active==18);
+    Match m; m.houses=3; m.aiMask=4; m.seed=321;
+    Game a(m,defs), b(m,defs);
+    const auto signature=net::signature(m,defs.fingerprint(),"USA|Russia|AI");
+    CHECK(signature!=net::signature(m,defs.fingerprint(),"Russia|USA|AI"));
+    net::Sync x{signature,3}, y{signature,3}, bad{signature^1u,3};
+    CHECK(!bad.accept(0,x.greeting(),a.state()) && bad.mismatch);
+    CHECK(!x.accept(2,x.greeting(),a.state()));
+    auto early=net::encode({0,1,Operation::Buy,0,0,1});
+    CHECK(early && !x.accept(0,*early,a.state()));
+    for(House h:{0u,1u}) {
+        CHECK(x.accept(h,y.greeting(),a.state()));
+        CHECK(y.accept(1-h,x.greeting(),b.state()));
+        CHECK(x.ready()==(h==1));
+    }
+    CHECK(y.ready() && !net::encode({0,1,Operation::Gift}));
+    CHECK(!net::encode({0,1,Operation::Pick,1,1,0,{"unavailable"}}));
+    auto tick=[](Game& game,net::Sync& sync) {
+        game.session.appendAiCommands(game.facts,sync.inbox);
+        auto r=game.step(sync.inbox);
+        sync.inbox.clear();
+        return r;
+    };
+    tick(a,x); tick(b,y);
+    for(auto op:{Operation::Open,Operation::Reroll,Operation::Pick,Operation::Buy}) {
+        std::array<net::Packet,2> packets{};
+        for(House h:{0u,1u}) {
+            auto& p=a.session.view(h);
+            const unsigned arg=op==Operation::Buy?1u:op==Operation::Pick?h:0u;
+            auto packet=net::encode({h,p.lastSequence+1,op,p.queue.empty()?0:p.queue.front().id,p.offer.version,arg});
+            CHECK(packet);
+            packets[h]=*packet;
+            CHECK(x.accept(h,*packet,p) && !x.accept(h,*packet,p));
+            a.facts[h].nodes[0]=b.facts[h].nodes[0]=true;
+        }
+        for(House h:{1u,0u}) CHECK(y.accept(h,packets[h],b.session.view(h)));
+        auto r=tick(a,x);
+        tick(b,y);
+        CHECK(a.session.save()==b.session.save());
+        for(House h:{0u,1u}) {
+            CHECK(r.results.at(h).second==Result::Ok);
+            CHECK(a.facts[h].balance==b.facts[h].balance);
+            CHECK(!y.accept(h,packets[h],b.session.view(h)));
+            if(op==Operation::Buy) CHECK(r.cashDelta[h]==-7500);
+        }
+    }
+    CHECK(a.session.view(2).lastSequence>=2);
+    auto stale=net::encode({0,a.state().lastSequence+1,Operation::Open,99999,0});
+    CHECK(stale && x.accept(0,*stale,a.state()));
+    CHECK(tick(a,x).results.at(0).second==Result::Stale);
+}
 void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if(tag.size()!=4 || tag.substr(0,3)!="HXF" || tag[3]<'1' || tag[3]>'8')
+    if(tag.size()!=4 || tag.substr(0,3)!="HXF" || tag[3]<'1' || tag[3]>'9')
         throw std::runtime_error("bad recording header");
     const int format=tag[3]-'0';
     auto defs=catalog;
@@ -928,7 +985,7 @@ void replayRecording() {
         f>>mcv;
         int side=-1;
         if(tag!="HXF2") f>>side;
-        defs.restrictTo([&](const Card& c){return runtime::available(c.effect,mcv,side,tag[3]-'0');});
+        defs.restrictTo([&](const Card& c){return format==9 ? net::enabled(c.effect) : runtime::available(c.effect,mcv,side,format);});
     }
     std::uint32_t seed = 0, houses = 0, fp = 0; size_t cards = 0;
     f >> seed >> houses >> fp >> cards;
@@ -1694,7 +1751,7 @@ int main(int argc,char** argv) {
         { std::istringstream in(rawConfig); catalog = hex::Catalog::parse(in); }
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
-            {"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
+            {"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
             {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;

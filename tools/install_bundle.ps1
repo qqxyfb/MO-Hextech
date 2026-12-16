@@ -61,7 +61,7 @@ if ($Restore) {
 }
 if (!$Artifacts) { $Artifacts=Join-Path $PSScriptRoot 'files' }
 $Artifacts=(Resolve-Path -LiteralPath $Artifacts).Path
-if (!(Test-Path -LiteralPath "$Game\SyringeEx.exe" -PathType Leaf)) { throw 'This bundle needs SyringeEx.exe.' }
+if (!(Test-Path -LiteralPath "$Game\SyringeEx.exe" -PathType Leaf)) { throw 'Missing SyringeEx.exe in game folder. Installation stopped before any changes. Do not copy files manually. See README.md.' }
 foreach ($name in $names) {
     if ($name -ne $client -and !(Test-Path -LiteralPath "$Artifacts\$name" -PathType Leaf)) { throw "Missing $name" }
 }

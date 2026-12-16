@@ -1,0 +1,11 @@
+diff --git a/src/ResearchUI.cpp b/src/ResearchUI.cpp
+--- a/src/ResearchUI.cpp
++++ b/src/ResearchUI.cpp
+@@ -1499,6 +1499,7 @@
+ // All peers grant the upgrade only when the queued command is executed.
+ DEFINE_HOOK(0x4C6CC8, SF_ResearchCommand, 5) {
+     auto event=R->ESI<EventClass*>();
++    if(HexRuntime::receiveDraft(event)) return 0x4C8109;
+     if(PlacementRotations::command(event)) return 0x4C8109;
+     if(event->Type==EventType::Place && (unsigned(event->Place.RTTIType)&0xffff0000u)==DirectControl::tag) {
+         DirectControl::receive(event->HouseIndex,{DWORD(event->Place.HeapID),DWORD(event->Place.IsNaval),
