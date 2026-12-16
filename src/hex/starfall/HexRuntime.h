@@ -15,4 +15,7 @@ void onMainLoop();
 int adjustProductionPrice(int price, void* house, void* type);
 // R06: factory build time hook (0x4C9FB0). Applies query(house, category).buildTimeBP.
 int buildTimeFrames(void* factory);
+// R07: card panel draw (0x4F4583) and HUD mouse hook (0x777627).
+void drawPanel();
+bool panelMouse(void* window, unsigned msg, unsigned key, long coordinates);
 }

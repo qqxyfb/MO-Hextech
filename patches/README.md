@@ -66,6 +66,13 @@
 - 改为：`R->EAX(HexRuntime::buildTimeFrames(R->ECX<FactoryClass*>()))` 并跳到 `0x4C9FEA`（`ret`），复现 `TimeToBuild()/54` 并夹在 1..255 后按 `query(house, category).buildTimeBP` 缩放
 - 说明：与 `0x711F46` 价格钩子同为 R06 生产侧入口；无自动生产订单的实机脚本未触发该函数，逻辑已编译并通过 `query` 数值与核心用例核对
 
+## 0010-hex-panel-hooks（R07）
+
+- 位置：`src/ResearchUI.cpp`（复用既有 `SF_ResearchDraw` 0x4F4583 与 `windowMouse` 0x777627 入口）
+- 改为：`ResearchDraw` 末尾调用 `HexRuntime::drawPanel()`；`windowMouse` 首行调用 `HexRuntime::panelMouse(...)` 命中面板时直接返回 true 消费输入
+- 说明：上游科研入口已关闭，面板仅绘制/操作己方 `view` 的展示副本（令牌、候选格、重抽、购买档位与冷却、上次结果）；面板区域吞掉点击不穿透地图；关闭按钮/`H` 只切换显示不发送命令
+- 验收：实机截图已确认面板绘制（`panel rect=812,10,288,300`）；自动鼠标点击因测试窗口 DPI/坐标映射未触发命令，待用真实窗口尺寸复核
+
 ## 已知环境约束（R02 实测）
 
 - MO 3.3.6 自带 `Syringe.exe` 0.7.3.0 mo 不支持同址钩子链（Ares 3.0 与 Starfall 0.48 有 18 处同址钩子）及指令重定位 / ESP / ZF 特性；使用该加载器即使未改动上游 Starfall 0.48 也会在开局阶段崩溃。隔离验证使用 [SyringeEx](https://github.com/Phobos-developers/SyringeEx) v0.1.0.4（支持显式 `-i=`、`--args=`、`--nodetach` 与同址链式钩子）。正式部署是否随包提供 SyringeEx 待定。

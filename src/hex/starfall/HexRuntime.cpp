@@ -4,6 +4,8 @@
 #include "hex/world/FactsTracker.h"
 #include "hex/integration/FrameDriver.h"
 #include "UnitHealth.h"
+#include "ResearchText.h"
+#include "ConfigText.h"
 
 #include <Windows.h>
 #include <Unsorted.h>
@@ -20,6 +22,8 @@
 #include <CellClass.h>
 #include <FootClass.h>
 #include <FactoryClass.h>
+#include <Surface.h>
+#include <Drawing.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -69,6 +73,21 @@ int gBuildLogCount = 0;
 int gStatLogCount = 0;
 struct UnitMods { double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
 std::map<hex::Key, UnitMods> gUnitMods;
+
+struct PanelCard { std::string id, name; };
+struct PanelRects {
+    RectangleStruct panel{}, close{}, tab{}, open{}, reroll{}, card[4]{}, buy[3]{};
+};
+struct PendingInput { bool has = false; hex::Operation op = hex::Operation::Open; unsigned argument = 0; int targetX = -1, targetY = -1; };
+bool gPanelVisible = true;
+bool gPanelLogged = false;
+std::vector<PanelCard> gPanelCards;
+unsigned gPanelOfferVersion = 0;
+int gPanelQueue = 0, gPanelRerolls = 0, gPanelCooldown = 0, gPanelBalance = 0;
+unsigned gPanelUsed = 0;
+std::string gPanelStatus;
+PendingInput gPendingInput;
+std::map<int, bool> gKeyPrev;
 
 struct ActiveRecon {
     int house = 0, sector = 0, x = 0, y = 0, radius = 0;
@@ -276,6 +295,15 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
+    gPanelVisible = true;
+    gPanelLogged = false;
+    gPanelCards.clear();
+    gPanelOfferVersion = 0;
+    gPanelQueue = gPanelRerolls = gPanelCooldown = gPanelBalance = 0;
+    gPanelUsed = 0;
+    gPanelStatus.clear();
+    gPendingInput = PendingInput{};
+    gKeyPrev.clear();
     gQueryState.fill(0);
     gPriceLogCount = 0;
     gBuildLogCount = 0;
@@ -427,6 +455,77 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
     if (gFrames.ticks % 15 == 0) gRecord.flush();
 }
 
+
+
+int panelColor(int r, int g, int b) { return Drawing::RGB_To_Int(r, g, b); }
+bool panelInside(const RectangleStruct& r, int x, int y) {
+    return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
+}
+
+PanelRects panelLayout() {
+    const RectangleStruct& vb = DSurface::ViewBounds;
+    PanelRects r;
+    r.panel = {vb.X + vb.Width - 300, vb.Y + 10, 288, 300};
+    r.tab = {vb.X + vb.Width - 36, vb.Y + 10, 30, 26};
+    r.close = {r.panel.X + r.panel.Width - 26, r.panel.Y + 6, 20, 20};
+    const int y = r.panel.Y + 56;
+    r.open = {r.panel.X + 14, y, 260, 30};
+    r.reroll = {r.panel.X + 14, y + 4 * 30 + 6, 260, 28};
+    for (int i = 0; i < 4; ++i) r.card[i] = {r.panel.X + 14, y + i * 30, 260, 28};
+    for (int i = 0; i < 3; ++i) r.buy[i] = {r.panel.X + 10 + i * 92, r.panel.Y + r.panel.Height - 66, 86, 28};
+    return r;
+}
+
+void syncPanel() {
+    if (!gDriver) return;
+    const auto& session = gDriver->current();
+    const auto& st = session.view(0);
+    gPanelOfferVersion = st.offer.version;
+    gPanelQueue = int(st.queue.size());
+    gPanelRerolls = int(st.rerolls);
+    gPanelUsed = st.used;
+    gPanelCooldown = int(std::max<std::int64_t>(0, st.buyAfter - session.frame()));
+    if (!gFrameFacts.empty()) gPanelBalance = int(gFrameFacts[0].balance);
+    gPanelCards.clear();
+    if (st.offer.version) {
+        for (const auto& id : st.offer.choices) {
+            PanelCard card;
+            card.id = id;
+            if (id.empty()) card.name = "-";
+            else if (gCatalog && gCatalog->all().count(id)) card.name = gCatalog->all().at(id).name;
+            else if (id.size() >= 3 && id[0] == 'B' && id[1] == '0') card.name = "战术 " + id;
+            else card.name = id;
+            gPanelCards.push_back(std::move(card));
+        }
+    }
+}
+
+void pollPanelKeys() {
+    if (gState != State::Active || !gDriver) return;
+    static const int keys[] = {'H', 'O', 'R', '1', '2', '3', '4', VK_F1, VK_F2, VK_F3};
+    for (int vk : keys) {
+        const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const bool was = gKeyPrev[vk];
+        gKeyPrev[vk] = down;
+        if (!down || was) continue;
+        if (vk == 'H') { gPanelVisible = !gPanelVisible; continue; }
+        if (!gPanelVisible || gPendingInput.has) continue;
+        syncPanel();
+        if (vk == 'O') {
+            if (gPanelOfferVersion == 0 && gPanelQueue > 0) gPendingInput = {true, hex::Operation::Open, 0, -1, -1};
+        } else if (vk == 'R') {
+            if (gPanelOfferVersion != 0 && gPanelRerolls > 0) gPendingInput = {true, hex::Operation::Reroll, 0, -1, -1};
+        } else if (vk >= '1' && vk <= '4') {
+            const size_t index = size_t(vk - '1');
+            if (gPanelOfferVersion != 0 && index < gPanelCards.size() && !gPanelCards[index].id.empty())
+                gPendingInput = {true, hex::Operation::Pick, unsigned(index), -1, -1};
+        } else if (vk >= VK_F1 && vk <= VK_F3) {
+            const int tier = vk - VK_F1 + 1;
+            const bool used = ((gPanelUsed >> (7 + tier - 1)) & 1u) != 0;
+            if (!used && gPanelCooldown == 0) gPendingInput = {true, hex::Operation::Buy, unsigned(tier), -1, -1};
+        }
+    }
+}
 
 hex::Category categoryOf(TechnoTypeClass* type) {
     if (!type) return hex::Category::Other;
@@ -661,6 +760,7 @@ struct EngineWorldPort final : hex::WorldPort {
               << " op=" << opName(intent.op) << " arg=" << intent.argument
               << " result=" << resultName(result);
             log(s.str());
+            if (intent.house == 0) gPanelStatus = resultName(result);
         }
         for (size_t h = 0; h < report.cashDelta.size(); ++h) {
             const std::int64_t delta = report.cashDelta[h];
@@ -900,6 +1000,24 @@ void onFrame() {
         if (gDriver) {
             applyStatsToEngine();
             std::vector<hex::Intent> commands = collectCommands(driverFrame);
+            if (gPendingInput.has) {
+                const auto& st = gDriver->current().view(0);
+                bool taken = false;
+                for (const auto& c : commands) if (c.house == 0) taken = true;
+                if (!taken) {
+                    hex::Intent it;
+                    it.house = 0;
+                    it.sequence = st.lastSequence + 1;
+                    it.op = gPendingInput.op;
+                    it.argument = gPendingInput.argument;
+                    it.targetX = gPendingInput.targetX;
+                    it.targetY = gPendingInput.targetY;
+                    if (!st.queue.empty()) it.token = st.queue.front().id;
+                    it.version = st.offer.version;
+                    commands.push_back(std::move(it));
+                }
+                gPendingInput = PendingInput{};
+            }
             EngineWorldPort port;
             const hex::Advance adv = gDriver->advance(driverFrame, port, commands);
             if (adv == hex::Advance::Applied) {
@@ -935,12 +1053,118 @@ void onFrame() {
         gFrames.lastSummaryTick = gFrames.ticks;
         logFrameSummary("frames");
     }
+    pollPanelKeys();
 }
 
 void onMainLoop() {
     if (gState == State::Active && !Unsorted::ScenarioStarted && gFrames.ticks > 0) {
         teardown("scenario exit");
     }
+}
+
+
+void drawPanel() {
+    if (gState != State::Active || !gDriver) return;
+    if (!Unsorted::TacticalActive || !Unsorted::ScenarioStarted || !DSurface::Composite) return;
+    syncPanel();
+    PanelRects rects = panelLayout();
+    Surface* surface = DSurface::Composite;
+    const int bg = panelColor(12, 18, 28);
+    const int border = panelColor(96, 160, 200);
+    const int ink = panelColor(220, 236, 248);
+    const int muted = panelColor(140, 160, 175);
+    if (!gPanelVisible) {
+        surface->FillRect(&rects.tab, bg);
+        surface->DrawRect(&rects.tab, border);
+        ResearchText::draw(L"HX", rects.tab.X + 5, rects.tab.Y + 5, ink, 14, 22, surface);
+        return;
+    }
+    surface->FillRect(&rects.panel, bg);
+    surface->DrawRect(&rects.panel, border);
+    if (!gPanelLogged) {
+        gPanelLogged = true;
+        log("panel rect=" + std::to_string(rects.panel.X) + "," + std::to_string(rects.panel.Y) + "," +
+            std::to_string(rects.panel.Width) + "," + std::to_string(rects.panel.Height));
+    }
+    ResearchText::draw(L"海克斯卡片", rects.panel.X + 12, rects.panel.Y + 8, ink, 16, 140, surface);
+    ResearchText::draw(L"×", rects.close.X + 5, rects.close.Y + 1, ink, 16, 16, surface);
+    std::wstring info = L"资金 " + std::to_wstring(gPanelBalance) + L"  令牌 " + std::to_wstring(gPanelQueue) +
+        L"  重抽 " + std::to_wstring(gPanelRerolls);
+    ResearchText::draw(info.c_str(), rects.panel.X + 12, rects.panel.Y + 32, ink, 13, 264, surface);
+    if (gPanelOfferVersion == 0) {
+        surface->FillRect(&rects.open, panelColor(30, 54, 72));
+        surface->DrawRect(&rects.open, border);
+        ResearchText::draw(gPanelQueue > 0 ? L"开牌 (O)" : L"暂无令牌", rects.open.X + 10, rects.open.Y + 6,
+            gPanelQueue > 0 ? ink : muted, 15, 240, surface);
+    } else {
+        for (size_t i = 0; i < gPanelCards.size() && i < 4; ++i) {
+            auto& r = rects.card[i];
+            const bool clickable = !gPanelCards[i].id.empty();
+            surface->FillRect(&r, panelColor(24, 36, 50));
+            surface->DrawRect(&r, clickable ? border : panelColor(60, 70, 80));
+            std::wstring line = std::to_wstring(i + 1) + L". " + ConfigText::displayText(gPanelCards[i].name);
+            ResearchText::draw(line.c_str(), r.X + 8, r.Y + 6, clickable ? ink : muted, 14, r.Width - 16, surface);
+        }
+        auto& rr = rects.reroll;
+        surface->FillRect(&rr, panelColor(30, 54, 72));
+        surface->DrawRect(&rr, border);
+        std::wstring rl = L"重抽 (R) 剩余 " + std::to_wstring(gPanelRerolls);
+        ResearchText::draw(rl.c_str(), rr.X + 8, rr.Y + 6, gPanelRerolls > 0 ? ink : muted, 14, rr.Width - 16, surface);
+    }
+    static const wchar_t* labels[3] = {L"买① 5000", L"买② 7500", L"买③ 10000"};
+    for (int i = 0; i < 3; ++i) {
+        auto& b = rects.buy[i];
+        const bool used = ((gPanelUsed >> (7 + i)) & 1u) != 0;
+        const bool enabled = !used && gPanelCooldown == 0;
+        surface->FillRect(&b, enabled ? panelColor(30, 54, 72) : panelColor(28, 32, 38));
+        surface->DrawRect(&b, enabled ? border : panelColor(60, 70, 80));
+        ResearchText::draw(labels[i], b.X + 4, b.Y + 6, enabled ? ink : muted, 12, b.Width - 8, surface);
+    }
+    std::wstring status;
+    if (gPanelCooldown > 0) status = L"购买冷却 " + std::to_wstring(gPanelCooldown) + L"f";
+    else if (!gPanelStatus.empty()) status = L"上次: " + ConfigText::displayText(gPanelStatus);
+    ResearchText::draw(status.c_str(), rects.panel.X + 12, rects.panel.Y + rects.panel.Height - 32, muted, 12, 264, surface);
+}
+
+bool panelMouse(void* window, unsigned msg, unsigned key, long coordinates) {
+    (void)window; (void)key;
+    if (gState != State::Active || !gDriver) return false;
+    if (!Unsorted::TacticalActive || !Unsorted::ScenarioStarted || !DSurface::Composite) return false;
+    if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK) return false;
+    const int x = short(LOWORD(coordinates));
+    const int y = short(HIWORD(coordinates));
+    PanelRects rects = panelLayout();
+    if (!gPanelVisible) {
+        if (panelInside(rects.tab, x, y)) { gPanelVisible = true; return true; }
+        return false;
+    }
+    if (!panelInside(rects.panel, x, y)) return false;
+    if (panelInside(rects.close, x, y)) { gPanelVisible = false; return true; }
+    if (gPendingInput.has) return true; // 提交期间禁用重复确认
+    syncPanel();
+    if (gPanelOfferVersion == 0) {
+        if (panelInside(rects.open, x, y) && gPanelQueue > 0)
+            gPendingInput = {true, hex::Operation::Open, 0, -1, -1};
+        return true;
+    }
+    for (size_t i = 0; i < gPanelCards.size() && i < 4; ++i) {
+        if (!gPanelCards[i].id.empty() && panelInside(rects.card[i], x, y)) {
+            gPendingInput = {true, hex::Operation::Pick, unsigned(i), -1, -1};
+            return true;
+        }
+    }
+    if (panelInside(rects.reroll, x, y) && gPanelRerolls > 0) {
+        gPendingInput = {true, hex::Operation::Reroll, 0, -1, -1};
+        return true;
+    }
+    for (int i = 0; i < 3; ++i) {
+        const bool used = ((gPanelUsed >> (7 + i)) & 1u) != 0;
+        if (panelInside(rects.buy[i], x, y) && !used && gPanelCooldown == 0) {
+            gPendingInput = {true, hex::Operation::Buy, unsigned(i + 1), -1, -1};
+            return true;
+        }
+    }
+    return true; // 面板区域吞掉点击，避免穿透到地图
 }
 
 int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
