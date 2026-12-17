@@ -506,16 +506,17 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
     const Grant* immortalGrant = grantOf(p, Effect::Immortal);
     if (immortalGrant && superseded(p, rules_->at(immortalGrant->card))) immortalGrant = nullptr;
     for (const auto& loss : facts.losses) {
-        if (loss.paid > 0) {
+        if (loss.paid > 0 && !loss.marchOnly) {
             DeathContext ctx;
             ctx.building = loss.building;
             ctx.aircraft = loss.aircraft;
             ctx.victimModel = loss.type;
             ctx.victimCategory = loss.building ? Category::Building :
-                (loss.aircraft ? Category::Aircraft : Category::Vehicle);
+                (loss.aircraft ? Category::Aircraft : loss.infantry ? Category::Infantry : Category::Vehicle);
             const auto mods = death(House(-1), h, ctx);
             if (mods.refundBP > 0) out.cashDelta[h] += int64_t(loss.paid) * mods.refundBP / 10000;
         }
+        if (loss.infantry) continue; // Vehicle death effects never apply to infantry.
         if (loss.building) {
             if (const Grant* d = grantOf(p, Effect::Debt)) {
                 const Params& pr = paramsOf(p, *d);

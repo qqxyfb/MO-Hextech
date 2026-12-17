@@ -2,6 +2,7 @@
 #include "hex/starfall/HexRuntime.h"
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/Recording.h"
 #include "hex/integration/TechNodes.h"
 #include <EventClass.h>
 #include <BuildingTypeClass.h>
@@ -517,7 +518,7 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
             gRecord << " " << (l.building ? 1 : 0) << " " << l.maximumHealth << " " << l.paid << " "
                     << l.x << " " << l.y << " " << (l.aircraft ? 1 : 0) << " " << (l.fighter ? 1 : 0)
                     << " " << (l.epic ? 1 : 0) << " " << (l.t3 ? 1 : 0) << " "
-                    << (l.type.empty() ? std::string("-") : l.type) << " " << l.marchOnly;
+                    << (l.type.empty() ? std::string("-") : l.type) << " " << l.marchOnly << " " << l.infantry;
         }
         gRecord << " " << f.kills.size();
         for(const auto& k:f.kills)
@@ -1337,7 +1338,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << (gOnline?"HXF11 ":"HXF10 ") << (!gOnline && mcvReady) << " " << (gOnline?-1:side) << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
+        hex::recording::header(gRecord,gOnline,mcvReady,side,match,*gCatalog);
         gRecord.flush();
     }
 
@@ -1845,7 +1846,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     } else if(!gOnline && combat && k->Owner==local) {
         gKills.push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
     }
-    if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft) {
+    if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft || kind==AbstractType::Infantry) {
         const auto cell=v->GetMapCoords();
         if(cell.X<0 || cell.Y<0 || cell.X>511 || cell.Y>511) return;
         const auto it=gOrders.find(v->UniqueID);
@@ -1853,7 +1854,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         gLosses[victim-gHouses.begin()].push_back({building,UnitHealth::snapshot(v).maximum,paid,cell.X,cell.Y,
             kind==AbstractType::Aircraft,kind==AbstractType::Aircraft &&
             static_cast<AircraftTypeClass*>(type)->Fighter && gameCards.models.count(type->ID),
-            hex::runtime::epic(type->ID),type->TechLevel>=8,type->ID,!combat});
+            hex::runtime::epic(type->ID),type->TechLevel>=8,type->ID,!combat,kind==AbstractType::Infantry});
         if(v->Owner==local && kind==AbstractType::Unit && gameCards.marchLogs<60) {
             ++gameCards.marchLogs;
             log("vehicle loss type="+std::string(type->ID)+" frame="+std::to_string(gDriver->current().frame())+

@@ -1,5 +1,6 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/Recording.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
@@ -738,6 +739,11 @@ void general() {
         CHECK(!runtime::marchTarget(false,true,false,true,false));
         CHECK(!runtime::marchTarget(true,false,false,true,false));
         CHECK(!runtime::marchTarget(false,false,true,false,true));
+        Loss infantry{false,600,500,3,4};
+        infantry.infantry=true;
+        g.facts[0].losses.push_back(infantry);
+        auto death=g.step();
+        CHECK(death.cues.empty() && death.repairs.empty() && death.cashDelta[0]==0);
         Loss environmental{false,600,0,3,4};
         environmental.marchOnly=true;
         g.facts[0].losses.push_back(environmental);
@@ -1196,15 +1202,13 @@ void networkDraft() {
     CHECK(stale && x.accept(0,*stale,a.state()));
     CHECK(tick(a,x).results.at(0).second==Result::Stale);
 }
-void replayRecording() {
-    std::ifstream f(replayPath);
-    if (!f) throw std::runtime_error("cannot open recording " + replayPath);
+void replayRecording(std::istream& f) {
     std::string tag; f >> tag;
     if(tag.size()<4 || tag.substr(0,3)!="HXF" || tag.size()>5)
         throw std::runtime_error("bad recording header");
     const int format=std::stoi(tag.substr(3));
-    if(format<1 || format>11) throw std::runtime_error("bad recording format");
-    const bool online=format==9 || format==11;
+    if(format<1 || format>13) throw std::runtime_error("bad recording format");
+    const bool online=format==9 || format==11 || format==13;
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -1220,6 +1224,7 @@ void replayRecording() {
     if(format>=5) { f>>m.infantryOnly; CHECK(f); }
     m.legacyPurchases=format<7;
     if(!m.legacyPurchases) { f>>m.aiMask; CHECK(f); }
+    if(format>=12) CHECK(recording::readSeats(f,m));
     CardSession session(defs, m);
     std::string line; int frames = 0; bool matched = false;
     std::vector<Intent> pending;
@@ -1233,7 +1238,7 @@ void replayRecording() {
             for (int i = 0; i < n; ++i) {
                 Intent it; int op = 0, targetCount = 0;
                 in >> it.house >> it.sequence >> op >> it.argument >> it.token >> it.version;
-                if(tag!="HXF1") in >> it.targetX >> it.targetY;
+                if(format>=2) in >> it.targetX >> it.targetY;
                 in >> targetCount;
                 CHECK(in && targetCount>=0 && targetCount<=64);
                 it.op = static_cast<Operation>(op);
@@ -1258,6 +1263,7 @@ void replayRecording() {
                     in >> building >> loss.maximumHealth >> loss.paid >> loss.x >> loss.y
                        >> aircraft >> fighter >> epic >> t3 >> loss.type;
                     if(format>=8) in>>loss.marchOnly;
+                    if(format>=12) in>>loss.infantry;
                     loss.building = building != 0; loss.aircraft = aircraft != 0;
                     loss.fighter = fighter != 0; loss.epic = epic != 0; loss.t3 = t3 != 0;
                     facts[h].losses.push_back(loss);
@@ -1313,6 +1319,11 @@ void replayRecording() {
         }
     }
     CHECK(frames > 0 && matched);
+}
+void replayRecording() {
+    std::ifstream f(replayPath);
+    if (!f) throw std::runtime_error("cannot open recording " + replayPath);
+    replayRecording(f);
 }
 void displaySuite() {
     using namespace hxdisplay;
@@ -2015,7 +2026,7 @@ void capabilitiesSuite() {
             CombatContext ctx; ctx.attackerCategory=ctx.defenderCategory=Category::Infantry;
             ctx.attackerModel="E1"; ctx.defenderModel="TANY";
             CHECK(g.session.combat(0,0,ctx).damageTakenBP==9000);
-            Loss loss; loss.maximumHealth=1000; loss.paid=1000; loss.type="TANY";
+            Loss loss; loss.maximumHealth=1000; loss.paid=1000; loss.type="TANY"; loss.infantry=true;
             g.facts[0].losses.push_back(loss);
             CHECK(g.step().cashDelta[0]==500);
         }
@@ -2307,6 +2318,37 @@ void integration() {
     CHECK(direct.session.save()==driver.current().save());
 }
 void replay() {
+    for(bool online:{false,true}) {
+        auto defs=catalog;
+        defs.restrictTo([&](const Card& c){return online ? net::enabled(c.effect) : runtime::available(c.effect,true,0);});
+        Match m; m.houses=2; m.sides={0,3}; m.factions={"Allied","Foehn"}; m.subfactions={"USA",""};
+        std::stringstream trace;
+        recording::header(trace,online,true,0,m,defs);
+        Game g(m,defs);
+        g.facts[0].nodes[0]=true;
+        auto frame=[&](std::vector<Intent> commands) {
+            auto n=g.session.frame()+1;
+            for(const auto& c:commands)
+                trace<<"C "<<n<<" 1 0 "<<c.sequence<<" "<<int(c.op)<<" "<<c.argument<<" "<<c.token<<" "<<c.version<<" -1 -1 0\n";
+            trace<<"F "<<n<<" 2";
+            for(auto& f:g.facts) {
+                trace<<" 1 -1 "<<f.balance<<" "<<f.nodes[0]<<" 0";
+                if(n==1 && &f==&g.facts[0]) {
+                    f.losses.push_back({false,600,500,3,4,false,false,false,false,"TANY",false,true});
+                    trace<<" 1 0 600 500 3 4 0 0 0 0 TANY 0 1";
+                } else trace<<" 0";
+                trace<<" 0 0 0 0 0 0";
+            }
+            g.step(commands);
+            trace<<"\nD "<<std::hex<<stateDigest(g.session.save())<<std::dec<<" "<<n<<"\n";
+        };
+        frame({});
+        frame({{0,1,Operation::Open,g.state().queue.front().id}});
+        frame({{0,2,Operation::Pick,g.state().queue.front().id,g.state().offer.version,0}});
+        frame({{0,3,Operation::Buy,0,0,1}});
+        frame({{0,4,Operation::Open,g.state().queue.front().id}});
+        replayRecording(trace);
+    }
     int elevated=0;
     for (Key seed=1;seed<=100;++seed) {
         Match m;

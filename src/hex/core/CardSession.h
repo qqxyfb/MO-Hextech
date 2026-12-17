@@ -107,6 +107,7 @@ struct Loss {
     bool aircraft = false, fighter = false, epic = false, t3 = false;
     Id type;
     bool marchOnly=false; // Neutral or environmental loss, no combat rewards.
+    bool infantry=false;
 };
 struct Kill {
     bool building = false;
