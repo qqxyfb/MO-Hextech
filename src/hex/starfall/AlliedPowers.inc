@@ -1,5 +1,18 @@
 // A launch notification alone is insufficient. Require a spent, previously ready charge.
 struct PendingPower {int seat,index; CellStruct cell,source{}; int warpKind=0;};
+struct WarpArrival {CellStruct target; hex::Frame deadline;};
+static std::map<hex::Key,WarpArrival> arrivals;
+static void protectArrivals(hex::Frame now) {
+    if(arrivals.empty()) return;
+    std::erase_if(arrivals,[&](const auto& p){return now>=p.second.deadline;});
+    for(auto* t:UnitClass::Array) {
+        if(!usable(t) || t->IsImmobilized || t->WarpingOut) continue;
+        auto it=arrivals.find(t->UniqueID);
+        if(it==arrivals.end() || !around(it->second.target,t->GetMapCoords(),1)) continue;
+        gUnitMods[t->UniqueID].immune=now+75;
+        arrivals.erase(it);
+    }
+}
 struct Burn {int seat; CellStruct center; hex::Frame start;};
 static std::vector<Burn> burns;
 struct Beacon {CellStruct center; hex::Frame until; int durationBP; hex::Key building=0;};
@@ -56,19 +69,20 @@ static void expandWarp(const PendingPower& cast,hex::Frame now) {
     auto* house=gHouses[cast.seat];
     const auto& a=alliedSeats[cast.seat];
     if(cast.warpKind==2) {expandLift(cast);return;}
-    if(cast.warpKind!=1 || !a.has("HX_A_CHR_12")) return;
+    if(cast.warpKind!=1 || (!a.has("HX_A_CHR_12") && !a.has("HX_A_CHR_20"))) return;
     if(a.has("HX_A_CHR_20")) for(auto* sw:house->Supers)
         if(sw && sw->Type && sw->IsPresent && !sw->IsReady && std::string_view(sw->Type->ID)=="ChronoboostSpecial")
             sw->RechargeTimer.TimeLeft-=std::max(0,sw->RechargeTimer.GetTimeLeft()/2);
+    for(auto [key,dest]:a.warpTargets) arrivals[key]={dest,now+450};
     std::vector<hex::Key> outer;
     int count=0;
     for(auto* t:UnitClass::Array) {
         if(!t || !t->Owner || (t->Owner!=house && !house->IsAlliedWith(t->Owner))) continue;
         auto cell=t->GetMapCoords();
-        if(t->IsImmobilized && t->ChronoWarpedByHouse==house) {
+        if(t->ChronoWarpedByHouse==house && (t->IsImmobilized || t->WarpingOut || t->BeingWarpedOut)) {
             auto dest=CellClass::Coord2Cell(t->ChronoDestCoords);
             if(around(cast.cell,dest,3)) {
-                gUnitMods[t->UniqueID].immune=now+75;
+                arrivals[t->UniqueID]={dest,now+450};
                 ++count;
             }
             continue;
@@ -82,7 +96,7 @@ static void expandWarp(const PendingPower& cast,hex::Frame now) {
         if(count>=16) break;
         auto from=t->GetMapCoords();
         if(warpNearby(t,short(cast.cell.X+from.X-cast.source.X),short(cast.cell.Y+from.Y-cast.source.Y),1)) {
-            gUnitMods[key].immune=now+75;
+            arrivals[key]={{short(cast.cell.X+from.X-cast.source.X),short(cast.cell.Y+from.Y-cast.source.Y)},now+450};
             ++count;
         }
     }
@@ -157,14 +171,18 @@ static std::vector<ShieldZone> shieldZones;
 static void launchDrop(int seat,const char* id,CellStruct center,int count,bool elite) {
     auto* type=TechnoTypeClass::Find(id);
     if(!type || type->WhatAmI()==AbstractType::BuildingType) return;
-    auto* cell=MapClass::Instance.TryGetCellAt(center);
-    if(!cell) return;
     for(int i=0;i<count;++i) {
+        const std::string_view model=id;
+        const int x=model=="ETNK"?(i?1:-1):0;
+        const int y=model=="ABRM"?1:model=="AERO"?-1:0;
+        auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(center.X+x),short(center.Y+y)});
+        if(!cell) cell=MapClass::Instance.TryGetCellAt(center);
+        if(!cell) continue;
         auto* t=static_cast<TechnoClass*>(type->CreateObject(gHouses[seat]));
         if(!t) continue;
         auto point=cell->GetCoordsWithBridge();
         point.Z+=768;
-        if(!t->SpawnParachuted(point)) {t->UnInit();continue;}
+        if(!t->SpawnParachuted(point)) {log("drop failed "+std::string(id));t->UnInit();continue;}
         if(elite) t->Veterancy.SetElite();
         else t->Veterancy.SetVeteran();
         gUnitMods[t->UniqueID].reinforcement=elite?1:2;
@@ -308,6 +326,7 @@ static int updateRunway(BuildingClass* b,bool granted) {
     return granted && links.Capacity==8 ? 4 : 0;
 }
 static void processPowers(hex::Frame now) {
+    protectArrivals(now);
     tickZones(now);
     resolveSecondaryHits();
     auto hits=std::move(reflected);reflected.clear();
@@ -409,9 +428,13 @@ static void processPowers(hex::Frame now) {
     alliedPowers.clear();
     for(const auto& cast:casts) {
         for(auto* sw:gHouses[cast.seat]->Supers)
-            if(sw && sw->Type && sw->Type->ArrayIndex==cast.index && sw->IsPresent && !sw->IsReady &&
-               sw->RechargeTimer.GetTimeLeft()>0) {applyAlliedPower(cast,sw,now);break;}
+            if(sw && sw->Type && sw->Type->ArrayIndex==cast.index &&
+               (sw->IsPresent && !sw->IsReady)) {
+                log("power committed "+std::string(sw->Type->ID)+" seat="+std::to_string(cast.seat));
+                applyAlliedPower(cast,sw,now);break;
+            }
     }
+    protectArrivals(now);
     for(auto it=drops.begin();it!=drops.end();) {
         if(it->end<=now || it->left.empty()) {it=drops.erase(it);continue;}
         for(auto* t:TechnoClass::Array) {

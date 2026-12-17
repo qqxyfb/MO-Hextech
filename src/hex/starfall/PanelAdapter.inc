@@ -16,6 +16,12 @@ static bool panelReady() {
         Unsorted::TacticalActive && Unsorted::ScenarioStarted && Game::IsActive;
 }
 
+static hex::ui::Rect testButton(const hex::ui::Layout& l) {
+    return {l.tab.x-112,l.tab.y,104,l.tab.h};
+}
+static bool testAvailable() {
+    return !gPanel.visible && !(gDriver->current().view(gLocal).used & hex::TestUsed) && !gNotice.bright(GetTickCount64());
+}
 void drawPanel() {
     if(!panelReady() || !WWMouseClass::Instance) return;
     // Some game hotkeys bypass the window message handler. Sample only
@@ -72,6 +78,35 @@ void drawPanel() {
             BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
     };
     if(TacticalClass::Instance && !gPanel.visible) {
+        const int tier=domeTier(alliedSeats[gLocal]);
+        if(tier) for(auto* b:gHouses[gLocal]->Buildings) {
+            if(!operational(b) || !b->IsSelected || b->Deactivated || std::string_view(b->Type->ID)!="GASTAS") continue;
+            auto p=CellClass::Coord2Cell(b->GetCenterCoords());
+            const int r=9+2*tier;
+            for(int y=-r;y<=r;++y) for(int x=-r;x<=r;++x) {
+                if(!hex::runtime::domeRange(x,y,tier) ||
+                   (hex::runtime::domeRange(std::abs(x)+1,y,tier) && hex::runtime::domeRange(x,std::abs(y)+1,tier))) continue;
+                auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(p.X+x),short(p.Y+y)});
+                if(!cell || cell->IsShrouded()) continue;
+                auto pos=cell->GetCoordsWithBridge();
+                Point2D xy{};
+                if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) continue;
+                TacticalClass::Instance->RegisterDirtyArea({xy.X-3,xy.Y-2,7,5},false);
+                bar(xy.X-3,xy.Y-1,7,3,cyan);
+            }
+        }
+        if(!gCryoFields.empty()) {
+            auto* anim=AnimTypeClass::Find("CRYOD1");
+            auto* shp=anim?anim->GetImage():nullptr;
+            auto* ice=shp?shp->GetData():nullptr;
+            if(ice && ice->Frames>0) for(const auto& field:gCryoFields) {
+                if(now>=field.expire) continue;
+                const int r=std::max(1,field.shot.cloud.radius-1);
+                for(auto delta:std::array<CellStruct,5>{{{0,0},{1,0},{-1,0},{0,1},{0,-1}}})
+                    sprite({short(field.x+r*delta.X),short(field.y+r*delta.Y)},ice,FileSystem::ANIM_PAL,
+                        int(now+5+delta.X*2+delta.Y*3));
+            }
+        }
         for(const auto& fx:gameCards.pulses) {
             if(now<fx.start || now>=fx.end) continue;
             const char* name=nullptr;
@@ -135,7 +170,7 @@ void drawPanel() {
             }
         }
         if(gameCards.noteUntil>now)
-            text(std::max(0,right-330),y,330,15,gold,gameCards.batchNote);
+            text(std::max(0,right-330),y+25,330,15,gold,gameCards.batchNote);
         if(gView.queued) {
             const int glow=color(165+pulse,115+pulse,35+pulse);
             box({l.tab.x-3,l.tab.y-3,l.tab.w+6,l.tab.h+6},color(32,34,39),glow);
@@ -145,6 +180,20 @@ void drawPanel() {
                 box(toast,color(56,39,19),glow);
                 center(toast,"新强化已就绪  ›",16,gold);
             }
+        }
+        if(testAvailable()) button(testButton(l),"测试 +30",!gPanel.pending,gold);
+        const int facility=session.query(gLocal,hex::Category::Production).buildTimeBP;
+        if(facility<10000) {
+            box({right-156,y,156,23},color(10,26,39),color(48,91,113));
+            text(right-150,y+3,150,14,cyan,"生产设施工时 −"+std::to_string((10000-facility)/100)+"%");
+        }
+        if(alliedSeats[gLocal].has("HX_A_IFV_21")) for(auto* t:UnitClass::Array) {
+            if(!usable(t) || t->Owner!=gHouses[gLocal] || !t->IsSelected || !isIFV(t->Type->ID)) continue;
+            const int n=t->Passengers.NumPassengers;
+            const int top=y+(facility<10000?25:0);
+            box({right-260,top,260,23},color(10,26,39),color(48,91,113));
+            text(right-254,top+3,250,14,cyan,"载员 "+std::to_string(n)+"/2"+(n==1?"  步兵靠近后按 G 警戒登车":""));
+            break;
         }
         button(l.tab,"海克斯   × "+std::to_string(gView.queued),true,gView.queued?gold:cyan);
         return;
@@ -321,6 +370,13 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
     const auto l=panelLayout();
     const auto p=WWMouseClass::Instance->XY1;
+    if(testAvailable() && testButton(l).contains(p.X,p.Y)) {
+        if(msg==WM_LBUTTONDOWN && !gPaused && !gPanel.pending) {
+            gCaptured=true;
+            gPanel.pending=hex::Intent{gLocal,gView.sequence,hex::Operation::Test,0,0,0};
+        }
+        return msg!=WM_MOUSEMOVE;
+    }
     const auto& hit=gPanel.visible?l.panel:l.tab;
     if(!hit.contains(p.X,p.Y)) return false;
     if(msg==WM_LBUTTONDOWN) {

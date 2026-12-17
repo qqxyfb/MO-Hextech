@@ -7,12 +7,29 @@ struct AlliedSeat {
     hex::runtime::SpareCharge reserve;
     CellStruct source{};
     int warpKind=0;
+    std::map<hex::Key,CellStruct> warpTargets;
     int saved[2]{},progress[2]{},oreFraction=0;
     hex::Frame skyUntil=0, airUntil=0, mercuryUntil=0, painterUntil=0;
     bool has(std::string_view id) const {return cards.find(id)!=cards.end();}
 };
 std::array<AlliedSeat,8> alliedSeats;
 static std::set<hex::Key> erasedUnits;
+struct ErasedVisual { CoordStruct center; int frame; std::set<hex::Id> effects; };
+static std::vector<ErasedVisual> erasedVisuals;
+static void filterExplosions() {
+    const int frame=Unsorted::CurrentFrame;
+    std::erase_if(erasedVisuals,[&](const auto& e){return frame>e.frame+2;});
+    if(erasedVisuals.empty()) return;
+    for(auto* anim:AnimClass::Array) {
+        if(!anim || !anim->Type || anim->Invisible) continue;
+        for(const auto& e:erasedVisuals) {
+            if(!e.effects.count(anim->Type->ID)) continue;
+            const auto p=anim->GetCenterCoords();
+            if(std::abs(p.X-e.center.X)<=128 && std::abs(p.Y-e.center.Y)<=128)
+                anim->Invisible=true;
+        }
+    }
+}
 static const AlliedSeat& alliedFor(const HouseClass* owner) {
     static const AlliedSeat empty;
     int seat=seatOf(owner);
@@ -40,6 +57,9 @@ static void healBy(TechnoClass* u,int points) {
 static bool around(CellStruct here,CellStruct there,int cells) {
     int x=here.X-there.X,y=here.Y-there.Y;
     return x*x+y*y<=cells*cells;
+}
+static int domeTier(const AlliedSeat& a) {
+    return a.has("HX_EU_DEF_01") ? 1+int(a.has("HX_EU_DEF_10"))+int(a.has("HX_EU_DEF_20")) : 0;
 }
 static bool closeTo(TechnoClass* u,const char* id,int radius) {
     for(auto* b:u->Owner->Buildings)
@@ -92,7 +112,7 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
         (isIFV(id) && a.has("HX_A_IFV_12")));
     if(purge || support) radius=512;
     if(id=="ABRM" && weapon.find("145mm")==0 && (a.has("HX_US_ARM_20") || a.has("HX_US_ARM_21"))) radius=256;
-    if(id=="TANY" && weapon.find("TanyaC4")==0 && a.has("HX_US_INF_01")) radius=256;
+    // TanyaC4WH plants an Ivan bomb. Only its eventual explosion deals splash.
     if(id=="BASS" && a.has("HX_US_ARM_23")) radius=512;
     if(id=="SUNB" && weapon=="SunburstBomb") {
         if(a.has("HX_PA_ROB_20")) {radius=512;percent=75;}
@@ -103,7 +123,9 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
         if(a.has("HX_EU_ARM_23")) {chain=4;chainPercent=60;}
         else if(a.has("HX_EU_ARM_12")) chain=2;
     }
-    if(id=="SREF" && a.has("HX_EU_ARM_10")) chain=2;
+    const bool prism=id=="SREF" && a.has("HX_EU_ARM_10") &&
+        (weapon=="Comet" || weapon=="SuperComet" || b->Type->ShrapnelCount==5);
+    if(prism) chain=2;
     if(id=="ENFO" || (id=="ATESLA" && weapon.find("Support")==weapon.npos)) {
         if(a.has("HX_A_DEF_20")) {chain=3;chainPercent=80;}
         else if(a.has("HX_A_DEF_10")) {chain=2;chainPercent=70;}
@@ -150,9 +172,47 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     std::sort(candidates.begin(),candidates.end());
     for(auto [dist,key]:candidates) {
         if(!chain--) break;
+        if(prism) if(auto* victim=findLive(key))
+            GameCreate<LaserDrawClass>(pos,victim->GetCenterCoords(),ColorStruct{123,123,163},
+                ColorStruct{155,255,255},ColorStruct{155,255,255},25);
         hits.push_back({key,std::max(1,b->Health*chainPercent/100),false});
     }
     if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits)});
+}
+// The plant warhead has zero verses against infantry and armor. Cache the
+// target footprint while attached, and consume it only on a real Super blast.
+struct TanyaCharge {hex::Key source; int seat; CellStruct cell; int w,h; CoordStruct center; int seen;};
+static std::map<hex::Key,TanyaCharge> tanyaCharges;
+static void trackCharges() {
+    const int now=Unsorted::CurrentFrame;
+    std::erase_if(tanyaCharges,[&](const auto& p){return p.second.seen<now-1;});
+    for(auto* b:BuildingClass::Array) {
+        if(!b || !b->AttachedBomb || !b->Type) continue;
+        auto* bomb=b->AttachedBomb;
+        if(!bomb->OwnerHouse || !alliedFor(bomb->OwnerHouse).has("HX_US_INF_01") || !bomb->Owner) continue;
+        auto* u=bomb->Owner;
+        if(!u->GetTechnoType() || std::string_view(u->GetTechnoType()->ID)!="TANY") continue;
+        tanyaCharges[b->UniqueID]={u->UniqueID,seatOf(bomb->OwnerHouse),b->GetMapCoords(),
+            b->Type->GetFoundationWidth(),b->Type->GetFoundationHeight(false),b->GetCenterCoords(),now};
+    }
+}
+static void tanyaBlast(const CoordStruct& pos) {
+    for(auto it=tanyaCharges.begin();it!=tanyaCharges.end();++it) {
+        const auto c=it->second;
+        if(std::abs(c.center.X-pos.X)>256 || std::abs(c.center.Y-pos.Y)>256) continue;
+        const auto victim=it->first;
+        tanyaCharges.erase(it);
+        std::vector<AlliedHit> hits;
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || t->UniqueID==victim || t->IsInAir() || !opponents(gHouses[c.seat],t->Owner)) continue;
+            auto p=t->GetMapCoords();
+            if(hex::runtime::nearCharge(p.X-c.cell.X,p.Y-c.cell.Y,c.w,c.h))
+                hits.push_back({t->UniqueID,1500,false});
+        }
+        log("Tanya C4 splash targets="+std::to_string(hits.size()));
+        if(!hits.empty()) secondaryHits.push_back({c.seat,c.source,"Super",std::move(hits)});
+        return;
+    }
 }
 static void resolveSecondaryHits() {
     auto queued=std::move(secondaryHits);
@@ -299,13 +359,18 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         if(a.has("HX_EU_ARM_03")) stats.firepowerBP=stats.firepowerBP*135/125;
         if(a.has("HX_EU_ARM_23")) stats.firepowerBP+=2500;
     }
-    if(a.has("HX_EU_DEF_01") && categoryOf(type)==hex::Category::Defense && id!="GASTAS") {
-        int tier=1+int(a.has("HX_EU_DEF_10"))+int(a.has("HX_EU_DEF_20"));
-        bool inner=closeTo(u,"GASTAS",9);
-        if(inner || closeTo(u,"GASTAS",9+2*tier)) {
-            int pct=std::min(200,150+20*tier);
-            stats.firepowerBP=std::min(20000,stats.firepowerBP*pct/(inner?150:100));
+    if(a.has("HX_EU_DEF_01") && type->WhatAmI()==AbstractType::BuildingType &&
+       (categoryOf(type)==hex::Category::Defense || isTower(id) || id=="ATESLA" || id=="NASAM") && id!="GASTAS") {
+        const int tier=domeTier(a);
+        const auto pos=CellClass::Coord2Cell(u->GetCenterCoords());
+        bool covered=false,inner=false;
+        for(auto* b:u->Owner->Buildings) {
+            if(!operational(b) || b->Deactivated || std::string_view(b->Type->ID)!="GASTAS") continue;
+            const auto p=CellClass::Coord2Cell(b->GetCenterCoords());
+            covered|=hex::runtime::domeRange(pos.X-p.X,pos.Y-p.Y,tier);
+            inner|=hex::runtime::domeRange(pos.X-p.X,pos.Y-p.Y,0);
         }
+        if(covered) stats.firepowerBP=stats.firepowerBP*(150+20*tier)/(inner?150:100);
     }
     if(id=="KTNK" && a.has("HX_PA_ART_02")) stats.speedBP=std::max(10000,stats.speedBP);
     if(id=="JUMPJET" && now<a.airUntil) stats.firepowerBP+=2000;

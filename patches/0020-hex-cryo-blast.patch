@@ -15,7 +15,7 @@
 @@ -131,4 +133,5 @@
          reapplyImpacts.back().frame==R->Base<DWORD>(0) && R->Base<DWORD>(4)==0x469A88;
      impactCenters.emplace_back(R->EBP(),*R->ECX<CoordStruct*>());
-+    if(R->Base<DWORD>(4)!=0x469A88) HexRuntime::onDirectBlast(R->Base<TechnoClass*>(8),R->ECX<CoordStruct*>());
++    if(R->Base<DWORD>(4)!=0x469A88) HexRuntime::onDirectBlast(R->Base<TechnoClass*>(8),R->ECX<CoordStruct*>(),wh);
      if(!bulletArea) beginReapplyImpact(R->EBP(),wh);
      bool scripted=ActionSequence::warheadScripts.contains(wh);
 @@ -178,5 +181,5 @@

@@ -4,6 +4,13 @@
 #include <string_view>
 
 namespace hex::runtime {
+inline bool domeRange(int dx,int dy,int tier) {
+    const int r=92+20*tier;
+    return 100*(dx*dx+dy*dy)<=r*r;
+}
+inline bool nearCharge(int x,int y,int width,int height) {
+    return x>=-1 && y>=-1 && x<=width && y<=height;
+}
 inline bool alliedAirfield(std::string_view id) { return id=="GAAIRC" || id=="GAHPAD"; }
 inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy) {
     if(native!=4 || (current!=4 && current!=8)) return current;

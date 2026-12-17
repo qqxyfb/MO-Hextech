@@ -40,7 +40,7 @@ int alliedSpread(void* projectile,int percent);
 void alliedBlast(void* bullet,const void* coords);
 void onLaunch(unsigned id,void* firer);
 void onDetonation(unsigned id,const void* coords);
-void onDirectBlast(void* firer,const void* coords);
+void onDirectBlast(void* firer,const void* coords,void* warhead);
 void forgetProjectile(unsigned id);
 void onCombat(void* victim,void* attacker);
 void onDestroyed(void* victim,void* killer);

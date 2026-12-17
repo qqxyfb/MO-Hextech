@@ -74,6 +74,8 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
         t.epic = o.epic;
         t.t3 = o.t3;
         t.generation = gen;
+        t.deathConfirmed=snap.deaths.count(o.uniqueId) ||
+            (old!=active_.end() && old->second.owner==o.owner && old->second.deathConfirmed);
         next[o.uniqueId] = t;
         // 初始基地：本局首次出现的建造场，且该席位尚未确定初始基地
         if (old == active_.end() && o.kind == ObjectKind::Building && o.constructionYard &&
@@ -122,7 +124,11 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
                 continue;
             }
             const int owner = it->first;
-            if (!sold && owner >= 0 && owner < houses && tr.owner == owner) {
+            if(!sold && snap.confirmDeaths && !tr.deathConfirmed && !snap.deaths.count(id)) {
+                // Packing removes the yard without killing it. Follow the next deployment.
+                initialBaseAssigned_[owner]=false;
+                out.notes.push_back({owner,"initialBasePacked "+tr.type});
+            } else if (!sold && owner >= 0 && owner < houses && tr.owner == owner) {
                 if (snap.houses[owner].active) out.facts[owner].initialBaseKilled = true;
                 out.notes.push_back({owner, "initialBaseLost " + tr.type + " id=" + std::to_string(id)});
             }

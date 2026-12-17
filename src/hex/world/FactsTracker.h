@@ -34,6 +34,8 @@ struct WorldSnapshot {
     std::vector<WorldHouse> houses;
     std::vector<WorldObject> objects;
     std::vector<Key> soldBuildings; // 本帧出售/回收移除的建筑
+    bool confirmDeaths=false;
+    std::set<Key> deaths;
     bool loadReset = false;         // 读档后首帧：重建对象表且不产生损失
 };
 struct WorldNote {
@@ -59,6 +61,7 @@ private:
         int owner = -1;
         int maxHealth = 0, paid = 0, x = 0, y = 0;
         bool aircraft = false, fighter = false, epic = false, t3 = false;
+        bool deathConfirmed=false;
         Key generation = 0;
     };
     std::map<Key, Tracked> active_;

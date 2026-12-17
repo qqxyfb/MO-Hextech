@@ -30,8 +30,9 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate };
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test };
+inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech, Sequence };
 enum class Category {
     Infantry, Vehicle, Other,

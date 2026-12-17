@@ -102,10 +102,10 @@ bool CardSession::restore(const std::string& bytes) {
         if (p.streakType == "-") p.streakType.clear();
         for (auto& start : p.since) if (!(s >> start)) return false;
         unsigned n;
-        if (!(s >> n) || n > 16) return false;
+        if (!(s >> n) || n > 46) return false;
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
-            if (!(s >> id >> slot >> tier >> origin) || slot > 11 || tier > 2 || origin >= houses)
+            if (!(s >> id >> slot >> tier >> origin) || slot > unsigned(Source::Test) || tier > 2 || origin >= houses)
                 return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
@@ -142,14 +142,17 @@ bool CardSession::validState() const {
     std::set<std::pair<House,Source>> slots;
     unsigned sent = 0, received = 0;
     for (const auto& p : players_) {
-        if (p.used > 2047 || p.rerolls > 8 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        if ((p.used & ~(2047u|TestUsed)) || p.rerolls > 8 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
         sent += p.sent;
         received += p.received;
         for (auto start : p.since) if (start < -1 || start > frame_) return false;
+        unsigned testCount=0;
         for (const auto& t : p.queue) {
             if (!t.id || t.id >= nextToken_ || !tokens.insert(t.id).second) return false;
-            if (t.source == Source::Supply) {
+            if(t.source==Source::Test) {
+                if(!(p.used&TestUsed) || ++testCount>30 || &players_[t.origin]!=&p) return false;
+            } else if (t.source == Source::Supply) {
                 if (t.rarity != Rarity::Common) return false;
             } else {
                 if (unsigned(t.source) > unsigned(Source::Relief)) return false;

@@ -1,15 +1,17 @@
 // Guard an occupied IFV to request the second seat. Only consume a synchronized
 // guard order, never poll selection or keyboard state on the local client.
-static void boardGunner(InfantryClass* rider) {
-    if(!usable(rider) || rider->CurrentMission!=Mission::Area_Guard ||
-       !rider->ArchiveTarget || rider->ArchiveTarget->WhatAmI()!=AbstractType::Unit ||
+static void boardGunner(InfantryClass* rider,UnitClass* requested=nullptr) {
+    auto* destination=rider->CurrentMission==Mission::Area_Guard ? rider->ArchiveTarget : rider->Destination;
+    if(!destination && rider->CurrentMission==Mission::Area_Guard) destination=rider->Target;
+    if(requested) destination=requested;
+    if(!usable(rider) || !destination || destination->WhatAmI()!=AbstractType::Unit ||
        rider->Transporter || rider->IsImmobilized || rider->IsInAir() || rider->IsUnderEMP() ||
        rider->IsDeployed() || rider->MindControlledBy || rider->IsSinking) return;
-    auto* host=static_cast<UnitClass*>(rider->ArchiveTarget);
+    auto* host=static_cast<UnitClass*>(destination);
     if(!usable(host) || host->Owner!=rider->Owner || !isIFV(host->Type->ID) ||
        !host->Type->Gunner || host->Passengers.NumPassengers!=1 || host->IsInAir() ||
        host->IsImmobilized || host->IsSinking || host->CurrentMission==Mission::Unload ||
-       !around(rider->GetMapCoords(),host->GetMapCoords(),1) ||
+       !around(rider->GetMapCoords(),host->GetMapCoords(),2) ||
        rider->Type->Size()>host->Type->SizeLimit || !host->Passengers.FirstPassenger ||
        !alliedFor(host->Owner).has("HX_A_IFV_21")) return;
     auto* first=host->Passengers.FirstPassenger;
@@ -89,8 +91,17 @@ static void alliedOrders() {
         const auto& a=alliedFor(u->Owner);
         if(u->TemporalImUsing && u->TemporalImUsing->Target && std::string_view(u->GetTechnoType()->ID)=="CLEG")
             secondBeam(u,u->TemporalImUsing);
-        if(u->CurrentMission==Mission::Area_Guard && u->WhatAmI()==AbstractType::Infantry &&
-           u->ArchiveTarget && a.has("HX_A_IFV_21")) riders.push_back(u->UniqueID);
+        if(u->WhatAmI()==AbstractType::Infantry) {
+            auto* inf=static_cast<InfantryClass*>(u);
+            if(inf->Type->Infiltrate) for(auto* dest:{inf->Destination,inf->Target,inf->ArchiveTarget}) {
+                if(!dest || dest->WhatAmI()!=AbstractType::Building || !spyInfiltrationBlocked(inf,dest)) continue;
+                inf->SetTarget(nullptr);inf->SetArchiveTarget(nullptr);inf->SetDestination(nullptr,false);
+                inf->QueueUpToEnter=nullptr;inf->QueueMission(Mission::Guard,true);
+                break;
+            }
+            if(a.has("HX_A_IFV_21") && (u->CurrentMission==Mission::Area_Guard ||
+               u->CurrentMission==Mission::Enter || u->CurrentMission==Mission::Move)) riders.push_back(u->UniqueID);
+        }
         if(u->CurrentMission==Mission::Move && u->WhatAmI()==AbstractType::Unit &&
            std::string_view(u->GetTechnoType()->ID)=="CHRTNK" && a.has("HX_EU_ARM_11") &&
            !u->IsUnderEMP() && !u->Deactivated && u->Ammo>0 && u->RearmTimer.GetTimeLeft()<=0)

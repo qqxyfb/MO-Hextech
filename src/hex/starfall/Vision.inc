@@ -33,10 +33,17 @@ static void applyRadar(hex::Frame frame) {
     auto* house=gHouses[gLocal];
     if(house!=HouseClass::CurrentPlayer) return;
     const auto status=gDriver->current().query(gLocal,hex::Category::Other);
+    if(gOnline) {
+        for(hex::House h=0;h<gHouses.size();++h) if(gHouses[h]->RadarBlackoutTimer.InProgress() &&
+            gDriver->current().query(h,hex::Category::Other).radarImmune) {
+            gHouses[h]->RadarBlackoutTimer.Stop();
+            gHouses[h]->RecheckRadar=true;
+        }
+    }
     if(!status.radarFull) return;
     if(gRadar.firstReveal(frame)) {
         if(traceEnabled) traceVisibility("before",frame,terrain(8,false));
-        MapClass::Instance.Reveal(house);
+        if(!gOnline) MapClass::Instance.Reveal(house);
         const auto v=terrain(1,true);
         MapClass::Instance.MarkNeedsRedraw(2);
         traceVisibility("after",frame,v);
@@ -51,7 +58,7 @@ static void applyRadar(hex::Frame frame) {
             if(repaired.hidden*2>repaired.cells) gRadar.next=frame+150;
         }
     }
-    if(status.radarImmune && house->RadarBlackoutTimer.InProgress()) {
+    if(!gOnline && status.radarImmune && house->RadarBlackoutTimer.InProgress()) {
         house->RadarBlackoutTimer.Stop();
         house->RecheckRadar=true;
         if(traceEnabled) log("radar blackout stopped frame="+std::to_string(frame));

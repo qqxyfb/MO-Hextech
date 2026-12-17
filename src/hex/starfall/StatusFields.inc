@@ -37,8 +37,12 @@ static void addCryo(const hex::runtime::CryoShot& shot,const void* coords) {
     if(pos.X<0 || pos.Y<0 || pos.X>=512*256 || pos.Y>=512*256) return;
     const auto cell=CellClass::Coord2Cell(pos);
     const auto frame=gDriver->current().frame();
+    for(auto it=gCryoFields.rbegin();it!=gCryoFields.rend();++it) {
+        if(it->shot.seat==shot.seat && it->x==cell.X && it->y==cell.Y &&
+           it->expire==frame+1+shot.cloud.duration) return;
+    }
     gCryoFields.emplace_back(shot,cell.X,cell.Y,frame);
-    if(traceEnabled && gStatusLogs<60) {
+    if(gStatusLogs<60) {
         ++gStatusLogs;
         log("cryo house="+std::to_string(shot.seat)+" cell="+std::to_string(cell.X)+","+
             std::to_string(cell.Y)+" speedBP="+std::to_string(shot.cloud.speedBP)+
@@ -80,7 +84,7 @@ static void addStatus(TechnoClass* target,int seat,const hex::Id& kind,int value
         it->second.valueBP=mergeBP(kind,it->second.valueBP,valueBP);
         it->second.expire=std::max(it->second.expire,expire);
     }
-    if(traceEnabled && gStatusLogs<60) {
+    if(gStatusLogs<60) {
         ++gStatusLogs;
         log("status add unit="+std::to_string(target->UniqueID)+" kind="+kind+
             " bp="+std::to_string(valueBP)+" until="+std::to_string(expire));
@@ -94,7 +98,7 @@ static void addField(int seat,const hex::Id& kind,CellStruct cell,int radius,
     f.expire=gDriver->current().frame()+duration; f.friendly=friendly;
     gFields.push_back(f);
     if(gFields.size()>256) gFields.erase(gFields.begin());
-    if(traceEnabled && gStatusLogs<60) {
+    if(gStatusLogs<60) {
         ++gStatusLogs;
         log("field add house="+std::to_string(seat)+" kind="+kind+
             " cell="+std::to_string(cell.X)+","+std::to_string(cell.Y)+

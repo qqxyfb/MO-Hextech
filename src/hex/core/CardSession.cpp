@@ -154,6 +154,13 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     if (c.sequence <= p.lastSequence) return Result::Duplicate;
     p.lastSequence = c.sequence;
     const Facts& facts = world[c.house];
+    if(c.op==Operation::Test) {
+        if(c.argument || !c.targets.empty() || c.targetX!=-1 || c.targetY!=-1 || (match_.aiMask & (1u<<c.house))) return Result::Invalid;
+        if(p.used & TestUsed) return Result::Used;
+        p.used|=TestUsed;
+        for(unsigned i=0;i<30;++i) p.queue.push_back({nextToken_++,Source::Test,Rarity(i%3),c.house});
+        return Result::Ok;
+    }
     if (c.op == Operation::Buy) {
         if (c.argument < 1 || c.argument > 3) return Result::Invalid;
         auto slot = static_cast<Source>(unsigned(Source::Buy1) + c.argument - 1);
@@ -179,7 +186,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         if (p.sent || receiver.received) return Result::Used;
         auto it = std::find_if(p.queue.begin(),p.queue.end(),[&](const Token& t){return t.id == c.token;});
         if (it == p.queue.end() || it->origin != c.house || it->rarity == Rarity::Prismatic ||
-            it->source == Source::Relief || it->source == Source::Supply ||
+            it->source == Source::Relief || it->source == Source::Supply || it->source == Source::Test ||
             (it == p.queue.begin() && p.offer.version)) return Result::Invalid;
         receiver.queue.push_back(*it);
         p.queue.erase(it);

@@ -129,7 +129,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
         if (!choice.empty()) continue;
         const bool early = token.source == Source::Initial &&
             std::any_of(pool.begin(),pool.end(),[](auto c){return c->early;});
-        auto eligible = [&](const Card* c){return !early || c->early;};
+        auto eligible = [&](const Card* c){return !early || c->early || c->pool!="Universal";};
         auto linked = [](const Card& c, const Id& id) {
             return c.branch == id || std::find(c.all.begin(),c.all.end(),id) != c.all.end() ||
                 std::find(c.any.begin(),c.any.end(),id) != c.any.end();

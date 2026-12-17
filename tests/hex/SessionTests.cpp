@@ -1797,6 +1797,32 @@ void cryoSuite() {
 }
 void alliedSuite() {
     {
+        Game g;
+        g.step();
+        g.act(Operation::Test);
+        CHECK(g.state().queue.size()==31);
+        for(unsigned i=0;i<30;++i) CHECK(g.state().queue[i+1].rarity==Rarity(i%3));
+        g.act(Operation::Test,0,Result::Used);
+        CHECK(g.state().queue.size()==31 && net::encode({0,1,Operation::Test,0,0,0}));
+        CHECK(!net::valid(Operation::Test,1));
+        net::Sync sync; sync.humans=sync.received=1;
+        Game restored;
+        CHECK(sync.accept(0,*net::encode({0,1,Operation::Test,0,0,0}),restored.state()));
+        CHECK(sync.inbox.size()==1 && sync.inbox.front().op==Operation::Test);
+        auto bytes=g.session.save();
+        CHECK(restored.session.restore(bytes) && restored.session.save()==bytes);
+    }
+    {
+        Match m; m.factions={"Allied"}; m.subfactions={"EU"};
+        Game g(m,subset({"HX_U_ECO_02","HX_EU_DEF_01","HX_PA_ROB_01"}));
+        g.step(); g.open();
+        auto& choices=g.state().offer.choices;
+        CHECK(std::find(choices.begin(),choices.end(),"HX_EU_DEF_01")!=choices.end());
+        CHECK(std::find(choices.begin(),choices.end(),"HX_PA_ROB_01")==choices.end());
+        CHECK(runtime::domeRange(11,2,1) && !runtime::domeRange(11,3,1));
+        CHECK(!runtime::domeRange(11,2,0) && runtime::domeRange(15,0,3));
+    }
+    {
         runtime::SpareCharge reserve;
         reserve.advance(true,false,5);
         CHECK(!reserve.ticks);
@@ -1857,6 +1883,7 @@ void alliedSuite() {
         CHECK(g.session.queryPower(0,"ChronoSphereSpecial").durationBP==10000);
     }
     using namespace runtime;
+    CHECK(nearCharge(3,1,3,2) && nearCharge(-1,0,3,2) && !nearCharge(4,1,3,2));
     CHECK(paladinFactory(true,"GAWEAP",true));
     CHECK(!paladinFactory(false,"GAWEAP",true) && !paladinFactory(true,"GAWEAP",false));
     CHECK(!paladinFactory(true,"GAHPAD",true));
@@ -2280,6 +2307,18 @@ void capabilitiesSuite() {
     }
 }
 void worldFacts() {
+    {
+        FactsTracker tracker;
+        WorldSnapshot s; s.houses.resize(1); s.confirmDeaths=true;
+        WorldObject yard; yard.owner=0; yard.kind=ObjectKind::Building;
+        yard.constructionYard=true; yard.uniqueId=11; yard.type="GACNST";
+        s.objects={yard}; tracker.step(s);
+        s.objects.clear(); CHECK(!tracker.step(s).facts[0].initialBaseKilled);
+        yard.uniqueId=12; s.objects={yard}; tracker.step(s);
+        s.deaths.insert(12); tracker.step(s);
+        s.objects.clear(); s.deaths.clear();
+        CHECK(tracker.step(s).facts[0].initialBaseKilled);
+    }
     using namespace hex;
     { // 统一 T2 科技定义：盟军任一 T2 建筑、苏军雷达、厄普西隆雷达旋塔、焚风穿云尖塔
         for (const char* country : {"UnitedStates", "Europeans", "Pacific"}) {
