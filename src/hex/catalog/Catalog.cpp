@@ -318,7 +318,11 @@ Catalog Catalog::parse(std::istream& ini) {
             if (target < 1) throw std::invalid_argument(std::string("Invalid ") + key + " " + c.id);
         };
         bp("PriceBP", c.priceBP); bp("BuildTimeBP", c.buildTimeBP); bp("HealthBP", c.healthBP);
-        bp("FirepowerBP", c.firepowerBP); bp("SpeedBP", c.speedBP); bp("PowerDrainBP", c.powerDrainBP);
+        bp("FirepowerBP", c.firepowerBP); bp("SpeedBP", c.speedBP);
+        if (f.count("PowerDrainBP")) {
+            c.powerDrainBP = number("PowerDrainBP", f.at("PowerDrainBP"));
+            if (c.powerDrainBP < 0) throw std::invalid_argument("Invalid PowerDrainBP " + c.id);
+        }
         bp("CooldownBP", c.cooldownBP); bp("SuperCooldownBP", c.superCooldownBP);
         bp("IncomeBP", c.incomeBP); bp("OrePriceBP", c.orePriceBP);
         if (f.count("SpeedFlat")) c.speedFlat = number("SpeedFlat", f.at("SpeedFlat"));

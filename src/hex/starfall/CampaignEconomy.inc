@@ -110,7 +110,16 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
     if(t->TechLevel<0) return false;
-    if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) return true;
+    if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
+        // The license bypasses native prerequisites. Still require the actual Allied factory.
+        if(id=="CMIN" || id=="UMIN" || id=="AHVYBOT" || id=="PANTHER" || id=="SNIPE") {
+            if(id=="SNIPE" && !gT2[seat]) return false;
+            for(auto* b:gHouses[seat]->Buildings)
+                if(operational(b) && std::string_view(b->Type->ID)==(id=="SNIPE"?"GAPILE":"GAWEAP")) return true;
+            return false;
+        }
+        return true;
+    }
     if(seat>=0 && seat<int(gHouses.size()) && seat<8) {
         if(std::string_view(state.trialId[seat])==id) return true;
         if(state.quota[seat]>0 && state.reverseId[seat]==id) {

@@ -1092,7 +1092,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==72);
+    CHECK(active==78);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1738,14 +1738,14 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==60);
+    CHECK(checked==66);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
     Game g(pacific,subset({"HX_PA_CRYO_03","HX_PA_ART_10"}));
     initPick(g,"HX_PA_CRYO_03");
-    CHECK(g.session.query(0,Category::Defense,"GACRYO").priceBP==7500);
-    CHECK(g.session.query(0,Category::Building,"GACRYO").priceBP==7500);
+    CHECK(g.session.query(0,Category::Defense,"GACRYOS").priceBP==7500);
+    CHECK(g.session.query(0,Category::Building,"GACRYO").priceBP==10000);
     CHECK(g.session.query(0,Category::Building,"GAPOWR").priceBP==10000);
     CHECK(!runtime::cryoFor(catalog,g.state(),"HOWI",{}).active());
     reliefToken(g); g.open(); g.pick("HX_PA_ART_10");

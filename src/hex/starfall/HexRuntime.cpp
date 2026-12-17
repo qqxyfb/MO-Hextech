@@ -612,7 +612,7 @@ static void handleProduced(TechnoClass* unit) {
         if(!card.completeUpgrade.empty() && unit->WhatAmI()==AbstractType::Building) {
             auto* host=static_cast<BuildingClass*>(unit);
             auto* upgradeType=BuildingTypeClass::Find(card.completeUpgrade.c_str());
-            if(upgradeType) {
+            if(upgradeType && (card.completeUpgrade!="GAPOWRUP" || std::string_view(type->ID)=="GAPOWR")) {
                 bool present=false; int slot=-1;
                 for(int i=0;i<3;++i) {
                     if(host->Upgrades[i]==upgradeType) present=true;
@@ -743,7 +743,7 @@ void observeFactories() {
     for(auto* f:FactoryClass::Array) {
         if(!f || !f->Object || seatOf(f->Owner)<0 || f->Object->Owner!=f->Owner) continue;
         const auto kind=f->Object->WhatAmI();
-        if(kind==AbstractType::Unit || kind==AbstractType::Infantry || kind==AbstractType::Aircraft)
+        if(kind==AbstractType::Building || kind==AbstractType::Unit || kind==AbstractType::Infantry || kind==AbstractType::Aircraft)
             gOrders[f->Object->UniqueID].observe(f->OriginalBalance>0?f->OriginalBalance:f->Balance,
                 gDriver->current().frame());
     }
@@ -806,9 +806,14 @@ void applyStatsToEngine() {
         const auto& effectMods=effectModsFor(unit->UniqueID);
         if(effectMods.speedBP!=10000) stats.speedBP=int(std::int64_t(stats.speedBP)*effectMods.speedBP/10000);
         if(effectMods.firepowerBP!=10000) stats.firepowerBP=int(std::int64_t(stats.firepowerBP)*effectMods.firepowerBP/10000);
-        int flat=0,extra=0;
+        if(type->WhatAmI()==AbstractType::BuildingType) {
+            auto order=gOrders.find(unit->UniqueID);
+            if(order!=gOrders.end() && operational(static_cast<BuildingClass*>(unit)))
+                order->second.deploy(session.frame(),true,0);
+        }
+        int flat=stats.speedFlat,extra=0;
         if(category==hex::Category::Vehicle) {
-            if(static_cast<UnitTypeClass*>(type)->Harvester) flat=flatMiner[mapped];
+            if(static_cast<UnitTypeClass*>(type)->Harvester) flat+=flatMiner[mapped];
             if(hex::runtime::transport(type->ID)) extra=hoverExtra[mapped];
         }
         if(lineOf(type)>=0) {
@@ -1536,6 +1541,7 @@ void onFrame() {
                         }
                     }
                     gHouses[command.house]->RecheckTechTree=true;
+                    gHouses[command.house]->RecheckPower=true;
                 }
                 applyStatsToEngine();
                 syncResearch();
