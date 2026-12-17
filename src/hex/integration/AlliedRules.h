@@ -4,6 +4,16 @@
 #include <string_view>
 
 namespace hex::runtime {
+inline constexpr int sniperBlock=15*TicksPerSecond;
+inline bool holdTowerVisible(bool targeting,Frame until,Frame now) {
+    return targeting || until>now;
+}
+inline int ifvRadius(bool first,bool second,bool ultimate) {
+    return ultimate?640:second?512:first?384:0;
+}
+inline bool phaseEligible(std::string_view id,bool warpable,bool vulnerable,bool inTransit) {
+    return id!="CLEG" && warpable && vulnerable && !inTransit;
+}
 inline bool domeRange(int dx,int dy,int tier) {
     const int r=92+20*tier;
     return 100*(dx*dx+dy*dy)<=r*r;
@@ -17,7 +27,7 @@ inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy)
     return granted || overflowBusy ? 8 : 4;
 }
 inline bool paladinFactory(bool license,std::string_view factory,bool operational) {
-    return license && factory=="GAWEAP" && operational;
+    return license && (factory=="GAWEAP" || factory=="GAWEAPB") && operational;
 }
 inline bool alliedMiner(std::string_view id) {
     return id=="CMIN" || id=="CMON" || id=="UMIN" || id=="UMINW" || id=="UMON";
@@ -89,6 +99,31 @@ inline bool alliedFlier(std::string_view id) {
     return id=="ORCA" || id=="STORM" || id=="BEAG" || id=="SHAD" || id=="THOR" ||
            id=="VENTREX" || id=="HORNET" || id=="FORTRESS" || id=="HBIRD";
 }
+inline bool needsAirSlot(bool primaryAA,bool secondaryAA) {
+    return !primaryAA && !secondaryAA;
+}
+inline int cometCount(int base,bool granted,std::string_view fragment) {
+    return granted && base>0 && (fragment=="CometFragment" || fragment=="SuperCometFragment") ? base+2 : base;
+}
+inline int legionDamage(int fired,int original,int paradox) {
+    return fired>0 && original>0 && paradox>0 ?
+        std::max(1,int(std::int64_t(fired)*paradox/(2*original))) : fired;
+}
+// LTNK reloads one round every 45 frames, with a longer empty cycle.
+struct CharonClip {
+    int rounds=4;
+    Frame due=0,ready=0;
+    void tick(Frame now) {
+        while(rounds<4 && now>=due) { ++rounds; due+=45; }
+    }
+    void fire(Frame now) {
+        tick(now);
+        if(rounds<=0) return;
+        --rounds;
+        due=now+(rounds?45:60);
+        ready=now+(rounds?3:60);
+    }
+};
 inline int rankInterval(int normal,int& remaining) {
     if(!remaining) remaining=4;
     return --remaining?std::min(3,normal):normal;

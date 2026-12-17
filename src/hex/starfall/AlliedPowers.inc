@@ -131,6 +131,17 @@ static void launchSeekers(int seat,int count,CellStruct target) {
     }
 }
 static void tickZones(hex::Frame now) {
+    for(const auto& field:gCryoFields) if(field.damageDue(now)) {
+        const int seat=field.shot.seat;
+        SecondaryBatch batch{seat,0,"CryomineBombWH",{}};
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || t->IsInAir() || t->WhatAmI()==AbstractType::Building) continue;
+            auto p=t->GetMapCoords();
+            if(field.contains(now,p.X,p.Y,opponents(gHouses[seat],t->Owner),true))
+                batch.hits.push_back({t->UniqueID,6,false});
+        }
+        if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
+    }
     for(auto it=burns.begin();it!=burns.end();) {
         if(now>it->start && (now-it->start)%15==0) {
             SecondaryBatch batch{it->seat,0,"MercuryStrikeWH",{}};
@@ -188,6 +199,21 @@ static void launchDrop(int seat,const char* id,CellStruct center,int count,bool 
         gUnitMods[t->UniqueID].reinforcement=elite?1:2;
     }
 }
+static void spendMercury(SuperClass* sw,AlliedSeat& a,int seat) {
+    const int period=mercuryPeriod(sw,seat);
+    const int left=a.reserve.spend(period);
+    if(!left) {
+        sw->RechargeTimer.Start(0);
+        sw->SetCharge(100);
+        sw->SetReadiness(true);
+        if(sw->Owner->IsCurrentPlayer()) SidebarClass::Instance.RepaintSidebar(1);
+    } else if(left<period) {
+        const int native=std::max(1,int(std::int64_t(left)*sw->Type->RechargeTime/period));
+        sw->RechargeTimer.TimeLeft+=native-sw->RechargeTimer.GetTimeLeft();
+    }
+    a.mercuryReady=sw->IsReady;
+    log("mercury seat="+std::to_string(seat)+" remaining="+std::to_string(left));
+}
 static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame now) {
     auto* owner=gHouses[cast.seat];
     const std::string_view id=sw->Type->ID;
@@ -226,14 +252,7 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
         a.mercuryUntil=now+450;
         if(p.chargesAdd) {
             burns.push_back({cast.seat,cast.cell,now});
-            const int period=mercuryPeriod(sw,cast.seat);
-            const int left=a.reserve.spend(period);
-            if(!left) sw->SetReadiness(true);
-            else if(left<period) {
-                // syncResearch applies the primary charge multiplier later this frame.
-                int native=std::max(1,int(std::int64_t(left)*sw->Type->RechargeTime/period));
-                sw->RechargeTimer.TimeLeft+=native-sw->RechargeTimer.GetTimeLeft();
-            }
+            spendMercury(sw,a,cast.seat);
         }
         if(a.has("HX_US_SAT_10")) addField(cast.seat,"slow",cast.cell,4,8000,75,false);
     }
@@ -290,7 +309,36 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
             if(t->Veterancy.IsRookie()) t->Veterancy.SetVeteran();
             --n;
         }
-        if(a.has("HX_EU_INF_21")) launchDrop(cast.seat,"PANTHER",cast.cell,2,false);
+        if(a.has("HX_EU_INF_21")) {
+            // UnitDelivery targets self. Place the bonus pair at the actual delivery,
+            // not a parachute at the event's often empty target coordinates.
+            auto center=ownerStartCell(owner);
+            for(auto* b:owner->Buildings) if(operational(b) &&
+               hex::runtime::paladinFactory(true,b->Type->ID,true)) {center=b->GetMapCoords();break;}
+            for(auto* t:UnitClass::Array) if(usable(t) && t->Owner==owner &&
+               std::string_view(t->Type->ID)=="PANTHER" && !gOrders.count(t->UniqueID) &&
+               !gUnitMods.count(t->UniqueID)) {center=t->GetMapCoords();break;}
+            auto* type=UnitTypeClass::Find("PANTHER");
+            int added=0;
+            for(int r=1;type && r<=16 && added<2;++r)
+                for(int y=-r;y<=r && added<2;++y) for(int x=-r;x<=r && added<2;++x) {
+                    if(std::max(std::abs(x),std::abs(y))!=r) continue;
+                    CellStruct xy{short(center.X+x),short(center.Y+y)};
+                    auto& map=MapClass::Instance;
+                    if(!map.IsWithinUsableArea(xy,false)) continue;
+                    auto* cell=map.TryGetCellAt(xy);
+                    if(!cell || cell->GetContent() || cell->GetBuilding() ||
+                       !cell->IsClearToMove(type->SpeedType,false,false,-1,MovementZone::Normal,-1,false)) continue;
+                    auto* t=static_cast<UnitClass*>(type->CreateObject(owner));
+                    if(!t) continue;
+                    if(!t->Unlimbo(cell->GetCoordsWithBridge(),DirType::North)) {t->UnInit();continue;}
+                    t->Veterancy.SetVeteran();
+                    t->QueueMission(Mission::Guard,false);
+                    cardFlash(xy,"CHRONOTGB");
+                    ++added;
+                }
+            log("PaladinAid extra="+std::to_string(added));
+        }
     }
 }
 struct Reflection {hex::Key source,target;int damage;};
@@ -325,6 +373,47 @@ static int updateRunway(BuildingClass* b,bool granted) {
     }
     return granted && links.Capacity==8 ? 4 : 0;
 }
+static hex::Frame freezeRemaining(hex::House seat) {
+    const auto& session=gDriver->current();
+    const auto& ready=session.view(seat).skillReady;
+    auto it=ready.find("HX_A_CHR_23");
+    return it==ready.end()?0:std::max<hex::Frame>(0,it->second-session.frame());
+}
+// Use the mission cameo only as an input device. Never launch the EMPulse
+// payload or adjust the shared mission superweapon type.
+static void syncFreeze(hex::House seat,AlliedSeat& a) {
+    if(!a.freezeCameo && !a.has("HX_A_CHR_23")) return;
+    auto* owner=gHouses[seat];
+    auto* type=SuperWeaponTypeClass::Find("TimeFreezeSpecial");
+    if(!type) return;
+    auto* sw=owner->Supers.GetItemOrDefault(type->ArrayIndex);
+    if(!sw) return;
+    if(!a.has("HX_A_CHR_23")) {
+        if(a.freezeCameo && sw->IsPresent) {SuperClass::ShowTimers.Remove(sw);sw->ResetRechargeTime();sw->Lose();}
+        a.freezeCameo=false;
+        return;
+    }
+    const int left=int(freezeRemaining(seat));
+    const int period=gCatalog->at("HX_A_CHR_23").activeCooldown;
+    bool redraw=false;
+    if(!sw->IsPresent) {
+        if(!sw->Grant(true,false,false)) return;
+        a.freezeCameo=true;
+        sw->SetRechargeTime(period);
+        if(owner->IsCurrentPlayer()) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
+        redraw=true;
+    }
+    if(!a.freezeCameo) return;
+    // The campaign type has ShowTimer=no. Register this instance only.
+    SuperClass::ShowTimers.AddUnique(sw);
+    if(sw->IsReady!=(left==0) || redraw) {
+        sw->SetCharge(left?0:100);
+        sw->SetReadiness(!left);
+        redraw=true;
+    }
+    if(left && sw->RechargeTimer.GetTimeLeft()!=left) sw->RechargeTimer.Start(left);
+    if(redraw && owner->IsCurrentPlayer()) SidebarClass::Instance.RepaintSidebar(1);
+}
 static void processPowers(hex::Frame now) {
     protectArrivals(now);
     tickZones(now);
@@ -342,27 +431,55 @@ static void processPowers(hex::Frame now) {
     for(size_t h=0;h<gHouses.size();++h) {
         auto* owner=gHouses[h];
         auto& a=alliedSeats[h];
-        if(a.cards.empty() && !a.docksAdded && !a.paladinReady) {
+        syncFreeze(hex::House(h),a);
+        if(a.cards.empty() && !a.docksAdded && !a.paladinReady && !a.futureReady) {
             bool expanded=false;
             for(auto* b:owner->Buildings) if(operational(b) && b->RadioLinks.Capacity==8 &&
                 hex::runtime::alliedAirfield(b->Type->ID)) {expanded=true;break;}
             if(!expanded) continue;
         }
-        if(a.has("HX_EU_INF_11") || a.paladinReady) {
-            auto* tank=UnitTypeClass::Find("PANTHER");
-            const bool ready=tank && cardLicense(int(h),tank);
-            if(ready!=a.paladinReady) {
-                a.paladinReady=ready;
-                Research::Detail::installBuildLimitChecks();
-                owner->RecheckTechTree=true;
-                if(ready && owner->IsCurrentPlayer() && SidebarClass::Instance.AddCameo(AbstractType::UnitType,tank->ArrayIndex))
-                    SidebarClass::Instance.RepaintSidebar(1);
-                log("paladin house="+std::to_string(h)+" ready="+std::to_string(ready));
+        auto refreshTank=[&](const char* model,bool& available) {
+            // Resolve the sidebar slot by the loaded model ID, including mission-only units.
+            auto* tank=UnitTypeClass::Find(model);
+            const bool ready=tank && std::string_view(tank->ID)==model && cardLicense(int(h),tank);
+            if(ready==available) return;
+            if(ready && std::string_view(model)=="PANTHER") {
+                // PANTHER is a delivery-only type with no Owner entry.
+                // Supply factory compatibility while retaining TechLevel=11.
+                auto* factory=BuildingTypeClass::Find("GAWEAP");
+                if(factory) tank->OwnerFlags|=factory->OwnerFlags;
             }
+            int slot=0;
+            for(auto* candidate:UnitTypeClass::Array) {
+                if(candidate==tank) break;
+                ++slot;
+            }
+            if(ready && UnitTypeClass::Array.GetItemOrDefault(slot)!=tank) return;
+            available=ready;
+            Research::Detail::installBuildLimitChecks();
+            owner->RecheckTechTree=true;
+            if(ready && owner->IsCurrentPlayer() && SidebarClass::Instance.AddCameo(AbstractType::UnitType,slot))
+                SidebarClass::Instance.RepaintSidebar(1);
+            log("license "+std::string(model)+" house="+std::to_string(h)+" slot="+std::to_string(slot)+" ready="+std::to_string(ready));
+        };
+        if(a.has("HX_EU_INF_11") || a.paladinReady) refreshTank("PANTHER",a.paladinReady);
+        if(a.has("HX_PA_ROB_11") || a.futureReady) refreshTank("AHVYBOT",a.futureReady);
+        if(a.has("HX_US_SAT_20")) for(auto* sw:owner->Supers) {
+            if(!sw || !sw->Type || std::string_view(sw->Type->ID)!="MercurySpecial") continue;
+            const int period=mercuryPeriod(sw,int(h));
+            a.mercuryPeriodTicks=sw->IsPresent?period:0;
+            // Ares may spend the charge without a Launch event. Look for a
+            // full native recharge reset and merge it with any observed cast.
+            if(a.mercuryReady && sw->IsPresent && !sw->IsReady && !sw->IsSuspended &&
+               sw->RechargeTimer.GetTimeLeft()>=sw->Type->RechargeTime-3) {
+                const auto queued=std::any_of(alliedPowers.begin(),alliedPowers.end(),[&](const auto& p){
+                    return p.seat==int(h) && p.index==sw->Type->ArrayIndex;
+                });
+                if(!queued) spendMercury(sw,a,int(h));
+            }
+            a.mercuryReady=sw->IsPresent && sw->IsReady;
+            a.reserve.advance(sw->IsPresent,a.mercuryReady && !sw->IsSuspended && !owner->HasLowPower(),period);
         }
-        if(a.has("HX_US_SAT_20")) for(auto* sw:owner->Supers)
-            if(sw && sw->Type && std::string_view(sw->Type->ID)=="MercurySpecial")
-                a.reserve.advance(sw->IsPresent,sw->IsReady && !sw->IsSuspended && !owner->HasLowPower(),mercuryPeriod(sw,int(h)));
         if(gameCards.minerBonus[h]) {owner->GiveMoney(gameCards.minerBonus[h]);gameCards.minerBonus[h]=0;}
         if(a.has("HX_A_CHR_04") && owner->HasLowPower()) {
             bool platform=false;

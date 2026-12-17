@@ -19,6 +19,9 @@ static bool panelReady() {
 static hex::ui::Rect testButton(const hex::ui::Layout& l) {
     return {l.tab.x-112,l.tab.y,104,l.tab.h};
 }
+static hex::ui::Rect freezeButton(const hex::ui::Layout& l) {
+    return {l.tab.x+l.tab.w-162,l.tab.y+l.tab.h+6,162,25};
+}
 static bool testAvailable() {
     return !gPanel.visible && !(gDriver->current().view(gLocal).used & hex::TestUsed) && !gNotice.bright(GetTickCount64());
 }
@@ -95,28 +98,62 @@ void drawPanel() {
                 bar(xy.X-3,xy.Y-1,7,3,cyan);
             }
         }
-        if(!gCryoFields.empty()) {
-            auto* anim=AnimTypeClass::Find("CRYOD1");
+        auto animate=[&](CellStruct pos,const char* name,int tick) {
+            auto* anim=AnimTypeClass::Find(name);
             auto* shp=anim?anim->GetImage():nullptr;
-            auto* ice=shp?shp->GetData():nullptr;
-            if(ice && ice->Frames>0) for(const auto& field:gCryoFields) {
-                if(now>=field.expire) continue;
-                const int r=std::max(1,field.shot.cloud.radius-1);
-                for(auto delta:std::array<CellStruct,5>{{{0,0},{1,0},{-1,0},{0,1},{0,-1}}})
-                    sprite({short(field.x+r*delta.X),short(field.y+r*delta.Y)},ice,FileSystem::ANIM_PAL,
-                        int(now+5+delta.X*2+delta.Y*3));
+            if(shp) sprite(pos,shp->GetData(),FileSystem::ANIM_PAL,tick);
+        };
+        for(const auto& a:alliedSeats) if(a.freezeFxEnd>now) {
+            const int tick=int(now+76-a.freezeFxEnd);
+            for(auto* t:TechnoClass::Array) {
+                if(!usable(t) || !t->IsClearlyVisibleTo(gHouses[gLocal]) || !frozen(t)) continue;
+                const auto pos=t->GetMapCoords();
+                if(tick<18) animate(pos,"THORING",tick);
+                animate(pos,"SPHERE",tick/2);
+            }
+            break;
+        }
+        for(const auto& field:gCryoFields) {
+            if(now>=field.expire) continue;
+            const int tick=int(now+1+field.shot.cloud.duration-field.expire);
+            const int r=std::max(1,field.shot.cloud.radius-1);
+            int i=0;
+            for(auto d:std::array<CellStruct,5>{{{0,0},{1,0},{-1,0},{0,1},{0,-1}}}) {
+                static constexpr const char* clouds[]={"CRCLOUD1B","CRCLOUD2B","CRCLOUD3B"};
+                animate({short(field.x+r*d.X),short(field.y+r*d.Y)},clouds[i%3],tick/2+5*i);
+                ++i;
             }
         }
+        for(const auto& field:recalls) {
+            if(field.until<=now) continue;
+            const int tick=int(now+225-field.until);
+            animate(field.cell,tick<18?"BCKWRPX":"BCKWRPFX",tick/2);
+        }
+        for(const auto& burn:burns)
+            if(now>=burn.start && now<burn.start+150) animate(burn.center,"MERCCHAR",int(now-burn.start));
         for(const auto& fx:gameCards.pulses) {
             if(now<fx.start || now>=fx.end) continue;
-            const char* name=nullptr;
-            switch(fx.effect) {
-            case hex::Effect::Debt: name="FIREPOWR"; break;
+            const char* name=fx.animation;
+            if(!name) switch(fx.effect) {
+            case hex::Effect::Loot:
             case hex::Effect::Immortal: name="MONEY"; break;
+            case hex::Effect::Debt: name="FIREPOWR"; break;
             case hex::Effect::Mantis: name="HEALALL"; break;
             case hex::Effect::DeathMarch: name="ORANGESMOKE"; break;
             case hex::Effect::AirSupremacy: name="VETERAN"; break;
             default: continue;
+            }
+            if(fx.amount>0) {
+                auto* cell=MapClass::Instance.TryGetCellAt(fx.cell);
+                if(!cell || cell->IsShrouded() || cell->IsFogged()) continue;
+                auto pos=cell->GetCoordsWithBridge();
+                Point2D xy{};
+                if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) continue;
+                const int x=xy.X-23, y=xy.Y-30-int(now-fx.start);
+                TacticalClass::Instance->RegisterDirtyArea({x,y,108,23},false);
+                const auto label="+$"+std::to_string(fx.amount);
+                text(x+1,y+1,104,17,color(5,32,12),label);
+                text(x,y,104,17,color(132,255,142),label);
             }
             auto* anim=AnimTypeClass::Find(name);
             auto* shp=anim?anim->GetImage():nullptr;
@@ -146,6 +183,12 @@ void drawPanel() {
     if(!gPanel.visible) {
         int y=l.tab.y+l.tab.h+6;
         const int right=l.tab.x+l.tab.w;
+        if(alliedSeats[gLocal].has("HX_A_CHR_23")) {
+            const auto left=freezeRemaining(gLocal);
+            button(freezeButton(l),"时空冻结  "+(left?hex::ui::countdown(left):std::string("就绪")),
+                !left && !gPanel.pending,cyan);
+            y+=27;
+        }
         const auto beat=hex::ui::nextBeat(now);
         if(!beat.empty()) {
             hex::ui::Rect timer{l.tab.x,y,l.tab.w,23};
@@ -182,6 +225,16 @@ void drawPanel() {
             }
         }
         if(testAvailable()) button(testButton(l),"测试 +30",!gPanel.pending,gold);
+        const auto& seat=alliedSeats[gLocal];
+        if(seat.has("HX_US_SAT_20") && seat.mercuryPeriodTicks>0) {
+            const int pct=std::min(100,int(100LL*seat.reserve.ticks/seat.mercuryPeriodTicks));
+            const int n=seat.mercuryReady?(pct==100?2:1):0;
+            box({right-172,y,172,25},color(10,26,39),color(48,91,113));
+            text(right-165,y+2,164,14,n==2?gold:cyan,"墨丘利  "+std::to_string(n)+"/2"+
+                (n==1?"   储备 "+std::to_string(pct)+"%":""));
+            if(pct) bar(right-170,y+21,168*pct/100,2,gold);
+            y+=27;
+        }
         const int facility=session.query(gLocal,hex::Category::Production).buildTimeBP;
         if(facility<10000) {
             box({right-156,y,156,23},color(10,26,39),color(48,91,113));
@@ -370,6 +423,13 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
     const auto l=panelLayout();
     const auto p=WWMouseClass::Instance->XY1;
+    if(!gPanel.visible && alliedSeats[gLocal].has("HX_A_CHR_23") && freezeButton(l).contains(p.X,p.Y)) {
+        if(msg==WM_LBUTTONDOWN && !gPaused && !gPanel.pending && !freezeRemaining(gLocal)) {
+            gCaptured=true;
+            gPanel.pending=hex::Intent{gLocal,gView.sequence,hex::Operation::Activate,0,0,1};
+        }
+        return msg!=WM_MOUSEMOVE;
+    }
     if(testAvailable() && testButton(l).contains(p.X,p.Y)) {
         if(msg==WM_LBUTTONDOWN && !gPaused && !gPanel.pending) {
             gCaptured=true;

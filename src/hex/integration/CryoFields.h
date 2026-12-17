@@ -7,6 +7,8 @@ namespace hex::runtime {
 struct CryoShot {
     House seat;
     CryoCloud cloud;
+    bool mine=false;
+    Key mineId=0;
 };
 inline CryoCloud cryoFor(const Catalog& catalog,const HouseState& owner,const Id& model,
                          const std::vector<Id>& traits) {
@@ -23,6 +25,10 @@ struct CryoField {
     Frame expire;
     CryoField(CryoShot source,int cx,int cy,Frame frame)
         :shot(source),x(cx),y(cy),expire(frame+1+source.cloud.duration) {}
+    bool damageDue(Frame now) const {
+        const auto start=expire-shot.cloud.duration;
+        return shot.mine && now>=start && now<expire && (now-start)%TicksPerSecond==0;
+    }
     bool contains(Frame now,int cx,int cy,bool enemy,bool mobile) const {
         if(!enemy || !mobile || now>=expire || now<expire-shot.cloud.duration) return false;
         const int dx=cx-x,dy=cy-y,r=shot.cloud.radius;

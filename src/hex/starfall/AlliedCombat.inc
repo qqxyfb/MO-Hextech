@@ -3,7 +3,10 @@ struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
     bool station=false;
     int docksAdded=0;
-    bool paladinReady=false;
+    bool paladinReady=false,futureReady=false,mercuryReady=false;
+    int mercuryPeriodTicks=0;
+    bool freezeCameo=false;
+    hex::Frame freezeFxEnd=0;
     hex::runtime::SpareCharge reserve;
     CellStruct source{};
     int warpKind=0;
@@ -47,7 +50,7 @@ static bool isTower(std::string_view model) {
     return model=="GAPILL" || model=="GAGUN" || model=="NASAM" || model=="ATESLA";
 }
 static void healBy(TechnoClass* u,int points) {
-    if(!usable(u) || points<=0) return;
+    if(!usable(u) || points<=0 || gUnitMods[u->UniqueID].noHeal>gDriver->current().frame()) return;
     const auto hp=UnitHealth::read(u);
     if(hp.current>0 && hp.current<hp.maximum) {
         UnitHealth::heal(u,hp.current+std::min(points,hp.maximum-hp.current));
@@ -71,6 +74,7 @@ struct AlliedHit {
     hex::Key id;
     int amount;
     bool purge;
+    bool erase=false;
 };
 struct SecondaryBatch {
     int seat;
@@ -123,9 +127,6 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
         if(a.has("HX_EU_ARM_23")) {chain=4;chainPercent=60;}
         else if(a.has("HX_EU_ARM_12")) chain=2;
     }
-    const bool prism=id=="SREF" && a.has("HX_EU_ARM_10") &&
-        (weapon=="Comet" || weapon=="SuperComet" || b->Type->ShrapnelCount==5);
-    if(prism) chain=2;
     if(id=="ENFO" || (id=="ATESLA" && weapon.find("Support")==weapon.npos)) {
         if(a.has("HX_A_DEF_20")) {chain=3;chainPercent=80;}
         else if(a.has("HX_A_DEF_10")) {chain=2;chainPercent=70;}
@@ -136,9 +137,9 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
        std::string_view(u->Transporter->GetTechnoType()->ID)=="BFRT" &&
        alliedFor(u->Transporter->Owner).has("HX_PA_ARM_21")) radius=256;
     if(isIFV(id) && u->Passengers.NumPassengers && !support && b->Health>0) {
-        if(a.has("HX_A_IFV_20")) {radius=256;percent=70;}
-        else if(a.has("HX_A_IFV_11")) radius=256;
-        else if(a.has("HX_A_IFV_02")) {radius=128;percent=30;}
+        const bool second=a.has("HX_A_IFV_11"),ultimate=a.has("HX_A_IFV_20");
+        radius=hex::runtime::ifvRadius(a.has("HX_A_IFV_02"),second,ultimate);
+        percent=ultimate?70:second?50:30;
     }
     if(!radius && !chain) return;
     std::vector<AlliedHit> hits;
@@ -172,9 +173,15 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     std::sort(candidates.begin(),candidates.end());
     for(auto [dist,key]:candidates) {
         if(!chain--) break;
-        if(prism) if(auto* victim=findLive(key))
-            GameCreate<LaserDrawClass>(pos,victim->GetCenterCoords(),ColorStruct{123,123,163},
+        if(id=="ENFO" || id=="ATESLA") if(auto* victim=findLive(key))
+        {
+            auto* w=b->WeaponType;
+            if(w && w->IsLaser)
+                GameCreate<LaserDrawClass>(pos,victim->GetCenterCoords(),w->LaserInnerColor,
+                    w->LaserOuterColor,w->LaserOuterSpread,std::max(1,int(w->LaserDuration)));
+            else GameCreate<LaserDrawClass>(pos,victim->GetCenterCoords(),ColorStruct{123,123,163},
                 ColorStruct{155,255,255},ColorStruct{155,255,255},25);
+        }
         hits.push_back({key,std::max(1,b->Health*chainPercent/100),false});
     }
     if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits)});
@@ -224,7 +231,16 @@ static void resolveSecondaryHits() {
         for(auto hit:batch.hits) if(auto* t=findLive(hit.id)) {
             auto* attacker=findLive(batch.source);
             if(attacker && attacker->Owner!=owner) attacker=nullptr;
-            if(hit.purge) {
+            if(hit.erase) {
+                if(!attacker || !opponents(owner,t->Owner) || t->TemporalTargetingMe ||
+                   t->IsIronCurtained() || !t->GetTechnoType()->Warpable || !attacker->TemporalImUsing ||
+                   !attacker->TemporalImUsing->Target || !attacker->IsCloseEnough(t,0)) continue;
+                const auto key=t->UniqueID;
+                erasedUnits.insert(key);
+                int lethal=UnitHealth::read(t).maximum;
+                t->ReceiveDamage(&lethal,0,wh,attacker,true,false,owner);
+                if(findLive(key)) erasedUnits.erase(key);
+            } else if(hit.purge) {
                 if(attacker && t->WhatAmI()==AbstractType::Building)
                     static_cast<BuildingClass*>(t)->KillOccupants(attacker);
             } else if(hit.amount<0) {
@@ -238,7 +254,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if(!usable(u)) return;
     const auto& a=alliedFor(u->Owner);
     const std::string_view id=type->ID;
-    if((id=="SIEG" && a.has("HX_EU_INF_20")) || (id=="CHRTNK" && a.has("HX_EU_ARM_11"))) {
+    if((id=="SIEG" && a.has("HX_EU_INF_20")) || (id=="CHRTNK" && a.has("HX_EU_ARM_11") && !a.has("HX_EU_ARM_22"))) {
         auto& reload=u->ReloadTimer;
         int left=reload.GetTimeLeft();
         if(left>state.reloadLeft && u->Ammo==0) reload.TimeLeft-=left*(id=="SIEG"?30:50)/100;
@@ -376,9 +392,14 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if(id=="JUMPJET" && now<a.airUntil) stats.firepowerBP+=2000;
     if(u->WhatAmI()==AbstractType::Aircraft && now<a.airUntil) stats.firepowerBP+=2000;
     if(isTower(id) && a.has("HX_EU_DEF_21")) {
-        if(!state.cloakGranted && !u->Cloakable) {u->Cloakable=true; state.cloakGranted=true;}
-        if(now<state.revealUntil) u->CloakDelayTimer.Start(int(state.revealUntil-now));
-        else if(!u->IsUnderEMP() && u->CloakState==CloakState::Uncloaked) u->Cloak(false);
+        // Allow native target acquisition and decloak before the first shot.
+        if(hex::runtime::holdTowerVisible(u->Target!=nullptr,state.revealUntil,now)) {
+            if(state.cloakGranted) {u->Cloakable=false;state.cloakGranted=false;}
+            if(u->CloakState==CloakState::Cloaked || u->CloakState==CloakState::Cloaking) u->Uncloak(false);
+            u->CloakDelayTimer.Start(std::max(2,int(state.revealUntil-now)));
+        } else if(!u->IsUnderEMP() && !u->Cloakable) {
+            u->Cloakable=true; state.cloakGranted=true;
+        }
     } else if(state.cloakGranted) {
         u->Cloakable=false; state.cloakGranted=false; u->Uncloak(false);
     }
@@ -399,8 +420,6 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
         if(hex::runtime::alliedFlier(id) && to->IsInAir() && a.has("HX_A_AIR_01")) bonus+=15;
         if(id=="PANTHER" && a.has("HX_EU_INF_22") && wh && std::string_view(wh->ID).find("JAGDWH")==0)
             damage=damage*300/180;
-        if(id=="SREF" && a.has("HX_EU_ARM_20") && wh && std::string_view(wh->ID)=="ParadoxPrismWH")
-            damage=damage*60/100;
         if(d.has("HX_A_AIR_20") && to->IsInAir() && gCatalog->at("HX_A_AIR_20").target.matches(std::string(victim),{})) {
             for(int i=0;i<2;++i) {
                 auto* mount=from->GetWeapon(i);
@@ -423,6 +442,21 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
     }
     return std::max(1,damage);
 }
+// Defer until after the aircraft has spent the shot. Multiple kills from one
+// missile cannot overfill the single-ammo magazine.
+static std::set<hex::Key> eagleReloads;
+static void reloadEagles() {
+    for(auto key:eagleReloads) if(auto* u=findLive(key)) {
+        auto* type=u->GetTechnoType();
+        if(std::string_view(type->ID)!="BEAG" || !alliedFor(u->Owner).has("HX_PA_CRYO_12")) continue;
+        u->Ammo=std::max(u->Ammo,type->Ammo);
+        u->RearmTimer.Start(0);
+        u->ReloadTimer.Start(0);
+        cardFlash(u->GetMapCoords(),"CRYOD2");
+        log("eagle reload id="+std::to_string(key)+" ammo="+std::to_string(u->Ammo));
+    }
+    eagleReloads.clear();
+}
 static void alliedKill(TechnoClass* k,TechnoClass* v) {
     if(!k || !k->GetTechnoType() || !opponents(k->Owner,v->Owner)) return;
     auto& a=alliedSeats[seatOf(k->Owner)];
@@ -433,7 +467,7 @@ static void alliedKill(TechnoClass* k,TechnoClass* v) {
         if(a.has("HX_A_AIR_20")) a.airUntil=now+75;
         if((id=="AERO" || id=="AERO2") && a.has("HX_US_ARM_22")) k->RearmTimer.Start(0);
     }
-    if(id=="BEAG" && a.has("HX_PA_CRYO_12")) k->RearmTimer.Start(0);
+    if(id=="BEAG" && a.has("HX_PA_CRYO_12")) eagleReloads.insert(k->UniqueID);
     if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
         auto& m=gUnitMods[k->UniqueID];
         if(m.nextRound<=now && m.rounds<4) {

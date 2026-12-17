@@ -5,7 +5,22 @@
  bool useLicensedProduction(const HouseClass* house,TechnoTypeClass* type) {
 -    return hasProductionLicense(house,type) && type->FindFactory(true,false,false,house);
 +    const bool card=HexRuntime::licensed(house,type);
-+    if(card && !strcmp(type->ID,"PANTHER")) return true; // cardLicense already requires a live GAWEAP
++    if(card && (!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT"))) return true; // cardLicense already requires a live GAWEAP
 +    return (card || hasProductionLicense(house,type)) && type->FindFactory(true,false,false,house);
  }
  bool sidebarTech(int player,const std::string& id,int source) {
+@@ -232,2 +234,4 @@
+ CanBuildResult __fastcall checkLicensedProduction(const HouseClass* house,void*,TechnoTypeClass* type,bool limitsOnly,bool queued) {
++    if(type && !strcmp(type->ID,"PANTHER") && HexRuntime::licensed(house,type))
++        return CanBuildResult::Buildable;
+     PlacementRotations::CountScope counts(house);
+@@ -252,3 +257,4 @@
+     if(!type) return check(house,type);
++    if(!strcmp(type->ID,"PANTHER") && HexRuntime::licensed(house,type)) return false;
+     PlacementRotations::CountScope counts(house);
+     if(parentLimitReached(house,type,false)) return true;
+@@ -302,3 +308,4 @@
+ DEFINE_HOOK(0x4F787C,SF_NativeProductionLicense,7) {
+     auto house=R->EBP<HouseClass*>();auto type=R->Stack<TechnoTypeClass*>(0x4C);
++    if(!strcmp(type->ID,"PANTHER") && HexRuntime::licensed(house,type)) return 0x4F7BE3;
+     int adjusted=adjustedBuildLimit(house,type,ScopedLimit::original(type));

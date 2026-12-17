@@ -23,7 +23,13 @@
 +    }
      // Scripted projectiles and casterless queued effects retain their firing house.
      // Forward it to native area damage as well as passive grants, so ally and
-@@ -185,5 +193,5 @@
+@@ -184,6 +192,11 @@
++// FireDeathWeapon(this, additionalDamage). Skip only the erased instance.
++DEFINE_HOOK(0x70D690,HX_ErasedDeathWeapon,5) {
++    return HexRuntime::erasedSource(R->ECX<TechnoClass*>()) ? 0x70D732 : 0;
++}
++
+ void queueDeath(TechnoClass* victim,TechnoClass* killer) {
      HexRuntime::onDestroyed(victim,killer);
      vector<string> deathSkills;
 -    if(victim && interested(victim,"ondeath",&deathSkills) && reportedDeaths.insert(victim->UniqueID).second) {
@@ -138,3 +144,14 @@
 +}
  SYRINGE_HANDSHAKE(info) {
      if(!info || info->cbSize<sizeof(SyringeHandshakeInfo)) return E_INVALIDARG;
+--- a/modules/ActSp/AirShrapnel.cpp
++++ b/modules/ActSp/AirShrapnel.cpp
+@@ -1,2 +1,3 @@
+ #include "ActSp.h"
++#include "../../src/hex/starfall/HexRuntime.h"
+ #include <AircraftTrackerClass.h>
+@@ -89,3 +90,4 @@
+ DEFINE_HOOK(0x46A32E, ActSp_AirShrapnel_Count, 8) {
++    R->ESI(HexRuntime::cometShards(R->EDI<BulletClass*>(),R->ESI<int>()));
+     if(!current || current->parent != R->EDI<BulletClass*>()) return 0;
+     int count = R->ESI<int>();

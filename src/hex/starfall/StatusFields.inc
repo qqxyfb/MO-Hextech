@@ -29,7 +29,7 @@ static std::optional<hex::runtime::CryoShot> cryoSource(void* ptr) {
     const auto cloud=hex::runtime::cryoFor(*gCatalog,gDriver->current().view(owner),type->ID,
         hex::productTraits(categoryOf(type),productTags(seat,type)));
     if(!cloud.active()) return {};
-    return hex::runtime::CryoShot{owner,cloud};
+    return hex::runtime::CryoShot{owner,cloud,std::string_view(type->ID)=="GACRYO",source->UniqueID};
 }
 static void addCryo(const hex::runtime::CryoShot& shot,const void* coords) {
     if(!coords || gState!=State::Active || !gDriver || shot.seat>=gHouses.size()) return;
@@ -38,8 +38,12 @@ static void addCryo(const hex::runtime::CryoShot& shot,const void* coords) {
     const auto cell=CellClass::Coord2Cell(pos);
     const auto frame=gDriver->current().frame();
     for(auto it=gCryoFields.rbegin();it!=gCryoFields.rend();++it) {
+        if(shot.mine && it->shot.mine && shot.mineId==it->shot.mineId) return;
         if(it->shot.seat==shot.seat && it->x==cell.X && it->y==cell.Y &&
-           it->expire==frame+1+shot.cloud.duration) return;
+           it->expire==frame+1+shot.cloud.duration) {
+            if(shot.mine) it->shot=shot;
+            return;
+        }
     }
     gCryoFields.emplace_back(shot,cell.X,cell.Y,frame);
     if(gStatusLogs<60) {

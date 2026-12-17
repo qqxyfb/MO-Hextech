@@ -48,7 +48,7 @@ static void updateFieldUnit(TechnoClass* unit,TechnoTypeClass* type,const hex::S
             inf?rules->SelfHealInfantryFrames:rules->SelfHealUnitFrames,
             inf?rules->SelfHealInfantryAmount:rules->SelfHealUnitAmount,hp.current,hp.maximum);
         if(delta) {
-            UnitHealth::heal(unit,hp.current+delta);
+            if(gUnitMods[unit->UniqueID].noHeal<=gDriver->current().frame()) UnitHealth::heal(unit,hp.current+delta);
             unit->MarkForRedraw();
             if(traceEnabled) log("recover type="+std::string(type->ID)+" id="+std::to_string(unit->UniqueID)+
                 " hp="+std::to_string(hp.current)+" delta="+std::to_string(delta)+" frame="+std::to_string(now));

@@ -16,11 +16,11 @@
 @@ -1310,4 +1311,18 @@
  }
  
-+/* Keep the original information policy for enemies and neutrals. */
++/* Read actual scaled HP for any unit already visible in the panel. */
 +static int Up_Health(void* o, void* type, int* current, int* maximum)
 +{
 +    hxdisplay::Health hp{};
-+    if (!Up_TipBasic(o) && hxdisplay::read(HexDisplay(), o, hp)) {
++    if (hxdisplay::read(HexDisplay(), o, hp)) {
 +        *current = hp.current;
 +        *maximum = hp.maximum;
 +        return hp.maximum - hp.base;
@@ -42,6 +42,10 @@
 -    st->hpMax = *(int*)((char*)type + OFF_TYPE_STRENGTH);
      if (st->hpMax <= 0) st->hpMax = st->hpCur;
      /* 折算满血 = 满血 × 老兵护甲 × 护甲倍率; 两个 ∞ 哨兵都不写括号里的数。 */
+@@ -2424,2 +2437,2 @@
+-    if (!basic && st->pctFire)
++    if (st->pctFire)
+     {
 @@ -2430,5 +2443,5 @@
          nl++;
      }
@@ -52,7 +56,7 @@
 @@ -2437,4 +2450,14 @@
                      ? Up_NumPair(left[nl], UP_TIP_LINE_CAP, st->hpCur, st->hpMax)
                      : Up_Num(left[nl], UP_TIP_LINE_CAP, st->hpMax);
-+        if (!basic && st->hpDelta && leftN[nl] <= UP_TIP_LINE_CAP - 16) {
++        if (st->hpDelta && leftN[nl] <= UP_TIP_LINE_CAP - 16) {
 +            int n = leftN[nl];
 +            left[nl][n++] = L' ';
 +            left[nl][n++] = L'(';
@@ -62,8 +66,14 @@
 +            left[nl][n] = 0;
 +            leftN[nl] = n;
 +        }
-         rightN[nl] = basic ? 0 : Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
+-        rightN[nl] = basic ? 0 : Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
++        rightN[nl] = Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
                                               st->pctHp, st->hpBoost, 0);
+@@ -2447,3 +2470,3 @@
+         leftN[nl] = Up_AppMilli(left[nl], UP_TIP_LINE_CAP, st->spdBase);
+-        rightN[nl] = basic ? 0 : Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
++        rightN[nl] = Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
+                                              st->pctSpeed, st->spdMilli, 1);
 @@ -3102,10 +3125,9 @@
      if (!e || !e->obj || !e->type) return;
      adv = g_G->adv;

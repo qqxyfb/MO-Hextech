@@ -2,7 +2,7 @@
 // fail transiently. Retain the exact unresolved request, never replay cash.
 static void pulse(CellStruct cell,hex::Effect effect,hex::Frame now,int duration=35) {
     auto& list=gameCards.pulses;
-    if(list.size()>=32) list.erase(list.begin());
+    if(list.size()>=128) list.erase(list.begin());
     list.push_back({cell,now,now+std::max(1,duration),effect});
 }
 static void showTrigger(const hex::TriggerCue& cue,hex::Frame frame) {
@@ -11,8 +11,17 @@ static void showTrigger(const hex::TriggerCue& cue,hex::Frame frame) {
     switch(cue.effect) {
     case hex::Effect::Debt:
         pulse(cell,cue.effect,frame); break;
+    case hex::Effect::Loot:
     case hex::Effect::Immortal:
-        pulse(cell,cue.effect,frame); break;
+        if(cue.value>0) {
+            for(auto& fx:gameCards.pulses) if(fx.amount && fx.cell==cell && fx.start==frame) {
+                fx.amount+=cue.value;
+                return;
+            }
+            pulse(cell,cue.effect,frame,32);
+            gameCards.pulses.back().amount=cue.value;
+        }
+        break;
     case hex::Effect::DeathMarch:
         pulse(cell,cue.effect,frame,cue.value); break;
     default: return;
@@ -211,6 +220,7 @@ static void dispatchEvents(hex::Frame now) {
                 gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
         } else if(e.kind=="ActiveSkill") {
             if(e.subject=="TimeFreeze") {
+                alliedSeats[e.house].freezeFxEnd=now+76;
                 for(auto* t:TechnoClass::Array) if(usable(t) && t->WhatAmI()!=AbstractType::Building &&
                    opponents(gHouses[e.house],t->Owner)) gUnitMods[t->UniqueID].frozenUntil=now+76;
             }

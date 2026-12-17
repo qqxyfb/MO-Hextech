@@ -36,6 +36,7 @@ void* alliedMount(void* unit,int slot);
 bool frozen(void* unit);
 void alliedPower(void* power,const void* target);
 void shotCommitted(void* unit);
+int cometShards(void* projectile,int count);
 int alliedSpread(void* projectile,int percent);
 void alliedBlast(void* bullet,const void* coords);
 void onLaunch(unsigned id,void* firer);

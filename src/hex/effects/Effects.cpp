@@ -524,7 +524,11 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             ctx.victimCategory = loss.building ? Category::Building :
                 (loss.aircraft ? Category::Aircraft : loss.infantry ? Category::Infantry : Category::Vehicle);
             const auto mods = death(House(-1), h, ctx);
-            if (mods.refundBP > 0) out.cashDelta[h] += int64_t(loss.paid) * mods.refundBP / 10000;
+            if (mods.refundBP > 0) {
+                const int refund=int(int64_t(loss.paid)*mods.refundBP/10000);
+                out.cashDelta[h]+=refund;
+                if(refund>0) out.cues.push_back({h,Effect::Loot,loss.x,loss.y,refund});
+            }
         }
         if (loss.infantry) continue; // Vehicle death effects never apply to infantry.
         if (loss.building) {
@@ -573,7 +577,9 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
         if (const Grant* lg = grantOf(p, Effect::Loot)) {
             const Params& pr = paramsOf(p, *lg);
             const int pct = k.building ? pr.v2 : pr.v1;
-            out.cashDelta[h] += int64_t(k.cost) * pct / 10000;
+            const int reward=int(int64_t(k.cost)*pct/10000);
+            out.cashDelta[h]+=reward;
+            if(reward>0 && k.x>=0 && k.y>=0) out.cues.push_back({h,Effect::Loot,k.x,k.y,reward});
         }
         if (!k.building && k.t3 && !k.epic && !k.type.empty() &&
             std::find(p.killedTypes.begin(), p.killedTypes.end(), k.type) == p.killedTypes.end()) {

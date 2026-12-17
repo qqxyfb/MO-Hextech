@@ -12,7 +12,7 @@ static void boardGunner(InfantryClass* rider,UnitClass* requested=nullptr) {
        !host->Type->Gunner || host->Passengers.NumPassengers!=1 || host->IsInAir() ||
        host->IsImmobilized || host->IsSinking || host->CurrentMission==Mission::Unload ||
        !around(rider->GetMapCoords(),host->GetMapCoords(),2) ||
-       rider->Type->Size()>host->Type->SizeLimit || !host->Passengers.FirstPassenger ||
+       static_cast<TechnoTypeClass*>(rider->Type)->Size>host->Type->SizeLimit || !host->Passengers.FirstPassenger ||
        !alliedFor(host->Owner).has("HX_A_IFV_21")) return;
     auto* first=host->Passengers.FirstPassenger;
     if(!rider->Limbo()) return;
@@ -42,49 +42,45 @@ static int secondWeapon(TechnoClass* host) {
     }
     return -1;
 }
-// Each helper has its own native beam. Keep only IDs between frames and
-// never replace the primary TemporalImUsing owned by the infantry.
-static std::map<hex::Key,hex::Key> helperBeams;
+// Only the engine owns TemporalClass. Track the second target by stable ID.
+// Accumulate half of the actual primary progress including card acceleration.
+struct SecondErase {hex::Key main=0,target=0; int last=0,progress=0;};
+static std::map<hex::Key,SecondErase> secondErases;
 static void secondBeam(TechnoClass* u,TemporalClass* primary) {
-    if(helperBeams.count(u->UniqueID) || !primary || !primary->Target ||
-       !alliedFor(u->Owner).has("HX_A_CHR_22")) return;
-    TechnoClass* best=nullptr;
-    for(auto* t:TechnoClass::Array) {
-        if(!usable(t) || t==primary->Target || !opponents(u->Owner,t->Owner) ||
-           !t->GetTechnoType()->LegalTarget || !t->GetTechnoType()->Warpable || t->TemporalTargetingMe ||
-           !t->IsClearlyVisibleTo(u->Owner) || t->IsInAir() || !u->IsCloseEnough(t,0) ||
-           !primary->CanWarpTarget(t)) continue;
-        if(!best || u->DistanceFrom(t)<u->DistanceFrom(best)) best=t;
+    if(!primary || !primary->Target || !alliedFor(u->Owner).has("HX_A_CHR_22")) return;
+    auto& state=secondErases[u->UniqueID];
+    const int left=primary->WarpRemaining;
+    auto valid=[&](TechnoClass* t) {
+        return usable(t) && t!=primary->Target && opponents(u->Owner,t->Owner) &&
+            t->GetTechnoType()->LegalTarget && t->GetTechnoType()->Warpable &&
+            !t->TemporalTargetingMe && !t->IsIronCurtained() && !t->IsInAir() &&
+            !t->Transporter && !t->WarpingOut && std::string_view(t->GetTechnoType()->ID)!="CLEG" &&
+            u->IsCloseEnough(t,0) && primary->CanWarpTarget(t);
+    };
+    auto* best=state.target?findLive(state.target):nullptr;
+    if(state.main!=primary->Target->UniqueID || !valid(best)) {
+        best=nullptr;
+        for(auto* t:TechnoClass::Array) if(valid(t) && t->IsClearlyVisibleTo(u->Owner) &&
+            (!best || u->DistanceFrom(t)<u->DistanceFrom(best))) best=t;
+        state={primary->Target->UniqueID,best?best->UniqueID:0u,left,0};
     }
     if(!best) return;
-    using Construct=TemporalClass*(__thiscall*)(void*,TechnoClass*);
-    auto* beam=reinterpret_cast<Construct>(0x71A4E0)(YRMemory::AllocateChecked(sizeof(TemporalClass)),u);
-    beam->Fire(best);
-    if(!beam->Target) {GameDelete(beam);return;}
-    beam->WarpPerStep=std::max(1,primary->WarpPerStep/2);
-    helperBeams.emplace(u->UniqueID,beam->UniqueID);
-}
-static void maintainBeams() {
-    for(auto it=helperBeams.begin();it!=helperBeams.end();) {
-        TemporalClass* beam=nullptr;
-        for(auto* entry:TemporalClass::Array) if(entry && entry->UniqueID==it->second) {beam=entry;break;}
-        auto* u=findLive(it->first);
-        if(beam && u && beam->Owner==u && u->TemporalImUsing && u->TemporalImUsing!=beam &&
-           u->TemporalImUsing->Target && beam->Target && u->IsCloseEnough(beam->Target,0) &&
-           opponents(u->Owner,beam->Target->Owner) && alliedFor(u->Owner).has("HX_A_CHR_22")) {
-            ++it;continue;
-        }
-        if(beam && (!beam->Owner || beam->Owner->TemporalImUsing!=beam)) {
-            if(beam->Target) beam->LetGo();
-            for(auto* live:TemporalClass::Array) if(live==beam && live->UniqueID==it->second) {
-                GameDelete(live);break;
-            }
-        }
-        it=helperBeams.erase(it);
+    state.progress+=std::max(0,state.last-left);
+    state.last=left;
+    const auto now=gDriver->current().frame();
+    if(now%8==0) GameCreate<LaserDrawClass>(u->GetCenterCoords(),best->GetCenterCoords(),
+        ColorStruct{90,160,255},ColorStruct{160,255,255},ColorStruct{100,180,255},9);
+    if(state.progress>=2*best->GetTechnoType()->Strength) {
+        secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,"Super",{{best->UniqueID,1,false,true}}});
+        state={};
     }
 }
 static void alliedOrders() {
-    maintainBeams();
+    std::erase_if(secondErases,[](const auto& pair){
+        auto* u=findLive(pair.first);
+        return !u || !u->TemporalImUsing || !u->TemporalImUsing->Target ||
+            !alliedFor(u->Owner).has("HX_A_CHR_22");
+    });
     std::vector<hex::Key> riders,moving;
     for(auto* u:TechnoClass::Array) {
         if(!usable(u)) continue;
@@ -102,6 +98,26 @@ static void alliedOrders() {
             if(a.has("HX_A_IFV_21") && (u->CurrentMission==Mission::Area_Guard ||
                u->CurrentMission==Mission::Enter || u->CurrentMission==Mission::Move)) riders.push_back(u->UniqueID);
         }
+        if(u->WhatAmI()==AbstractType::Unit && std::string_view(u->GetTechnoType()->ID)=="CHRTNK") {
+            auto& state=gUnitMods[u->UniqueID];
+            if(a.has("HX_EU_ARM_22")) {
+                const auto now=gDriver->current().frame();
+                auto& clip=state.clip;
+                clip.tick(now);
+                // Publish the clip after native DecreaseAmmo, before either firing path.
+                u->Ammo=clip.rounds;
+                u->ReloadTimer.Stop();
+                if(!state.clipActive) u->RearmTimer.Start(0);
+                else if(clip.ready && u->RearmTimer.GetTimeLeft()>std::max(0,int(clip.ready-now)))
+                    u->RearmTimer.Start(std::max(0,int(clip.ready-now)));
+                state.clipActive=true;
+            } else if(state.clipActive) {
+                state.clipActive=false;
+                state.clip={};
+                u->Ammo=std::min(u->Ammo,1);
+                if(!u->Ammo) u->StartReloading();
+            }
+        }
         if(u->CurrentMission==Mission::Move && u->WhatAmI()==AbstractType::Unit &&
            std::string_view(u->GetTechnoType()->ID)=="CHRTNK" && a.has("HX_EU_ARM_11") &&
            !u->IsUnderEMP() && !u->Deactivated && u->Ammo>0 && u->RearmTimer.GetTimeLeft()<=0)
@@ -110,13 +126,26 @@ static void alliedOrders() {
     for(auto key:riders) if(auto* t=findLive(key)) boardGunner(static_cast<InfantryClass*>(t));
     for(auto key:moving) if(auto* t=findLive(key)) {
         auto* u=static_cast<UnitClass*>(t);
-        if(!u->Locomotor || !u->Locomotor->Is_Moving()) continue;
+        if(!u->Locomotor || !u->Locomotor->Is_Moving() || frozen(u) ||
+           (u->TemporalImUsing && u->TemporalImUsing->Target)) continue;
+        auto* mount=u->GetWeapon(0);
+        auto* gun=mount?mount->WeaponType:nullptr;
+        if(!gun) continue;
+        // Limit the moving-fire override to this synchronous validation and shot.
+        struct MovingShot {
+            WeaponTypeClass* gun;
+            bool moving,omni;
+            ~MovingShot(){gun->FireWhileMoving=moving;gun->OmniFire=omni;}
+        } scope{gun,gun->FireWhileMoving,gun->OmniFire};
+        gun->FireWhileMoving=true;
+        gun->OmniFire=true;
         TechnoClass* best=nullptr;
         for(auto* target:TechnoClass::Array) {
             if(!usable(target) || !opponents(u->Owner,target->Owner) ||
                !target->IsClearlyVisibleTo(u->Owner) || !target->GetTechnoType()->LegalTarget ||
                !u->IsCloseEnough(target,0) || u->GetFireError(target,0,false)!=FireError::OK) continue;
-            if(!best || u->DistanceFrom(target)<u->DistanceFrom(best)) best=target;
+            auto rank=[u](auto* t){return std::tuple{-t->GetTechnoType()->Cost,u->DistanceFrom(t),t->UniqueID};};
+            if(!best || rank(target)<rank(best)) best=target;
         }
         if(best) u->Fire(best,0);
     }

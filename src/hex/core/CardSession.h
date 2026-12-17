@@ -116,6 +116,7 @@ struct Kill {
     int cost = 0;
     bool t3 = false, epic = false;
     Id type;
+    int x=-1,y=-1;
 };
 struct Unload {
     int baseValue = 0;

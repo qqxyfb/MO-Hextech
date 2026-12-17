@@ -329,6 +329,11 @@ struct Recovery {
         return std::min(cap-hp,amount);
     }
 };
+struct CapturedOrigin { const char* vehicle; const char* yard; const char* country; };
+inline constexpr CapturedOrigin capturedOrigins[]={
+    {"AMCV","GACNST","UnitedStates"},{"SMCV","NACNST","USSR"},
+    {"PCV","YACNST","PsiCorps"},{"FMCV","FACNST","Guild1"}
+};
 inline const char* foreignVehicle(int side, int roll) {
     if (side<0 || side>=4 || roll<0 || roll>=3) return nullptr;
     return baseVehicles[roll >= side ? roll+1 : roll];

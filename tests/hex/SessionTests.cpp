@@ -1473,7 +1473,14 @@ void runtimeSuite() {
     CHECK(d.current().view(0).queue.empty());
     for(int side=0;side<4;++side) {
         std::set<Id> foreign;
-        for(int roll=0;roll<3;++roll) foreign.insert(runtime::foreignVehicle(side,roll));
+        for(int roll=0;roll<3;++roll) {
+            auto* id=runtime::foreignVehicle(side,roll);
+            foreign.insert(id);
+            int matches=0;
+            for(const auto& origin:runtime::capturedOrigins)
+                if(std::string_view(id)==origin.vehicle && origin.yard[0] && origin.country[0]) ++matches;
+            CHECK(matches==1);
+        }
         CHECK(foreign.size()==3 && !foreign.count(runtime::baseVehicles[side]));
     }
     Report bad; bad.cashDelta={100,0}; bad.events.push_back({0,"unknown"});
@@ -1771,7 +1778,13 @@ void cryoSuite() {
     CHECK(!runtime::cryoFor(catalog,g.state(),"MTNK",{}).active());
     CHECK(mine.duration==5*TicksPerSecond && gun.duration==3*TicksPerSecond);
     CHECK(mine.radius==2 && gun.radius==2);
-    runtime::CryoField a({0,mine},10,10,100), b({0,gun},10,10,100);
+    runtime::CryoField a({0,mine,true},10,10,100), b({0,gun},10,10,100);
+    int pulses=0;
+    for(int frame=100;frame<=176;++frame) {
+        pulses+=a.damageDue(frame);
+        CHECK(!b.damageDue(frame));
+    }
+    CHECK(pulses==5 && a.damageDue(101) && !a.damageDue(176));
     CHECK(!a.contains(100,10,10,true,true) && a.contains(101,10,10,true,true));
     CHECK(a.contains(175,12,10,true,true) && !a.contains(176,12,10,true,true));
     CHECK(!a.contains(101,12,11,true,true) && !a.contains(101,10,10,false,true));
@@ -1796,6 +1809,32 @@ void cryoSuite() {
     }
 }
 void alliedSuite() {
+    CHECK(runtime::ifvRadius(false,false,false)==0);
+    CHECK(runtime::ifvRadius(true,false,false)==384);
+    CHECK(runtime::ifvRadius(true,true,false)==512);
+    CHECK(runtime::ifvRadius(true,true,true)==640);
+    CHECK(!runtime::phaseEligible("CLEG",true,true,false));
+    CHECK(!runtime::phaseEligible("MODEV",false,true,false));
+    CHECK(!runtime::phaseEligible("FV",true,false,false));
+    CHECK(!runtime::phaseEligible("FV",true,true,true));
+    CHECK(runtime::phaseEligible("FV",true,true,false));
+    CHECK(catalog.at("HX_A_CHR_23").activeCooldown==10800);
+    CHECK(ui::countdown(10800)=="12:00");
+    {
+        Game g(Match{},subset({"HX_U_ECO_05"}));
+        initPick(g,"HX_U_ECO_05");
+        g.facts[0].kills={{false,1000,false,false,"MTNK",12,19},{true,2000,false,false,"GATECH",10,8}};
+        auto reward=g.step();
+        CHECK(reward.cues.size()==2 && reward.cues[0].x==12 && reward.cues[1].y==8);
+        CHECK(reward.cues[0].value+reward.cues[1].value==reward.cashDelta[0]);
+    }
+    {
+        Match p; p.factions={"Allied"}; p.subfactions={"Pacific"};
+        Game g(p,subset({"HX_U_ECO_02","HX_PA_ROB_11"}));
+        initPick(g,"HX_U_ECO_02");
+        reliefToken(g); g.open(); g.pick("HX_PA_ROB_11");
+        CHECK(g.session.unlocks(0,"AHVYBOT") && !g.session.unlocks(0,"ABRM") && !g.session.unlocks(0,"PANTHER"));
+    }
     {
         Game g;
         g.step();
@@ -1884,7 +1923,9 @@ void alliedSuite() {
     }
     using namespace runtime;
     CHECK(nearCharge(3,1,3,2) && nearCharge(-1,0,3,2) && !nearCharge(4,1,3,2));
-    CHECK(paladinFactory(true,"GAWEAP",true));
+    CHECK(paladinFactory(true,"GAWEAP",true) && paladinFactory(true,"GAWEAPB",true));
+    CHECK(sniperBlock==225);
+    CHECK(holdTowerVisible(true,0,50) && holdTowerVisible(false,51,50) && !holdTowerVisible(false,50,50));
     CHECK(!paladinFactory(false,"GAWEAP",true) && !paladinFactory(true,"GAWEAP",false));
     CHECK(!paladinFactory(true,"GAHPAD",true));
     CHECK(alliedAirfield("GAAIRC") && alliedAirfield("GAHPAD") && !alliedAirfield("GAWEAP"));
@@ -1903,6 +1944,16 @@ void alliedSuite() {
     int shield=150;
     CHECK(shieldLoss(shield,100)==0 && shield==50);
     CHECK(shieldLoss(shield,75)==25 && !shield);
+    CHECK(needsAirSlot(false,false) && !needsAirSlot(true,false) && !needsAirSlot(false,true));
+    CHECK(cometCount(5,true,"CometFragment")==7 && cometCount(5,true,"SuperCometFragment")==7);
+    CHECK(cometCount(2,true,"SuperCometFragmentB")==2 && cometCount(5,false,"CometFragment")==5);
+    CHECK(legionDamage(100,100,220)==110 && legionDamage(120,100,220)==132);
+    CharonClip clip;
+    for(int i=0;i<4;++i) {clip.fire(i*3);CHECK(clip.rounds==3-i);}
+    CHECK(clip.ready==69);
+    clip.tick(68);CHECK(clip.rounds==0);
+    clip.tick(69);CHECK(clip.rounds==1);
+    clip.tick(204);CHECK(clip.rounds==4);
     int rounds=4;
     for(int i=0;i<8;++i) CHECK(rankInterval(100,rounds)==(i%4==3?100:3));
     CHECK(passengerRescue(50,35,35) && !passengerRescue(50,35,36));
@@ -2094,8 +2145,11 @@ void capabilitiesSuite() {
         ctx.victimModel="OTHER";
         CHECK(g.session.death(1,0,ctx).refundBP==0 && !g.session.death(1,0,ctx).suppressDeathEffects);
         Loss loss; loss.maximumHealth=800; loss.paid=600; loss.type="MTNK";
+        loss.x=47; loss.y=56;
         g.facts[0].losses.push_back(loss);
-        CHECK(g.step().cashDelta[0]==300);
+        const auto refunded=g.step();
+        CHECK(refunded.cashDelta[0]==300 && refunded.cues.size()==1);
+        CHECK(refunded.cues[0].value==300 && refunded.cues[0].x==47 && refunded.cues[0].y==56);
     }
     { // Replaces：显式替换通用生效
         auto defs=parse(

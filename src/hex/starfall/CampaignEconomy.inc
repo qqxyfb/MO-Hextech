@@ -9,6 +9,8 @@ struct Pulse {
     CellStruct cell;
     hex::Frame start,end;
     hex::Effect effect;
+    int amount=0;
+    const char* animation=nullptr;
 };
 struct Campaign {
     std::vector<Pulse> pulses;
@@ -129,12 +131,12 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     }
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
         // The license bypasses native prerequisites. Still require the actual Allied factory.
-        if(id=="PANTHER") {
+        if(id=="PANTHER" || id=="AHVYBOT") {
             for(auto* b:gHouses[seat]->Buildings)
                 if(b && b->Type && hex::runtime::paladinFactory(true,b->Type->ID,operational(b))) return true;
             return false;
         }
-        if(id=="CMIN" || id=="UMIN" || id=="AHVYBOT" || id=="SNIPE") {
+        if(id=="CMIN" || id=="UMIN" || id=="SNIPE") {
             if(id=="SNIPE" && !gT2[seat]) return false;
             for(auto* b:gHouses[seat]->Buildings)
                 if(operational(b) && std::string_view(b->Type->ID)==(id=="SNIPE"?"GAPILE":"GAWEAP")) return true;
