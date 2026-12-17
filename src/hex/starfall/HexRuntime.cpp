@@ -362,6 +362,7 @@ void closeSession() {
     gUnitMods.clear();
     gOrders.clear(); gDeaths.clear(); gKills.clear(); for(auto& losses:gLosses) losses.clear();
     gDrainBP.fill(10000); gSuperDrain.fill(10000);
+    gCombatMods=false;
     gRuns={}; gAmmo={}; gAmmoSamples=0; gSteel.fill(false); gEpicBonus.fill(0);
     gT2={}; gSupportSW.fill(false); gOffenseSW.fill(false); gCyborg.fill(false);
     gLocal = 0;
@@ -575,7 +576,7 @@ static void handleProduced(TechnoClass* unit) {
     for(const auto& g:gDriver->current().view(hex::House(seat)).grants) {
         if(!gCatalog->all().count(g.card)) continue;
         const auto& card=gCatalog->at(g.card);
-        if(!card.completeVeteran && card.completeFieldKind.empty()) continue;
+        if(!hex::runtime::hasCompletionEffect(card)) continue;
         if(!card.target.matches(type->ID,traits)) continue;
         if(card.completeVeteran && type->Trainable && unit->Veterancy.IsRookie())
             unit->Veterancy.SetVeteran();
@@ -775,14 +776,16 @@ void applyStatsToEngine() {
     }
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
     gCombatMods=false;
-    if(gCatalog) for(size_t h=0;h<gHouses.size() && h<8 && !gCombatMods;++h)
-        for(const auto& g:session.view(hex::House(h)).grants)
-            if(gCatalog->all().count(g.card)) {
-                const auto& card=gCatalog->at(g.card);
-                if(card.damageDealtBP!=10000 || card.damageTakenBP!=10000) {gCombatMods=true;break;}
-            }
+    bool hasAuras=false;
+    for(size_t h=0;h<gHouses.size();++h) {
+        for(const auto& g:session.view(hex::House(h)).grants) {
+            const auto& card=gCatalog->at(g.card);
+            gCombatMods |= hex::runtime::changesDamage(card);
+            hasAuras |= card.auraRadius>0;
+        }
+    }
     observeFactories();
-    applyStatusFields(session.frame());
+    applyStatusFields(session.frame(),hasAuras);
     std::map<hex::Key, bool> seen;
     for (TechnoClass* unit : TechnoClass::Array) {
         if (!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
@@ -1518,6 +1521,18 @@ void onFrame() {
                     for(const auto& grant:gDriver->current().view(gLocal).grants)
                         if(gCatalog->at(grant.card).effect==hex::Effect::BatchProduction) gameCards.batchActive=true;
                 }
+                // A generic production grant can change without changing the steel/epic counters.
+                for(const auto& command:commands) {
+                    if(command.op!=hex::Operation::Pick || command.house>=gHouses.size()) continue;
+                    const auto& grants=gDriver->current().view(command.house).grants;
+                    for(const auto& grant:grants) {
+                        if(grant.start==driverFrame && hex::runtime::changesProduction(gCatalog->at(grant.card))) {
+                            Research::Detail::installBuildLimitChecks();
+                            break;
+                        }
+                    }
+                    gHouses[command.house]->RecheckTechTree=true;
+                }
                 applyStatsToEngine();
                 syncResearch();
                 for(size_t h=0;h<gHouses.size() && h<8;++h) {
@@ -1725,7 +1740,9 @@ bool ammoActive() {
         if(gAmmo[h].antiInfantry || gAmmo[h].antiArmor) return true;
     return false;
 }
-bool damagePipelineActive() { return ammoActive() || gCombatMods; }
+bool damagePipelineActive() {
+    return gState==State::Active && (gCombatMods || !gEffectMods.empty() || ammoActive());
+}
 int adjustDamage(int amount,void* source,void* target,void* warhead) {
     if(amount<=0 || !target || !damagePipelineActive()) return amount;
     auto* to=static_cast<TechnoClass*>(target);

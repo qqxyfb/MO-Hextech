@@ -95,11 +95,12 @@ struct StatusUnitInfo {
     TechnoClass* unit=nullptr; int seat=-1; CellStruct cell{};
     hex::Category category=hex::Category::Other; hex::Id model; std::vector<hex::Id> traits;
 };
-static void applyStatusFields(hex::Frame now) {
+static void applyStatusFields(hex::Frame now,bool hasAuras) {
     gEffectMods.clear();
     for(auto it=gStatuses.begin();it!=gStatuses.end();)
         if(it->second.expire<=now) it=gStatuses.erase(it); else ++it;
     gFields.erase(std::remove_if(gFields.begin(),gFields.end(),[now](const FieldEntry& f){return f.expire<=now;}),gFields.end());
+    if(!hasAuras && gStatuses.empty() && gFields.empty()) return;
     std::vector<StatusUnitInfo> units;
     std::set<hex::Key> alive;
     for(auto* unit:TechnoClass::Array) {

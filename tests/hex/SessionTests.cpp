@@ -1740,6 +1740,14 @@ void standaloneSuite() {
     CHECK(checked==58);
 }
 void capabilitiesSuite() {
+    {
+        Card c;
+        CHECK(!runtime::hasCompletionEffect(c) && !runtime::changesDamage(c));
+        c.passengerWeaponBP=8000;
+        CHECK(runtime::changesDamage(c));
+        CHECK(runtime::changesProduction(catalog.at("HX_A_INF_21")));
+        CHECK(!runtime::changesProduction(catalog.at("HX_A_INF_11")));
+    }
     { // EffectSpec：62 张通用卡全部登记，且分散清单与统一表一致
         for(int i=0;i<int(Effect::Count);++i) CHECK(effectSpec(Effect(i)).defined);
         CHECK(effectSpec(Effect::AircraftHealth).sideRestricted);
@@ -1917,6 +1925,7 @@ void capabilitiesSuite() {
             "[HX_U_CAP_18]\nName=CapPreload\nRarity=Common\nEffect=Discount\n"
             "CompletePassengers=GGI,GGI,GHOST,REVTR\n");
         const auto& c=defs.at("HX_U_CAP_18");
+        CHECK(runtime::hasCompletionEffect(c));
         CHECK(c.completePassengers.size()==4 && c.completePassengers[0]=="GGI" &&
               c.completePassengers[2]=="GHOST" && c.completePassengers[3]=="REVTR");
     }
@@ -1969,6 +1978,7 @@ void capabilitiesSuite() {
     }
     { // 建筑完工自动升级字段解析
         auto defs=parse("[HX_U_CAP_23]\nName=CapUpgrade\nRarity=Common\nEffect=Discount\nCompleteUpgrade=GAPOWRUP\n");
+        CHECK(runtime::hasCompletionEffect(defs.at("HX_U_CAP_23")));
         CHECK(defs.at("HX_U_CAP_23").completeUpgrade=="GAPOWRUP");
     }
     { // Data 共享 handler、通用数值修正与阵营/子阵营卡池过滤

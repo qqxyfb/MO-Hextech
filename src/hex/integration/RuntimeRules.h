@@ -206,6 +206,16 @@ inline bool fortification(bool baseDefense,bool wall,bool gate) {
 inline int orderBP(int bp,bool defense,bool stress) {
     return stress && defense && bp<10000 ? 1000 : bp;
 }
+inline bool hasCompletionEffect(const Card& c) {
+    return c.completeVeteran || !c.completeFieldKind.empty() ||
+           !c.completePassengers.empty() || !c.completeUpgrade.empty();
+}
+inline bool changesProduction(const Card& c) {
+    return c.buildLimitAdd!=0 || !c.unlockModels.empty();
+}
+inline bool changesDamage(const Card& c) {
+    return c.damageDealtBP!=10000 || c.damageTakenBP!=10000 || c.passengerWeaponBP!=10000;
+}
 inline bool trainVeteran(bool enabled,bool trainable,bool rookie,int progress) {
     return enabled && trainable && rookie && progress>=0 && progress<54;
 }
