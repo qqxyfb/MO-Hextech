@@ -1,12 +1,17 @@
 # MO-Hextech 整合版
 
-**从 beta.3 起，关闭游戏和客户端，将 ZIP 全部内容解压到 `MentalOmegaClient.exe` 所在目录，合并同名文件夹并选择覆盖。** 重新打开客户端即可，无需运行脚本。
+**关闭游戏和客户端，将 ZIP 全部内容解压到 `MentalOmegaClient.exe` 所在目录，合并同名文件夹并选择覆盖。** 重新打开客户端即可，无需运行脚本。
 
-适用于《心灵终结》3.3.6。beta.4 已包含 `SyringeEx.exe`、启动配置和适配版 MOEE。原版 `Syringe.exe` 会保留。联机请所有玩家使用同一版本。
+适用于《心灵终结》3.3.6。覆盖包包含 `SyringeEx.exe`、启动配置和适配版 MOEE。原版 `Syringe.exe` 会保留。联机请所有玩家使用同一版本。
 
 直接覆盖不会自动备份。如已有 `SyringeEx.exe`，请先备份该文件。若需保留自定义设置，请先备份 `Resources\ClientDefinitions.ini`、`HEXCore.ini`、`MOExperience.ini`。完整回退还需备份原有的 `HEXCore.dll`、`HEXCore.mix`、`MOExperience.dll` 和 `MOExperienceResources` 下的 `zh-CN.ini`、`en-US.ini`。卸载时恢复备份，仅删除本次新增的文件。`MO-Hextech` 子目录存放说明、许可和校验清单。
 
 若出现“Error launching SyringeEx.exe”，先关闭客户端。在资源管理器中显示文件扩展名，核对 `MentalOmegaClient.exe`、`gamemd.exe`、`SyringeEx.exe` 位于同一层。包内启动器为 1,127,424 字节，文件版本 0.1.0.4。请勿把旧版 `Syringe.exe` 改名。若仍报错，请保留本次 `Client\client.log` 中的 `Launch executable`、`Launch arguments` 和随后几行错误，分享时遮盖个人路径和地址。
+
+## 盟军测试版检查项
+
+本版尚待游戏内和双机验收。请分别选择普通、稀有和炫彩卡，确认只有本人选卡成功时听到对应音效。右上角显示下次定时发卡时间和科技条件。盟军空军指挥部连续运作五分钟发放第一档科技卡，购买①也使用该建筑。
+检查亡语动画、陆地资金箱拾取和战争巨兽的英雄上限。英雄上限增加一个，史诗单位另享造价减免。
 
 ## 联机验收
 

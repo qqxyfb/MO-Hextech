@@ -9,7 +9,6 @@ struct Pulse {
     CellStruct cell;
     hex::Frame start,end;
     hex::Effect effect;
-    std::string label;
 };
 struct Campaign {
     std::vector<Pulse> pulses;

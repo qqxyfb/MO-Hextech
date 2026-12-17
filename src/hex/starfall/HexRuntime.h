@@ -49,6 +49,7 @@ void onMainLoop();
 int adjustProductionPrice(int price, void* house, void* type);
 // R07: card panel draw (0x4F4583) and HUD mouse hook (0x777627).
 bool playArrival();
+void playPick(int tier);
 void beforeTooltipDraw(void* data);
 void drawPanel();
 void paintIcon(int x,int y,int size,const char* key,int tint);

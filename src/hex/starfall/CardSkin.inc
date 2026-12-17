@@ -24,6 +24,37 @@ void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint) {
     }
     surface->Unlock();
 }
+// Generate one short, cached PCM cue per tier. Use the normal mixer for volume and voice lifetime.
+void HexRuntime::playPick(int tier) {
+    if(tier<0 || tier>2) return;
+    const auto key=std::string("builtin:hex-pick-")+std::to_string(tier);
+    ResearchAudio::sampleCache().get(key,[tier] {
+        constexpr int rate=22050;
+        constexpr double tau=6.283185307179586;
+        constexpr double notes[]={523.25,783.99,1046.50,1318.51,1567.98,2093.00};
+        ResearchAudio::Sample sample;
+        sample.format={WAVE_FORMAT_PCM,1,rate,rate*2,2,16,0};
+        const int frames=rate*(42+28*tier)/100;
+        sample.data.resize(frames*2);
+        for(int i=0;i<frames;++i) {
+            const double t=double(i)/rate;
+            double wave=0.31*std::exp(-32*t)*std::sin(tau*(88*t+3*(1-std::exp(-46*t))));
+            for(int n=0;n<2+tier*2;++n) {
+                const double age=t-0.056*n;
+                if(age<0) break;
+                const double phase=tau*notes[n]*age;
+                const double envelope=(1-std::exp(-700*age))*std::exp(-(13-3*tier)*age);
+                wave+=0.22*envelope*(std::sin(phase)+0.23*std::sin(2.01*phase));
+            }
+            const auto value=short(29000*std::tanh(wave)*std::min(1.0,(frames-i)/440.0));
+            std::memcpy(sample.data.data()+i*2,&value,2);
+        }
+        return sample;
+    },[](const std::string& path,const ResearchAudio::Sample& s) {
+        return sizeof(s)+s.data.capacity()+2*(path.size()+1);
+    });
+    ResearchAudio::playPath(key);
+}
 bool HexRuntime::playArrival() {
     ResearchAudio::pump();
     const auto count=ResearchAudio::voices().size();

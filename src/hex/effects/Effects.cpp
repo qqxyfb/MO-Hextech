@@ -172,10 +172,9 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             if (category == Category::Vehicle && batch) mul(timeBP, 10000 - pr.v1);
             break;
         case Effect::WarBehemoth:
-            if (category == Category::Epic || tags.epic) {
-                mul(priceBP, 10000 - pr.v1);
+            if (category == Category::Epic || tags.epic) mul(priceBP, 10000 - pr.v1);
+            if (category == Category::Epic || tags.epic || category == Category::Hero || tags.ace)
                 s.buildLimitBonus += pr.v2;
-            }
             break;
         case Effect::SuperweaponAccel:
             if (category == Category::Superweapon) healthAdd += pr.v2;

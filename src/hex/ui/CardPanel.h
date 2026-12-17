@@ -4,6 +4,23 @@
 #include <stdexcept>
 
 namespace hex::ui {
+inline std::string countdown(Frame frames) {
+    const int seconds=int((std::max<Frame>(0,frames)+TicksPerSecond-1)/TicksPerSecond);
+    return (seconds<600?"0":"")+std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
+}
+inline std::string nextBeat(Frame now) {
+    for(auto beat:TimeBeatFrames) if(beat>now && beat>0) return countdown(beat-now);
+    return {};
+}
+// Show the first missing prerequisite unless a running timer will pay out sooner.
+inline int nextTech(const HouseState& state) {
+    int next=-1;
+    for(int i=0;i<3;++i) {
+        if(state.used & (1u<<(unsigned(Source::N1)+i))) continue;
+        if(next<0 || (state.since[i]>=0 && (state.since[next]<0 || state.since[i]<state.since[next]))) next=i;
+    }
+    return next;
+}
 struct Rect {
     int x=0,y=0,w=0,h=0;
     bool contains(int px,int py) const {return px>=x && px<x+w && py>=y && py<y+h;}

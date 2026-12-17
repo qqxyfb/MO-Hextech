@@ -35,7 +35,7 @@ void CardSession::acquire(House h, const Facts& facts) {
         auto& start = p.since[n];
         if (!facts.nodes[n]) start = -1;
         else if (start < 0) start = frame_;
-        else if (frame_ - start >= 4500) issue(h,slot);
+        else if (frame_ - start >= TechHoldFrames) issue(h,slot);
     }
     if (facts.initialBaseKilled) issue(h,Source::Relief);
 }

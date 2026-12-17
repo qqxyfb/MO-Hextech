@@ -783,6 +783,19 @@ void general() {
         auto s=g.session.query(0,Category::Vehicle,"MTNK");
         CHECK(s.priceBP==7500 && s.buildTimeBP==6000);
     }
+    {
+        CHECK(ui::nextBeat(0)=="09:00" && ui::nextBeat(8099)=="00:01");
+        CHECK(ui::nextBeat(8100)=="11:00" && ui::nextBeat(18000)=="10:00");
+        CHECK(ui::nextBeat(27000).empty() && ui::countdown(TechHoldFrames)=="05:00");
+        HouseState p;
+        CHECK(ui::nextTech(p)==0);
+        p.since={-1,45,30};
+        CHECK(ui::nextTech(p)==2);
+        p.used=1u<<unsigned(Source::N3);
+        CHECK(ui::nextTech(p)==1);
+        p.used|=(1u<<unsigned(Source::N1))|(1u<<unsigned(Source::N2));
+        CHECK(ui::nextTech(p)==-1);
+    }
     { // 战争巨兽
         Game g({},subset({"HX_U_PRO_04","HX_U_STR_14"}));
         initPick(g,"HX_U_PRO_04");
@@ -797,7 +810,10 @@ void general() {
         const auto epic=g.session.query(0,Category::Vehicle,"CNTR",nullptr,t);
         CHECK(epic.priceBP==8500 && epic.buildTimeBP==7225 && epic.buildLimitBonus==1);
         t.epic=false; t.ace=true;
-        CHECK(g.session.query(0,Category::Infantry,"TANY",nullptr,t).buildTimeBP==7225);
+        const auto hero=g.session.query(0,Category::Infantry,"TANY",nullptr,t);
+        CHECK(hero.buildTimeBP==7225 && hero.buildLimitBonus==1 && hero.priceBP==10000);
+        CHECK(g.session.query(0,Category::Hero).buildLimitBonus==1);
+        CHECK(g.session.query(0,Category::Infantry,"E1").buildLimitBonus==0);
         CHECK(g.session.query(0,Category::Vehicle,"MWF").buildLimitBonus==0);
     }
     { // T4 试产
@@ -2261,7 +2277,7 @@ void worldFacts() {
     { // 统一 T2 科技定义：盟军任一 T2 建筑、苏军雷达、厄普西隆雷达旋塔、焚风穿云尖塔
         for (const char* country : {"UnitedStates", "Europeans", "Pacific"}) {
             auto nodes = runtime::nodeTypesFor(country);
-            CHECK(nodes[0] == "ALLT2" && nodes[1] == "GATECH" && nodes[2] == "GAOREP");
+            CHECK(nodes[0] == "GAAIRC" && nodes[1] == "GATECH" && nodes[2] == "GAOREP");
         }
         for (const char* country : {"USSR", "Latin", "Chinese"}) {
             auto nodes = runtime::nodeTypesFor(country);
@@ -2276,16 +2292,16 @@ void worldFacts() {
             CHECK(nodes[0] == "FACLDP" && nodes[2] == "FAREPR");
         }
         CHECK(runtime::nodeTypesFor(nullptr)[0].empty() && runtime::nodeTypesFor("Unknown")[0].empty());
-        for (const char* building : {"GAMERC", "GASCEA", "GASCPF"}) {
+        for (const char* building : {"GAAIRC", "GAMERC", "GASCEA", "GASCPF"}) {
             FactsTracker tracker;
             WorldSnapshot world;
             world.houses.resize(1);
-            world.houses[0].nodeTypes = {"ALLT2", "GATECH", "GAOREP"};
+            world.houses[0].nodeTypes = {"GAAIRC", "GATECH", "GAOREP"};
             WorldObject node;
             node.owner = 0; node.uniqueId = 1; node.kind = ObjectKind::Building; node.type = building;
             world.objects.push_back(node);
             auto facts = tracker.step(world).facts[0];
-            CHECK(facts.nodes[0] && !facts.nodes[1] && !facts.nodes[2]);
+            CHECK(facts.nodes[0] == (node.type=="GAAIRC") && !facts.nodes[1] && !facts.nodes[2]);
             world.objects[0].operational = false;
             CHECK(!tracker.step(world).facts[0].nodes[0]);
         }
@@ -2293,9 +2309,9 @@ void worldFacts() {
             FactsTracker tracker;
             WorldSnapshot world;
             world.houses.resize(1);
-            world.houses[0].nodeTypes = {"ALLT2", "GATECH", "GAOREP"};
+            world.houses[0].nodeTypes = {"GAAIRC", "GATECH", "GAOREP"};
             WorldObject other;
-            other.owner = 0; other.uniqueId = 2; other.kind = ObjectKind::Building; other.type = "GAAIRC";
+            other.owner = 0; other.uniqueId = 2; other.kind = ObjectKind::Building; other.type = "GAPILE";
             world.objects.push_back(other);
             CHECK(!tracker.step(world).facts[0].nodes[0]);
         }

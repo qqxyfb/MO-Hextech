@@ -14,6 +14,7 @@ using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
 // 时间节拍：开局 + 9:00 / 20:00 / 30:00。
 inline constexpr Frame TimeBeatFrames[] = {0, 9 * 60 * TicksPerSecond, 20 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
+inline constexpr Frame TechHoldFrames = 5 * 60 * TicksPerSecond;
 inline constexpr int BuyPrices[]={7500,12500,20000};
 inline int reconSeconds(int sector, Rarity tier) {
     static constexpr int durations[8][3] = {
@@ -281,6 +282,7 @@ public:
     Report step(const std::vector<Facts>& world, std::vector<Intent> commands = {});
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
+    bool techEnabled() const { return !match_.noBases; }
     bool enabled() const { return !players_.empty(); }
     void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;

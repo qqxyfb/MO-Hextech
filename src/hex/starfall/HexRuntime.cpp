@@ -109,7 +109,7 @@ int gStatLogCount = 0;
 std::array<hex::Stats,8> gAmmo{};
 int gAmmoSamples=0;
 std::array<bool,8> gSteel{};
-std::array<int,8> gEpicBonus{};
+std::array<int,8> gBehemothBonus{};
 struct UnitMods {
     hex::runtime::Recovery recovery;
     bool rescued=false,cloakGranted=false,landingBoost=false;
@@ -386,7 +386,7 @@ void closeSession() {
     gOrders.clear(); gDeaths.clear(); gKills.clear(); for(auto& losses:gLosses) losses.clear();
     gDrainBP.fill(10000); gSuperDrain.fill(10000);
     gCombatMods=false;
-    gRuns={}; gAmmo={}; gAmmoSamples=0; gSteel.fill(false); gEpicBonus.fill(0);
+    gRuns={}; gAmmo={}; gAmmoSamples=0; gSteel.fill(false); gBehemothBonus.fill(0);
     gT2={}; gSupportSW.fill(false); gOffenseSW.fill(false); gCyborg.fill(false);
     gLocal = 0;
     gPanel = {};
@@ -790,12 +790,12 @@ void applyStatsToEngine() {
         }
         gAmmo[h]=session.query(seat,hex::Category::Other);
         const auto limits=session.query(seat,hex::Category::Epic);
-        if(gSteel[h]!=limits.productionLimitOne || gEpicBonus[h]!=limits.buildLimitBonus) {
+        if(gSteel[h]!=limits.productionLimitOne || gBehemothBonus[h]!=limits.buildLimitBonus) {
             gSteel[h]=limits.productionLimitOne;
-            gEpicBonus[h]=limits.buildLimitBonus;
+            gBehemothBonus[h]=limits.buildLimitBonus;
             limitsChanged=true;
             gHouses[h]->RecheckTechTree=true;
-            log("production limits house="+std::to_string(h)+" steel="+std::to_string(gSteel[h])+" epic="+std::to_string(gEpicBonus[h]));
+            log("production limits house="+std::to_string(h)+" steel="+std::to_string(gSteel[h])+" epic="+std::to_string(gBehemothBonus[h]));
         }
         flatMiner[h]=session.query(seat,hex::Category::Harvester).speedFlat;
         hoverExtra[h]=session.query(seat,hex::Category::Amphibious).speedBP-10000;
@@ -1144,7 +1144,7 @@ struct EngineWorldPort final : hex::WorldPort {
                 const int gain=std::min(r.amount,hp.maximum-hp.current);
                 UnitHealth::heal(u,hp.current+gain);
                 if(r.house==gLocal || u->Owner==gHouses[gLocal])
-                    pulse(cell,hex::Effect::Mantis,std::string(r.evolved?"不朽军团":"螳螂协议")+"  +"+std::to_string(gain),frame);
+                    pulse(cell,hex::Effect::Mantis,frame);
                 u->MarkForRedraw();
                 if(traceEnabled) log("repair id="+std::to_string(u->UniqueID)+" hp="+std::to_string(gain));
             }
@@ -1159,7 +1159,8 @@ struct EngineWorldPort final : hex::WorldPort {
                 const auto& before=gDriver->current().view(intent.house);
                 if(intent.argument<before.offer.choices.size() && !before.queue.empty()) {
                     const auto& id=before.offer.choices[intent.argument];
-                    if(intent.house!=gLocal) log(std::string(gHouses[intent.house]->IsHumanPlayer?"peer":"AI")+" pick house="+std::to_string(intent.house)+" id="+id+
+                    if(intent.house==gLocal) playPick(int(gCatalog->all().count(id) ? gCatalog->at(id).rarity : before.queue.front().rarity));
+                    else log(std::string(gHouses[intent.house]->IsHumanPlayer?"peer":"AI")+" pick house="+std::to_string(intent.house)+" id="+id+
                         " source="+std::to_string(int(before.queue.front().source))+" frame="+std::to_string(frame));
                     if(!gCatalog->all().count(id))
                         gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity),frame});
@@ -1803,8 +1804,9 @@ int buildLimit(const void* owner,void* ptr,int base) {
             h->CountOwnedEver(static_cast<UnitTypeClass*>(type));
         return -(made+gameCards.quota[seat]);
     }
-    if(gEpicBonus[seat] && hex::runtime::epic(type->ID) && base>0 && base<INT_MAX-gEpicBonus[seat])
-        return base+gEpicBonus[seat];
+    if(gBehemothBonus[seat] && (hex::runtime::epic(type->ID) || hex::runtime::hero(type->ID))
+       && base>0 && base<INT_MAX-gBehemothBonus[seat])
+        return base+gBehemothBonus[seat];
     if(gSteel[seat] && base>1 && type->WhatAmI()==AbstractType::BuildingType) {
         auto* b=static_cast<BuildingTypeClass*>(type);
         if(b->Factory==AbstractType::InfantryType || b->Factory==AbstractType::UnitType ||

@@ -1,20 +1,20 @@
 // Process field events only after FrameDriver commits. Native placement can
 // fail transiently. Retain the exact unresolved request, never replay cash.
-static void pulse(CellStruct cell,hex::Effect effect,std::string label,hex::Frame now,int duration=35) {
+static void pulse(CellStruct cell,hex::Effect effect,hex::Frame now,int duration=35) {
     auto& list=gameCards.pulses;
     if(list.size()>=32) list.erase(list.begin());
-    list.push_back({cell,now,now+std::max(1,duration),effect,std::move(label)});
+    list.push_back({cell,now,now+std::max(1,duration),effect});
 }
 static void showTrigger(const hex::TriggerCue& cue,hex::Frame frame) {
     if(cue.house!=gLocal) return;
     const CellStruct cell{short(cue.x),short(cue.y)};
     switch(cue.effect) {
     case hex::Effect::Debt:
-        pulse(cell,cue.effect,"血债  × "+std::to_string(cue.value),frame); break;
+        pulse(cell,cue.effect,frame); break;
     case hex::Effect::Immortal:
-        pulse(cell,cue.effect,"不朽军团  +$"+std::to_string(cue.value),frame); break;
+        pulse(cell,cue.effect,frame); break;
     case hex::Effect::DeathMarch:
-        pulse(cell,cue.effect,"死亡行军",frame,cue.value); break;
+        pulse(cell,cue.effect,frame,cue.value); break;
     default: return;
     }
 }
@@ -149,7 +149,6 @@ static void blast(const hex::Event& e) {
         }
         if(after<before) {++hits; if(civilian) ++neutral;}
     }
-    pulse({short(e.x),short(e.y)},hex::Effect::DeathMarch,"引爆",e.due,12);
     log("blast frame="+std::to_string(e.due)+" damage="+std::to_string(e.value)+
         " targets="+std::to_string(targets.size())+" damaged="+std::to_string(hits)+
         " neutralDamaged="+std::to_string(neutral)+" animation="+std::to_string(cell && flash));
@@ -193,7 +192,7 @@ static void dispatchEvents(hex::Frame now) {
                 airport=true;
                 CellStruct placed{};
                 if(giftUnit(owner,t,b->GetMapCoords(),&placed)) {
-                    if(e.house==gLocal) pulse(placed,hex::Effect::AirSupremacy,"制空霸权  战机重生",now,45);
+                    if(e.house==gLocal) pulse(placed,hex::Effect::AirSupremacy,now,45);
                     done=true;break;
                 }
             }

@@ -56,76 +56,52 @@ void drawPanel() {
         if(hover) bar(r.x+5,r.y+r.h-3,r.w-10,2,cyan);
         center(r,label,14,!enabled?muted:accent&&!hover?accent:ink);
     };
-    // Cell anchors survive object deletion. Keep notification drawing local and bounded.
-    if(TacticalClass::Instance && !gPanel.visible && !gameCards.pulses.empty()) {
-        const auto now=gDriver->current().frame();
-        const int width=DSurface::ViewBounds.Width,height=DSurface::ViewBounds.Height;
-        std::vector<hex::ui::Rect> labels;
-        int remote=0;
-        for(auto it=gameCards.pulses.rbegin();it!=gameCards.pulses.rend();++it) {
-            const auto& fx=*it;
+    // Render native sprites locally. Never spawn simulation objects for a local cue.
+    const auto& session=gDriver->current();
+    const auto now=session.frame();
+    auto sprite=[&](CellStruct at,SHPStruct* image,ConvertClass* palette,int frame) {
+        if(!image || image->Frames<=0 || !palette) return;
+        auto* cell=MapClass::Instance.TryGetCellAt(at);
+        if(!cell || cell->IsShrouded() || cell->IsFogged()) return;
+        auto pos=cell->GetCoordsWithBridge();
+        Point2D xy{};
+        if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) return;
+        auto bounds=DSurface::ViewBounds;
+        TacticalClass::Instance->RegisterDirtyArea({xy.X-image->Width/2,xy.Y-image->Height/2,image->Width,image->Height},false);
+        surface->DrawSHP(palette,image,frame%image->Frames,&xy,&bounds,
+            BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
+    };
+    if(TacticalClass::Instance && !gPanel.visible) {
+        for(const auto& fx:gameCards.pulses) {
             if(now<fx.start || now>=fx.end) continue;
-            auto* cell=MapClass::Instance.TryGetCellAt(fx.cell);
-            if(!cell) continue;
-            auto where=cell->GetCoordsWithBridge();
-            Point2D pt{};
-            const bool visible=TacticalClass::Instance->CoordsToClient(&where,&pt) &&
-                pt.X>42 && pt.Y>35 && pt.X<width-42 && pt.Y<height-28;
-            const int age=int(now-fx.start),left=int(fx.end-now);
-            const bool march=fx.effect==hex::Effect::DeathMarch;
-            const bool heal=fx.effect==hex::Effect::Mantis;
-            const int tint=heal?color(86,255,168):march?color(255,147,65):
-                fx.effect==hex::Effect::Debt?color(255,91,112):fx.effect==hex::Effect::Immortal?gold:cyan;
-            if(visible) {
-                const int radius=march?12+left*26/int(fx.end-fx.start):8+(age%15)*2;
-                for(int i=-4;i<=4;++i) {
-                    const int x=pt.X+i*radius/4;
-                    const int dy=(4-std::abs(i))*radius/8;
-                    bar(x-1,pt.Y-dy,3,2,tint);
-                    bar(x-1,pt.Y+dy,3,2,tint);
-                }
-                if(heal) {
-                    bar(pt.X-6,pt.Y-2-age/3,13,4,tint);
-                    bar(pt.X-2,pt.Y-6-age/3,4,13,tint);
-                }
-            } else if(remote>=2) continue;
-            if(labels.size()>=8) continue;
-            std::string caption=fx.label;
-            if(march && fx.end-fx.start>15) caption+="  "+std::to_string((left+14)/15);
-            const int w=std::clamp(ResearchText::maskFor(ConfigText::displayText(caption).c_str(),14).w+20,70,200);
-            hex::ui::Rect r{visible?std::clamp(int(pt.X)-w/2,2,width-w-2):12,
-                visible?int(pt.Y)-30-std::min(20,age/2):height-58-24*remote++,w,21};
-            for(const auto& prev:labels)
-                if(r.x<prev.x+prev.w && r.x+r.w>prev.x && std::abs(r.y-prev.y)<22) r.y=prev.y-23;
-            if(r.y<3) continue;
-            labels.push_back(r);
-            box(r,color(8,18,26),color(43,63,74));
-            center(r,caption,14,tint);
-            bar(r.x,r.y+r.h-2,std::max(1,r.w*left/int(fx.end-fx.start)),2,tint);
+            const char* name=nullptr;
+            switch(fx.effect) {
+            case hex::Effect::Debt: name="FIREPOWR"; break;
+            case hex::Effect::Immortal: name="MONEY"; break;
+            case hex::Effect::Mantis: name="HEALALL"; break;
+            case hex::Effect::DeathMarch: name="ORANGESMOKE"; break;
+            case hex::Effect::AirSupremacy: name="VETERAN"; break;
+            default: continue;
+            }
+            auto* anim=AnimTypeClass::Find(name);
+            auto* shp=anim?anim->GetImage():nullptr;
+            auto* image=shp?shp->GetData():nullptr;
+            if(image) sprite(fx.cell,image,FileSystem::ANIM_PAL,int((now-fx.start)*image->Frames/(fx.end-fx.start)));
+        }
+        if(!gameCards.boxes.empty()) {
+            auto* crate=OverlayTypeClass::Find("CRATE");
+            auto* shp=crate?crate->GetImage():nullptr;
+            auto* image=shp?shp->GetData():nullptr;
+            if(!image || !image->Frames) {
+                auto* fallback=RulesClass::Instance->WoodCrateImg;
+                if(fallback && fallback->GetImage()) image=fallback->GetImage()->GetData();
+            }
+            for(const auto& item:gameCards.boxes)
+                sprite(item.cell,image,FileSystem::UNITx_PAL,Unsorted::CurrentFrame/4);
         }
     }
     const int phase=int((GetTickCount64()/16)%180);
     const int pulse=std::abs(90-phase);
-    if(TacticalClass::Instance) for(const auto& item:gameCards.boxes) {
-        auto* cell=MapClass::Instance.TryGetCellAt(item.cell);
-        if(!cell || cell->IsShrouded() || cell->IsFogged()) continue;
-        auto pos=cell->GetCoordsWithBridge();
-        Point2D xy{};
-        if(!TacticalClass::Instance->CoordsToClient(&pos,&xy) || xy.X<18 || xy.Y<35 ||
-           xy.X>DSurface::ViewBounds.Width-18 || xy.Y>DSurface::ViewBounds.Height-6) continue;
-        auto* overlay=RulesClass::Instance->WoodCrateImg;
-        if(!overlay || !overlay->GetImage()) overlay=OverlayTypeClass::Find("WCRATE");
-        auto* shp=overlay?overlay->GetImage():nullptr;
-        auto* image=shp?shp->GetData():nullptr;
-        if(!image || image->Frames<=0) {
-            paintIcon(xy.X-15,xy.Y-27,30,item.cash?"箱":"降",item.cash?gold:cyan);
-            continue;
-        }
-        auto bounds=surface->GetRect();
-        TacticalClass::Instance->RegisterDirtyArea({xy.X-image->Width/2,xy.Y-image->Height/2,image->Width,image->Height},false);
-        surface->DrawSHP(FileSystem::UNITx_PAL,image,(Unsorted::CurrentFrame/4)%image->Frames,&xy,&bounds,
-            BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
-    }
     const bool arrival=gNotice.bright(GetTickCount64());
     const auto tierColor=[&](int tier){return tier==2?gold:tier==1?cyan:color(197,213,232);};
     const auto tierName=[](int tier){return tier==2?"炫彩":tier==1?"稀有":"普通";};
@@ -133,8 +109,33 @@ void drawPanel() {
         return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 1 帧。"):c.summary;
     };
     if(!gPanel.visible) {
-        if(gDriver && gameCards.noteUntil>gDriver->current().frame())
-            text(std::max(0,l.tab.x+l.tab.w-330),l.tab.y+l.tab.h+6,330,15,gold,gameCards.batchNote);
+        int y=l.tab.y+l.tab.h+6;
+        const int right=l.tab.x+l.tab.w;
+        const auto beat=hex::ui::nextBeat(now);
+        if(!beat.empty()) {
+            hex::ui::Rect timer{l.tab.x,y,l.tab.w,23};
+            box(timer,color(10,26,39),color(48,91,113));
+            center(timer,"定时  "+beat,14,cyan);
+            y+=25;
+        }
+        const auto& state=session.view(gLocal);
+        const int node=hex::ui::nextTech(state);
+        if(session.techEnabled() && node>=0) {
+            auto* country=gHouses[gLocal]->Type;
+            const auto id=hex::runtime::nodeTypesFor(country?country->ID:nullptr)[node];
+            auto* type=id.empty()?nullptr:BuildingTypeClass::Find(id.c_str());
+            if(type && type->UIName) {
+                const auto start=state.since[node];
+                const auto time=hex::ui::countdown(hex::TechHoldFrames-(start<0?0:now-start));
+                const auto label=std::wstring(start<0?L"需 ":L"科技 ")+type->UIName+L"  "+std::wstring(time.begin(),time.end());
+                const int w=std::clamp(int(ResearchText::maskFor(label.c_str(),14).w)+16,l.tab.w,300);
+                box({right-w,y,w,23},color(10,26,39),color(48,91,113));
+                ResearchText::draw(label.c_str(),right-w+8,y+3,start<0?ink:gold,14,w-12,surface);
+                y+=25;
+            }
+        }
+        if(gameCards.noteUntil>now)
+            text(std::max(0,right-330),y,330,15,gold,gameCards.batchNote);
         if(gView.queued) {
             const int glow=color(165+pulse,115+pulse,35+pulse);
             box({l.tab.x-3,l.tab.y-3,l.tab.w+6,l.tab.h+6},color(32,34,39),glow);

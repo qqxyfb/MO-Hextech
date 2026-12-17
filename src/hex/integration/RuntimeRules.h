@@ -96,7 +96,7 @@ inline constexpr Binding bindings[] = {
     {Effect::AirSuperiority,"空","战机和空中载具造价 −%1%，工时 −%2%，视野 +%3。",5},
     {Effect::TotalMobilization,"众","普通战斗步兵造价、工时 −%1%。载具涨价 %2%，矿车和基地车除外。",5},
     {Effect::SteelTorrent,"钢","载具造价和工时 −%1%，各类生产建筑限 1 座，已有建筑保留。",5},
-    {Effect::WarBehemoth,"兽","每种史诗单位上限 +%2，造价 −%1%。仍需解锁科技。",5},
+    {Effect::WarBehemoth,"兽","每种史诗单位和英雄上限 +%2，史诗单位造价 −%1%。仍需解锁科技。",5},
     {Effect::Allowance,"资","每 10 秒获得 $%1。"},
     {Effect::Discount,"产","载具造价降低 %1%。生产时间不变。"},
     {Effect::InfantryDiscount,"训","步兵造价降低 %1%。训练时间不变。"},
