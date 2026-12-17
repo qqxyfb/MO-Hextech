@@ -98,6 +98,20 @@ struct Card {
     int passengerWeaponBP = 10000;  // 载员武器效率倍率（基点）
     bool moveFire = false;          // 允许移动开火
     bool simultaneousFire = false;  // 多武器同时开火
+    // P1 通用状态/区域场/光环
+    Selector auraTarget, auraSource; // 光环受影响目标 / 光环来源单位
+    int auraRadius = 0;              // 光环半径（格，0=无）
+    int auraSpeedBP = 10000, auraFirepowerBP = 10000;
+    int auraDamageTakenBP = 10000, auraDamageDealtBP = 10000;
+    bool auraEnemy = false;          // 光环影响敌方（默认己方/盟友）
+    Id onHitStatus;                  // 命中附加状态 kind（slow/firepower/vulnerable/damage/mark）
+    int onHitStatusValueBP = 10000;  // 状态倍率（基点）
+    int onHitStatusDuration = 0;     // 状态持续（帧）
+    Id onHitFieldKind;               // 命中生成区域场 kind
+    int onHitFieldRadius = 0;        // 区域场半径（格）
+    int onHitFieldDuration = 0;      // 区域场持续（帧）
+    int onHitFieldValueBP = 10000;   // 区域场倍率（基点）
+    bool onHitFieldFriendly = false; // 区域场影响己方（默认敌方）
 };
 
 class Catalog {

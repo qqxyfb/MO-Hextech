@@ -132,7 +132,12 @@ Catalog Catalog::parse(std::istream& ini) {
             "PowerRangeAdd","PowerCountAdd","PowerChargesAdd",
             "DamageDealtBP","DamageTakenBP","DeathRefundBP","SuppressDeathEffects","NoCorpse",
             "Replaces","UnlockModels","BuildLimitAdd","ReloadBP","RangeAdd","SplashAdd",
-            "MultiTargetAdd","PassengerSlotsAdd","PassengerWeaponBP","MoveFire","SimultaneousFire"};
+            "MultiTargetAdd","PassengerSlotsAdd","PassengerWeaponBP","MoveFire","SimultaneousFire",
+            "AuraRadius","AuraSpeedBP","AuraFirepowerBP","AuraDamageTakenBP","AuraDamageDealtBP",
+            "AuraModels","ExcludeAuraModels","AuraTags","ExcludeAuraTags",
+            "AuraSourceModels","ExcludeAuraSourceModels","AuraSourceTags","ExcludeAuraSourceTags","AuraEnemy",
+            "OnHitStatus","OnHitStatusValueBP","OnHitStatusDuration",
+            "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -227,6 +232,41 @@ Catalog Catalog::parse(std::istream& ini) {
         }
         c.moveFire = f["MoveFire"] == "1";
         c.simultaneousFire = f["SimultaneousFire"] == "1";
+        c.auraTarget.models = refs(f["AuraModels"]);
+        c.auraTarget.excludeModels = refs(f["ExcludeAuraModels"]);
+        c.auraTarget.tags = refs(f["AuraTags"]);
+        c.auraTarget.excludeTags = refs(f["ExcludeAuraTags"]);
+        c.auraSource.models = refs(f["AuraSourceModels"]);
+        c.auraSource.excludeModels = refs(f["ExcludeAuraSourceModels"]);
+        c.auraSource.tags = refs(f["AuraSourceTags"]);
+        c.auraSource.excludeTags = refs(f["ExcludeAuraSourceTags"]);
+        if (f.count("AuraRadius")) c.auraRadius = number("AuraRadius", f.at("AuraRadius"));
+        if (f.count("AuraSpeedBP")) c.auraSpeedBP = number("AuraSpeedBP", f.at("AuraSpeedBP"));
+        if (f.count("AuraFirepowerBP")) c.auraFirepowerBP = number("AuraFirepowerBP", f.at("AuraFirepowerBP"));
+        if (f.count("AuraDamageTakenBP")) c.auraDamageTakenBP = number("AuraDamageTakenBP", f.at("AuraDamageTakenBP"));
+        if (f.count("AuraDamageDealtBP")) c.auraDamageDealtBP = number("AuraDamageDealtBP", f.at("AuraDamageDealtBP"));
+        if (f.count("AuraEnemy") && f.at("AuraEnemy") != "0" && f.at("AuraEnemy") != "1")
+            throw std::invalid_argument("Invalid AuraEnemy " + c.id);
+        c.auraEnemy = f["AuraEnemy"] == "1";
+        if (c.auraRadius < 0 || c.auraSpeedBP < 1 || c.auraFirepowerBP < 1 ||
+            c.auraDamageTakenBP < 1 || c.auraDamageDealtBP < 1)
+            throw std::invalid_argument("Invalid aura " + c.id);
+        c.onHitStatus = f["OnHitStatus"];
+        if (f.count("OnHitStatusValueBP")) c.onHitStatusValueBP = number("OnHitStatusValueBP", f.at("OnHitStatusValueBP"));
+        if (f.count("OnHitStatusDuration")) c.onHitStatusDuration = number("OnHitStatusDuration", f.at("OnHitStatusDuration"));
+        c.onHitFieldKind = f["OnHitFieldKind"];
+        if (f.count("OnHitFieldRadius")) c.onHitFieldRadius = number("OnHitFieldRadius", f.at("OnHitFieldRadius"));
+        if (f.count("OnHitFieldDuration")) c.onHitFieldDuration = number("OnHitFieldDuration", f.at("OnHitFieldDuration"));
+        if (f.count("OnHitFieldValueBP")) c.onHitFieldValueBP = number("OnHitFieldValueBP", f.at("OnHitFieldValueBP"));
+        if (f.count("OnHitFieldFriendly") && f.at("OnHitFieldFriendly") != "0" && f.at("OnHitFieldFriendly") != "1")
+            throw std::invalid_argument("Invalid OnHitFieldFriendly " + c.id);
+        c.onHitFieldFriendly = f["OnHitFieldFriendly"] == "1";
+        if (!c.onHitStatus.empty() &&
+            (c.onHitStatusValueBP < 1 || c.onHitStatusDuration <= 0))
+            throw std::invalid_argument("Invalid OnHitStatus " + c.id);
+        if (!c.onHitFieldKind.empty() &&
+            (c.onHitFieldValueBP < 1 || c.onHitFieldRadius <= 0 || c.onHitFieldDuration <= 0))
+            throw std::invalid_argument("Invalid OnHitField " + c.id);
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

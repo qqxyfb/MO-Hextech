@@ -563,6 +563,7 @@ static int lineOf(TechnoTypeClass* type) {
     }
 }
 #include "ProductionTags.inc"
+#include "StatusFields.inc"
 static hex::Stats orderStats(int seat,TechnoTypeClass* type) {
     const int line=lineOf(type);
     return gDriver->current().query(hex::House(seat),categoryOf(type),type->ID,line>=0 ? &gRuns[seat][line] : nullptr,productTags(seat,type));
@@ -713,6 +714,7 @@ void applyStatsToEngine() {
                 if(card.damageDealtBP!=10000 || card.damageTakenBP!=10000) {gCombatMods=true;break;}
             }
     observeFactories();
+    applyStatusFields(session.frame());
     std::map<hex::Key, bool> seen;
     for (TechnoClass* unit : TechnoClass::Array) {
         if (!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
@@ -727,6 +729,9 @@ void applyStatsToEngine() {
         const auto category=categoryOf(type);
         hex::ProductTags tags=productTags(mapped,type);
         auto stats = session.query(hex::House(mapped),category,type->ID,nullptr,tags);
+        const auto& effectMods=effectModsFor(unit->UniqueID);
+        if(effectMods.speedBP!=10000) stats.speedBP=int(std::int64_t(stats.speedBP)*effectMods.speedBP/10000);
+        if(effectMods.firepowerBP!=10000) stats.firepowerBP=int(std::int64_t(stats.firepowerBP)*effectMods.firepowerBP/10000);
         int flat=0,extra=0;
         if(category==hex::Category::Vehicle) {
             if(static_cast<UnitTypeClass*>(type)->Harvester) flat=flatMiner[mapped];
@@ -1246,6 +1251,7 @@ void activateScenario() {
     gTracker = std::make_unique<hex::FactsTracker>();
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
+    gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
 #ifdef HEX_TEST_INPUT
     loadTestCommands();
@@ -1628,6 +1634,13 @@ int adjustDamage(int amount,void* source,void* target,void* warhead) {
             }
         }
     }
+    if(gDriver && gState==State::Active) {
+        const auto& am=effectModsFor(from?from->UniqueID:0);
+        const auto& dm=effectModsFor(to->UniqueID);
+        const int bp=int(std::int64_t(am.damageDealtBP)*dm.damageTakenBP/10000);
+        if(bp!=10000)
+            damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*bp+5000)/10000,1,INT_MAX));
+    }
     if(!ammoActive() || !source || !warhead || !from || !from->Owner || to->Owner==from->Owner ||
        from->Owner->IsAlliedWith(to->Owner)) return damage;
     const int seat=seatOf(from->Owner);
@@ -1657,6 +1670,7 @@ void onCombat(void* victim,void* attacker) {
         if(unit && unit->Owner && seatOf(unit->Owner)>=0 && unit->WhatAmI()==AbstractType::Infantry)
             gUnitMods[unit->UniqueID].recovery.hit(gDriver->current().frame());
     }
+    onHitEffects(static_cast<TechnoClass*>(attacker),static_cast<TechnoClass*>(victim));
 }
 
 void onDestroyed(void* victimPtr,void* killerPtr) {

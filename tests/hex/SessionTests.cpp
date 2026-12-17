@@ -1836,6 +1836,27 @@ void capabilitiesSuite() {
         CHECK(other.reloadBP==10000 && other.rangeAdd==0 && other.passengerSlotsAdd==0 &&
               !other.moveFire && !other.simultaneousFire);
     }
+    { // 通用状态/区域场/光环字段解析
+        auto defs=parse(
+            "[HX_U_CAP_14]\nName=CapAura\nRarity=Common\nEffect=Discount\n"
+            "AuraRadius=3\nAuraModels=MTNK\nExcludeAuraTags=aircraft\nAuraSourceModels=IFV\n"
+            "AuraSpeedBP=9000\nAuraFirepowerBP=11000\nAuraDamageTakenBP=9000\nAuraDamageDealtBP=10500\nAuraEnemy=0\n"
+            "OnHitStatus=slow\nOnHitStatusValueBP=5000\nOnHitStatusDuration=45\n"
+            "OnHitFieldKind=vulnerable\nOnHitFieldRadius=1\nOnHitFieldDuration=45\nOnHitFieldValueBP=11000\nOnHitFieldFriendly=0\n");
+        const auto& c=defs.at("HX_U_CAP_14");
+        CHECK(c.auraRadius==3 && c.auraSpeedBP==9000 && c.auraFirepowerBP==11000);
+        CHECK(c.auraDamageTakenBP==9000 && c.auraDamageDealtBP==10500 && !c.auraEnemy);
+        CHECK(c.auraTarget.models.size()==1 && c.auraTarget.models[0]=="MTNK");
+        CHECK(c.auraTarget.excludeTags.size()==1 && c.auraTarget.excludeTags[0]=="aircraft");
+        CHECK(c.auraSource.models.size()==1 && c.auraSource.models[0]=="IFV");
+        CHECK(c.onHitStatus=="slow" && c.onHitStatusValueBP==5000 && c.onHitStatusDuration==45);
+        CHECK(c.onHitFieldKind=="vulnerable" && c.onHitFieldRadius==1 &&
+              c.onHitFieldDuration==45 && c.onHitFieldValueBP==11000 && !c.onHitFieldFriendly);
+        bool failed=false;
+        try { parse("[HX_U_CAP_15]\nName=CapBad\nRarity=Common\nEffect=Discount\nOnHitStatus=slow\nOnHitStatusDuration=0\n"); }
+        catch(const std::invalid_argument&) { failed=true; }
+        CHECK(failed);
+    }
 }
 void worldFacts() {
     using namespace hex;
