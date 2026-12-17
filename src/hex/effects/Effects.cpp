@@ -255,6 +255,10 @@ PowerStats CardSession::queryPower(House h, const Id& power) const {
     if (players_.empty() || h >= players_.size()) return out;
     for (const auto& g : players_[h].grants) {
         const auto& c = rules_->at(g.card);
+        if(c.id=="HX_A_CHR_20") {
+            if(power=="ChronoboostSpecial") out.durationBP=out.durationBP*13/10;
+            if(power=="ChronoliftSpecial") {out.cooldownBP/=2;out.rangeAdd+=2;}
+        }
         if (c.id=="HX_US_SAT_01" && power=="TargetPainterSpecial") out.cooldownBP=out.cooldownBP*8/10;
         if (c.powerIds.empty()) continue;
         if (std::find(c.powerIds.begin(), c.powerIds.end(), Id("*")) == c.powerIds.end() &&

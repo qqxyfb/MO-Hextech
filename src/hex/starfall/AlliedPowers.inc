@@ -1,5 +1,148 @@
 // A launch notification alone is insufficient. Require a spent, previously ready charge.
-struct PendingPower {int seat,index; CellStruct cell;};
+struct PendingPower {int seat,index; CellStruct cell,source{}; int warpKind=0;};
+struct Burn {int seat; CellStruct center; hex::Frame start;};
+static std::vector<Burn> burns;
+struct Beacon {CellStruct center; hex::Frame until; int durationBP; hex::Key building=0;};
+static std::vector<Beacon> beacons;
+static int mercuryPeriod(SuperClass* sw,int seat) {
+    auto bp=gDriver->current().query(hex::House(seat),hex::Category::Superweapon).cooldownBP;
+    auto factor=gDriver->current().queryPower(hex::House(seat),"MercurySpecial").cooldownBP;
+    return std::max(1,int(std::int64_t(sw->Type->RechargeTime)*std::max(3500,bp*factor/10000)/10000));
+}
+// Use the existing foundation validator and keep the original object, orders
+// and health. Place() would repeat construction gifts, so never call it here.
+static void expandLift(const PendingPower& cast) {
+    auto* owner=gHouses[cast.seat];
+    if(!alliedSeats[cast.seat].has("HX_A_CHR_20")) return;
+    std::vector<hex::Key> outer;
+    for(auto* b:owner->Buildings) {
+        if(!operational(b) || b->WarpingOut || b->IsImmobilized || b->BeingWarpedOut ||
+           b->IsBeingManipulated || b->Factory || b->HasAnyLink() || b->BunkerLinkedItem ||
+           b->Passengers.NumPassengers || b->Occupants.Count || b->SpawnManager || b->SlaveManager ||
+           b->CaptureManager || b->TemporalTargetingMe || b->IsMindControlled() ||
+           b->Type->ConstructionYard || !BuildingSpawn::supported(b->Type)) continue;
+        bool upgraded=false;
+        for(auto* upgrade:b->Upgrades) if(upgrade) upgraded=true;
+        if(upgraded) continue;
+        const auto pos=b->GetMapCoords();
+        const int x=pos.X-cast.source.X,y=pos.Y-cast.source.Y;
+        if(hex::runtime::chronoFootprint(x,y,5) && !hex::runtime::chronoFootprint(x,y,3))
+            outer.push_back(b->UniqueID);
+    }
+    for(auto key:outer) if(auto* t=findLive(key)) {
+        if(t->Owner!=owner || t->WhatAmI()!=AbstractType::Building) continue;
+        auto* b=static_cast<BuildingClass*>(t);
+        const auto pos=b->GetMapCoords();
+        CellStruct dest{short(cast.cell.X+pos.X-cast.source.X),short(cast.cell.Y+pos.Y-cast.source.Y)};
+        if(!BuildingSpawn::available(b->Type,owner,dest)) continue;
+        const auto origin=b->Location,point=MapClass::Instance.GetCellAt(dest)->GetCoords();
+        const auto mission=b->CurrentMission,suspended=b->SuspendedMission,queued=b->QueuedMission;
+        const int status=b->MissionStatus,elapsed=b->MissionAccumulateTime,start=b->CurrentMissionStartTime;
+        const auto update=b->UpdateTimer;
+        const int mode=b->BState,next=b->QueueBState;
+        const bool ready=b->IsReadyToCommence;
+        if(!b->Limbo()) continue;
+        if(!b->Unlimbo(point,DirType::North) && !b->Unlimbo(origin,DirType::North)) {
+            log("chrono lift rollback failed id="+std::to_string(key));continue;
+        }
+        b->BeginMode(static_cast<BStateType>(mode));
+        b->CurrentMission=mission;b->SuspendedMission=suspended;b->QueuedMission=queued;
+        b->MissionStatus=status;b->CurrentMissionStartTime=start;b->MissionAccumulateTime=elapsed;
+        b->UpdateTimer=update;b->QueueBState=next;b->IsReadyToCommence=ready;
+        owner->RecheckTechTree=true;owner->RecheckPower=true;
+    }
+}
+static void expandWarp(const PendingPower& cast,hex::Frame now) {
+    auto* house=gHouses[cast.seat];
+    const auto& a=alliedSeats[cast.seat];
+    if(cast.warpKind==2) {expandLift(cast);return;}
+    if(cast.warpKind!=1 || !a.has("HX_A_CHR_12")) return;
+    if(a.has("HX_A_CHR_20")) for(auto* sw:house->Supers)
+        if(sw && sw->Type && sw->IsPresent && !sw->IsReady && std::string_view(sw->Type->ID)=="ChronoboostSpecial")
+            sw->RechargeTimer.TimeLeft-=std::max(0,sw->RechargeTimer.GetTimeLeft()/2);
+    std::vector<hex::Key> outer;
+    int count=0;
+    for(auto* t:UnitClass::Array) {
+        if(!t || !t->Owner || (t->Owner!=house && !house->IsAlliedWith(t->Owner))) continue;
+        auto cell=t->GetMapCoords();
+        if(t->IsImmobilized && t->ChronoWarpedByHouse==house) {
+            auto dest=CellClass::Coord2Cell(t->ChronoDestCoords);
+            if(around(cast.cell,dest,3)) {
+                gUnitMods[t->UniqueID].immune=now+75;
+                ++count;
+            }
+            continue;
+        }
+        if(!usable(t) || t->IsInAir() || t->IsImmobilized || t->Type->Naval || t->Type->HunterSeeker) continue;
+        int x=cell.X-cast.source.X,y=cell.Y-cast.source.Y;
+        if(hex::runtime::chronoFootprint(x,y,4) && !hex::runtime::chronoFootprint(x,y,3))
+            outer.push_back(t->UniqueID);
+    }
+    for(auto key:outer) if(auto* t=findLive(key)) {
+        if(count>=16) break;
+        auto from=t->GetMapCoords();
+        if(warpNearby(t,short(cast.cell.X+from.X-cast.source.X),short(cast.cell.Y+from.Y-cast.source.Y),1)) {
+            gUnitMods[key].immune=now+75;
+            ++count;
+        }
+    }
+}
+static void launchSeekers(int seat,int count,CellStruct target) {
+    auto* type=UnitTypeClass::Find("SUNB");
+    auto* owner=gHouses[seat];
+    if(!type || !type->HunterSeeker || count<=0) return;
+    std::vector<CellStruct> starts;
+    for(auto* b:owner->Buildings) if(operational(b) && !b->Deactivated &&
+        (std::string_view(b->Type->ID)=="GAWEAP" || std::string_view(b->Type->ID)=="GAWEAPB"))
+        starts.push_back(b->GetMapCoords());
+    for(auto cell:starts) for(int i=0;i<count;++i) {
+        TechnoClass* best=nullptr;
+        int distance=INT_MAX;
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || !opponents(owner,t->Owner) || !t->GetTechnoType()->LegalTarget ||
+                t->IsInAir() || t->GetTechnoType()->Insignificant) continue;
+            const auto p=t->GetMapCoords();
+            int dx=p.X-target.X,dy=p.Y-target.Y,d=dx*dx+dy*dy;
+            if(d<distance || (d==distance && best && t->UniqueID<best->UniqueID)) {best=t;distance=d;}
+        }
+        auto* start=MapClass::Instance.TryGetCellAt(cell);
+        if(!best || !start) continue;
+        auto* u=static_cast<UnitClass*>(type->CreateObject(owner));
+        if(!u) continue;
+        auto point=start->GetCoordsWithBridge();point.Z+=400;
+        if(!u->Unlimbo(point,DirType::North)) {u->UnInit();continue;}
+        u->SetTarget(best);
+        u->SetDestination(best,true);
+        u->QueueMission(Mission::Attack,false);
+    }
+}
+static void tickZones(hex::Frame now) {
+    for(auto it=burns.begin();it!=burns.end();) {
+        if(now>it->start && (now-it->start)%15==0) {
+            SecondaryBatch batch{it->seat,0,"MercuryStrikeWH",{}};
+            for(auto* t:TechnoClass::Array) if(usable(t) && opponents(gHouses[it->seat],t->Owner) &&
+                !t->IsInAir() && around(it->center,t->GetMapCoords(),4))
+                batch.hits.push_back({t->UniqueID,15,false});
+            if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
+        }
+        if(now>=it->start+150) it=burns.erase(it);else ++it;
+    }
+    for(auto it=beacons.begin();it!=beacons.end();) {
+        if(!it->building) for(auto* b:BuildingClass::Array) if(b && b->Type && b->IsAlive &&
+           std::string_view(b->Type->ID)=="ZTARGET" && b->GetMapCoords()==it->center) {
+            it->building=b->UniqueID;break;
+        }
+        bool done=now>=it->until;
+        if(it->building) for(auto* anim:AnimClass::Array)
+            if(anim && anim->Type && anim->OwnerObject && anim->OwnerObject->UniqueID==it->building &&
+               std::string_view(anim->Type->ID)=="HOURGLSS" && anim->Animation.Rate>0) {
+                auto& stage=anim->Animation;
+                stage.Rate=std::max(1,(stage.Rate*it->durationBP+5000)/10000);
+                done=true;break;
+            }
+        if(done) it=beacons.erase(it);else ++it;
+    }
+}
 static std::vector<PendingPower> alliedPowers;
 struct DropZone {
     int seat;
@@ -36,6 +179,9 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
         id=="PaladinAidSpecial"?2600:id=="ZephyrBeaconSpecial"?500:
         id=="MercurySpecial" || id=="HunterSeekerSpecial" || id=="GlacialScreenSpecial" || id=="ChronoboostSpecial"?800:0;
     if(full && p.priceBP<10000) owner->GiveMoney(full*(10000-p.priceBP)/10000);
+    if(cast.warpKind) expandWarp(cast,now);
+    if(id=="HunterSeekerSpecial") launchSeekers(cast.seat,p.countAdd,cast.cell);
+    if(id=="ZephyrBeaconSpecial" && p.durationBP>10000) beacons.push_back({cast.cell,now+150,p.durationBP});
     if(id=="ChronoboostSpecial" && (a.has("HX_A_CHR_03") || a.has("HX_A_CHR_20"))) {
         for(auto* t:TechnoClass::Array) if(usable(t) && (t->Owner==owner || owner->IsAlliedWith(t->Owner)) &&
             t->WhatAmI()!=AbstractType::Building && around(cast.cell,t->GetMapCoords(),4)) {
@@ -60,6 +206,17 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     }
     if(id=="MercurySpecial") {
         a.mercuryUntil=now+450;
+        if(p.chargesAdd) {
+            burns.push_back({cast.seat,cast.cell,now});
+            const int period=mercuryPeriod(sw,cast.seat);
+            const int left=a.reserve.spend(period);
+            if(!left) sw->SetReadiness(true);
+            else if(left<period) {
+                // syncResearch applies the primary charge multiplier later this frame.
+                int native=std::max(1,int(std::int64_t(left)*sw->Type->RechargeTime/period));
+                sw->RechargeTimer.TimeLeft+=native-sw->RechargeTimer.GetTimeLeft();
+            }
+        }
         if(a.has("HX_US_SAT_10")) addField(cast.seat,"slow",cast.cell,4,8000,75,false);
     }
     if(id=="TargetPainterSpecial") {
@@ -121,6 +278,8 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
 struct Reflection {hex::Key source,target;int damage;};
 static std::vector<Reflection> reflected;
 static void processPowers(hex::Frame now) {
+    tickZones(now);
+    resolveSecondaryHits();
     auto hits=std::move(reflected);reflected.clear();
     for(auto hit:hits) if(auto* t=findLive(hit.target)) {
         auto* u=findLive(hit.source);
@@ -135,6 +294,9 @@ static void processPowers(hex::Frame now) {
         auto* owner=gHouses[h];
         auto& a=alliedSeats[h];
         if(a.cards.empty()) continue;
+        if(a.has("HX_US_SAT_20")) for(auto* sw:owner->Supers)
+            if(sw && sw->Type && std::string_view(sw->Type->ID)=="MercurySpecial")
+                a.reserve.advance(sw->IsPresent,sw->IsReady && !sw->IsSuspended && !owner->HasLowPower(),mercuryPeriod(sw,int(h)));
         if(gameCards.minerBonus[h]) {owner->GiveMoney(gameCards.minerBonus[h]);gameCards.minerBonus[h]=0;}
         if(a.has("HX_A_CHR_04") && owner->HasLowPower()) {
             bool platform=false;
@@ -146,12 +308,18 @@ static void processPowers(hex::Frame now) {
                     sw->SetOnHold(false);
             }
         }
-        int purifiers=0;
+        int purifiers=0,airports=0;
         bool station=false;
         for(auto* b:owner->Buildings) if(operational(b)) {
             if(std::string_view(b->Type->ID)=="GAOREP" && !b->Deactivated) ++purifiers;
+            if(std::string_view(b->Type->ID)=="GAAIRC" || std::string_view(b->Type->ID)=="GAHPAD") ++airports;
             if(std::string_view(b->Type->ID)=="GAAIRC")
                 for(auto* upgrade:b->Upgrades) if(upgrade && std::string_view(upgrade->ID)=="GAAIRC_D") station=true;
+        }
+        if(a.has("HX_A_AIR_12") || a.docksAdded) {
+            int wanted=a.has("HX_A_AIR_12")?4*airports:0;
+            owner->AirportDocks=std::max(0,owner->AirportDocks-a.docksAdded)+wanted;
+            a.docksAdded=wanted;
         }
         if(a.has("HX_US_ABN_03")) {
             for(auto* sw:owner->Supers) {

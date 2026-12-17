@@ -2,11 +2,16 @@
 struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
     bool station=false;
+    int docksAdded=0;
+    hex::runtime::SpareCharge reserve;
+    CellStruct source{};
+    int warpKind=0;
     int saved[2]{},progress[2]{},oreFraction=0;
     hex::Frame skyUntil=0, airUntil=0, mercuryUntil=0, painterUntil=0;
     bool has(std::string_view id) const {return cards.find(id)!=cards.end();}
 };
 std::array<AlliedSeat,8> alliedSeats;
+static std::set<hex::Key> erasedUnits;
 static const AlliedSeat& alliedFor(const HouseClass* owner) {
     static const AlliedSeat empty;
     int seat=seatOf(owner);
@@ -46,6 +51,13 @@ struct AlliedHit {
     int amount;
     bool purge;
 };
+struct SecondaryBatch {
+    int seat;
+    hex::Key source;
+    hex::Id warhead;
+    std::vector<AlliedHit> hits;
+};
+static std::vector<SecondaryBatch> secondaryHits;
 static TechnoClass* findLive(hex::Key id) {
     for(auto* t:TechnoClass::Array) if(t && t->UniqueID==id && usable(t)) return t;
     return nullptr;
@@ -53,12 +65,27 @@ static TechnoClass* findLive(hex::Key id) {
 // One pass per original impact. Apply secondary damage directly, never launch a recursive volley.
 static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     auto* u=b->Owner;
-    if(!u || !u->Owner || !u->GetTechnoType() || !b->Type || !b->WH) return;
+    if(!u || !u->Owner || !u->GetTechnoType() || !b->Type || !b->WH || erasedSource(u)) return;
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID;
     const std::string_view weapon=b->WeaponType ? b->WeaponType->ID : "";
     int radius=0,percent=50,chain=0,chainPercent=50;
+    if(id=="SUPR" && std::string_view(b->WH->ID)=="SuppressorPartWH" &&
+       (a.has("HX_PA_INF_01") || a.has("HX_PA_INF_10"))) {
+        const auto frame=gDriver->current().frame();
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || !opponents(u->Owner,t->Owner) || t->WhatAmI()==AbstractType::Building ||
+               MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)<=0) continue;
+            auto p=t->GetCenterCoords();
+            int dx=p.X-pos.X,dy=p.Y-pos.Y;
+            if(std::abs(dx)>230 || std::abs(dy)>230 || dx*dx+dy*dy>230*230) continue;
+            auto& m=gUnitMods[t->UniqueID];
+            m.invertedUntil=frame+(a.has("HX_PA_INF_01")?150:120);
+            m.invertPercent=a.has("HX_PA_INF_10")?75:50;
+            if(m.invertPercent==75) m.weakenedUntil=frame+45;
+        }
+    }
     const bool purge=id=="RIOT" && a.has("HX_US_INF_10");
     const bool support=b->Health<0 && ((id=="AMEDIC" && a.has("HX_A_INF_02")) ||
         (isIFV(id) && a.has("HX_A_IFV_12")));
@@ -66,6 +93,10 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     if(id=="ABRM" && weapon.find("145mm")==0 && (a.has("HX_US_ARM_20") || a.has("HX_US_ARM_21"))) radius=256;
     if(id=="TANY" && weapon.find("TanyaC4")==0 && a.has("HX_US_INF_01")) radius=256;
     if(id=="BASS" && a.has("HX_US_ARM_23")) radius=512;
+    if(id=="SUNB" && weapon=="SunburstBomb") {
+        if(a.has("HX_PA_ROB_20")) {radius=512;percent=75;}
+        else if(a.has("HX_PA_ROB_10")) radius=256;
+    }
     if(id=="THOR") {
         if(a.has("HX_EU_ARM_03")) radius=256;
         if(a.has("HX_EU_ARM_23")) {chain=4;chainPercent=60;}
@@ -120,21 +151,64 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
         if(!chain--) break;
         hits.push_back({key,std::max(1,b->Health*chainPercent/100),false});
     }
-    const auto source=u->UniqueID;
-    auto* owner=u->Owner;
-    auto* wh=b->WH;
-    for(auto hit:hits) if(auto* t=findLive(hit.id)) {
-        auto* attacker=findLive(source);
-        if(hit.purge) {
-            if(attacker) static_cast<BuildingClass*>(t)->KillOccupants(attacker);
-        } else if(hit.amount<0) healBy(t,-hit.amount);
-        else if(hit.amount>0) t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
+    if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits)});
+}
+static void resolveSecondaryHits() {
+    auto queued=std::move(secondaryHits);
+    secondaryHits.clear();
+    for(auto& batch:queued) {
+        auto* wh=WarheadTypeClass::Find(batch.warhead.c_str());
+        if(!wh || batch.seat<0 || batch.seat>=int(gHouses.size())) continue;
+        auto* owner=gHouses[batch.seat];
+        for(auto hit:batch.hits) if(auto* t=findLive(hit.id)) {
+            auto* attacker=findLive(batch.source);
+            if(attacker && attacker->Owner!=owner) attacker=nullptr;
+            if(hit.purge) {
+                if(attacker && t->WhatAmI()==AbstractType::Building)
+                    static_cast<BuildingClass*>(t)->KillOccupants(attacker);
+            } else if(hit.amount<0) {
+                if(t->Owner==owner || owner->IsAlliedWith(t->Owner)) healBy(t,-hit.amount);
+            } else if(hit.amount>0 && opponents(owner,t->Owner))
+                t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
+        }
     }
 }
 static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,UnitMods& state,hex::Frame now) {
     if(!usable(u)) return;
     const auto& a=alliedFor(u->Owner);
     const std::string_view id=type->ID;
+    if((id=="SIEG" && a.has("HX_EU_INF_20")) || (id=="CHRTNK" && a.has("HX_EU_ARM_11"))) {
+        auto& reload=u->ReloadTimer;
+        int left=reload.GetTimeLeft();
+        if(left>state.reloadLeft && u->Ammo==0) reload.TimeLeft-=left*(id=="SIEG"?30:50)/100;
+        state.reloadLeft=reload.GetTimeLeft();
+    }
+    if(u->WhatAmI()==AbstractType::Infantry && a.has("HX_A_INF_10")) {
+        if(u->BerzerkDurationLeft>state.berserkLeft)
+            u->BerzerkDurationLeft=(u->BerzerkDurationLeft+1)/2;
+        state.berserkLeft=std::max(0,u->BerzerkDurationLeft);
+    }
+    if(u->IsInAir() || state.inRadar) {
+        bool covered=false;
+        if(u->IsInAir()) for(size_t h=0;h<gHouses.size() && !covered;++h) {
+            auto* owner=gHouses[h];
+            if(!alliedSeats[h].has("HX_A_AIR_10") || !opponents(owner,u->Owner)) continue;
+            for(auto* b:owner->Buildings) if(operational(b) && !b->Deactivated &&
+               (std::string_view(b->Type->ID)=="GAAIRC" || std::string_view(b->Type->ID)=="GAHPAD") &&
+               around(b->GetMapCoords(),u->GetMapCoords(),12)) {covered=true;break;}
+        }
+        if(covered && !state.inRadar) state.markedUntil=now+75;
+        state.inRadar=covered;
+    }
+    if(state.markedUntil>now) u->Uncloak(false);
+    if(now%15==0 && a.has("HX_A_AIR_12") && u->WhatAmI()==AbstractType::Aircraft &&
+       hex::runtime::alliedFlier(id) && !u->IsInAir()) {
+        for(auto* b:u->Owner->Buildings) if(operational(b) && b->ContainsLink(u) &&
+            (std::string_view(b->Type->ID)=="GAAIRC" || std::string_view(b->Type->ID)=="GAHPAD")) {
+            healBy(u,std::max(1,UnitHealth::read(u).maximum/100));break;
+        }
+    }
+    if(state.weakenedUntil>now) stats.firepowerBP=stats.firepowerBP*8/10;
     if(state.reinforcement==1 && !u->HasParachute) {
         state.reinforcement=2;
         bool vehicle=u->WhatAmI()==AbstractType::Unit;
@@ -146,6 +220,17 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if(state.paintEnd>now) {
         if(state.painted && now-state.paintStart<150) u->Uncloak(false);
         if(state.weakened) stats.firepowerBP=stats.firepowerBP*8/10;
+    }
+    if(hex::runtime::alliedMiner(id) && a.has("HX_A_CHR_21") && now>=state.nextWarp &&
+       u->WhatAmI()==AbstractType::Unit && (u->CurrentMission==Mission::Harvest || u->CurrentMission==Mission::Move)) {
+        auto* foot=static_cast<FootClass*>(u);
+        if(foot->Destination && foot->Destination->WhatAmI()==AbstractType::Cell) {
+            auto* cell=static_cast<CellClass*>(foot->Destination);
+            if(cell->GetContainedTiberiumIndex()>=0 && !around(cell->MapCoords,u->GetMapCoords(),1)) {
+                state.nextWarp=now+15;
+                if(warpNearby(u,cell->MapCoords.X,cell->MapCoords.Y,1)) state.nextWarp=now+75;
+            }
+        }
     }
     if(id=="PANTHER" && a.has("HX_EU_INF_21") && (!state.shieldInitialized || now>=state.regen)) {
         state.shield=150;state.shieldInitialized=true;
@@ -244,6 +329,8 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
         const std::string_view id=from->GetTechnoType()->ID;
         const auto& a=alliedFor(from->Owner);
         int bonus=0;
+        if(id=="GAMERC" && wh && std::string_view(wh->ID)=="MercuryStrikeWH" && a.has("HX_US_SAT_10")) bonus+=25;
+        if(hex::runtime::alliedFlier(id) && to->IsInAir() && a.has("HX_A_AIR_01")) bonus+=15;
         if(id=="PANTHER" && a.has("HX_EU_INF_22") && wh && std::string_view(wh->ID).find("JAGDWH")==0)
             damage=damage*300/180;
         if(id=="SREF" && a.has("HX_EU_ARM_20") && wh && std::string_view(wh->ID)=="ParadoxPrismWH")

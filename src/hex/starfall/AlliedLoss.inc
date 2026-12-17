@@ -4,7 +4,7 @@ struct AlliedSpawn {
     hex::Id model;
     bool veteran,elite,boost;
 };
-struct RecallField {int seat; CellStruct cell; hex::Frame until;};
+struct RecallField {int seat; CellStruct cell; hex::Frame until; std::set<hex::Key> inside;};
 static std::vector<AlliedSpawn> pendingAllied;
 static std::vector<RecallField> recalls;
 static void alliedLoss(TechnoClass* u,int seat) {
@@ -31,7 +31,12 @@ static void alliedLoss(TechnoClass* u,int seat) {
             pendingAllied.push_back({seat,cell,ace?"GGI":"E1",u->Veterancy.IsVeteran(),elite || u->Veterancy.IsElite(),a.has("HX_A_AIR_11")});
     }
     if(u->WhatAmI()!=AbstractType::Unit) return;
-    if(a.has("HX_A_CHR_14")) recalls.push_back({seat,cell,gDriver->current().frame()+225});
+    if(a.has("HX_A_CHR_14")) {
+        RecallField field{seat,cell,gDriver->current().frame()+225,{}};
+        for(auto* t:TechnoClass::Array) if(usable(t) && around(cell,t->GetMapCoords(),2))
+            field.inside.insert(t->UniqueID);
+        recalls.push_back(std::move(field));
+    }
     auto* carrier=static_cast<FootClass*>(u);
     const bool open=u->GetTechnoType()->OpenTopped;
     int extra=0;
@@ -81,8 +86,11 @@ static void processAllied(hex::Frame now) {
     for(auto it=recalls.begin();it!=recalls.end();) {
         bool used=now>=it->until;
         auto* owner=gHouses[it->seat];
+        std::set<hex::Key> inside;
         if(!used) for(auto* t:TechnoClass::Array) {
             if(!usable(t) || t->WhatAmI()==AbstractType::Building || !around(it->cell,t->GetMapCoords(),2)) continue;
+            inside.insert(t->UniqueID);
+            if(it->inside.count(t->UniqueID)) continue;
             auto* original=t->MindControlledBy && t->OriginallyOwnedByHouse?t->OriginallyOwnedByHouse:t->Owner;
             if(original!=owner && !owner->IsAlliedWith(original)) continue;
             if(t->MindControlledBy && t->MindControlledBy->CaptureManager)
@@ -91,6 +99,6 @@ static void processAllied(hex::Frame now) {
             healBy(t,UnitHealth::read(t).maximum/4);
             used=true;break;
         }
-        if(used) it=recalls.erase(it);else ++it;
+        if(used) it=recalls.erase(it);else {it->inside.swap(inside);++it;}
     }
 }

@@ -1093,7 +1093,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==169);
+    CHECK(active==191);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1739,7 +1739,7 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==157);
+    CHECK(checked==179);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
@@ -1780,6 +1780,66 @@ void cryoSuite() {
     }
 }
 void alliedSuite() {
+    {
+        runtime::SpareCharge reserve;
+        reserve.advance(true,false,5);
+        CHECK(!reserve.ticks);
+        for(int i=0;i<3;++i) reserve.advance(true,true,5);
+        CHECK(reserve.spend(5)==2);
+        CHECK(reserve.spend(5)==5);
+        for(int i=0;i<10;++i) reserve.advance(true,true,5);
+        CHECK(reserve.ticks==5 && reserve.spend(5)==0);
+        reserve.advance(true,true,5);
+        reserve.advance(false,true,5);
+        CHECK(!reserve.ticks);
+        CHECK(runtime::prismPercent(true,true,false)==35);
+        CHECK(runtime::prismPercent(true,true,true)==40);
+        CHECK(runtime::prismDamage(300,8,35)==380);
+        CHECK(runtime::prismDamage(400,12,40)==580);
+        CHECK(runtime::prismDamage(100,0,40)==100);
+        for(int size:{3,4,5}) {
+            int count=0;
+            for(int x=-4;x<=4;++x) for(int y=-4;y<=4;++y)
+                count+=runtime::chronoFootprint(x,y,size);
+            CHECK(count==size*size);
+        }
+        CHECK(runtime::alliedFlier("FORTRESS") && runtime::alliedFlier("HBIRD"));
+        CHECK(!runtime::alliedFlier("CLEG"));
+    }
+    {
+        Match p; p.factions={"Allied"}; p.subfactions={"Pacific"};
+        Game g(p,subset({"HX_PA_ROB_01","HX_PA_ROB_10","HX_PA_ROB_20"}));
+        initPick(g,"HX_PA_ROB_01");
+        CHECK(g.session.queryPower(0,"HunterSeekerSpecial").countAdd==1);
+        reliefToken(g);g.open();g.pick("HX_PA_ROB_10");
+        CHECK(g.session.queryPower(0,"HunterSeekerSpecial").countAdd==3);
+        buyTier(g,3);g.open();g.pick("HX_PA_ROB_20");
+        auto power=g.session.queryPower(0,"HunterSeekerSpecial");
+        CHECK(power.countAdd==6 && power.priceBP==8000 && power.cooldownBP==5600);
+        CHECK(g.session.queryPower(0,"ZephyrBeaconSpecial").countAdd==0);
+    }
+    {
+        Match m; m.factions={"Allied"};m.subfactions={"USA"};
+        Game g(m,subset({"HX_US_SAT_01","HX_US_SAT_10","HX_US_SAT_20"}));
+        initPick(g,"HX_US_SAT_01");
+        reliefToken(g);g.open();g.pick("HX_US_SAT_10");
+        buyTier(g,3);g.open();g.pick("HX_US_SAT_20");
+        const auto power=g.session.queryPower(0,"MercurySpecial");
+        CHECK(power.chargesAdd==1 && power.cooldownBP==4760 && power.priceBP==5600);
+        CHECK(g.session.queryPower(0,"TargetPainterSpecial").cooldownBP==8000);
+    }
+    {
+        Match m; m.factions={"Allied"};m.subfactions={"EU"};
+        Game g(m,subset({"HX_A_CHR_03","HX_A_CHR_12","HX_A_CHR_20"}));
+        initPick(g,"HX_A_CHR_03");
+        reliefToken(g);g.open();g.pick("HX_A_CHR_12");
+        buyTier(g,3);g.open();g.pick("HX_A_CHR_20");
+        CHECK(g.session.queryPower(0,"ChronoSphereSpecial").cooldownBP==6000);
+        CHECK(g.session.queryPower(0,"ChronoliftSpecial").cooldownBP==5000);
+        CHECK(g.session.queryPower(0,"ChronoboostSpecial").cooldownBP==3750);
+        CHECK(g.session.queryPower(0,"ChronoboostSpecial").durationBP==15600);
+        CHECK(g.session.queryPower(0,"ChronoSphereSpecial").durationBP==10000);
+    }
     using namespace runtime;
     CHECK(runwayLicense("STORM","USA",false,false));
     CHECK(!runwayLicense("STORM","EU",true,true));

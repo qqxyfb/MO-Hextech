@@ -46,6 +46,34 @@ inline int shieldLoss(int& shield,int damage) {
     shield-=used;
     return damage-used;
 }
+// A stored charge only advances while the primary charge is ready and powered.
+struct SpareCharge {
+    int ticks=0;
+    void advance(bool present,bool charging,int period) {
+        if(!present) ticks=0;
+        else if(charging && ticks<period) ++ticks;
+    }
+    int spend(int period) {
+        const int remaining=std::max(0,period-ticks);
+        ticks=0;
+        return remaining;
+    }
+};
+inline int prismPercent(bool grid,bool focus,bool matrix) {
+    return matrix?40:(grid || focus)?35:25;
+}
+inline int prismDamage(int base,int links,int percent) {
+    if(links<=0 || percent<=25) return base;
+    links=std::min(links,12);
+    return int(std::int64_t(base)*(100+links*percent)/(100+links*25));
+}
+inline bool chronoFootprint(int dx,int dy,int size) {
+    return dx>=-(size-1)/2 && dx<=size/2 && dy>=-(size-1)/2 && dy<=size/2;
+}
+inline bool alliedFlier(std::string_view id) {
+    return id=="ORCA" || id=="STORM" || id=="BEAG" || id=="SHAD" || id=="THOR" ||
+           id=="VENTREX" || id=="HORNET" || id=="FORTRESS" || id=="HBIRD";
+}
 inline int rankInterval(int normal,int& remaining) {
     if(!remaining) remaining=4;
     return --remaining?std::min(3,normal):normal;
