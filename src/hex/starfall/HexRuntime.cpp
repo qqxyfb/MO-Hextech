@@ -220,6 +220,7 @@ const char* resultName(hex::Result r) {
     case hex::Result::Cooldown: return "Cooldown";
     case hex::Result::MissingTech: return "MissingTech";
     case hex::Result::Used: return "Used";
+    case hex::Result::Sequence: return "Sequence";
     }
     return "?";
 }
@@ -523,7 +524,7 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
                     << " " << (k.type.empty()?"-":k.type);
         gRecord<<" "<<f.income<<" "<<f.unloads.size();
         for(const auto& u:f.unloads) gRecord<<" "<<u.baseValue<<" "<<u.full<<" "<<u.miner<<" "<<u.loadValue;
-        for(auto* list:{&f.t4Options,&f.mirrorable}) {
+        for(auto* list:{&f.t4Options,&f.mirrorable,&f.copyable}) {
             gRecord<<" "<<list->size();
             for(const auto& id:*list) gRecord<<" "<<id;
         }
@@ -1256,7 +1257,7 @@ void activateScenario() {
     gRecord.open(path, std::ios::binary | std::ios::trunc);
     log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
-        gRecord << (gOnline?"HXF9 ":"HXF8 ") << (!gOnline && mcvReady) << " " << (gOnline?-1:side) << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
+        gRecord << (gOnline?"HXF11 ":"HXF10 ") << (!gOnline && mcvReady) << " " << (gOnline?-1:side) << " " << seed << " " << match.houses << " " << gCatalog->fingerprint() << " " << gCatalog->all().size() << " " << match.infantryOnly << " " << match.aiMask << "\n";
         gRecord.flush();
     }
 
@@ -1545,6 +1546,15 @@ bool spyInfiltrationBlocked(const void* actorPtr,const void* buildingPtr) {
     if(!actor->Type->Infiltrate) return false;
     if(actor->Owner==building->Owner || actor->Owner->IsAlliedWith(building->Owner)) return false;
     return ownsEffect(building->Owner,hex::Effect::CaptureImmunity);
+}
+bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
+    if(gState!=State::Active || !gDriver || !gCatalog) return false;
+    auto* victim=static_cast<const TechnoClass*>(victimPtr);
+    if(!victim || !victim->Owner) return false;
+    (void)crusherPtr;
+    const auto kind=victim->WhatAmI();
+    if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
+    return ownsEffect(victim->Owner,hex::Effect::CrushImmunity);
 }
 int adjustDrain(int drain,void* owner,void* building) {
     if(gState!=State::Active || !gDriver) return drain;

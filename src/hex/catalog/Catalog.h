@@ -18,11 +18,11 @@ enum class Effect {
     GlobalPrice, SupplyCrates, FrontlineSupply, EliteConscription, MedicalProtocol,
     NanoRepair, Blitz, Heavy, Mantis, AirSuperiority, CommandAccel, SuperweaponPrep,
     CaptureMCV, RapidDeploy, Debt, FateReforge, CardRefine, HexSupply, CaptureImmunity,
-    // 炫彩 19 张
+    // 炫彩 21 张
     Bonds, DoubleVein, TotalMobilization, SteelTorrent, DeathMarch, Immortal,
     AirSupremacy, BatchProduction, WarBehemoth, SuperweaponAccel, T4Trial,
     ReverseEngineering, Master, FateAscension, MirrorProtocol, AllIn, ChosenOne,
-    SuperweaponGrant, CyborgUnlock
+    SuperweaponGrant, CyborgUnlock, CrushImmunity, CardCopy
 };
 
 // 通用数值参数：每个 Effect 的字段含义见 docs/11_通用卡片.md 与 Effects.cpp。

@@ -28,7 +28,8 @@ CardSession::Exchanges CardSession::exchanges(const HouseState& p,Effect effect,
     for (const auto& entry:rules_->all()) {
         const auto& c=entry.second;
         if (c.deferred || c.rarity!=rarity || c.id==lost.card || draftLike(c.effect) ||
-            c.effect==Effect::Intuition || c.effect==Effect::CaptureMCV || c.effect==Effect::T4Trial || c.effect==Effect::ReverseEngineering) continue;
+            c.effect==Effect::Intuition || c.effect==Effect::CaptureMCV || c.effect==Effect::T4Trial ||
+            c.effect==Effect::ReverseEngineering || c.effect==Effect::CardCopy) continue;
         if (legal(probe,c,facts)) pool.push_back(c.id);
     }
     Exchanges result;
@@ -265,6 +266,12 @@ void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY
 void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Intent& cmd, const Facts& facts, Report& out) {
     auto& p = players_[h];
     const auto& c = rules_->at(id);
+    if (c.effect == Effect::CardCopy) {
+        if (cmd.targets.size() != 1) throw std::logic_error("CardCopy target missing");
+        p.cardCopyUsed = true;
+        grantCard(h, cmd.targets[0], false, Intent{}, facts, out);
+        return;
+    }
     bool up = c.upgradable && (p.master || forceUpgraded);
     if (c.upgradable && p.refineReserve && !p.master && !forceUpgraded) {
         up = true;

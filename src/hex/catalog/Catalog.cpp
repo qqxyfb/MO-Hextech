@@ -60,7 +60,8 @@ const std::map<std::string, Effect> handlers{
     {"Master",Effect::Master}, {"FateAscension",Effect::FateAscension},
     {"MirrorProtocol",Effect::MirrorProtocol}, {"AllIn",Effect::AllIn},
     {"ChosenOne",Effect::ChosenOne}, {"SuperweaponGrant",Effect::SuperweaponGrant},
-    {"CyborgUnlock",Effect::CyborgUnlock}
+    {"CyborgUnlock",Effect::CyborgUnlock}, {"CrushImmunity",Effect::CrushImmunity},
+    {"CardCopy",Effect::CardCopy}
 };
 struct Defaults {
     Params base, up;

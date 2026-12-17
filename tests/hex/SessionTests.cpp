@@ -124,6 +124,26 @@ void clearInitial(Game& g) {
     g.open();
     g.act(Operation::Pick);
 }
+bool isTactic(const Id& id) {
+    return id.size()>=5 && id[0]=='B' && id[3]=='-';
+}
+void consumeTactic(Game& g) {
+    g.open();
+    const auto& cards=g.state().offer.choices;
+    auto it=std::find_if(cards.begin(),cards.end(),isTactic);
+    CHECK(it!=cards.end());
+    g.act(Operation::Pick,unsigned(it-cards.begin()));
+}
+// 按新规则依次购买到目标档位；中间档位的令牌用补位战术清空，避免影响卡效测试。
+void buyTier(Game& g,int target) {
+    for(int tier=1;tier<=target;++tier) {
+        const unsigned bit=1u<<(unsigned(Source::Buy1)+tier-1);
+        if(g.state().used & bit) continue;
+        if(tier>1) g.until(g.state().buyAfter);
+        g.act(Operation::Buy,unsigned(tier));
+        if(tier<target) consumeTactic(g);
+    }
+}
 void rarePick(Game& g, const Id& id) {
     clearInitial(g);
     reliefToken(g);
@@ -132,15 +152,15 @@ void rarePick(Game& g, const Id& id) {
 }
 void prismaticPick(Game& g, const Id& id) {
     clearInitial(g);
-    g.act(Operation::Buy, 3);
+    buyTier(g,3);
     g.open();
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==60);
+    CHECK(catalog.all().size()==62);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==22 && count[1]==19 && count[2]==19);
+    CHECK(count[0]==22 && count[1]==19 && count[2]==21);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").upgradable && catalog.at("HX_U_ECO_04").up.v1==3000);
@@ -165,20 +185,37 @@ void catalogSuite() {
     CHECK(disabled.step().cashDelta.empty() && disabled.session.save().empty());
 }
 void timeline() {
-    for(unsigned tier=1;tier<=3;++tier) {
+    { // 购买顺序：必须从①到③依次购买，不可跳档
         Game gated;
-        gated.facts[0].nodes[tier%3]=true;
-        auto denied=gated.act(Operation::Buy,tier,Result::MissingTech);
+        auto denied=gated.act(Operation::Buy,1,Result::MissingTech);
         CHECK(!denied.cashDelta[0] && !gated.state().buyAfter && gated.state().queue.size()==1);
-        gated.facts[0].nodes[tier-1]=true;
-        gated.facts[0].balance=BuyPrices[tier-1]-1;
-        gated.act(Operation::Buy,tier,Result::NoFunds);
-        gated.facts[0].nodes[tier-1]=false;
+        gated.facts[0].nodes[0]=true;
+        gated.facts[0].balance=BuyPrices[0]-1;
+        gated.act(Operation::Buy,1,Result::NoFunds);
+        gated.facts[0].nodes[0]=false;
         gated.facts[0].balance++;
-        gated.act(Operation::Buy,tier,Result::MissingTech);
-        gated.facts[0].nodes[tier-1]=true;
-        gated.act(Operation::Buy,tier);
+        gated.act(Operation::Buy,1,Result::MissingTech);
+        gated.facts[0].nodes[0]=true;
+        gated.act(Operation::Buy,1);
         CHECK(!gated.facts[0].balance && gated.state().queue.size()==2);
+        for(unsigned tier=2;tier<=3;++tier) {
+            Game skip;
+            skip.facts[0].nodes={true,true,true};
+            skip.facts[0].balance=100000;
+            skip.act(Operation::Buy,tier,Result::Sequence);
+            CHECK(skip.state().queue.size()==1 && !(skip.state().used & (1u<<unsigned(Source::Buy1))));
+        }
+        Game order;
+        order.facts[0].nodes={true,true,true};
+        order.act(Operation::Buy,1);
+        order.act(Operation::Buy,2,Result::Cooldown);
+        order.act(Operation::Buy,3,Result::Sequence);
+        order.until(order.state().buyAfter);
+        order.act(Operation::Buy,2);
+        order.act(Operation::Buy,3,Result::Cooldown);
+        order.until(order.state().buyAfter);
+        order.act(Operation::Buy,3);
+        CHECK((order.state().used & (7u<<unsigned(Source::Buy1)))==(7u<<unsigned(Source::Buy1)) && order.facts[0].balance==60000);
     }
     {
         Match match;
@@ -224,10 +261,11 @@ void timeline() {
     Game g;
     for (int f=0; f<=TimeBeatFrames[3]; ++f) {
         if (f==100 || f==200 || f==300) g.facts[0].nodes[f/100-1]=true;
-        if (f==500) g.act(Operation::Buy,3);
-        else if (f==501) g.act(Operation::Buy,1,Result::Cooldown);
-        else if (f==1400) g.act(Operation::Buy,1);
-        else if (f==2300) g.act(Operation::Buy,2);
+        if (f==500) g.act(Operation::Buy,1);
+        else if (f==501) g.act(Operation::Buy,2,Result::Cooldown);
+        else if (f==502) g.act(Operation::Buy,3,Result::Sequence);
+        else if (f==1400) g.act(Operation::Buy,2);
+        else if (f==2300) g.act(Operation::Buy,3);
         else if (f==1) g.open();
         else g.step();
         if (f==4599) CHECK(g.state().queue.size()==4);
@@ -276,6 +314,23 @@ void timeline() {
     auto r=buy.step({same,same});
     CHECK(r.cashDelta[0]==-7500 && r.results[1].second==Result::Duplicate);
     buy.act(Operation::Buy,1,Result::Used);
+    { // 购买按钮在未买前置档位时禁用
+        Game ui;
+        ui.facts[0].nodes={true,true,true};
+        ui.step();
+        auto v=ui::present(ui.session,catalog,0,100000,&ui.facts[0]);
+        CHECK(v.disabled[0].empty() && v.disabled[1]=="需先购买①" && v.disabled[2]=="需先购买②");
+        ui.act(Operation::Buy,1);
+        v=ui::present(ui.session,catalog,0,100000,&ui.facts[0]);
+        CHECK(v.disabled[0]=="已购" && v.disabled[1].find("秒")!=std::string::npos && v.disabled[2]=="需先购买②");
+        ui.until(ui.state().buyAfter);
+        v=ui::present(ui.session,catalog,0,100000,&ui.facts[0]);
+        CHECK(v.disabled[0]=="已购" && v.disabled[1].empty() && v.disabled[2]=="需先购买②");
+        ui.act(Operation::Buy,2);
+        ui.until(ui.state().buyAfter);
+        v=ui::present(ui.session,catalog,0,100000,&ui.facts[0]);
+        CHECK(v.disabled[0]=="已购" && v.disabled[1]=="已购" && v.disabled[2].empty());
+    }
     Match m;
     m.houses=2;
     Game team(m);
@@ -297,7 +352,7 @@ void draft() {
     g.open();
     g.pick("HX_U_DRF_01");
     CHECK(g.state().rerolls==4);
-    g.act(Operation::Buy,3);
+    buyTier(g,3);
     g.open();
     for (int i=0;i<4;++i) {
         auto old=g.state().offer.choices;
@@ -357,7 +412,7 @@ void effects() {
     auto remaining=master.state().rerolls;
     CHECK(remaining==4 && master.state().intuitionGranted==2);
     master.until(master.state().buyAfter-1);
-    master.act(Operation::Buy,3);
+    buyTier(master,3);
     master.open();
     master.pick("HX_U_STR_15");
     CHECK(master.state().rerolls==remaining+1 && master.state().intuitionGranted==3);
@@ -378,16 +433,16 @@ void effects() {
     auto start=g.session.frame();
     g.until(start+149);
     CHECK(g.step().cashDelta[0]==100);
-    g.act(Operation::Buy,3);
+    buyTier(g,3);
     g.open();
     g.pick("HX_U_STR_01");
-    CHECK(g.facts[0].balance==125100);
+    CHECK(g.facts[0].balance==106300);
     const auto due=g.session.frame()+9000;
     g.until(due-1);
     CHECK(g.session.query(0,Category::Vehicle).price(1000)==1000);
     g.step();
     CHECK(g.session.query(0,Category::Vehicle).price(1000)==2000);
-    g.act(Operation::Buy,1);
+    g.act(Operation::Buy,1,Result::Used);
     Game e({},subset({"HX_U_UNI_06","HX_U_UNI_11","HX_U_STR_13"}));
     initPick(e,"HX_U_UNI_06");
     CHECK(e.session.query(0,Category::Infantry).healthBP==11000);
@@ -396,7 +451,7 @@ void effects() {
     e.pick("HX_U_UNI_11");
     e.facts[0].losses.push_back({false,800,600,2,3});
     CHECK(e.step().repairs.at(0).amount==160);
-    e.act(Operation::Buy,3);
+    buyTier(e,3);
     e.open();
     e.pick("HX_U_STR_13");
     e.facts[0].losses.push_back({false,800,600,2,3});
@@ -605,7 +660,7 @@ void general() {
     { // 超武加速
         Game g({},subset({"HX_U_TEC_02","HX_U_STR_06"}));
         initPick(g,"HX_U_TEC_02");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         auto r=g.pick("HX_U_STR_06");
         bool found=false;
@@ -651,7 +706,7 @@ void general() {
         reliefToken(g);
         g.open();
         g.pick("HX_U_ARM_11");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_03");
         auto s=g.session.query(0,Category::Vehicle);
@@ -663,7 +718,7 @@ void general() {
         reliefToken(g);
         g.open();
         g.pick("HX_U_ARM_10");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_07");
         CHECK(g.session.query(0,Category::Vehicle).healthBP==7500);
@@ -696,7 +751,7 @@ void general() {
         reliefToken(g);
         g.open();
         g.pick("HX_U_AIR_10");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_19");
         auto s=g.session.query(0,Category::Aircraft);
@@ -712,7 +767,7 @@ void general() {
     { // 批次生产
         Game g({},subset({"HX_U_ECO_12","HX_U_STR_08"}));
         initPick(g,"HX_U_ECO_12");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_08");
         g.facts[0].streakType="MTNK"; g.facts[0].streak=3; g.facts[0].batchReady=true; g.step();
@@ -722,7 +777,7 @@ void general() {
     { // 战争巨兽
         Game g({},subset({"HX_U_PRO_04","HX_U_STR_14"}));
         initPick(g,"HX_U_PRO_04");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_14");
         auto s=g.session.query(0,Category::Epic);
@@ -740,7 +795,7 @@ void general() {
         Game g({},subset({"HX_U_STR_11"}));
         clearInitial(g);
         g.facts[0].t4Options={"U_T4_A","U_T4_B"};
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         const auto slot=unsigned(std::find(g.state().offer.choices.begin(),g.state().offer.choices.end(),"HX_U_STR_11")-g.state().offer.choices.begin());
         g.command(Operation::Pick,slot,{},Result::Invalid);
@@ -760,7 +815,7 @@ void general() {
         initPick(g,"HX_U_INT_01");
         g.facts[0].kills.push_back({false,2000,true,false,"T3_UNIT"});
         g.step();
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         auto r=g.pick("HX_U_STR_10");
         bool found=false;
@@ -799,7 +854,7 @@ void general() {
     { // 超武权柄：立即获得随机支援型与攻击型一次性超武
         Game g({},subset({"HX_U_STR_22"}));
         clearInitial(g);
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         auto r=g.pick("HX_U_STR_22");
         CHECK(r.events.size()==1 && r.events.front().kind=="GrantSuperweapon");
@@ -815,11 +870,37 @@ void general() {
     { // 赛博格计划：解锁半机械特种兵建造权限
         Game g({},subset({"HX_U_STR_23"}));
         clearInitial(g);
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_23");
         CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_STR_23");
         CHECK(catalog.at("HX_U_STR_23").rarity==Rarity::Prismatic && !catalog.at("HX_U_STR_23").upgradable);
+    }
+    { // 不动如山：所有步兵和载具免疫所有碾压
+        Game g({},subset({"HX_U_STR_24"}));
+        prismaticPick(g,"HX_U_STR_24");
+        CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_STR_24");
+        CHECK(catalog.at("HX_U_STR_24").rarity==Rarity::Prismatic && !catalog.at("HX_U_STR_24").upgradable);
+    }
+    { // 万象摹本：复制任意玩家未持有的卡，本卡不计入手牌，复制卡无视前置
+        Game g({},subset({"HX_U_ECO_04","HX_U_ARM_11","HX_U_DRF_10","HX_U_STR_03","HX_U_STR_25"}));
+        initPick(g,"HX_U_ECO_04");
+        g.facts[0].copyable={"HX_U_ECO_04","HX_U_DRF_10","HX_U_STR_03","HX_U_STR_03","HX_U_STR_25"};
+        const auto choices=g.session.choicesFor(0,"HX_U_STR_25",&g.facts[0]);
+        CHECK(choices.size()==1 && choices.front()=="HX_U_STR_03");
+        buyTier(g,3);
+        g.open();
+        CHECK(g.has("HX_U_STR_25"));
+        const auto slot=unsigned(std::find(g.state().offer.choices.begin(),g.state().offer.choices.end(),"HX_U_STR_25")-g.state().offer.choices.begin());
+        g.command(Operation::Pick,slot,{},Result::Invalid);
+        g.command(Operation::Pick,slot,{"HX_U_ECO_04"},Result::Invalid);
+        g.command(Operation::Pick,slot,{"HX_U_STR_25"},Result::Invalid);
+        g.pickTargets("HX_U_STR_25",{"HX_U_STR_03"});
+        CHECK(g.state().grants.size()==2 && g.state().grants.back().card=="HX_U_STR_03");
+        CHECK(std::none_of(g.state().grants.begin(),g.state().grants.end(),
+            [](const Grant& x){return x.card=="HX_U_STR_25";}));
+        CHECK(g.session.query(0,Category::Vehicle).productionLimitOne);
+        CHECK(g.session.query(0,Category::Vehicle).priceBP==5525 && g.session.query(0,Category::Vehicle).buildTimeBP==6500);
     }
 }
 void draftOps() {
@@ -875,7 +956,7 @@ void draftOps() {
         g.open();
         g.pick("HX_U_ECO_04");
         g.until(g.state().buyAfter);
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_15");
         CHECK(g.state().master && g.state().rerolls==5 && g.state().intuitionGranted==3);
@@ -884,7 +965,7 @@ void draftOps() {
     { // 天选之子：换页、返回原页、本卡不入手
         Game g({},subset({"HX_U_STR_21","HX_U_STR_05"}));
         clearInitial(g);
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         CHECK(g.has("HX_U_STR_21"));
         const auto origVersion=g.state().offer.version;
@@ -911,7 +992,7 @@ void draftOps() {
         g.until(TimeBeatFrames[2]);
         g.open();
         g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         CHECK(g.has("HX_U_STR_16"));
         g.pickTargets("HX_U_STR_16",{"HX_U_ARM_10"});
@@ -930,7 +1011,7 @@ void draftOps() {
         g.facts[0].mirrorable={"HX_U_DRF_01","HX_U_STR_17","HX_U_ARM_10","HX_U_ARM_10"};
         const auto copies=g.session.choicesFor(0,"HX_U_STR_17",&g.facts[0]);
         CHECK(copies.size()==1 && copies.front()=="HX_U_ARM_10");
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.command(Operation::Pick,0,{"HX_U_STR_17"},Result::Invalid);
         g.pickTargets("HX_U_STR_17",{"HX_U_ARM_10"});
@@ -943,7 +1024,7 @@ void draftOps() {
         reliefToken(g);
         g.open();
         g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
-        g.act(Operation::Buy,3);
+        buyTier(g,3);
         g.open();
         g.pickTargets("HX_U_STR_18",{"HX_U_ECO_04"});
         bool hasDiscount=false, has06=false, has03=false;
@@ -965,7 +1046,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==60);
+    CHECK(active==62);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -977,7 +1058,8 @@ void networkDraft() {
                 Effect::FrontlineSupply,Effect::CaptureMCV,Effect::T4Trial,Effect::ReverseEngineering,
                 Effect::FateReforge,Effect::CardRefine,Effect::FateAscension,Effect::MirrorProtocol,
                 Effect::AllIn,Effect::DeathMarch,Effect::AirSupremacy,Effect::AircraftHealth,
-                Effect::AirSuperiority,Effect::CaptureImmunity,Effect::SuperweaponGrant,Effect::CyborgUnlock})
+                Effect::AirSuperiority,Effect::CaptureImmunity,Effect::SuperweaponGrant,Effect::CyborgUnlock,
+                Effect::CrushImmunity,Effect::CardCopy})
         CHECK(net::enabled(e));
     { // 目标卡联机编码：卡片索引打包进 token/version 高位
         Intent pick{0,5,Operation::Pick,3,7,1,{"HX_U_ECO_04","HX_U_UNI_06"}};
@@ -1069,16 +1151,18 @@ void replayRecording() {
     std::ifstream f(replayPath);
     if (!f) throw std::runtime_error("cannot open recording " + replayPath);
     std::string tag; f >> tag;
-    if(tag.size()!=4 || tag.substr(0,3)!="HXF" || tag[3]<'1' || tag[3]>'9')
+    if(tag.size()<4 || tag.substr(0,3)!="HXF" || tag.size()>5)
         throw std::runtime_error("bad recording header");
-    const int format=tag[3]-'0';
+    const int format=std::stoi(tag.substr(3));
+    if(format<1 || format>11) throw std::runtime_error("bad recording format");
+    const bool online=format==9 || format==11;
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
         f>>mcv;
         int side=-1;
         if(tag!="HXF2") f>>side;
-        defs.restrictTo([&](const Card& c){return format==9 ? net::enabled(c.effect) : runtime::available(c.effect,mcv,side,format);});
+        defs.restrictTo([&](const Card& c){return online ? net::enabled(c.effect) : runtime::available(c.effect,mcv,side,format);});
     }
     std::uint32_t seed = 0, houses = 0, fp = 0; size_t cards = 0;
     f >> seed >> houses >> fp >> cards;
@@ -1152,6 +1236,12 @@ void replayRecording() {
                         CHECK(in && items>=0 && items<=256);
                         list->resize(items);
                         for(auto& id:*list) in>>id;
+                    }
+                    if(format>=10) {
+                        in>>items;
+                        CHECK(in && items>=0 && items<=256);
+                        entry.copyable.resize(items);
+                        for(auto& id:entry.copyable) in>>id;
                     }
                 }
             }
@@ -1414,7 +1504,7 @@ void universalRuntime() {
             for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
         }
     }
-    CHECK(enabled==60);
+    CHECK(enabled==62);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1480,7 +1570,7 @@ void universalRuntime() {
         initPick(g,"HX_U_PRO_01");
         g.act(Operation::Buy,1); g.open(); g.pick("HX_U_ECO_12");
         g.until(g.state().buyAfter);
-        g.act(Operation::Buy,3); g.open(); g.pick("HX_U_STR_08");
+        buyTier(g,3); g.open(); g.pick("HX_U_STR_08");
         ProductionRun run;
         for(int i=1;i<=8;++i) {
             auto next=g.session.query(0,Category::Vehicle,"MTNK",&run);
@@ -1530,7 +1620,7 @@ void universalRuntime() {
     }
     {
         Game g({},subset({"HX_U_DRF_01","HX_U_STR_21"}));
-        initPick(g,"HX_U_DRF_01"); g.act(Operation::Buy,3); g.open();
+        initPick(g,"HX_U_DRF_01"); buyTier(g,3); g.open();
         auto orig=g.state().offer.choices;
         g.pick("HX_U_STR_21");
         for(int i=0;i<4;++i) {
@@ -1547,14 +1637,14 @@ void universalRuntime() {
         Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_DRF_10","HX_U_STR_18"}));
         initPick(g,"HX_U_ECO_04"); reliefToken(g); g.open();
         g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
-        g.act(Operation::Buy,3); g.open();
+        buyTier(g,3); g.open();
         CHECK(!g.has("HX_U_STR_18") && g.session.query(0,Category::Vehicle).priceBP==7000);
     }
     {
         Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_03","HX_U_DRF_11","HX_U_DRF_12"}));
         initPick(g,"HX_U_ECO_04"); reliefToken(g); g.open();
         g.pickTargets("HX_U_DRF_11",{"HX_U_ECO_04"});
-        g.act(Operation::Buy,2); g.open(); g.pick("HX_U_DRF_12");
+        buyTier(g,2); g.open(); g.pick("HX_U_DRF_12");
         g.open(); g.pick("HX_U_UNI_06");
         CHECK(g.state().refineReserve && g.session.query(0,Category::Infantry).healthBP==13000);
         g.until(TimeBeatFrames[1]); g.open(); g.pick("HX_U_ECO_03");
@@ -1761,7 +1851,7 @@ void saveSuite() {
     auto cat=subset({"HX_U_ECO_04","HX_U_STR_01"});
     Game a({},cat),b({},cat);
     initPick(a,"HX_U_ECO_04");
-    a.act(Operation::Buy,3);
+    buyTier(a,3);
     a.open();
     a.pick("HX_U_STR_01");
     a.until(TimeBeatFrames[1]);
@@ -1775,7 +1865,7 @@ void saveSuite() {
     for (Game* game : {&a,&b}) {
         game->act(Operation::Reroll);
         game->act(Operation::Pick);
-        game->until(9010);
+        game->until(10810);
     }
     CHECK(a.session.save()==b.session.save() && a.facts[0].balance==b.facts[0].balance);
     CHECK(b.session.query(0,Category::Vehicle).price(1000)==1700);
@@ -1790,7 +1880,7 @@ void saveSuite() {
     x.until(TimeBeatFrames[1]);
     x.open();
     x.pick("HX_U_DRF_01");
-    x.act(Operation::Buy,3);
+    buyTier(x,3);
     x.open();
     x.pick("HX_U_STR_15");
     const auto extSnap=x.session.save();
@@ -1814,19 +1904,19 @@ void integration() {
             return true;
         }
     } world;
-    world.facts.balance=13000; world.facts.nodes[1]=true;
+    world.facts.balance=13000; world.facts.nodes[0]=true;
     FrameDriver driver(CardSession(catalog,{}));
     const auto before=driver.current().save();
-    Intent buy{0,1,Operation::Buy,0,0,2};
+    Intent buy{0,1,Operation::Buy,0,0,1};
     CHECK(driver.advance(1,world)==Advance::Gap);
     CHECK(driver.advance(0,world,{buy})==Advance::Rejected);
     CHECK(driver.current().save()==before && world.facts.balance==13000);
     world.accept=true;
     CHECK(driver.advance(0,world,{buy})==Advance::Applied);
     CHECK(driver.advance(0,world,{buy})==Advance::Duplicate);
-    CHECK(world.calls==2 && world.facts.balance==500);
+    CHECK(world.calls==2 && world.facts.balance==5500);
     Game direct;
-    direct.facts[0].nodes[1]=true;
+    direct.facts[0].nodes[0]=true;
     direct.step({buy});
     CHECK(direct.session.save()==driver.current().save());
 }
@@ -1837,20 +1927,25 @@ void replay() {
         m.seed=seed;
         m.houses=2;
         Game a(m),b(m);
-        std::vector<Intent> buy{{0,1,Operation::Buy,0,0,2},{1,1,Operation::Buy,0,0,1}};
-        a.facts[0].nodes[1]=b.facts[0].nodes[1]=true;
-        a.facts[1].nodes[0]=b.facts[1].nodes[0]=true;
-        auto purchase=a.step(buy);
-        CHECK(purchase.cashDelta[0]==-12500 && purchase.cashDelta[1]==-7500);
-        std::reverse(buy.begin(),buy.end());
-        b.step(buy);
+        a.facts[0].nodes=b.facts[0].nodes={true,true,true};
+        a.facts[1].nodes=b.facts[1].nodes={true,true,true};
+        std::vector<Intent> first{{0,1,Operation::Buy,0,0,1},{1,1,Operation::Buy,0,0,1}};
+        auto purchase=a.step(first);
+        CHECK(purchase.cashDelta[0]==-7500 && purchase.cashDelta[1]==-7500);
+        std::reverse(first.begin(),first.end());
+        b.step(first);
+        for(int f=1;f<900;++f) { a.step(); b.step(); }
+        Intent second{0,2,Operation::Buy,0,0,2};
+        auto upgrade=a.step({second});
+        CHECK(upgrade.cashDelta[0]==-12500);
+        b.step({second});
         if (a.state().flexUsed) ++elevated;
-        for (int i=0;i<2;++i) {
+        for (int i=0;i<3;++i) {
             for (auto g:{&a,&b}) {
                 g->open();
-                g->act(Operation::Reroll);
+                if(i==0) g->act(Operation::Reroll);
                 const auto& id=g->state().offer.choices[seed%3];
-                auto targets=catalog.all().count(id)?g->session.choicesFor(0,id):std::vector<Id>{};
+                auto targets=catalog.all().count(id)?g->session.choicesFor(0,id,&g->facts[0]):std::vector<Id>{};
                 if(targets.size()>1) targets.resize(1);
                 g->command(Operation::Pick,seed%3,targets);
             }

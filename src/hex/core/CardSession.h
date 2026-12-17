@@ -31,9 +31,21 @@ inline bool sideAllows(Effect e,int side) {
         return true;
     }
 }
+// 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
+inline bool copyableEffect(Effect e) {
+    switch(e) {
+    case Effect::FateReforge: case Effect::CardRefine: case Effect::HexSupply:
+    case Effect::Master: case Effect::FateAscension: case Effect::MirrorProtocol:
+    case Effect::AllIn: case Effect::ChosenOne: case Effect::Intuition:
+    case Effect::T4Trial: case Effect::ReverseEngineering: case Effect::CardCopy:
+        return false;
+    default:
+        return true;
+    }
+}
 enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
 enum class Operation { Open, Reroll, Pick, Buy, Gift, Return };
-enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech };
+enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech, Sequence };
 enum class Category {
     Infantry, Vehicle, Other,
     Aircraft, Building, Defense, Production, Superweapon,
@@ -79,6 +91,7 @@ struct HouseState {
     bool master = false;              // 海克斯大师：所有普通卡按升级后结算
     bool refineReserve = false;       // 卡牌精炼：下一张可升级普通卡预留升级
     bool chosenUsed = false;          // 天选之子：每局一次
+    bool cardCopyUsed = false;        // 万象摹本：每局一次，本卡不进入手牌
     unsigned intuitionGranted = 0;    // 海克斯直觉已赠送的重抽次数
     Frame crateNext = -1;             // 空投补给箱下一次到期帧
     Frame supplyNext = -1;            // 前线补给下一次到期帧
@@ -138,6 +151,7 @@ struct Facts {
     Id streakType;
     bool batchReady = false;       // 批次生产已满足 3 辆条件，下一辆同型号享受减免
     std::vector<Id> mirrorable;    // 镜像协议可复制的对手卡
+    std::vector<Id> copyable;      // 万象摹本：任意其他玩家已持有的卡（核心再排除已持有与不可复制）
     std::vector<Id> t4Options;     // T4 试产可选型号
 };
 struct Match {

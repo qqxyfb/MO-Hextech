@@ -133,7 +133,9 @@ inline constexpr Binding bindings[] = {
     {Effect::BatchProduction,"批","连续付费生产 3 辆同型号作战载具，下一辆同型工时 −%1%。",4},
     {Effect::CaptureImmunity,"锁","己方建筑永久免疫敌方工程师占领与间谍渗透。",6},
     {Effect::SuperweaponGrant,"权","立即获得一次随机的支援型与攻击型超级武器使用权。",6},
-    {Effect::CyborgUnlock,"械","解锁半机械特种兵（CYCOM）的建造权限，仍需兵营。",6}
+    {Effect::CyborgUnlock,"械","解锁半机械特种兵（CYCOM）的建造权限，仍需兵营。",6},
+    {Effect::CrushImmunity,"稳","己方所有步兵和载具免疫所有碾压。",6},
+    {Effect::CardCopy,"摹","复制任意玩家一张你未持有的海克斯卡，本卡不计入手牌，复制卡无视前置。",6}
 };
 inline const Binding* binding(Effect effect) {
     for (const auto& b : bindings) if (b.effect == effect) return &b;

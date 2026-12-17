@@ -125,6 +125,17 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
     if (effect==Effect::FateReforge || effect==Effect::CardRefine) return upgradeTargets(p);
     std::vector<Id> result;
     if(effect==Effect::T4Trial && facts) return facts->t4Options;
+    if(effect==Effect::CardCopy && facts) {
+        for(const auto& id:facts->copyable) {
+            if(!rules_->all().count(id)) continue;
+            const auto& c=rules_->at(id);
+            if(!copyableEffect(c.effect)) continue;
+            if(std::any_of(p.grants.begin(),p.grants.end(),[&](const Grant& g){return g.card==id;})) continue;
+            if(std::find(result.begin(),result.end(),id)!=result.end()) continue;
+            result.push_back(id);
+        }
+        return result;
+    }
     if(effect==Effect::MirrorProtocol && facts) {
         for(const auto& id:facts->mirrorable) {
             if(!rules_->all().count(id)) continue;
@@ -165,6 +176,10 @@ bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent&
         const auto options=targetsFor(p,c.effect,&facts);
         return cmd.targets.size()==1 && std::find(options.begin(),options.end(),cmd.targets.front())!=options.end();
     }
+    case Effect::CardCopy: {
+        const auto options=targetsFor(p,c.effect,&facts);
+        return cmd.targets.size()==1 && std::find(options.begin(),options.end(),cmd.targets.front())!=options.end();
+    }
     case Effect::T4Trial:
         return cmd.targets.size()==1 && std::find(facts.t4Options.begin(),facts.t4Options.end(),cmd.targets[0])!=facts.t4Options.end();
     case Effect::ReverseEngineering: return !p.killedTypes.empty();
@@ -182,6 +197,8 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         if (c.argument < 1 || c.argument > 3) return Result::Invalid;
         auto slot = static_cast<Source>(unsigned(Source::Buy1) + c.argument - 1);
         if (p.used & (1u << unsigned(slot))) return Result::Used;
+        if (!match_.legacyPurchases && c.argument > 1 &&
+            !(p.used & (1u << (unsigned(Source::Buy1) + c.argument - 2)))) return Result::Sequence;
         if (frame_ < p.buyAfter) return Result::Cooldown;
         const unsigned tier=c.argument-1;
         if(!match_.legacyPurchases && !facts.nodes[tier]) return Result::MissingTech;

@@ -64,6 +64,8 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
         return !targetsFor(p,c.effect,facts).empty();
     case Effect::MirrorProtocol:
         return facts && !targetsFor(p,c.effect,facts).empty();
+    case Effect::CardCopy:
+        return !p.cardCopyUsed && facts && !targetsFor(p,c.effect,facts).empty();
     case Effect::T4Trial:
         return facts && !facts->t4Options.empty();
     case Effect::ReverseEngineering:
@@ -92,7 +94,7 @@ static bool aiEffect(Effect e) {
     case Effect::MedicalProtocol: case Effect::NanoRepair: case Effect::RapidDeploy:
     case Effect::RadarNetwork: case Effect::StreakTime: case Effect::StreakCost:
     case Effect::BatchProduction: case Effect::Immortal: case Effect::CaptureImmunity:
-    case Effect::CyborgUnlock:
+    case Effect::CyborgUnlock: case Effect::CrushImmunity:
         return true;
     default: return false;
     }

@@ -1,0 +1,14 @@
+diff --git a/src/Starfall.cpp b/src/Starfall.cpp
+--- a/src/Starfall.cpp
++++ b/src/Starfall.cpp
+@@ -2071,6 +2071,10 @@
+     if(HexRuntime::spyInfiltrationBlocked(R->ESI<InfantryClass*>(),R->EDI<BuildingClass*>())) return 0x51A03E;
+     return 0;
+ }
++DEFINE_HOOK(0x5F6CD6,HX_BlockCrush,6) {
++    if(HexRuntime::crushBlocked(R->ECX<void*>(),R->EDI<void*>())) return 0x5F6D8C;
++    return 0;
++}
+ DEFINE_HOOK(0x519F84,SF_EngineerResearchBuilding,6) {
+     auto actor=R->ESI<InfantryClass*>();
+     auto building=R->EDI<BuildingClass*>();

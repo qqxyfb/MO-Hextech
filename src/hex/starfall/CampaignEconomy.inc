@@ -179,6 +179,10 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
     }
     f.t4Options=st.available[seat];
     for(unsigned other=0;other<gHouses.size();++other) {
+        if(other==unsigned(seat) || !gFrameFacts[other].active) continue;
+        for(const auto& grant:gDriver->current().view(other).grants) f.copyable.push_back(grant.card);
+    }
+    for(unsigned other=0;other<gHouses.size();++other) {
         if(other==unsigned(seat) || !gFrameFacts[other].active || owner->IsAlliedWith(gHouses[other])) continue;
         for(const auto& grant:gDriver->current().view(other).grants) f.mirrorable.push_back(grant.card);
     }

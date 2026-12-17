@@ -101,7 +101,7 @@ struct Collection {
 };
 struct TargetList {
     unsigned limit=0;
-    bool exchange=false,trial=false,mirror=false;
+    bool exchange=false,trial=false,mirror=false,copy=false;
     std::vector<Face> options;
 };
 struct View {
@@ -126,6 +126,7 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     v.cooldown=int(std::max<Frame>(0,p.buyAfter-game.frame())+14)/15;
     for (unsigned i=0;i<3;++i) {
         if(p.used & (1u<<(unsigned(Source::Buy1)+i))) v.disabled[i]="已购";
+        else if(i>0 && !(p.used & (1u<<(unsigned(Source::Buy1)+i-1)))) v.disabled[i]=i==1?"需先购买①":"需先购买②";
         else if(v.cooldown) v.disabled[i]=std::to_string(v.cooldown)+" 秒";
         else if(!facts || !facts->nodes[i]) v.disabled[i]=i==0?"需要 T2":i==1?"需要 T3":"需要 T3.5";
         else if(cash<BuyPrices[i]) v.disabled[i]="资金不足";
@@ -140,7 +141,8 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             const bool upgrade=c.effect==Effect::FateReforge || c.effect==Effect::CardRefine;
             list.trial=c.effect==Effect::T4Trial;
             list.mirror=c.effect==Effect::MirrorProtocol;
-            if(list.exchange || upgrade || list.trial || list.mirror) {
+            list.copy=c.effect==Effect::CardCopy;
+            if(list.exchange || upgrade || list.trial || list.mirror || list.copy) {
                 for(const auto& option:game.choicesFor(h,id,facts)) {
                     if(list.trial) {
                         list.options.push_back({option,option,"解锁本局生产权限，仍需对应生产建筑。","研",Rarity::Prismatic});

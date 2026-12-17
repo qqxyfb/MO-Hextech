@@ -18,6 +18,7 @@ bool ammoActive();
 int adjustDamage(int amount,void* source,void* target,void* warhead);
 bool engineerCaptureBlocked(const void* actor,const void* building);
 bool spyInfiltrationBlocked(const void* actor,const void* building);
+bool crushBlocked(const void* victim,const void* crusher);
 void onCombat(void* victim,void* attacker);
 void onDestroyed(void* victim,void* killer);
 void onMainLoop();

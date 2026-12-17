@@ -39,6 +39,7 @@ std::string CardSession::save() const {
           << p.flexUsed << ' ' << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
           << (p.previousTactic.empty() ? "-" : p.previousTactic) << ' '
           << p.master << ' ' << p.refineReserve << ' ' << p.chosenUsed << ' '
+          << p.cardCopyUsed << ' '
           << p.intuitionGranted << ' ' << p.crateNext << ' ' << p.supplyNext << ' '
           << p.airReady << ' ' << p.veinCount << ' ' << p.streak << ' '
           << p.batchReady << ' ' << (p.streakType.empty() ? "-" : p.streakType) << ' '
@@ -85,7 +86,7 @@ bool CardSession::restore(const std::string& bytes) {
     for (auto& p : tmp.players_) {
         if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.flexUsed >> p.sent
               >> p.received >> p.rerolls >> p.previousTactic
-              >> p.master >> p.refineReserve >> p.chosenUsed >> p.intuitionGranted
+              >> p.master >> p.refineReserve >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
               >> p.crateNext >> p.supplyNext >> p.airReady >> p.veinCount >> p.streak
               >> p.batchReady >> p.streakType >> p.altActive >> p.offerSerial)) return false;
         if (p.previousTactic == "-") p.previousTactic.clear();
