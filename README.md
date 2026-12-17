@@ -6,7 +6,7 @@
 
 **单人及私人联机测试版**　[下载 v0.1.0-beta.4](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.4) · [通用卡实测清单](docs/28_通用卡集中测试.md)
 
-关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。已附带 `SyringeEx.exe`，如有同名文件请先备份。联机限同版私人房，首批 18 张，待双机验证。
+关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。已附带 `SyringeEx.exe`，如有同名文件请先备份。联机限同版私人房，首批 18 张，已完成双机实测。
 
 **整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。hx3n 集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
 
