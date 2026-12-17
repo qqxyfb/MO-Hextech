@@ -16,14 +16,14 @@
  // The entry stack address distinguishes nested damage calls.
  DEFINE_HOOK(0x701900,SF_DamageInput,6) {
 -    if(anyBeforeDealDamage || anyBeforeTakeDamage) {
-+    if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::ammoActive()) {
++    if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive()) {
          auto amount=R->Stack<int*>(4);
          incomingDamage[R->ESP()]={R->ECX<TechnoClass*>(),amount,!amount || *amount<=0};
 @@ -693,5 +693,5 @@
      auto object=R->ESI<ObjectClass*>();
      auto amount=R->EDI<int*>();
 -    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage;
-+    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::ammoActive();
++    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive();
      bool nonpositiveInput=false;
      if(enabled && R->Stack<DWORD>(0x24)==0x701DFD) {
 @@ -709,5 +709,5 @@

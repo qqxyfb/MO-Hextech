@@ -1,5 +1,6 @@
 #pragma once
 #include "hex/catalog/Catalog.h"
+#include "hex/catalog/EffectSpec.h"
 #include <array>
 #include <deque>
 #include <map>
@@ -24,25 +25,10 @@ inline int reconSeconds(int sector, Rarity tier) {
 // 通用卡的阵营限制：与单机/联机无关，统一在核心合法性判定中生效。
 inline bool sideAllows(Effect e,int side) {
     if(side<0) return true;
-    switch(e) {
-    case Effect::AircraftHealth: case Effect::AirSuperiority: case Effect::AirSupremacy:
-        return side<3;
-    default:
-        return true;
-    }
+    return !effectSpec(e).sideRestricted || side<3;
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
-inline bool copyableEffect(Effect e) {
-    switch(e) {
-    case Effect::FateReforge: case Effect::CardRefine: case Effect::HexSupply:
-    case Effect::Master: case Effect::FateAscension: case Effect::MirrorProtocol:
-    case Effect::AllIn: case Effect::ChosenOne: case Effect::Intuition:
-    case Effect::T4Trial: case Effect::ReverseEngineering: case Effect::CardCopy:
-        return false;
-    default:
-        return true;
-    }
-}
+inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
 enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
 enum class Operation { Open, Reroll, Pick, Buy, Gift, Return };
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech, Sequence };
@@ -197,7 +183,38 @@ struct ProductionRun {
 struct ProductTags {
     bool ace=false, epic=false, flying=false, logistics=false, nonCombat=false;
     int factories=1, multipleBP=10000;
+    std::vector<Id> traits; // 通用标签（infantry/vehicle/hero/ifv/...），由核心与运行时共同填充
+    bool hasTrait(const Id& id) const {
+        return std::find(traits.begin(),traits.end(),id)!=traits.end();
+    }
 };
+inline const char* categoryTag(Category category) {
+    switch(category) {
+    case Category::Infantry: return "infantry";
+    case Category::Vehicle: return "vehicle";
+    case Category::Aircraft: return "aircraft";
+    case Category::Building: return "building";
+    case Category::Defense: return "defense";
+    case Category::Production: return "production";
+    case Category::Superweapon: return "superweapon";
+    case Category::Harvester: return "harvester";
+    case Category::Amphibious: return "amphibious";
+    case Category::MCV: return "mcv";
+    case Category::Epic: return "epic";
+    case Category::Hero: return "hero";
+    default: return "other";
+    }
+}
+inline std::vector<Id> productTraits(Category category,const ProductTags& tags) {
+    std::vector<Id> traits=tags.traits;
+    traits.push_back(categoryTag(category));
+    if(tags.ace) traits.push_back("hero");
+    if(tags.epic) traits.push_back("epic");
+    if(tags.flying) traits.push_back("flying");
+    if(tags.logistics) traits.push_back("logistics");
+    if(tags.nonCombat) traits.push_back("noncombat");
+    return traits;
+}
 struct Stats {
     int priceBP = 10000, healthBP = 10000, speedBP = 10000, firepowerBP = 10000;
     int buildTimeBP = 10000, powerDrainBP = 10000, cooldownBP = 10000, superCooldownBP = 10000;
@@ -221,6 +238,30 @@ struct Stats {
     int ammoBP(bool vsInfantry, int originalBP) const;
 };
 
+struct PowerStats {
+    int priceBP = 10000, cooldownBP = 10000, durationBP = 10000;
+    int rangeAdd = 0, countAdd = 0, chargesAdd = 0;
+};
+struct CombatContext {
+    Category attackerCategory = Category::Other, defenderCategory = Category::Other;
+    Id attackerModel, defenderModel;
+    ProductTags attackerTags, defenderTags;
+};
+struct CombatMods {
+    int damageBP = 10000, damageTakenBP = 10000;
+    int totalBP() const { return int(std::int64_t(damageBP) * damageTakenBP / 10000); }
+};
+struct DeathContext {
+    Category victimCategory = Category::Other;
+    Id victimModel;
+    ProductTags victimTags;
+    bool building = false, aircraft = false;
+};
+struct DeathMods {
+    int refundBP = 0;
+    bool suppressDeathEffects = false, noCorpse = false;
+};
+
 class CardSession {
 public:
     CardSession(Catalog rules, Match match);
@@ -231,6 +272,9 @@ public:
     bool enabled() const { return !players_.empty(); }
     void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
+    PowerStats queryPower(House h, const Id& power) const;
+    CombatMods combat(House attacker, House defender, const CombatContext& context) const;
+    DeathMods death(House killer, House victim, const DeathContext& context) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::string save() const;
     bool restore(const std::string& bytes);

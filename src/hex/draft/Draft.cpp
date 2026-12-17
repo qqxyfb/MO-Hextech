@@ -50,54 +50,10 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     return true;
 }
 
-// Only effects settled per house can be offered to the single-player AI.
-// In particular no local-only world events or interactive target pickers.
-static bool aiEffect(Effect e) {
-    switch(e) {
-    case Effect::InfantryHealth: case Effect::VehicleHealth: case Effect::AircraftHealth:
-    case Effect::StructureHealth: case Effect::Fortify: case Effect::Allowance:
-    case Effect::Blitz: case Effect::Heavy: case Effect::Master: case Effect::Intuition:
-    case Effect::Mantis: case Effect::Debt: case Effect::Bonds:
-    case Effect::HexSupply: case Effect::ProductionTime: case Effect::DefenseTime:
-    case Effect::PowerSaving: case Effect::CommandAccel: case Effect::SuperweaponResearch:
-    case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::AceProduction:
-    case Effect::WarBehemoth: case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo:
-    case Effect::TotalMobilization: case Effect::SteelTorrent: case Effect::EliteConscription:
-    case Effect::MedicalProtocol: case Effect::NanoRepair: case Effect::RapidDeploy:
-    case Effect::RadarNetwork: case Effect::StreakTime: case Effect::StreakCost:
-    case Effect::BatchProduction: case Effect::Immortal: case Effect::CaptureImmunity:
-    case Effect::CyborgUnlock: case Effect::CrushImmunity:
-        return true;
-    default: return false;
-    }
-}
-
 bool CardSession::modeAllowed(Effect e) const {
-    if (match_.infantryOnly) {
-        switch (e) {
-        case Effect::AntiArmorAmmo: case Effect::VehicleHealth: case Effect::Discount: case Effect::Blitz: case Effect::Heavy:
-        case Effect::Mantis: case Effect::Immortal: case Effect::AirSuperiority:
-        case Effect::AirSupremacy: case Effect::SteelTorrent: case Effect::DeathMarch:
-        case Effect::WarBehemoth: case Effect::TotalMobilization: case Effect::AircraftHealth:
-        case Effect::LogisticsEngine: case Effect::BatchProduction: case Effect::NanoRepair:
-            return false;
-        default:
-            break;
-        }
-    }
-    if (match_.noBases) {
-        switch (e) {
-        case Effect::Debt: case Effect::Discount: case Effect::Bonds:
-        case Effect::RapidDeploy: case Effect::StreakTime: case Effect::StreakCost: case Effect::BatchProduction:
-        case Effect::StructureHealth: case Effect::ProductionTime: case Effect::DefenseTime:
-        case Effect::Fortify: case Effect::PowerSaving: case Effect::SuperweaponResearch:
-        case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::SupplyCrates:
-        case Effect::FrontlineSupply: case Effect::CaptureMCV:
-            return false;
-        default:
-            break;
-        }
-    }
+    const auto& spec = effectSpec(e);
+    if (match_.infantryOnly && spec.infantryOnlyBanned) return false;
+    if (match_.noBases && spec.noBasesBanned) return false;
     return true;
 }
 
@@ -155,7 +111,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     std::vector<const Card*> pool;
     for (const auto& entry : rules_->all()) {
         auto& c = entry.second;
-        if (ai && !aiEffect(c.effect)) continue;
+        if (ai && !effectSpec(c.effect).ai) continue;
         if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
         pool.push_back(&c);
     }

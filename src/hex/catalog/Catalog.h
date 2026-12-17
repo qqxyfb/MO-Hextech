@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <istream>
 #include <map>
@@ -22,12 +23,44 @@ enum class Effect {
     Bonds, DoubleVein, TotalMobilization, SteelTorrent, DeathMarch, Immortal,
     AirSupremacy, BatchProduction, WarBehemoth, SuperweaponAccel, T4Trial,
     ReverseEngineering, Master, FateAscension, MirrorProtocol, AllIn, ChosenOne,
-    SuperweaponGrant, CyborgUnlock, CrushImmunity, CardCopy
+    SuperweaponGrant, CyborgUnlock, CrushImmunity, CardCopy,
+    Count
 };
 
 // 通用数值参数：每个 Effect 的字段含义见 docs/11_通用卡片.md 与 Effects.cpp。
 struct Params {
     int v1 = 0, v2 = 0, v3 = 0, v4 = 0;
+};
+
+// 通用目标选择器：按具体型号、类别/标签过滤；空选择器匹配全部。
+struct Selector {
+    std::vector<Id> models, excludeModels, tags, excludeTags;
+    bool empty() const {
+        return models.empty() && excludeModels.empty() && tags.empty() && excludeTags.empty();
+    }
+    bool matches(const Id& model, const std::vector<Id>& traits) const {
+        if (!models.empty() &&
+            (model.empty() || std::find(models.begin(), models.end(), model) == models.end()))
+            return false;
+        if (!excludeModels.empty() &&
+            std::find(excludeModels.begin(), excludeModels.end(), model) != excludeModels.end())
+            return false;
+        for (const auto& tag : tags)
+            if (std::find(traits.begin(), traits.end(), tag) == traits.end()) return false;
+        for (const auto& tag : excludeTags)
+            if (std::find(traits.begin(), traits.end(), tag) != traits.end()) return false;
+        return true;
+    }
+};
+
+// 支援技能/超武覆盖参数：乘算 BP 与加算值，默认不改变原值。
+struct PowerMod {
+    int priceBP = 10000;
+    int cooldownBP = 10000;
+    int durationBP = 10000;
+    int rangeAdd = 0;
+    int countAdd = 0;
+    int chargesAdd = 0;
 };
 
 struct Card {
@@ -44,6 +77,15 @@ struct Card {
     std::vector<Id> groups;         // ExcludeGroup（可多个）
     std::vector<Id> all, any, exclude;
     Params base;                    // 效果参数（不再有升级版）
+    // P0 能力层通用字段
+    Selector target, source;        // 目标/来源选择器（查询与战斗/死亡管线共用）
+    std::vector<Id> powerIds;       // 支援技能/超武 ID；"*" 表示全部
+    PowerMod power;                 // 支援技能/超武覆盖参数
+    int damageDealtBP = 10000;      // 造成伤害倍率（基点）
+    int damageTakenBP = 10000;      // 受到伤害倍率（基点）
+    int deathRefundBP = 0;          // 被摧毁时返还实付造价的基点
+    bool suppressDeathEffects = false; // 击杀时阻止目标死亡效果（相位抹除基础）
+    bool noCorpse = false;             // 击杀后不留残骸
 };
 
 class Catalog {

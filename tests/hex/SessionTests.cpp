@@ -1697,6 +1697,109 @@ void standaloneSuite() {
     }
     CHECK(checked==50);
 }
+void capabilitiesSuite() {
+    { // EffectSpec：62 张通用卡全部登记，且分散清单与统一表一致
+        for(int i=0;i<int(Effect::Count);++i) CHECK(effectSpec(Effect(i)).defined);
+        CHECK(effectSpec(Effect::AircraftHealth).sideRestricted);
+        CHECK(!effectSpec(Effect::Discount).sideRestricted);
+        CHECK(effectSpec(Effect::Discount).copyable && !effectSpec(Effect::CardCopy).copyable);
+        CHECK(effectSpec(Effect::FateAscension).target==TargetMode::Exchange);
+        CHECK(effectSpec(Effect::FateReforge).target==TargetMode::Reforge);
+        CHECK(effectSpec(Effect::CardRefine).target==TargetMode::Tutor);
+        CHECK(effectSpec(Effect::T4Trial).target==TargetMode::Trial);
+        CHECK(effectSpec(Effect::MirrorProtocol).target==TargetMode::Mirror);
+        CHECK(effectSpec(Effect::CardCopy).target==TargetMode::Copy);
+        CHECK(effectSpec(Effect::Blitz).ai && !effectSpec(Effect::FateReforge).ai);
+        CHECK(effectSpec(Effect::CardCopy).exchangeExcluded && !effectSpec(Effect::Discount).exchangeExcluded);
+    }
+    { // TargetSelector：按型号/标签/排除标签过滤查询
+        auto defs=parse(
+            "[HX_U_CAP_01]\nName=CapModel\nRarity=Common\nEffect=Discount\nValue=5000\nTargetModels=MTNK\n"
+            "[HX_U_CAP_02]\nName=CapHero\nRarity=Common\nEffect=InfantryDiscount\nValue=2500\nTargetTags=hero\nExcludeTags=noncombat\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_01");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_CAP_02");
+        CHECK(g.session.query(0,Category::Vehicle,"MTNK").priceBP==5000);
+        CHECK(g.session.query(0,Category::Vehicle,"GRIZZLY").priceBP==10000);
+        CHECK(g.session.query(0,Category::Vehicle).priceBP==10000);
+        ProductTags hero; hero.ace=true;
+        CHECK(g.session.query(0,Category::Infantry,"TANY",nullptr,hero).priceBP==7500);
+        CHECK(g.session.query(0,Category::Infantry,"E1").priceBP==10000);
+        ProductTags noncombat=hero; noncombat.nonCombat=true;
+        CHECK(g.session.query(0,Category::Infantry,"TANY",nullptr,noncombat).priceBP==10000);
+        // 运行时标签也可直接参与选择器
+        ProductTags tagged; tagged.traits={"hero"};
+        CHECK(g.session.query(0,Category::Infantry,"CUSTOM",nullptr,tagged).priceBP==7500);
+    }
+    { // 支援技能/超武覆盖层：通配 + 指定技能叠加
+        auto defs=parse(
+            "[HX_U_CAP_03]\nName=CapPowerAll\nRarity=Common\nEffect=Discount\nPowerIds=*\nPowerCooldownBP=5000\n"
+            "[HX_U_CAP_04]\nName=CapPowerChrono\nRarity=Common\nEffect=InfantryDiscount\nPowerIds=CHRONOSHIFT\n"
+            "PowerPriceBP=8000\nPowerCooldownBP=5000\nPowerDurationBP=12000\nPowerRangeAdd=2\nPowerCountAdd=1\nPowerChargesAdd=1\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_03");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_CAP_04");
+        const auto chrono=g.session.queryPower(0,"CHRONOSHIFT");
+        CHECK(chrono.priceBP==8000 && chrono.cooldownBP==2500 && chrono.durationBP==12000);
+        CHECK(chrono.rangeAdd==2 && chrono.countAdd==1 && chrono.chargesAdd==1);
+        const auto other=g.session.queryPower(0,"OTHER");
+        CHECK(other.priceBP==10000 && other.cooldownBP==5000 && other.durationBP==10000 &&
+              other.rangeAdd==0 && other.countAdd==0 && other.chargesAdd==0);
+    }
+    { // 伤害管线：造成伤害与受到伤害按来源/目标选择器匹配
+        auto defs=parse(
+            "[HX_U_CAP_05]\nName=CapDealt\nRarity=Common\nEffect=Discount\nDamageDealtBP=15000\nSourceModels=MTNK\nTargetTags=vehicle\n"
+            "[HX_U_CAP_06]\nName=CapTaken\nRarity=Common\nEffect=InfantryDiscount\nDamageTakenBP=8000\nTargetModels=MTNK\n");
+        Match m; m.houses=2;
+        Game g(m,defs);
+        g.step();
+        const auto t0=g.session.view(0).queue.front().id, t1=g.session.view(1).queue.front().id;
+        g.step({{0,1,Operation::Open,t0,0},{1,1,Operation::Open,t1,0}});
+        auto slot=[&](House h,const Id& id){
+            const auto& c=g.session.view(h).offer.choices;
+            return unsigned(std::find(c.begin(),c.end(),id)-c.begin());
+        };
+        g.step({{0,2,Operation::Pick,t0,g.session.view(0).offer.version,slot(0,"HX_U_CAP_05")},
+                {1,2,Operation::Pick,t1,g.session.view(1).offer.version,slot(1,"HX_U_CAP_06")}});
+        CombatContext ctx;
+        ctx.attackerCategory=ctx.defenderCategory=Category::Vehicle;
+        ctx.attackerModel=ctx.defenderModel="MTNK";
+        auto both=g.session.combat(0,1,ctx);
+        CHECK(both.damageBP==15000 && both.damageTakenBP==8000 && both.totalBP()==12000);
+        ctx.attackerModel="GRIZZLY";
+        auto noDealt=g.session.combat(0,1,ctx);
+        CHECK(noDealt.damageBP==10000 && noDealt.damageTakenBP==8000 && noDealt.totalBP()==8000);
+        ctx.attackerModel="MTNK"; ctx.defenderModel="GRIZZLY";
+        auto noTaken=g.session.combat(0,1,ctx);
+        CHECK(noTaken.damageBP==15000 && noTaken.damageTakenBP==10000);
+    }
+    { // 死亡管线：返还、亡语封锁与残骸标记
+        auto defs=parse(
+            "[HX_U_CAP_07]\nName=CapRefund\nRarity=Common\nEffect=Discount\nDeathRefundBP=5000\nTargetModels=MTNK\n"
+            "[HX_U_CAP_08]\nName=CapErase\nRarity=Common\nEffect=InfantryDiscount\nSuppressDeathEffects=1\nNoCorpse=1\nTargetModels=MTNK\n");
+        Match m; m.houses=2;
+        Game g(m,defs);
+        g.step();
+        const auto t0=g.session.view(0).queue.front().id, t1=g.session.view(1).queue.front().id;
+        g.step({{0,1,Operation::Open,t0,0},{1,1,Operation::Open,t1,0}});
+        auto slot=[&](House h,const Id& id){
+            const auto& c=g.session.view(h).offer.choices;
+            return unsigned(std::find(c.begin(),c.end(),id)-c.begin());
+        };
+        g.step({{0,2,Operation::Pick,t0,g.session.view(0).offer.version,slot(0,"HX_U_CAP_07")},
+                {1,2,Operation::Pick,t1,g.session.view(1).offer.version,slot(1,"HX_U_CAP_08")}});
+        DeathContext ctx; ctx.victimCategory=Category::Vehicle; ctx.victimModel="MTNK";
+        const auto victim=g.session.death(House(-1),0,ctx);
+        CHECK(victim.refundBP==5000 && !victim.suppressDeathEffects);
+        const auto killer=g.session.death(1,0,ctx);
+        CHECK(killer.suppressDeathEffects && killer.noCorpse);
+        ctx.victimModel="OTHER";
+        CHECK(g.session.death(1,0,ctx).refundBP==0 && !g.session.death(1,0,ctx).suppressDeathEffects);
+        Loss loss; loss.maximumHealth=800; loss.paid=600; loss.type="MTNK";
+        g.facts[0].losses.push_back(loss);
+        CHECK(g.step().cashDelta[0]==300);
+    }
+}
 void worldFacts() {
     using namespace hex;
     { // 统一 T2 科技定义：盟军任一 T2 建筑、苏军雷达、厄普西隆雷达旋塔、焚风穿云尖塔
@@ -2028,7 +2131,7 @@ int main(int argc,char** argv) {
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
             {"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
-            {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
+            {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"capabilities",capabilitiesSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();

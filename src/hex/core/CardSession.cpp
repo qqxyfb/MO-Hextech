@@ -58,18 +58,7 @@ const Params& CardSession::paramsOf(const HouseState&, const Grant& g) const {
     return rules_->at(g.card).base;
 }
 
-bool CardSession::revocable(Effect e) const {
-    switch (e) {
-    case Effect::Intuition: case Effect::RadarNetwork: case Effect::Debt:
-    case Effect::Bonds: case Effect::CaptureMCV: case Effect::T4Trial:
-    case Effect::ReverseEngineering: case Effect::FateReforge: case Effect::CardRefine:
-    case Effect::HexSupply: case Effect::ChosenOne: case Effect::Master:
-    case Effect::FateAscension: case Effect::MirrorProtocol: case Effect::AllIn:
-        return false;
-    default:
-        return true;
-    }
-}
+bool CardSession::revocable(Effect e) const { return effectSpec(e).revocable; }
 
 bool CardSession::canRemove(const HouseState& p, const Grant& g) const {
     for (const auto& o : p.grants) {

@@ -134,12 +134,13 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
         if(catalog.all().count(id)) {
             const auto& c=catalog.at(id);
             auto& list=v.targets.at(v.cards.size());
-            list.exchange=c.effect==Effect::AllIn || c.effect==Effect::FateAscension;
-            list.reforge=c.effect==Effect::FateReforge;
-            list.tutor=c.effect==Effect::CardRefine;
-            list.trial=c.effect==Effect::T4Trial;
-            list.mirror=c.effect==Effect::MirrorProtocol;
-            list.copy=c.effect==Effect::CardCopy;
+            const auto target=effectSpec(c.effect).target;
+            list.exchange=target==TargetMode::Exchange;
+            list.reforge=target==TargetMode::Reforge;
+            list.tutor=target==TargetMode::Tutor;
+            list.trial=target==TargetMode::Trial;
+            list.mirror=target==TargetMode::Mirror;
+            list.copy=target==TargetMode::Copy;
             if(list.exchange || list.reforge || list.tutor || list.trial || list.mirror || list.copy) {
                 for(const auto& option:game.choicesFor(h,id,facts)) {
                     if(list.trial) {

@@ -125,7 +125,12 @@ Catalog Catalog::parse(std::istream& ini) {
         hash(c.id);
         static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
             "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom",
-            "Value","Value2","Value3","Value4"};
+            "Value","Value2","Value3","Value4",
+            "TargetModels","ExcludeModels","TargetTags","ExcludeTags",
+            "SourceModels","ExcludeSourceModels","SourceTags","ExcludeSourceTags",
+            "PowerIds","PowerPriceBP","PowerCooldownBP","PowerDurationBP",
+            "PowerRangeAdd","PowerCountAdd","PowerChargesAdd",
+            "DamageDealtBP","DamageTakenBP","DeathRefundBP","SuppressDeathEffects","NoCorpse"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -170,6 +175,36 @@ Catalog Catalog::parse(std::istream& ini) {
             const std::string key = i == 1 ? "Value" : "Value" + std::to_string(i);
             if (f.count(key)) applyParam(c.base, key, number(key, f.at(key)));
         }
+        c.target.models = refs(f["TargetModels"]);
+        c.target.excludeModels = refs(f["ExcludeModels"]);
+        c.target.tags = refs(f["TargetTags"]);
+        c.target.excludeTags = refs(f["ExcludeTags"]);
+        c.source.models = refs(f["SourceModels"]);
+        c.source.excludeModels = refs(f["ExcludeSourceModels"]);
+        c.source.tags = refs(f["SourceTags"]);
+        c.source.excludeTags = refs(f["ExcludeSourceTags"]);
+        c.powerIds = refs(f["PowerIds"]);
+        if (f.count("PowerPriceBP")) c.power.priceBP = number("PowerPriceBP", f.at("PowerPriceBP"));
+        if (f.count("PowerCooldownBP")) c.power.cooldownBP = number("PowerCooldownBP", f.at("PowerCooldownBP"));
+        if (f.count("PowerDurationBP")) c.power.durationBP = number("PowerDurationBP", f.at("PowerDurationBP"));
+        if (f.count("PowerRangeAdd")) c.power.rangeAdd = number("PowerRangeAdd", f.at("PowerRangeAdd"));
+        if (f.count("PowerCountAdd")) c.power.countAdd = number("PowerCountAdd", f.at("PowerCountAdd"));
+        if (f.count("PowerChargesAdd")) c.power.chargesAdd = number("PowerChargesAdd", f.at("PowerChargesAdd"));
+        if (c.power.priceBP < 1 || c.power.cooldownBP < 1 || c.power.durationBP < 1)
+            throw std::invalid_argument("Invalid power BP " + c.id);
+        if (f.count("DamageDealtBP")) c.damageDealtBP = number("DamageDealtBP", f.at("DamageDealtBP"));
+        if (f.count("DamageTakenBP")) c.damageTakenBP = number("DamageTakenBP", f.at("DamageTakenBP"));
+        if (c.damageDealtBP < 1 || c.damageTakenBP < 1)
+            throw std::invalid_argument("Invalid damage BP " + c.id);
+        if (f.count("DeathRefundBP")) c.deathRefundBP = number("DeathRefundBP", f.at("DeathRefundBP"));
+        if (c.deathRefundBP < 0 || c.deathRefundBP > 10000)
+            throw std::invalid_argument("Invalid DeathRefundBP " + c.id);
+        for (const auto* key : {"SuppressDeathEffects", "NoCorpse"}) {
+            if (f.count(key) && f.at(key) != "0" && f.at(key) != "1")
+                throw std::invalid_argument(std::string("Invalid ") + key + " " + c.id);
+        }
+        c.suppressDeathEffects = f["SuppressDeathEffects"] == "1";
+        c.noCorpse = f["NoCorpse"] == "1";
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

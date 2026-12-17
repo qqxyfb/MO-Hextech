@@ -11,6 +11,9 @@ static hex::ProductTags productTags(int seat, TechnoTypeClass* type) {
         t.epic=hex::runtime::epic(id);
         t.flying=airVehicle(type);
         t.logistics=hex::runtime::logistics(id,static_cast<UnitTypeClass*>(type)->Harvester);
+        if(static_cast<UnitTypeClass*>(type)->Harvester) t.traits.push_back("harvester");
+        if(type->Naval) t.traits.push_back("naval");
+        if(hex::runtime::transport(type->ID)) t.traits.push_back("transport");
     } else if(kind==AbstractType::InfantryType) {
         t.ace=hex::runtime::hero(id);
         auto* inf=static_cast<InfantryTypeClass*>(type);

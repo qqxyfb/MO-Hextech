@@ -3,18 +3,6 @@
 #include <stdexcept>
 
 namespace hex {
-namespace {
-bool draftLike(Effect e) {
-    switch (e) {
-    case Effect::FateReforge: case Effect::CardRefine: case Effect::HexSupply:
-    case Effect::Master: case Effect::FateAscension: case Effect::MirrorProtocol:
-    case Effect::AllIn: case Effect::ChosenOne:
-        return true;
-    default:
-        return false;
-    }
-}
-} // namespace
 
 // Preflight the entire exchange against the post-removal state. No RNG, cash
 // or inventory changes unless a complete replacement can actually be granted.
@@ -27,9 +15,7 @@ CardSession::Exchanges CardSession::exchanges(const HouseState& p,Effect effect,
     std::vector<Id> pool;
     for (const auto& entry:rules_->all()) {
         const auto& c=entry.second;
-        if (c.deferred || c.rarity!=rarity || c.id==lost.card || draftLike(c.effect) ||
-            c.effect==Effect::Intuition || c.effect==Effect::CaptureMCV || c.effect==Effect::T4Trial ||
-            c.effect==Effect::ReverseEngineering || c.effect==Effect::CardCopy) continue;
+        if (c.deferred || c.rarity!=rarity || c.id==lost.card || effectSpec(c.effect).exchangeExcluded) continue;
         if (freeChoiceAllowed(probe,c,facts)) pool.push_back(c.id);
     }
     Exchanges result;
@@ -64,9 +50,11 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     const bool continuous=matches && (run ? run->completed>=2 : p.streak>=3);
     const bool batch=matches && (run ? run->batch==3 : p.batchReady);
     const bool evolvedMantis = owns(p, Effect::Immortal);
+    const auto queryTraits = productTraits(category, tags);
     for (const auto& g : p.grants) {
         const auto& c = rules_->at(g.card);
         if (c.effect == Effect::Mantis && evolvedMantis) continue; // 被不朽军团替换
+        if (!c.target.matches(model, queryTraits)) continue;
         const Params& pr = c.base;
         switch (c.effect) {
         case Effect::OrePrice: s.orePriceBP = 10000 + pr.v1; break;
@@ -246,6 +234,74 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     return s;
 }
 
+PowerStats CardSession::queryPower(House h, const Id& power) const {
+    PowerStats out;
+    if (players_.empty() || h >= players_.size()) return out;
+    for (const auto& g : players_[h].grants) {
+        const auto& c = rules_->at(g.card);
+        if (c.powerIds.empty()) continue;
+        if (std::find(c.powerIds.begin(), c.powerIds.end(), Id("*")) == c.powerIds.end() &&
+            std::find(c.powerIds.begin(), c.powerIds.end(), power) == c.powerIds.end()) continue;
+        out.priceBP = int(std::int64_t(out.priceBP) * c.power.priceBP / 10000);
+        out.cooldownBP = int(std::int64_t(out.cooldownBP) * c.power.cooldownBP / 10000);
+        out.durationBP = int(std::int64_t(out.durationBP) * c.power.durationBP / 10000);
+        out.rangeAdd += c.power.rangeAdd;
+        out.countAdd += c.power.countAdd;
+        out.chargesAdd += c.power.chargesAdd;
+    }
+    return out;
+}
+
+CombatMods CardSession::combat(House attacker, House defender, const CombatContext& context) const {
+    CombatMods out;
+    if (players_.empty()) return out;
+    const auto attackerTraits = productTraits(context.attackerCategory, context.attackerTags);
+    const auto defenderTraits = productTraits(context.defenderCategory, context.defenderTags);
+    if (attacker < players_.size()) {
+        for (const auto& g : players_[attacker].grants) {
+            const auto& c = rules_->at(g.card);
+            if (c.damageDealtBP == 10000) continue;
+            if (!c.source.matches(context.attackerModel, attackerTraits)) continue;
+            if (!c.target.matches(context.defenderModel, defenderTraits)) continue;
+            out.damageBP = int(std::int64_t(out.damageBP) * c.damageDealtBP / 10000);
+        }
+    }
+    if (defender < players_.size()) {
+        for (const auto& g : players_[defender].grants) {
+            const auto& c = rules_->at(g.card);
+            if (c.damageTakenBP == 10000) continue;
+            if (!c.source.matches(context.attackerModel, attackerTraits)) continue;
+            if (!c.target.matches(context.defenderModel, defenderTraits)) continue;
+            out.damageTakenBP = int(std::int64_t(out.damageTakenBP) * c.damageTakenBP / 10000);
+        }
+    }
+    return out;
+}
+
+DeathMods CardSession::death(House killer, House victim, const DeathContext& context) const {
+    DeathMods out;
+    if (players_.empty()) return out;
+    const auto victimTraits = productTraits(context.victimCategory, context.victimTags);
+    if (killer < players_.size()) {
+        for (const auto& g : players_[killer].grants) {
+            const auto& c = rules_->at(g.card);
+            if (!c.suppressDeathEffects && !c.noCorpse) continue;
+            if (!c.target.matches(context.victimModel, victimTraits)) continue;
+            out.suppressDeathEffects = out.suppressDeathEffects || c.suppressDeathEffects;
+            out.noCorpse = out.noCorpse || c.noCorpse;
+        }
+    }
+    if (victim < players_.size()) {
+        for (const auto& g : players_[victim].grants) {
+            const auto& c = rules_->at(g.card);
+            if (c.deathRefundBP <= 0) continue;
+            if (!c.target.matches(context.victimModel, victimTraits)) continue;
+            out.refundBP = std::min(10000, out.refundBP + c.deathRefundBP);
+        }
+    }
+    return out;
+}
+
 void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY, Report& out) {
     auto& p = players_[h];
     p.previousTactic.clear();
@@ -390,6 +446,16 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
     const bool immortal = owns(p, Effect::Immortal);
     const bool mantis = owns(p, Effect::Mantis) || immortal;
     for (const auto& loss : facts.losses) {
+        if (loss.paid > 0) {
+            DeathContext ctx;
+            ctx.building = loss.building;
+            ctx.aircraft = loss.aircraft;
+            ctx.victimModel = loss.type;
+            ctx.victimCategory = loss.building ? Category::Building :
+                (loss.aircraft ? Category::Aircraft : Category::Vehicle);
+            const auto mods = death(House(-1), h, ctx);
+            if (mods.refundBP > 0) out.cashDelta[h] += int64_t(loss.paid) * mods.refundBP / 10000;
+        }
         if (loss.building) {
             if (const Grant* d = grantOf(p, Effect::Debt)) {
                 const Params& pr = paramsOf(p, *d);

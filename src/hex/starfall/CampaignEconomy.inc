@@ -104,7 +104,9 @@ static void syncResearch() {
             auto& timer=power->RechargeTimer;
             const int left=timer.GetTimeLeft();
             auto& cycle=state.cycles[(std::uint64_t(h)<<32)|unsigned(idx)];
-            const auto bp=hex::runtime::majorPower(power->Type->ID)?sw.superCooldownBP:sw.cooldownBP;
+            const int baseBP=hex::runtime::majorPower(power->Type->ID)?sw.superCooldownBP:sw.cooldownBP;
+            const auto pw=gDriver->current().queryPower(seat,power->Type->ID);
+            const int bp=int(std::int64_t(baseBP)*pw.cooldownBP/10000);
             const int scaled=cycle.observe(left,bp,power->IsReady);
             if(left!=scaled) {
                 // Only change remaining ticks. Preserve suspended/low-power state.

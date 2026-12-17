@@ -113,6 +113,7 @@ std::vector<hex::Kill> gKills;
 std::array<std::vector<hex::Loss>,8> gLosses;
 std::array<int,8> gDrainBP{};
 std::array<int,8> gSuperDrain{};
+bool gCombatMods=false;
 std::array<std::array<hex::ProductionRun,4>,8> gRuns{};
 std::array<bool,8> gT2{}, gSupportSW{}, gOffenseSW{}, gCyborg{};
 
@@ -566,15 +567,14 @@ static hex::Stats orderStats(int seat,TechnoTypeClass* type) {
     const int line=lineOf(type);
     return gDriver->current().query(hex::House(seat),categoryOf(type),type->ID,line>=0 ? &gRuns[seat][line] : nullptr,productTags(seat,type));
 }
-static int timeFactor(int seat,TechnoTypeClass* type,int defense,int facility) {
+static int timeFactor(int seat,TechnoTypeClass* type,int,int) {
     if(lineOf(type)>=0) return orderStats(seat,type).buildTimeBP;
     if(type->WhatAmI()!=AbstractType::BuildingType) return 10000;
-    if(hex::runtime::superIndex(type->ID)>=0) return orderStats(seat,type).buildTimeBP;
+    const int bp=orderStats(seat,type).buildTimeBP;
     const auto* b=static_cast<BuildingTypeClass*>(type);
     if(hex::runtime::fortification(b->IsBaseDefense,b->Wall,b->Gate))
-        return hex::runtime::orderBP(defense,true,gDefenseTest && seat==int(gLocal));
-    return (b->Factory==AbstractType::InfantryType || b->Factory==AbstractType::UnitType ||
-            b->Factory==AbstractType::AircraftType || b->Helipad) ? facility : 10000;
+        return hex::runtime::orderBP(bp,true,gDefenseTest && seat==int(gLocal));
+    return bp;
 }
 static int timeFactor(TechnoTypeClass* type,int defense,int facility) {
     return timeFactor(int(gLocal),type,defense,facility);
@@ -584,13 +584,6 @@ static int timeFactor(TechnoTypeClass* type,int defense,int facility) {
 // 联机时每个客户端对全部席位执行同一套规则，保持锁步一致。
 static void applyBuildTime() {
     const auto& session=gDriver->current();
-    std::array<int,8> defense{}, facility{};
-    std::array<bool,8> veteran{};
-    for(size_t h=0;h<gHouses.size() && h<8;++h) {
-        defense[h]=session.query(hex::House(h),hex::Category::Defense).buildTimeBP;
-        facility[h]=session.query(hex::House(h),hex::Category::Production).buildTimeBP;
-        veteran[h]=session.query(hex::House(h),hex::Category::Infantry).veteranInfantry;
-    }
     for(auto* factory:FactoryClass::Array) {
         if(!factory || !factory->Object || factory->IsSuspended || factory->OnHold) continue;
         const int seat=seatOf(factory->Owner);
@@ -599,10 +592,11 @@ static void applyBuildTime() {
         auto* object=factory->Object;
         auto* type=object->GetTechnoType();
         if(!type || object->Owner!=factory->Owner) continue;
-        const int bp=timeFactor(seat,type,defense[seat],facility[seat]);
+        const auto order = orderStats(seat,type);
+        const int bp=lineOf(type)>=0 ? order.buildTimeBP : timeFactor(seat,type,0,0);
         if(type->WhatAmI()==AbstractType::InfantryType) {
             // Only the current production object. Leave deployed squads and higher ranks alone.
-            if(hex::runtime::trainVeteran(veteran[seat],type->Trainable,
+            if(hex::runtime::trainVeteran(order.veteranInfantry,type->Trainable,
                 object->Veterancy.IsRookie(),stage.Value)) {
                 object->Veterancy.SetVeteran();
                 if(traceEnabled) log("veteran house="+std::to_string(seat)+" type="+std::string(type->ID)+" id="+std::to_string(object->UniqueID));
@@ -711,6 +705,13 @@ void applyStatsToEngine() {
         hoverExtra[h]=session.query(seat,hex::Category::Amphibious).speedBP-10000;
     }
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
+    gCombatMods=false;
+    if(gCatalog) for(size_t h=0;h<gHouses.size() && h<8 && !gCombatMods;++h)
+        for(const auto& g:session.view(hex::House(h)).grants)
+            if(gCatalog->all().count(g.card)) {
+                const auto& card=gCatalog->at(g.card);
+                if(card.damageDealtBP!=10000 || card.damageTakenBP!=10000) {gCombatMods=true;break;}
+            }
     observeFactories();
     std::map<hex::Key, bool> seen;
     for (TechnoClass* unit : TechnoClass::Array) {
@@ -724,9 +725,8 @@ void applyStatsToEngine() {
         const int strength = type->Strength;
         if (strength <= 0) continue;
         const auto category=categoryOf(type);
-        hex::ProductTags tags;
-        tags.flying=category==hex::Category::Vehicle && airVehicle(type);
-        auto stats = session.query(hex::House(mapped),category,{},nullptr,tags);
+        hex::ProductTags tags=productTags(mapped,type);
+        auto stats = session.query(hex::House(mapped),category,type->ID,nullptr,tags);
         int flat=0,extra=0;
         if(category==hex::Category::Vehicle) {
             if(static_cast<UnitTypeClass*>(type)->Harvester) flat=flatMiner[mapped];
@@ -1592,27 +1592,55 @@ bool ammoActive() {
         if(gAmmo[h].antiInfantry || gAmmo[h].antiArmor) return true;
     return false;
 }
+bool damagePipelineActive() { return ammoActive() || gCombatMods; }
 int adjustDamage(int amount,void* source,void* target,void* warhead) {
-    if(!ammoActive() || !source || !target || !warhead || amount<=0) return amount;
-    auto* from=static_cast<TechnoClass*>(source);
+    if(amount<=0 || !target || !damagePipelineActive()) return amount;
     auto* to=static_cast<TechnoClass*>(target);
+    if(!to || !to->Owner) return amount;
+    auto* from=source?static_cast<TechnoClass*>(source):nullptr;
+    const int defender=seatOf(to->Owner);
+    if(defender<0) return amount;
+    int damage=amount;
+    if(gCombatMods && gDriver) {
+        const int attacker=from && from->Owner?seatOf(from->Owner):-1;
+        auto* fromType=from?from->GetTechnoType():nullptr;
+        auto* toType=to->GetTechnoType();
+        hex::CombatContext ctx;
+        ctx.attackerCategory=fromType?categoryOf(fromType):hex::Category::Other;
+        ctx.defenderCategory=toType?categoryOf(toType):hex::Category::Other;
+        ctx.attackerModel=fromType?fromType->ID:"";
+        ctx.defenderModel=toType?toType->ID:"";
+        if(fromType && attacker>=0) ctx.attackerTags=productTags(attacker,fromType);
+        if(toType) ctx.defenderTags=productTags(defender,toType);
+        const auto mods=gDriver->current().combat(hex::House(attacker),hex::House(defender),ctx);
+        if(mods.totalBP()!=10000) {
+            damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*mods.totalBP()+5000)/10000,1,INT_MAX));
+            if(traceEnabled && gAmmoSamples<30) {
+                ++gAmmoSamples;
+                log("combat defender="+std::to_string(defender)+" attacker="+std::to_string(attacker)+
+                    " model="+(ctx.defenderModel.empty()?std::string("-"):ctx.defenderModel)+
+                    " bp="+std::to_string(mods.totalBP())+" damage="+std::to_string(amount)+"->"+std::to_string(damage));
+            }
+        }
+    }
+    if(!ammoActive() || !source || !warhead || !from || !from->Owner || to->Owner==from->Owner ||
+       from->Owner->IsAlliedWith(to->Owner)) return damage;
     const int seat=seatOf(from->Owner);
-    if(seat<0 || !to->Owner || to->Owner==from->Owner ||
-       from->Owner->IsAlliedWith(to->Owner)) return amount;
+    if(seat<0) return damage;
     const bool inf=to->WhatAmI()==AbstractType::Infantry;
-    if(!inf && to->WhatAmI()!=AbstractType::Unit) return amount;
+    if(!inf && to->WhatAmI()!=AbstractType::Unit) return damage;
     const auto& ammo=gAmmo[seat];
-    if(!(inf?ammo.antiInfantry:ammo.antiArmor)) return amount;
+    if(!(inf?ammo.antiInfantry:ammo.antiArmor)) return damage;
     auto* type=to->GetTechnoType();
-    if(!type) return amount;
+    if(!type) return damage;
     // Use the game's armor table, including Ares custom armor indices.
     const int bp=MapClass::GetTotalDamage(10000,static_cast<WarheadTypeClass*>(warhead),type->Armor,0);
     const int pct=ammo.ammoPercent(inf,bp);
-    const int scaled=int(std::clamp<std::int64_t>((std::int64_t(amount)*pct+50)/100,1,INT_MAX));
+    const int scaled=int(std::clamp<std::int64_t>((std::int64_t(damage)*pct+50)/100,1,INT_MAX));
     if(traceEnabled && gAmmoSamples<30) {
         ++gAmmoSamples;
         log("ammo house="+std::to_string(seat)+" target="+std::string(type->ID)+" ratio="+std::to_string(bp)+" pct="+std::to_string(pct)+
-            " damage="+std::to_string(amount)+"->"+std::to_string(scaled));
+            " damage="+std::to_string(damage)+"->"+std::to_string(scaled));
     }
     return scaled;
 }
@@ -1638,6 +1666,19 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     if(!type) return;
     const auto kind=v->WhatAmI();
     const bool building=kind==AbstractType::Building;
+    if(gCatalog && gDriver) {
+        hex::DeathContext ctx;
+        ctx.building=building;
+        ctx.aircraft=kind==AbstractType::Aircraft;
+        ctx.victimModel=type->ID;
+        ctx.victimCategory=categoryOf(type);
+        ctx.victimTags=productTags(int(victim-gHouses.begin()),type);
+        const int killerSeat=k && k->Owner?seatOf(k->Owner):-1;
+        const auto dm=gDriver->current().death(hex::House(killerSeat),hex::House(victim-gHouses.begin()),ctx);
+        if(dm.suppressDeathEffects || dm.noCorpse)
+            log("death pipeline house="+std::to_string(victim-gHouses.begin())+" type="+std::string(type->ID)+
+                " suppress="+std::to_string(dm.suppressDeathEffects)+" noCorpse="+std::to_string(dm.noCorpse));
+    }
     const bool combat=k && k!=v && k->Owner && k->Owner!=v->Owner &&
         std::find(gHouses.begin(),gHouses.end(),k->Owner)!=gHouses.end() &&
         !v->Owner->IsAlliedWith(k->Owner) && !k->Owner->IsAlliedWith(v->Owner);
