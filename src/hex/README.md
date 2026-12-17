@@ -43,7 +43,7 @@ void firstFrame(hex::WorldPort& world) {
 
 ## 首版范围
 
-- 62 张通用卡全部有固定处理器，数值在 [HEXCore.ini](../../config/HEXCore.ini)（无升级字段）；选牌卡效果与自由选择规则见 11 号 §6.1、§7。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*` 参数。已按席位映射大阵营与子阵营，盟军 129 张定义中启用 8 张。尚未加入时机权重、落后升档和八种主战术的原生执行。
+- 62 张通用卡全部有固定处理器，数值在 [HEXCore.ini](../../config/HEXCore.ini)（无升级字段）；选牌卡效果与自由选择规则见 11 号 §6.1、§7。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*` 参数。已按席位映射大阵营与子阵营，盟军 129 张定义中启用 10 张（含 2 张待实机验收的冷冻云卡）。尚未加入时机权重、落后升档和八种主战术的原生执行。
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
 - 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 登记处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
 - [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。N1 使用主阵营统一 T2（[TechNodes.h](integration/TechNodes.h)：盟军 `ALLT2` 展开为 `GAMERC/GASCEA/GASCPF` 任一，苏军 `NARADR`，厄普西隆 `YAPSIS`，焚风 `FACLDP`），卡片解锁与购买①共用。时间节拍为 9:00 / 20:00 / 30:00（8100 / 18000 / 27000 帧）。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车、区域维修与侦察。其他未接入事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。

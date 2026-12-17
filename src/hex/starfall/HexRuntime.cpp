@@ -2,6 +2,7 @@
 #include "hex/starfall/HexRuntime.h"
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/CryoFields.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/TechNodes.h"
 #include <EventClass.h>
@@ -776,12 +777,14 @@ void applyStatsToEngine() {
     }
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
     gCombatMods=false;
+    gCryoSeats=0;
     bool hasAuras=false;
     for(size_t h=0;h<gHouses.size();++h) {
         for(const auto& g:session.view(hex::House(h)).grants) {
             const auto& card=gCatalog->at(g.card);
             gCombatMods |= hex::runtime::changesDamage(card);
             hasAuras |= card.auraRadius>0;
+            if(card.cryo.active()) gCryoSeats|=1u<<h;
         }
     }
     observeFactories();
@@ -1329,6 +1332,7 @@ void activateScenario() {
     gTracker = std::make_unique<hex::FactsTracker>();
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
+    gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
 #ifdef HEX_TEST_INPUT
@@ -1810,6 +1814,23 @@ int adjustDamage(int amount,void* source,void* target,void* warhead) {
             " damage="+std::to_string(damage)+"->"+std::to_string(scaled));
     }
     return scaled;
+}
+
+void onLaunch(unsigned id,void* firer) {
+    if(auto shot=cryoSource(firer)) gCryoShots.insert_or_assign(id,*shot);
+}
+void onDetonation(unsigned id,const void* coords) {
+    if(gCryoShots.empty()) return;
+    const auto it=gCryoShots.find(id);
+    if(it==gCryoShots.end()) return;
+    addCryo(it->second,coords);
+    gCryoShots.erase(it);
+}
+void onDirectBlast(void* firer,const void* coords) {
+    if(auto shot=cryoSource(firer)) addCryo(*shot,coords);
+}
+void forgetProjectile(unsigned id) {
+    if(!gCryoShots.empty()) gCryoShots.erase(id);
 }
 
 void onCombat(void* victim,void* attacker) {

@@ -1,6 +1,7 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
+#include "hex/integration/CryoFields.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
@@ -1091,7 +1092,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==70);
+    CHECK(active==72);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1737,9 +1738,48 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==58);
+    CHECK(checked==60);
+}
+void cryoSuite() {
+    Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
+    Game g(pacific,subset({"HX_PA_CRYO_03","HX_PA_ART_10"}));
+    initPick(g,"HX_PA_CRYO_03");
+    CHECK(g.session.query(0,Category::Defense,"GACRYO").priceBP==7500);
+    CHECK(g.session.query(0,Category::Building,"GACRYO").priceBP==7500);
+    CHECK(g.session.query(0,Category::Building,"GAPOWR").priceBP==10000);
+    CHECK(!runtime::cryoFor(catalog,g.state(),"HOWI",{}).active());
+    reliefToken(g); g.open(); g.pick("HX_PA_ART_10");
+    const auto mine=runtime::cryoFor(catalog,g.state(),"GACRYO",{});
+    const auto gun=runtime::cryoFor(catalog,g.state(),"HOWI",{});
+    CHECK(!runtime::cryoFor(catalog,g.state(),"MTNK",{}).active());
+    CHECK(mine.duration==5*TicksPerSecond && gun.duration==3*TicksPerSecond);
+    CHECK(mine.radius==2 && gun.radius==2);
+    runtime::CryoField a({0,mine},10,10,100), b({0,gun},10,10,100);
+    CHECK(!a.contains(100,10,10,true,true) && a.contains(101,10,10,true,true));
+    CHECK(a.contains(175,12,10,true,true) && !a.contains(176,12,10,true,true));
+    CHECK(!a.contains(101,12,11,true,true) && !a.contains(101,10,10,false,true));
+    CHECK(!a.contains(101,10,10,true,false));
+    CHECK(b.contains(145,10,10,true,true) && !b.contains(146,10,10,true,true));
+    runtime::CryoMods inf,vehicle;
+    inf.include(gun,true); vehicle.include(gun,false);
+    CHECK(inf.speedBP==6000 && inf.takenBP==12000 && vehicle.takenBP==10000);
+    inf.include(mine,true); inf.include(gun,true);
+    CHECK(inf.speedBP==5000 && inf.takenBP==12000);
+    runtime::CryoMods mineOnly; mineOnly.include(mine,true);
+    CHECK(mineOnly.speedBP==5000 && mineOnly.takenBP==10000);
+    Match us=pacific; us.subfactions={"USA"};
+    Game foreign(us,subset({"HX_PA_CRYO_03","HX_PA_ART_10","HX_U_STR_25"}));
+    foreign.facts[0].copyable={"HX_PA_CRYO_03","HX_PA_ART_10"};
+    CHECK(foreign.session.choicesFor(0,"HX_U_STR_25",&foreign.facts[0]).empty());
+    for(auto fields:{"CryoDuration=45","SourceModels=HOWI\nCryoSpeedBP=5000\nCryoRadius=0\nCryoDuration=45"}) {
+        bool rejected=false;
+        try { parse(std::string("[HX_U_BAD]\nName=Invalid\nRarity=Rare\nEffect=Data\n")+fields); }
+        catch(const std::invalid_argument&) { rejected=true; }
+        CHECK(rejected);
+    }
 }
 void capabilitiesSuite() {
+    cryoSuite();
     {
         Card c;
         CHECK(!runtime::hasCompletionEffect(c) && !runtime::changesDamage(c));

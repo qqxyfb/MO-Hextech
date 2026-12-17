@@ -137,6 +137,7 @@ Catalog Catalog::parse(std::istream& ini) {
             "AuraRadius","AuraSpeedBP","AuraFirepowerBP","AuraDamageTakenBP","AuraDamageDealtBP",
             "AuraModels","ExcludeAuraModels","AuraTags","ExcludeAuraTags",
             "AuraSourceModels","ExcludeAuraSourceModels","AuraSourceTags","ExcludeAuraSourceTags","AuraEnemy",
+            "CryoRadius","CryoDuration","CryoSpeedBP","CryoInfantryTakenBP",
             "OnHitStatus","OnHitStatusValueBP","OnHitStatusDuration",
             "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly",
             "CompleteVeteran","CompleteFieldKind","CompleteFieldRadius","CompleteFieldDuration",
@@ -263,6 +264,18 @@ Catalog Catalog::parse(std::istream& ini) {
         if (c.auraRadius < 0 || c.auraSpeedBP < 1 || c.auraFirepowerBP < 1 ||
             c.auraDamageTakenBP < 1 || c.auraDamageDealtBP < 1)
             throw std::invalid_argument("Invalid aura " + c.id);
+        if (f.count("CryoRadius") || f.count("CryoDuration") || f.count("CryoSpeedBP") || f.count("CryoInfantryTakenBP")) {
+            auto& cloud=c.cryo;
+            if (c.source.models.empty() || !f.count("CryoRadius") || !f.count("CryoDuration") || !f.count("CryoSpeedBP"))
+                throw std::invalid_argument("Incomplete cryo source or field " + c.id);
+            cloud.radius=number("CryoRadius",f.at("CryoRadius"));
+            cloud.duration=number("CryoDuration",f.at("CryoDuration"));
+            cloud.speedBP=number("CryoSpeedBP",f.at("CryoSpeedBP"));
+            if (f.count("CryoInfantryTakenBP")) cloud.infantryTakenBP=number("CryoInfantryTakenBP",f.at("CryoInfantryTakenBP"));
+            if (cloud.radius<1 || cloud.radius>512 || cloud.duration<1 || cloud.speedBP<1 ||
+                cloud.speedBP>10000 || cloud.infantryTakenBP<10000)
+                throw std::invalid_argument("Invalid cryo field " + c.id);
+        }
         c.onHitStatus = f["OnHitStatus"];
         if (f.count("OnHitStatusValueBP")) c.onHitStatusValueBP = number("OnHitStatusValueBP", f.at("OnHitStatusValueBP"));
         if (f.count("OnHitStatusDuration")) c.onHitStatusDuration = number("OnHitStatusDuration", f.at("OnHitStatusDuration"));

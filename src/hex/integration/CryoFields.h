@@ -1,0 +1,38 @@
+#pragma once
+#include "hex/core/CardSession.h"
+#include <algorithm>
+
+namespace hex::runtime {
+// Capture ownership and the effect at launch. Never retain a native unit pointer.
+struct CryoShot {
+    House seat;
+    CryoCloud cloud;
+};
+inline CryoCloud cryoFor(const Catalog& catalog,const HouseState& owner,const Id& model,
+                         const std::vector<Id>& traits) {
+    for(const auto& grant:owner.grants) {
+        const auto& c=catalog.at(grant.card);
+        if(c.cryo.active() && c.source.matches(model,traits)) return c.cryo;
+    }
+    return {};
+}
+struct CryoField {
+    CryoShot shot;
+    int x,y;
+    Frame expire;
+    CryoField(CryoShot source,int cx,int cy,Frame frame)
+        :shot(source),x(cx),y(cy),expire(frame+1+source.cloud.duration) {}
+    bool contains(Frame now,int cx,int cy,bool enemy,bool mobile) const {
+        if(!enemy || !mobile || now>=expire || now<expire-shot.cloud.duration) return false;
+        const int dx=cx-x,dy=cy-y,r=shot.cloud.radius;
+        return dx*dx+dy*dy<=r*r;
+    }
+};
+struct CryoMods {
+    int speedBP=10000, takenBP=10000;
+    void include(const CryoCloud& cloud,bool infantry) {
+        speedBP=std::min(speedBP,cloud.speedBP);
+        if(infantry) takenBP=std::max(takenBP,cloud.infantryTakenBP);
+    }
+};
+} // namespace hex::runtime

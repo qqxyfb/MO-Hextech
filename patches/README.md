@@ -20,5 +20,6 @@
 | 0017 | 按单位归属拦截步兵与载具碾压（不动如山） |
 | 0018 | 建筑完工回调接入通用完工事件（CompleteVeteran/CompleteField/CompletePassengers） |
 | 0019 | 武器装填与射程接入 WeaponStats（ReloadBP/RangeAdd） |
+| 0020 | 复用 Starfall 弹头发射、引爆、销毁与直接范围爆炸回调，按来源席位生成冷冻云 |
 
 0003 模块裁剪尚未采用。0009 工时补丁在实机中未出现预期调用，已移除。当前由 [HexRuntime.cpp](../src/hex/starfall/HexRuntime.cpp) 处理原生生产阶段计时。不要再叠加旧工时补丁。

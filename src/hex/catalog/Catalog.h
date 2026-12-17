@@ -64,6 +64,11 @@ struct PowerMod {
     int chargesAdd = 0;
 };
 
+struct CryoCloud {
+    int radius=0, duration=0, speedBP=10000, infantryTakenBP=10000;
+    bool active() const { return duration>0; }
+};
+
 struct Card {
     Id id;
     std::string name;
@@ -101,6 +106,7 @@ struct Card {
     bool moveFire = false;          // 允许移动开火
     bool simultaneousFire = false;  // 多武器同时开火
     // P1 通用状态/区域场/光环
+    CryoCloud cryo;
     Selector auraTarget, auraSource; // 光环受影响目标 / 光环来源单位
     int auraRadius = 0;              // 光环半径（格，0=无）
     int auraSpeedBP = 10000, auraFirepowerBP = 10000;

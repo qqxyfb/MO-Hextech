@@ -13,6 +13,38 @@ std::map<std::pair<hex::Key,hex::Id>,StatusEntry> gStatuses;
 std::vector<FieldEntry> gFields;
 std::map<hex::Key,UnitEffectMods> gEffectMods;
 int gStatusLogs=0;
+unsigned gCryoSeats=0;
+std::map<hex::Key,hex::runtime::CryoShot> gCryoShots;
+std::vector<hex::runtime::CryoField> gCryoFields;
+
+static std::optional<hex::runtime::CryoShot> cryoSource(void* ptr) {
+    if(!gCryoSeats || !ptr || gState!=State::Active || !gDriver || !gCatalog) return {};
+    auto* source=static_cast<TechnoClass*>(ptr);
+    if(!source->Owner) return {};
+    const int seat=seatOf(source->Owner);
+    if(seat<0 || !(gCryoSeats&(1u<<seat))) return {};
+    auto* type=source->GetTechnoType();
+    if(!type) return {};
+    const auto owner=hex::House(seat);
+    const auto cloud=hex::runtime::cryoFor(*gCatalog,gDriver->current().view(owner),type->ID,
+        hex::productTraits(categoryOf(type),productTags(seat,type)));
+    if(!cloud.active()) return {};
+    return hex::runtime::CryoShot{owner,cloud};
+}
+static void addCryo(const hex::runtime::CryoShot& shot,const void* coords) {
+    if(!coords || gState!=State::Active || !gDriver || shot.seat>=gHouses.size()) return;
+    const auto& pos=*static_cast<const CoordStruct*>(coords);
+    if(pos.X<0 || pos.Y<0 || pos.X>=512*256 || pos.Y>=512*256) return;
+    const auto cell=CellClass::Coord2Cell(pos);
+    const auto frame=gDriver->current().frame();
+    gCryoFields.emplace_back(shot,cell.X,cell.Y,frame);
+    if(traceEnabled && gStatusLogs<60) {
+        ++gStatusLogs;
+        log("cryo house="+std::to_string(shot.seat)+" cell="+std::to_string(cell.X)+","+
+            std::to_string(cell.Y)+" speedBP="+std::to_string(shot.cloud.speedBP)+
+            " until="+std::to_string(gCryoFields.back().expire));
+    }
+}
 
 static bool strongerBPKind(const hex::Id& kind) {
     return kind=="slow" || kind=="vulnerable";
@@ -100,7 +132,9 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
     for(auto it=gStatuses.begin();it!=gStatuses.end();)
         if(it->second.expire<=now) it=gStatuses.erase(it); else ++it;
     gFields.erase(std::remove_if(gFields.begin(),gFields.end(),[now](const FieldEntry& f){return f.expire<=now;}),gFields.end());
-    if(!hasAuras && gStatuses.empty() && gFields.empty()) return;
+    gCryoFields.erase(std::remove_if(gCryoFields.begin(),gCryoFields.end(),
+        [now](const auto& f){return f.expire<=now;}),gCryoFields.end());
+    if(!hasAuras && gStatuses.empty() && gFields.empty() && gCryoFields.empty()) return;
     std::vector<StatusUnitInfo> units;
     std::set<hex::Key> alive;
     for(auto* unit:TechnoClass::Array) {
@@ -120,6 +154,25 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
     }
     for(auto it=gStatuses.begin();it!=gStatuses.end();)
         if(!alive.count(it->first.first)) it=gStatuses.erase(it); else ++it;
+    // A blast affects occupants of the area starting on the next simulation frame.
+    if(!gCryoFields.empty()) for(const auto& u:units) {
+        const auto* unit=u.unit;
+        const bool mobile=unit->IsOnMap && !unit->InLimbo && unit->Health>0 &&
+            (unit->AbstractFlags & AbstractFlags::Foot)!=AbstractFlags::None;
+        if(!mobile) continue;
+        hex::runtime::CryoMods mods;
+        for(const auto& field:gCryoFields) {
+            auto* owner=gHouses[field.shot.seat];
+            const bool enemy=owner!=unit->Owner && !owner->IsAlliedWith(unit->Owner) &&
+                !unit->Owner->IsAlliedWith(owner);
+            if(field.contains(now,u.cell.X,u.cell.Y,enemy,mobile))
+                mods.include(field.shot.cloud,u.category==hex::Category::Infantry);
+        }
+        if(mods.speedBP==10000 && mods.takenBP==10000) continue;
+        auto& out=gEffectMods[unit->UniqueID];
+        out.speedBP=mods.speedBP;
+        out.damageTakenBP=mods.takenBP;
+    }
     // 状态：每个单位每种 kind 取最强值
     for(const auto& [key,st]:gStatuses)
         applyEffectMod(gEffectMods[key.first],st.kind,st.valueBP);
