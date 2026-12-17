@@ -7,7 +7,7 @@ Copy-Item -LiteralPath "$PSScriptRoot\..\tools\install_bundle.ps1" -Destination 
 Copy-Item -LiteralPath $Artifacts -Destination "$root\package\files" -Recurse
 $game=Join-Path $root 'Mock Game'
 $ini="$game\Resources\ClientDefinitions.ini"
-$original="GameLauncherExecutableName=Syringe.exe`r`nExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:4095`r`n"
+$original="GameLauncherExecutableName=Syringe.exe`r`nExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:255`r`n"
 New-Item -ItemType Directory -Path "$game\Resources" | Out-Null
 New-Item -ItemType File -Path "$game\gamemd.exe","$game\SyringeEx.exe" | Out-Null
 [IO.File]::WriteAllText($ini,$original)
@@ -39,6 +39,7 @@ foreach ($mode in 'New','Update') {
     $output=& $install -Game $game
     $backup=$output[0].Substring('Backup: '.Length)
     if ([IO.File]::ReadAllText($ini) -notmatch 'SyringeEx.exe') { throw 'Launcher setup' }
+    if ([IO.File]::ReadAllText($ini) -notmatch 'AFFINITY:255') { throw 'Affinity not preserved' }
     foreach ($file in 'HEXCore.dll','MOExperience.dll','HEXCore.mix','MOExperienceResources\zh-CN.ini','MOExperienceResources\en-US.ini') {
         if ((Get-FileHash "$game\$file").Hash -ne (Get-FileHash "$Artifacts\$file").Hash) { throw "Install $file" }
     }

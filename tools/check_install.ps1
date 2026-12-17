@@ -8,7 +8,7 @@ if (Test-Path -LiteralPath $ini) {
     $settings=@(Get-Content -LiteralPath $ini | Where-Object { $_ -match '^\s*(GameLauncherExecutableName|ExtraCommandLineParams)\s*=' })
     $settings
     if ($settings -cnotcontains 'GameLauncherExecutableName=SyringeEx.exe' -or
-        $settings -cnotcontains 'ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:4095" --nodetach') {
+        -not ($settings | Where-Object { $_ -match '^ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:\d+" --nodetach$' })) {
         Write-Warning 'Launcher differs from tested settings. Check SyringeEx.exe and run install_bundle.ps1 with the client closed.'
     }
 } else { Write-Warning 'Missing Resources\ClientDefinitions.ini' }

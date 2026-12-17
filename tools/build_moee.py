@@ -106,7 +106,7 @@ def package(name, version=None):
     files.update(launcher_files(out))
     settings = files[client].splitlines()
     for line in (b"GameLauncherExecutableName=SyringeEx.exe",
-                 b'ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:4095" --nodetach'):
+                 b'ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:255" --nodetach'):
         key = line.split(b"=", 1)[0] + b"="
         if [s for s in settings if s.startswith(key)] != [line]:
             raise ValueError("Unexpected launcher settings in " + client)

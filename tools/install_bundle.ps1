@@ -69,9 +69,11 @@ foreach ($name in $names) {
 $encoding=[Text.Encoding]::GetEncoding(28591)
 $ini=$encoding.GetString([IO.File]::ReadAllBytes("$Game\$client"))
 $launcher='GameLauncherExecutableName=SyringeEx.exe'
-$flags='ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:4095" --nodetach'
 $ini=$ini -creplace '(?m)^GameLauncherExecutableName=Syringe\.exe(?=\r?$)',$launcher
-$ini=$ini -creplace '(?m)^ExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:4095(?=\r?$)',$flags
+$affinity=[regex]::Match($ini,'(?m)^ExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:(\d+)(?=\r?$)')
+if (!$affinity.Success) { throw 'Custom launcher arguments. Review docs/26 before installing.' }
+$flags='ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:'+$affinity.Groups[1].Value+'" --nodetach'
+$ini=$ini -creplace '(?m)^ExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:\d+(?=\r?$)',$flags
 if (($ini -split '\r?\n') -cnotcontains $launcher -or ($ini -split '\r?\n') -cnotcontains $flags) {
     throw 'Custom launcher arguments. Review docs/26 before installing.'
 }
