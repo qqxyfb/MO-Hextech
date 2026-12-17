@@ -311,6 +311,12 @@ void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Int
     case Effect::SuperweaponAccel:
         out.events.push_back({h, "CooldownScale", 0, 0, 10000 - pr.v1, 0, 0, frame_, {}});
         break;
+    case Effect::SuperweaponGrant: {
+        const int support = int(draw(4));
+        const int offense = int(draw(4));
+        out.events.push_back({h, "GrantSuperweapon", 0, 0, support, offense, 0, frame_, {}});
+        break;
+    }
     case Effect::FateReforge: case Effect::CardRefine: {
         for (auto& g:p.grants) {
             if (std::find(cmd.targets.begin(),cmd.targets.end(),g.card)==cmd.targets.end()) continue;

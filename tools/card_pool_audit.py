@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) == (6 if tier == '炫彩' else 5), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tail[0] if len(tail) == 1 else '主表未列', tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (198, 179, 176))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (198, 180, 178))), 'tier counts')
     return cards
 
 

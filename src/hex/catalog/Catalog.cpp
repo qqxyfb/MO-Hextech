@@ -50,7 +50,7 @@ const std::map<std::string, Effect> handlers{
     {"SuperweaponPrep",Effect::SuperweaponPrep}, {"CaptureMCV",Effect::CaptureMCV},
     {"RapidDeploy",Effect::RapidDeploy}, {"Debt",Effect::Debt},
     {"FateReforge",Effect::FateReforge}, {"CardRefine",Effect::CardRefine},
-    {"HexSupply",Effect::HexSupply},
+    {"HexSupply",Effect::HexSupply}, {"CaptureImmunity",Effect::CaptureImmunity},
     {"Bonds",Effect::Bonds}, {"DoubleVein",Effect::DoubleVein},
     {"TotalMobilization",Effect::TotalMobilization}, {"SteelTorrent",Effect::SteelTorrent},
     {"DeathMarch",Effect::DeathMarch}, {"Immortal",Effect::Immortal},
@@ -59,7 +59,8 @@ const std::map<std::string, Effect> handlers{
     {"T4Trial",Effect::T4Trial}, {"ReverseEngineering",Effect::ReverseEngineering},
     {"Master",Effect::Master}, {"FateAscension",Effect::FateAscension},
     {"MirrorProtocol",Effect::MirrorProtocol}, {"AllIn",Effect::AllIn},
-    {"ChosenOne",Effect::ChosenOne}
+    {"ChosenOne",Effect::ChosenOne}, {"SuperweaponGrant",Effect::SuperweaponGrant},
+    {"CyborgUnlock",Effect::CyborgUnlock}
 };
 struct Defaults {
     Params base, up;

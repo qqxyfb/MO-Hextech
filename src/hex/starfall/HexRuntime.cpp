@@ -21,6 +21,7 @@
 #include <HouseClass.h>
 #include <HouseTypeClass.h>
 #include <BuildingClass.h>
+#include <InfantryClass.h>
 #include <UnitClass.h>
 #include <AircraftClass.h>
 #include <MapClass.h>
@@ -113,13 +114,23 @@ std::array<std::vector<hex::Loss>,8> gLosses;
 std::array<int,8> gDrainBP{};
 std::array<int,8> gSuperDrain{};
 std::array<std::array<hex::ProductionRun,4>,8> gRuns{};
-std::array<bool,8> gT2{}, gSupportSW{}, gOffenseSW{};
+std::array<bool,8> gT2{}, gSupportSW{}, gOffenseSW{}, gCyborg{};
 
 int seatOf(const HouseClass* house) {
     if (!house) return -1;
     for (size_t i = 0; i < gHouses.size(); ++i)
         if (gHouses[i] == house) return int(i);
     return -1;
+}
+
+bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
+    if (!gDriver || !gCatalog || !owner) return false;
+    const int seat = seatOf(owner);
+    if (seat < 0) return false;
+    const auto& grants = gDriver->current().view(hex::House(seat)).grants;
+    return std::any_of(grants.begin(), grants.end(), [&](const hex::Grant& g) {
+        return gCatalog->all().count(g.card) && gCatalog->at(g.card).effect == effect;
+    });
 }
 
 hex::House gLocal{};
@@ -348,7 +359,7 @@ void closeSession() {
     gOrders.clear(); gDeaths.clear(); gKills.clear(); for(auto& losses:gLosses) losses.clear();
     gDrainBP.fill(10000); gSuperDrain.fill(10000);
     gRuns={}; gAmmo={}; gAmmoSamples=0; gSteel.fill(false); gEpicBonus.fill(0);
-    gT2={}; gSupportSW.fill(false); gOffenseSW.fill(false);
+    gT2={}; gSupportSW.fill(false); gOffenseSW.fill(false); gCyborg.fill(false);
     gLocal = 0;
     gPanel = {};
     gView = {};
@@ -1511,6 +1522,24 @@ bool licensed(const void* owner,void* type) {
     if(!type || gState!=State::Active || !gDriver) return false;
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
     return seat>=0 && cardLicense(seat,static_cast<TechnoTypeClass*>(type));
+}
+bool engineerCaptureBlocked(const void* actorPtr,const void* buildingPtr) {
+    if(gState!=State::Active || !gDriver || !gCatalog) return false;
+    auto* actor=static_cast<const InfantryClass*>(actorPtr);
+    auto* building=static_cast<const BuildingClass*>(buildingPtr);
+    if(!actor || !building || !actor->Owner || !building->Owner || !actor->Type) return false;
+    if(!actor->Type->Engineer) return false;
+    if(actor->Owner==building->Owner || actor->Owner->IsAlliedWith(building->Owner)) return false;
+    return ownsEffect(building->Owner,hex::Effect::CaptureImmunity);
+}
+bool spyInfiltrationBlocked(const void* actorPtr,const void* buildingPtr) {
+    if(gState!=State::Active || !gDriver || !gCatalog) return false;
+    auto* actor=static_cast<const InfantryClass*>(actorPtr);
+    auto* building=static_cast<const BuildingClass*>(buildingPtr);
+    if(!actor || !building || !actor->Owner || !building->Owner || !actor->Type) return false;
+    if(!actor->Type->Infiltrate) return false;
+    if(actor->Owner==building->Owner || actor->Owner->IsAlliedWith(building->Owner)) return false;
+    return ownsEffect(building->Owner,hex::Effect::CaptureImmunity);
 }
 int adjustDrain(int drain,void* owner,void* building) {
     if(gState!=State::Active || !gDriver) return drain;

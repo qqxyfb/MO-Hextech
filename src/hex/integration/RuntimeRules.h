@@ -130,7 +130,10 @@ inline constexpr Binding bindings[] = {
     {Effect::Immortal,"魂","载具阵亡返还实付的 %1%，%3 格内每辆友军载具恢复阵亡者最大生命的 %2%。",4},
     {Effect::StreakTime,"拍","同一产线连续生产同型号单位，第 3 个起工时 −%1%。",4},
     {Effect::StreakCost,"量","同一产线连续生产同型号单位，第 3 个起造价 −%1%。",4},
-    {Effect::BatchProduction,"批","连续付费生产 3 辆同型号作战载具，下一辆同型工时 −%1%。",4}
+    {Effect::BatchProduction,"批","连续付费生产 3 辆同型号作战载具，下一辆同型工时 −%1%。",4},
+    {Effect::CaptureImmunity,"锁","己方建筑永久免疫敌方工程师占领与间谍渗透。",6},
+    {Effect::SuperweaponGrant,"权","立即获得一次随机的支援型与攻击型超级武器使用权。",6},
+    {Effect::CyborgUnlock,"械","解锁半机械特种兵（CYCOM）的建造权限，仍需兵营。",6}
 };
 inline const Binding* binding(Effect effect) {
     for (const auto& b : bindings) if (b.effect == effect) return &b;
@@ -246,7 +249,7 @@ inline bool epic(std::string_view id) {
 }
 inline bool hero(std::string_view id) {
     for(auto name:{"TANY","SIEG","ARMR","VOLKOV","CHITZ","MORALES","YUNRU","ASSN",
-                   "UNDER","LIBRA","SIBFIN","SICALI","EUREKA","URAGAN"})
+                   "UNDER","LIBRA","SIBFIN","SICALI","EUREKA","URAGAN","CYCOM"})
         if(id==name) return true;
     return false;
 }
@@ -331,7 +334,9 @@ inline bool supportedBatch(const Report& report, size_t seats) {
         if (r.house>=seats || r.sector < -1 || r.sector>7 || r.frames<=0) return false;
     for (const auto& e:report.events) {
         if(e.house>=seats) return false;
-        if(e.kind=="MCV") {
+        if(e.kind=="GrantSuperweapon") {
+            if(e.value<0 || e.value>3 || e.count<0 || e.count>3) return false;
+        } else if(e.kind=="MCV") {
             if(vehicle || e.count!=1 || e.value<0 || e.value>2) return false;
             vehicle=true;
         } else if(e.kind=="Crate") {

@@ -90,7 +90,8 @@ static bool aiEffect(Effect e) {
     case Effect::TotalMobilization: case Effect::SteelTorrent: case Effect::EliteConscription:
     case Effect::MedicalProtocol: case Effect::NanoRepair: case Effect::RapidDeploy:
     case Effect::RadarNetwork: case Effect::StreakTime: case Effect::StreakCost:
-    case Effect::BatchProduction: case Effect::Immortal:
+    case Effect::BatchProduction: case Effect::Immortal: case Effect::CaptureImmunity:
+    case Effect::CyborgUnlock:
         return true;
     default: return false;
     }

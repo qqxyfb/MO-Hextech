@@ -16,6 +16,8 @@ bool licensed(const void* owner,void* type);
 int buildLimit(const void* owner,void* type,int base);
 bool ammoActive();
 int adjustDamage(int amount,void* source,void* target,void* warhead);
+bool engineerCaptureBlocked(const void* actor,const void* building);
+bool spyInfiltrationBlocked(const void* actor,const void* building);
 void onCombat(void* victim,void* attacker);
 void onDestroyed(void* victim,void* killer);
 void onMainLoop();

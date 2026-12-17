@@ -137,10 +137,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==57);
+    CHECK(catalog.all().size()==60);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==22 && count[1]==18 && count[2]==17);
+    CHECK(count[0]==22 && count[1]==19 && count[2]==19);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").upgradable && catalog.at("HX_U_ECO_04").up.v1==3000);
@@ -191,7 +191,7 @@ void timeline() {
             if(frame==1) commands.push_back({0,1,Operation::Open,bots.state().queue.front().id,0});
             bots.session.appendAiCommands(bots.facts,commands);
             auto report=bots.step(commands);
-            for(const auto& e:report.events) CHECK(e.kind=="CooldownScale");
+            for(const auto& e:report.events) CHECK(e.kind=="CooldownScale" || e.kind=="GrantSuperweapon");
             for(const auto& [cmd,result]:report.results) {
                 CHECK(result==Result::Ok);
                 if(cmd.op==Operation::Pick) ++picks[cmd.house];
@@ -790,6 +790,37 @@ void general() {
         auto s=g.session.query(0,Category::Vehicle);
         CHECK(s.radarFull && s.radarImmune && s.visionBonus==0);
     }
+    { // 固若金汤：独立稀有持续卡
+        Game g({},subset({"HX_U_UNI_13"}));
+        rarePick(g,"HX_U_UNI_13");
+        CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_UNI_13");
+        CHECK(catalog.at("HX_U_UNI_13").rarity==Rarity::Rare && !catalog.at("HX_U_UNI_13").upgradable);
+    }
+    { // 超武权柄：立即获得随机支援型与攻击型一次性超武
+        Game g({},subset({"HX_U_STR_22"}));
+        clearInitial(g);
+        g.act(Operation::Buy,3);
+        g.open();
+        auto r=g.pick("HX_U_STR_22");
+        CHECK(r.events.size()==1 && r.events.front().kind=="GrantSuperweapon");
+        CHECK(r.events.front().house==0 && r.events.front().value>=0 && r.events.front().value<4);
+        CHECK(r.events.front().count>=0 && r.events.front().count<4);
+        Report bad; bad.cashDelta={0,0}; bad.events.push_back({0,"GrantSuperweapon",0,0,4,0});
+        CHECK(!runtime::supportedBatch(bad,2));
+        bad.events.front().value=1; bad.events.front().count=4;
+        CHECK(!runtime::supportedBatch(bad,2));
+        bad.events.front().count=2;
+        CHECK(runtime::supportedBatch(bad,2));
+    }
+    { // 赛博格计划：解锁半机械特种兵建造权限
+        Game g({},subset({"HX_U_STR_23"}));
+        clearInitial(g);
+        g.act(Operation::Buy,3);
+        g.open();
+        g.pick("HX_U_STR_23");
+        CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_STR_23");
+        CHECK(catalog.at("HX_U_STR_23").rarity==Rarity::Prismatic && !catalog.at("HX_U_STR_23").upgradable);
+    }
 }
 void draftOps() {
     { // 命运重铸：指定两张普通卡升级
@@ -1351,7 +1382,7 @@ void universalRuntime() {
             for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
         }
     }
-    CHECK(enabled==57);
+    CHECK(enabled==60);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);

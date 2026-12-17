@@ -14,14 +14,15 @@ enum class Effect {
     InfantryDiscount, AntiInfantryAmmo, Discount, AntiArmorAmmo, InfantryHealth,
     VehicleHealth, AircraftHealth, StructureHealth, LogisticsEngine, DefenseTime,
     Fortify, PowerSaving, SuperweaponResearch, RadarNetwork, Intuition,
-    // 稀有 18 张
+    // 稀有 19 张
     GlobalPrice, SupplyCrates, FrontlineSupply, EliteConscription, MedicalProtocol,
     NanoRepair, Blitz, Heavy, Mantis, AirSuperiority, CommandAccel, SuperweaponPrep,
-    CaptureMCV, RapidDeploy, Debt, FateReforge, CardRefine, HexSupply,
-    // 炫彩 17 张
+    CaptureMCV, RapidDeploy, Debt, FateReforge, CardRefine, HexSupply, CaptureImmunity,
+    // 炫彩 19 张
     Bonds, DoubleVein, TotalMobilization, SteelTorrent, DeathMarch, Immortal,
     AirSupremacy, BatchProduction, WarBehemoth, SuperweaponAccel, T4Trial,
-    ReverseEngineering, Master, FateAscension, MirrorProtocol, AllIn, ChosenOne
+    ReverseEngineering, Master, FateAscension, MirrorProtocol, AllIn, ChosenOne,
+    SuperweaponGrant, CyborgUnlock
 };
 
 // 通用数值参数：每个 Effect 的字段含义见 docs/11_通用卡片.md 与 Effects.cpp。

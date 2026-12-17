@@ -81,6 +81,18 @@ static void syncResearch() {
             log("research house="+std::to_string(h)+" t2="+std::to_string(online)+
                 " support="+std::to_string(sw.t2SupportSW)+" offense="+std::to_string(sw.t2OffensiveSW));
         }
+        bool cyborg=false;
+        for(const auto& g:gDriver->current().view(seat).grants)
+            if(gCatalog && gCatalog->all().count(g.card) && gCatalog->at(g.card).effect==hex::Effect::CyborgUnlock) {cyborg=true;break;}
+        if(gCyborg[h]!=cyborg) {
+            gCyborg[h]=cyborg;
+            if(cyborg) {
+                Research::Detail::installBuildLimitChecks();
+                owner->RecheckTechTree=true;
+                log("license CyborgUnlock house="+std::to_string(h));
+                if(h==size_t(gLocal)) gPanelStatus="已解锁 半机械特种兵";
+            }
+        }
         for(auto* power:owner->Supers) {
             if(!power || !power->Type) continue;
             const auto idx=power->Type->ArrayIndex;
@@ -114,6 +126,11 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
                 if(f && f->Owner==gHouses[gLocal]) queued+=f->CountTotal(t);
             return queued<state.quota;
         }
+    }
+    if(id=="CYCOM" && seat>=0 && seat<int(gHouses.size())) {
+        const auto& grants=gDriver->current().view(hex::House(seat)).grants;
+        for(const auto& g:grants)
+            if(gCatalog && gCatalog->all().count(g.card) && gCatalog->at(g.card).effect==hex::Effect::CyborgUnlock) return true;
     }
     const int sw=hex::runtime::superIndex(id);
     if(sw<0 || seat<0 || seat>=int(gHouses.size()) || !gT2[seat] || !SessionClass::Instance.Config.SWAllowed ||

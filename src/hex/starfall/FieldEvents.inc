@@ -152,6 +152,26 @@ static void blast(const hex::Event& e) {
         " targets="+std::to_string(targets.size())+" damaged="+std::to_string(hits)+
         " neutralDamaged="+std::to_string(neutral)+" animation="+std::to_string(cell && flash));
 }
+static constexpr const char* kSupportSuperweapons[4] = {
+    "ChronoSphereSpecial", "IronCurtainSpecial", "RageInductorSpecial", "BlasticadeSpecial"
+};
+static constexpr const char* kOffenseSuperweapons[4] = {
+    "LightningStormSpecial", "NukeSpecial", "PsychicDominatorSpecial", "GreatTempestSpecial"
+};
+static const char* grantOneTimeSuperweapon(HouseClass* owner,const char* const* pool,int start) {
+    if(!owner) return nullptr;
+    for(int i=0;i<4;++i) {
+        const char* id=pool[(start+i)&3];
+        auto* type=SuperWeaponTypeClass::Find(id);
+        if(!type) continue;
+        auto* power=owner->Supers.GetItemOrDefault(type->ArrayIndex);
+        if(!power || power->IsPresent) continue;
+        if(!power->Grant(true,false,false)) continue;
+        power->SetCharge(100);
+        return id;
+    }
+    return nullptr;
+}
 static void dispatchEvents(hex::Frame now) {
     auto& state=gameCards;
     auto& active=state.pulses;
@@ -188,6 +208,21 @@ static void dispatchEvents(hex::Frame now) {
             log("license "+e.kind+" type="+e.subject+" count="+std::to_string(e.count));
             const auto* name=state.models.at(e.subject)->name;
             gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
+        } else if(e.kind=="GrantSuperweapon") {
+            auto* target=gHouses[e.house];
+            const char* support=grantOneTimeSuperweapon(target,kSupportSuperweapons,e.value);
+            const char* offense=grantOneTimeSuperweapon(target,kOffenseSuperweapons,e.count);
+            if(target) {
+                target->RecheckTechTree=true;
+                if(target==HouseClass::CurrentPlayer) {
+                    SidebarClass::Instance.SidebarNeedsRedraw=true;
+                    SidebarClass::Instance.SidebarBackgroundNeedsRedraw=true;
+                }
+            }
+            log("grant superweapon house="+std::to_string(e.house)+" support="+(support?support:"-")+
+                " offense="+(offense?offense:"-"));
+            if(e.house==gLocal)
+                gPanelStatus=std::string("已获得一次性超武")+(support?"  支援":"")+(offense?"  攻击":"");
         }
         // CooldownScale is applied by syncResearch from the committed grant.
         if(done) it=state.pending.erase(it);
