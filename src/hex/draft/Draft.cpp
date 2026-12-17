@@ -6,6 +6,7 @@ namespace hex {
 bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) const {
     if (c.deferred) return false;
     if (!sideAllows(c.effect, p.side)) return false;
+    if (!poolAllows(p, c)) return false;
     auto has = [&](const Id& id) {
         return std::any_of(p.grants.begin(),p.grants.end(),[&](const Grant& g){return g.card == id;});
     };
@@ -58,8 +59,16 @@ bool CardSession::modeAllowed(Effect e) const {
 }
 
 // 自由选择/复制：忽略前置、任选与进化来源，但保留互斥组、直接互斥、阵营与模式限制。
-bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*) const {
+bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
+    if (c.pool=="Universal") return true;
+    if (c.pool.rfind("Faction:",0)==0) return !p.faction.empty() && c.pool.substr(8)==p.faction;
+    if (c.pool.rfind("SubFaction:",0)==0) return !p.subfaction.empty() && c.pool.substr(11)==p.subfaction;
+    return false;
+}
+
+bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*,bool ignorePool) const {
     if (c.deferred || !sideAllows(c.effect,p.side) || !modeAllowed(c.effect)) return false;
+    if (!ignorePool && !poolAllows(p,c)) return false;
     for (const auto& g : p.grants) {
         if (g.card == c.id) return false;
         const auto& o = rules_->at(g.card);

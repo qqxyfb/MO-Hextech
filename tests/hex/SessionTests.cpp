@@ -1929,6 +1929,21 @@ void capabilitiesSuite() {
         auto defs=parse("[HX_U_CAP_23]\nName=CapUpgrade\nRarity=Common\nEffect=Discount\nCompleteUpgrade=GAPOWRUP\n");
         CHECK(defs.at("HX_U_CAP_23").completeUpgrade=="GAPOWRUP");
     }
+    { // Data 共享 handler、通用数值修正与阵营/子阵营卡池过滤
+        auto defs=parse(
+            "[HX_A_CAP_01]\nName=DataAllied\nRarity=Common\nEffect=Data\nPool=Faction:Allied\nPriceBP=9000\nHealthBP=12000\nTargetModels=MTNK\n"
+            "[HX_US_CAP_02]\nName=DataUSA\nRarity=Common\nEffect=Data\nPool=SubFaction:USA\nTargetModels=MTNK\n"
+            "[HX_EU_CAP_03]\nName=DataEU\nRarity=Common\nEffect=Data\nPool=SubFaction:EU\nTargetModels=MTNK\n");
+        Match m; m.factions={"Allied"}; m.subfactions={"USA"};
+        Game g(m,defs);
+        g.step(); g.open();
+        CHECK(g.has("HX_A_CAP_01") && g.has("HX_US_CAP_02") && !g.has("HX_EU_CAP_03"));
+        g.pick("HX_A_CAP_01");
+        CHECK(g.session.query(0,Category::Vehicle,"MTNK").priceBP==9000);
+        CHECK(g.session.query(0,Category::Vehicle,"MTNK").healthBP==12000);
+        CHECK(g.session.query(0,Category::Vehicle,"GRIZZLY").priceBP==10000);
+        CHECK(g.session.query(0,Category::Vehicle,"GRIZZLY").healthBP==10000);
+    }
 }
 void worldFacts() {
     using namespace hex;

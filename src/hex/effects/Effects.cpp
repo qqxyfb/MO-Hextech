@@ -43,6 +43,7 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     if (players_.empty()) return s;
     const auto& p = players_.at(h);
     int64_t priceBP = 10000, timeBP = 10000, powerBP = 10000, cdBP = 10000, superCdBP = 10000, incomeBP = 10000;
+    int64_t healthMul = 10000, fireMul = 10000, speedMul = 10000;
     int healthAdd = 0, fireAdd = 0, speedAdd = 0, vision = 0;
     auto mul = [](int64_t& acc, int factorBP) { acc = acc * factorBP / 10000; };
     const bool product=category==Category::Vehicle || category==Category::Aircraft || category==Category::Infantry;
@@ -55,6 +56,15 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
         if (superseded(p, c)) continue;
         if (!c.target.matches(model, queryTraits)) continue;
         const Params& pr = c.base;
+        mul(priceBP, c.priceBP); mul(timeBP, c.buildTimeBP); mul(powerBP, c.powerDrainBP);
+        mul(cdBP, c.cooldownBP); mul(superCdBP, c.superCooldownBP); mul(incomeBP, c.incomeBP);
+        mul(healthMul, c.healthBP); mul(fireMul, c.firepowerBP); mul(speedMul, c.speedBP);
+        s.speedFlat += c.speedFlat;
+        vision += c.visionBonus;
+        if (c.veteranUnits) s.veteranInfantry = true;
+        if (c.radarFull) s.radarFull = true;
+        if (c.radarImmune) s.radarImmune = true;
+        if (c.orePriceBP != 10000) s.orePriceBP = int(std::int64_t(s.orePriceBP) * c.orePriceBP / 10000);
         switch (c.effect) {
         case Effect::OrePrice: s.orePriceBP = 10000 + pr.v1; break;
         case Effect::GlobalPrice: mul(incomeBP, 10000 + pr.v1); break;
@@ -225,9 +235,9 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     s.powerDrainBP = int(std::max<int64_t>(powerBP, 0));
     s.cooldownBP = int(cdBP);
     s.superCooldownBP = int(superCdBP);
-    s.healthBP = int(std::max<int64_t>(1000, 10000 + healthAdd));
-    s.firepowerBP = int(std::max<int64_t>(1000, 10000 + fireAdd));
-    s.speedBP = int(std::max<int64_t>(1000, 10000 + speedAdd));
+    s.healthBP = int(std::max<int64_t>(1000, healthMul + healthAdd));
+    s.firepowerBP = int(std::max<int64_t>(1000, fireMul + fireAdd));
+    s.speedBP = int(std::max<int64_t>(1000, speedMul + speedAdd));
     s.incomeBP = int(incomeBP);
     s.visionBonus = vision;
     return s;

@@ -1304,9 +1304,15 @@ void activateScenario() {
     initModels(*local,seed,match.infantryOnly);
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
-    match.sides.clear();
-    for(unsigned h=0;h<match.houses;++h)
-        match.sides.push_back(gHouses[h]->Type ? gHouses[h]->Type->SideIndex : -1);
+    match.sides.clear(); match.factions.clear(); match.subfactions.clear();
+    for(unsigned h=0;h<match.houses;++h) {
+        const int side=gHouses[h]->Type ? gHouses[h]->Type->SideIndex : -1;
+        match.sides.push_back(side);
+        match.factions.push_back(side==0?"Allied":side==1?"Soviet":side==2?"Epsilon":side==3?"Foehn":"");
+        const std::string country=gHouses[h]->Type && gHouses[h]->Type->ID?gHouses[h]->Type->ID:"";
+        match.subfactions.push_back(country=="UnitedStates"?"USA":country=="Europeans"?"EU":
+            country=="Pacific"?"Pacific":"");
+    }
     for(unsigned h=0;h<match.houses;++h)
         if(!gHouses[h]->IsHumanPlayer) match.aiMask|=1u<<h;
     if(gOnline) {
@@ -1678,6 +1684,10 @@ int adjustDrain(int drain,void* owner,void* building) {
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
     if(seat<0) return drain;
     auto* b=static_cast<BuildingClass*>(building);
+    if(b && b->Type && gCatalog) {
+        const auto stats=gDriver->current().query(hex::House(seat),categoryOf(b->Type),b->Type->ID,nullptr,productTags(seat,b->Type));
+        return hex::runtime::powerDrain(drain,stats.powerDrainBP);
+    }
     const int bp=b && b->Type && hex::runtime::superIndex(b->Type->ID)>=0 ? gSuperDrain[seat] : gDrainBP[seat];
     return hex::runtime::powerDrain(drain,bp);
 }

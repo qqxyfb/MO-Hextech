@@ -16,6 +16,7 @@ struct EffectSpec {
     bool infantryOnlyBanned = false;
     bool noBasesBanned = false;
     bool exchangeExcluded = false;   // 升格/弃换随机池排除
+    bool multiCard = false;          // 允许同 handler 绑定多张卡（数据驱动）
     TargetMode target = TargetMode::None;
 };
 
@@ -76,6 +77,8 @@ inline EffectSpec makeEffectSpec(Effect e) {
     s.infantryOnlyBanned = hasEffect(infantryBanned, e);
     s.noBasesBanned = hasEffect(noBasesBanned, e);
     s.exchangeExcluded = hasEffect(exchangeExcluded, e);
+    s.multiCard = e == Effect::Data;
+    if (e == Effect::Data) s.ai = true;
     switch (e) {
     case Effect::AllIn: case Effect::FateAscension: s.target = TargetMode::Exchange; break;
     case Effect::T4Trial: s.target = TargetMode::Trial; break;

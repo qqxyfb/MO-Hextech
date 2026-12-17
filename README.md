@@ -99,6 +99,7 @@ docs/                       设计文档（archive/ 存历史版本）
   34_武器装填射程与预装载员说明.md  补丁 0019 武器装填/射程接入与 CompletePassengers 预装载员说明
   35_主动技能命令入口与载员武器效率说明.md  主动技能 Activate 命令/存档/协议与 PassengerWeaponBP 说明
   36_建筑升级注入与目标型主动技能说明.md  CompleteUpgrade 建筑自动升级与目标型主动技能坐标编码说明
+  37_通用数值字段与阵营卡池说明.md  Effect=Data 共享效果、通用数值字段与阵营/子阵营卡池过滤
 src/hex/                    独立 C++17 核心与 FrameDriver 适配接口
 config/HEXCore.ini          62 张通用卡配置，游戏按处理器能力过滤
 tests/hex/                  模拟战局与回放测试

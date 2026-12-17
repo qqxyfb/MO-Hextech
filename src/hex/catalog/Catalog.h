@@ -24,6 +24,7 @@ enum class Effect {
     AirSupremacy, BatchProduction, WarBehemoth, SuperweaponAccel, T4Trial,
     ReverseEngineering, Master, FateAscension, MirrorProtocol, AllIn, ChosenOne,
     SuperweaponGrant, CyborgUnlock, CrushImmunity, CardCopy,
+    Data,
     Count
 };
 
@@ -124,6 +125,12 @@ struct Card {
     Id activeSkill;                  // 主动技能标识（空=无）
     int activeCooldown = 0;          // 冷却帧数
     Id completeUpgrade;              // 建筑完工时自动安装的升级建筑类型 ID
+    // P1 通用数值修正（Effect=Data 可复用；按 target 选择器过滤）
+    int priceBP = 10000, buildTimeBP = 10000, healthBP = 10000, firepowerBP = 10000;
+    int speedBP = 10000, powerDrainBP = 10000, cooldownBP = 10000, superCooldownBP = 10000;
+    int incomeBP = 10000, orePriceBP = 10000;
+    int speedFlat = 0, visionBonus = 0;
+    bool veteranUnits = false, radarFull = false, radarImmune = false;
 };
 
 class Catalog {

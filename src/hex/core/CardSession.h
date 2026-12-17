@@ -59,6 +59,7 @@ struct PendingBlast {
 };
 struct HouseState {
     int side = -1;                    // 主阵营 0–3；-1 表示未指定（核心测试/旧调用不限制）
+    Id faction, subfaction;           // Allied/Soviet/Epsilon/Foehn；USA/EU/Pacific/...
     Key lastSequence = 0;
     unsigned used = 0;
     Frame buyAfter = 0;
@@ -145,6 +146,8 @@ struct Match {
     bool legacyPurchases = false; // Replay HXF1–6 only.
     unsigned aiMask = 0;
     std::vector<int> sides; // 可选：按席位的主阵营，用于单机/联机共用的阵营限定合法性
+    std::vector<Id> factions;     // 可选：按席位的大阵营（Allied/Soviet/Epsilon/Foehn）
+    std::vector<Id> subfactions;  // 可选：按席位的子阵营（USA/EU/Pacific/...）
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {
@@ -314,7 +317,8 @@ private:
     Exchanges exchanges(const HouseState&, Effect, const Grant&, const Facts*) const;
     std::vector<Id> targetsFor(const HouseState&, Effect, const Facts*) const;
     bool modeAllowed(Effect e) const;
-    bool freeChoiceAllowed(const HouseState&, const Card&, const Facts* = nullptr) const;
+    bool poolAllows(const HouseState&, const Card&) const;
+    bool freeChoiceAllowed(const HouseState&, const Card&, const Facts* = nullptr, bool ignorePool = false) const;
     std::vector<Id> commonGrantPool(const HouseState&, const Facts*, const Id& exclude = {}) const;
     void tick(House, const Facts&, Report&);
     bool validState() const;

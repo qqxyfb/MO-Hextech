@@ -10,8 +10,11 @@ CardSession::CardSession(Catalog rules, Match match)
         throw std::invalid_argument("Invalid match or catalog");
     if (!match.campaign && !match.disabled) {
         players_.resize(match.houses);
-        for (House h = 0; h < players_.size(); ++h)
+        for (House h = 0; h < players_.size(); ++h) {
             if (h < match.sides.size()) players_[h].side = match.sides[h];
+            if (h < match.factions.size()) players_[h].faction = match.factions[h];
+            if (h < match.subfactions.size()) players_[h].subfaction = match.subfactions[h];
+        }
     }
 }
 
@@ -82,7 +85,7 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
         for(const auto& id:facts->copyable) {
             if(!rules_->all().count(id)) continue;
             const auto& c=rules_->at(id);
-            if(!copyableEffect(c.effect) || !freeChoiceAllowed(p,c,facts)) continue;
+            if(!copyableEffect(c.effect) || !freeChoiceAllowed(p,c,facts,true)) continue;
             if(std::find(result.begin(),result.end(),id)!=result.end()) continue;
             result.push_back(id);
         }
@@ -94,7 +97,7 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
             const auto& c=rules_->at(id);
             if(c.rarity==Rarity::Prismatic || !revocable(c.effect) ||
                c.effect==Effect::SuperweaponPrep || c.effect==Effect::SuperweaponResearch ||
-               !freeChoiceAllowed(p,c,facts) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
+               !freeChoiceAllowed(p,c,facts,true) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
             result.push_back(id);
         }
         return result;

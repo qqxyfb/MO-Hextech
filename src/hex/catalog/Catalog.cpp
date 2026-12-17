@@ -1,4 +1,5 @@
 #include "hex/catalog/Catalog.h"
+#include "hex/catalog/EffectSpec.h"
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -61,7 +62,7 @@ const std::map<std::string, Effect> handlers{
     {"MirrorProtocol",Effect::MirrorProtocol}, {"AllIn",Effect::AllIn},
     {"ChosenOne",Effect::ChosenOne}, {"SuperweaponGrant",Effect::SuperweaponGrant},
     {"CyborgUnlock",Effect::CyborgUnlock}, {"CrushImmunity",Effect::CrushImmunity},
-    {"CardCopy",Effect::CardCopy}
+    {"CardCopy",Effect::CardCopy}, {"Data",Effect::Data}
 };
 Params defaultsFor(Effect e) {
     switch (e) {
@@ -99,7 +100,7 @@ Catalog Catalog::parse(std::istream& ini) {
         if (line.empty()) continue;
         if (line.front() == '[' && line.back() == ']') {
             id = line.substr(1,line.size()-2);
-            if (id.find("HX_U_") != 0 || id.size() > 64 ||
+            if (id.rfind("HX_",0) != 0 || id.size() > 64 ||
                 id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != id.npos ||
                 !sections.emplace(id, Fields{}).second)
                 throw std::invalid_argument("Invalid or duplicate section " + id);
@@ -140,7 +141,10 @@ Catalog Catalog::parse(std::istream& ini) {
             "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly",
             "CompleteVeteran","CompleteFieldKind","CompleteFieldRadius","CompleteFieldDuration",
             "CompleteFieldValueBP","CompleteFieldFriendly","CompletePassengers",
-            "ActiveSkill","ActiveCooldown","CompleteUpgrade"};
+            "ActiveSkill","ActiveCooldown","CompleteUpgrade",
+            "PriceBP","BuildTimeBP","HealthBP","FirepowerBP","SpeedBP","PowerDrainBP",
+            "CooldownBP","SuperCooldownBP","IncomeBP","OrePriceBP","SpeedFlat","VisionBonus",
+            "VeteranUnits","RadarFull","RadarImmune"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -150,13 +154,17 @@ Catalog Catalog::parse(std::istream& ini) {
         if (c.name.empty() || !names.insert(c.name).second || !handlers.count(f["Effect"]))
             throw std::invalid_argument("Missing name, duplicate name or unknown effect in " + c.id);
         c.effect = handlers.at(f["Effect"]);
-        if (!used.insert(c.effect).second) throw std::invalid_argument("Duplicate handler " + c.id);
+        if (!used.insert(c.effect).second && !effectSpec(c.effect).multiCard)
+            throw std::invalid_argument("Duplicate handler " + c.id);
         if (f["Rarity"] == "Common") c.rarity = Rarity::Common;
         else if (f["Rarity"] == "Rare") c.rarity = Rarity::Rare;
         else if (f["Rarity"] == "Prismatic") c.rarity = Rarity::Prismatic;
         else throw std::invalid_argument("Invalid rarity " + c.id);
         if (f.count("Pool")) c.pool = f.at("Pool");
-        if (c.pool != "Universal") throw std::invalid_argument("Unknown pool " + c.id);
+        if (c.pool != "Universal" &&
+            (c.pool.rfind("Faction:",0) != 0 || c.pool.size() <= 8) &&
+            (c.pool.rfind("SubFaction:",0) != 0 || c.pool.size() <= 11))
+            throw std::invalid_argument("Unknown pool " + c.id);
         if (f.count("Weight")) {
             auto w = f.at("Weight");
             if (w.size() > 5 || w.find_first_not_of("0123456789") != w.npos || std::stoi(w) == 0)
@@ -291,6 +299,23 @@ Catalog Catalog::parse(std::istream& ini) {
         if (c.activeSkill.empty() && c.activeCooldown != 0)
             throw std::invalid_argument("ActiveCooldown requires ActiveSkill " + c.id);
         c.completeUpgrade = f["CompleteUpgrade"];
+        auto bp = [&](const char* key, int& target) {
+            if (f.count(key)) target = number(key, f.at(key));
+            if (target < 1) throw std::invalid_argument(std::string("Invalid ") + key + " " + c.id);
+        };
+        bp("PriceBP", c.priceBP); bp("BuildTimeBP", c.buildTimeBP); bp("HealthBP", c.healthBP);
+        bp("FirepowerBP", c.firepowerBP); bp("SpeedBP", c.speedBP); bp("PowerDrainBP", c.powerDrainBP);
+        bp("CooldownBP", c.cooldownBP); bp("SuperCooldownBP", c.superCooldownBP);
+        bp("IncomeBP", c.incomeBP); bp("OrePriceBP", c.orePriceBP);
+        if (f.count("SpeedFlat")) c.speedFlat = number("SpeedFlat", f.at("SpeedFlat"));
+        if (f.count("VisionBonus")) c.visionBonus = number("VisionBonus", f.at("VisionBonus"));
+        for (const auto* key : {"VeteranUnits", "RadarFull", "RadarImmune"}) {
+            if (f.count(key) && f.at(key) != "0" && f.at(key) != "1")
+                throw std::invalid_argument(std::string("Invalid ") + key + " " + c.id);
+        }
+        c.veteranUnits = f["VeteranUnits"] == "1";
+        c.radarFull = f["RadarFull"] == "1";
+        c.radarImmune = f["RadarImmune"] == "1";
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;
