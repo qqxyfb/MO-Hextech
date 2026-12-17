@@ -1066,7 +1066,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==62);
+    CHECK(active==70);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1695,7 +1695,7 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==50);
+    CHECK(checked==58);
 }
 void capabilitiesSuite() {
     { // EffectSpec：62 张通用卡全部登记，且分散清单与统一表一致
@@ -1943,6 +1943,60 @@ void capabilitiesSuite() {
         CHECK(g.session.query(0,Category::Vehicle,"MTNK").healthBP==12000);
         CHECK(g.session.query(0,Category::Vehicle,"GRIZZLY").priceBP==10000);
         CHECK(g.session.query(0,Category::Vehicle,"GRIZZLY").healthBP==10000);
+    }
+    { // 首批盟军卡：通用数值/英雄/IFV/矿石收益/武器装填
+        Match allied; allied.factions={"Allied"}; allied.subfactions={"USA"};
+        {
+            Game g(allied,subset({"HX_A_ECO_01"}));
+            initPick(g,"HX_A_ECO_01");
+            g.facts[0].unloads.push_back({1000,true});
+            CHECK(g.step().cashDelta[0]==120);
+        }
+        {
+            Game g(allied,subset({"HX_A_IFV_03"}));
+            initPick(g,"HX_A_IFV_03");
+            for(auto id:{"FV","AMC","TENGU"})
+                CHECK(g.session.query(0,Category::Vehicle,id).priceBP==7500 &&
+                      g.session.query(0,Category::Vehicle,id).buildTimeBP==7500);
+            CHECK(g.session.query(0,Category::Vehicle,"MTNK").priceBP==10000);
+        }
+        {
+            Game g(allied,subset({"HX_A_INF_03"}));
+            initPick(g,"HX_A_INF_03");
+            for(auto id:{"E1","GGI","JUMPJET"})
+                CHECK(g.session.query(0,Category::Infantry,id).veteranInfantry);
+            CHECK(!g.session.query(0,Category::Infantry,"CLEG").veteranInfantry);
+        }
+        {
+            Game g(allied,subset({"HX_A_INF_11","HX_A_INF_21"}));
+            initPick(g,"HX_A_INF_11");
+            reliefToken(g); g.open(); g.pick("HX_A_INF_21");
+            const auto inf=g.session.query(0,Category::Infantry,"TANY");
+            CHECK(inf.priceBP==5625 && inf.buildTimeBP==5625 && inf.healthBP==15000 && inf.firepowerBP==12500);
+            CHECK(g.session.buildLimitBonus(0,"TANY")==1);
+            CombatContext ctx; ctx.attackerCategory=ctx.defenderCategory=Category::Infantry;
+            ctx.attackerModel="E1"; ctx.defenderModel="TANY";
+            CHECK(g.session.combat(0,0,ctx).damageTakenBP==9000);
+            Loss loss; loss.maximumHealth=1000; loss.paid=1000; loss.type="TANY";
+            g.facts[0].losses.push_back(loss);
+            CHECK(g.step().cashDelta[0]==500);
+        }
+        {
+            Game g(allied,subset({"HX_US_ARM_01","HX_US_ARM_10"}));
+            initPick(g,"HX_US_ARM_01");
+            reliefToken(g); g.open(); g.pick("HX_US_ARM_10");
+            const auto tank=g.session.query(0,Category::Vehicle,"ABRM");
+            CHECK(tank.healthBP==14000 && tank.firepowerBP==11500);
+            CHECK(g.session.weapon(0,"ABRM").reloadBP==8100);
+            CHECK(g.session.query(0,Category::Vehicle,"MTNK").healthBP==10000);
+        }
+        Match eu; eu.factions={"Allied"}; eu.subfactions={"EU"};
+        {
+            Game g(eu,subset({"HX_EU_ARM_01"}));
+            initPick(g,"HX_EU_ARM_01");
+            CHECK(g.session.query(0,Category::Vehicle,"SREF").priceBP==8500);
+            CHECK(g.session.weapon(0,"SREF").reloadBP==8000);
+        }
     }
 }
 void worldFacts() {

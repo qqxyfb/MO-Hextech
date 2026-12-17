@@ -226,6 +226,7 @@ struct Stats {
     int visionBonus = 0;
     int buildLimitBonus = 0;
     int orePriceBP = 10000;
+    int genericOrePriceBP = 10000;
     int incomeBP = 10000;
     int antiInfantry = 0, antiArmor = 0; // 0 无 / 1 原版 / 2 升级
     bool radarFull = false, radarImmune = false;
