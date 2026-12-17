@@ -8,7 +8,11 @@ CardSession::CardSession(Catalog rules, Match match)
     : rules_(std::make_shared<const Catalog>(std::move(rules))), match_(match), rng_(match.seed) {
     if (!rng_ || match.houses < 1 || match.houses > 8 || rules_->all().empty())
         throw std::invalid_argument("Invalid match or catalog");
-    if (!match.campaign && !match.disabled) players_.resize(match.houses);
+    if (!match.campaign && !match.disabled) {
+        players_.resize(match.houses);
+        for (House h = 0; h < players_.size(); ++h)
+            if (h < match.sides.size()) players_[h].side = match.sides[h];
+    }
 }
 
 // xorshift32 over nonzero states. Rejection removes the modulo bias.

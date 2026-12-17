@@ -24,17 +24,19 @@ struct Pulse {
 };
 struct Campaign {
     std::vector<Pulse> pulses;
-    std::map<hex::Key,hex::runtime::Cargo> cargo;
+    std::array<std::map<hex::Key,hex::runtime::Cargo>,8> cargo;
     std::map<std::uint64_t,hex::runtime::Cycle> cycles;
     std::map<std::string,const Model*> models;
-    std::vector<TechnoTypeClass*> supply,trial;
+    std::vector<TechnoTypeClass*> supply;
+    std::array<std::vector<TechnoTypeClass*>,4> trialSides;
     std::vector<hex::Event> pending;
     std::vector<Box> boxes;
-    std::vector<std::string> available;
-    std::string trialId,reverseId;
-    int quota=0, spent=0, cash=0;
-    bool sampled=false;
-    bool needOptions=true, batchActive=false;
+    std::array<std::vector<std::string>,8> available;
+    std::array<std::string,8> trialId,reverseId;
+    std::array<int,8> quota{};
+    std::array<int,8> spent{}, cash{};
+    std::array<bool,8> sampled{}, needOptions{};
+    bool batchActive=false;
     int batchLogs=0, displayLogs=0;
     int lastBP=-1, noteLine=-1;
     std::set<std::string> minerSamples, infantryQuotes, infantryTimes;
@@ -63,7 +65,7 @@ static void initModels(HouseClass* house,unsigned seed,bool infantry) {
         auto* t=TechnoTypeClass::Find(item.id);
         if(!t || t->TechLevel<0 || t->Cost<=0) continue;
         gameCards.models.emplace(item.id,&item);
-        if(item.side==house->Type->SideIndex) gameCards.trial.push_back(t);
+        if(item.side>=0 && item.side<4) gameCards.trialSides[item.side].push_back(t);
     }
 }
 static void syncResearch() {
@@ -117,14 +119,14 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
     if(t->TechLevel<0) return false;
-    if(seat==int(gLocal)) {
-        if(state.trialId==id) return true;
-        if(state.quota>0 && state.reverseId==id) {
+    if(seat>=0 && seat<int(gHouses.size()) && seat<8) {
+        if(std::string_view(state.trialId[seat])==id) return true;
+        if(state.quota[seat]>0 && state.reverseId[seat]==id) {
             // Native prerequisites still apply to extra copies after the license runs out.
             int queued=0;
             for(auto* f:FactoryClass::Array)
-                if(f && f->Owner==gHouses[gLocal]) queued+=f->CountTotal(t);
-            return queued<state.quota;
+                if(f && f->Owner==gHouses[seat]) queued+=f->CountTotal(t);
+            return queued<state.quota[seat];
         }
     }
     if(id=="CYCOM" && seat>=0 && seat<int(gHouses.size())) {
@@ -139,42 +141,45 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
         if(operational(b) && isConstructionYard(b->Type->ID)) return true;
     return false;
 }
-static void collectExtra(hex::Frame frame,hex::Facts& f) {
-    auto* owner=gHouses[gLocal];
+static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
+    if(seat<0 || seat>=int(gHouses.size()) || seat>=8) return;
+    auto* owner=gHouses[seat];
     auto& st=gameCards;
-    if(st.sampled) f.income=std::clamp<std::int64_t>(f.balance-st.cash+
-        std::int64_t(owner->CreditsSpent)-st.spent,0,INT_MAX);
+    if(st.sampled[seat]) f.income=std::clamp<std::int64_t>(f.balance-st.cash[seat]+
+        std::int64_t(owner->CreditsSpent)-st.spent[seat],0,INT_MAX);
+    auto& cargo=st.cargo[seat];
     std::set<hex::Key> seen;
     for(auto* u:UnitClass::Array) {
         if(!u || !u->Type || !u->IsAlive || u->Health<=0 || u->Owner!=owner ||
            !u->Type->Harvester || u->Type->Storage<=0) continue;
         seen.insert(u->UniqueID);
-        const auto drop=st.cargo[u->UniqueID].observe(u->UniqueID,
+        const auto drop=cargo[u->UniqueID].observe(u->UniqueID,
             std::max(0,u->Tiberium.GetTotalValue()),u->Tiberium.GetTotalAmount()+0.001f>=u->Type->Storage);
         if(drop.baseValue>0) {
             f.unloads.push_back(drop);
-            log("unload miner="+std::to_string(drop.miner)+" base="+std::to_string(drop.baseValue)+
+            log("unload house="+std::to_string(seat)+" miner="+std::to_string(drop.miner)+" base="+std::to_string(drop.baseValue)+
                 " full="+std::to_string(drop.full)+" load="+std::to_string(drop.loadValue));
         }
     }
-    for(auto it=st.cargo.begin();it!=st.cargo.end();)
-        if(!seen.count(it->first)) it=st.cargo.erase(it); else ++it;
+    for(auto it=cargo.begin();it!=cargo.end();)
+        if(!seen.count(it->first)) it=cargo.erase(it); else ++it;
     // Only a prismatic hand can use trial and mirror facts.
-    const auto& p=gDriver->current().view(gLocal);
+    const auto& p=gDriver->current().view(hex::House(seat));
     if(p.queue.empty() || p.queue.front().rarity!=hex::Rarity::Prismatic) {
-        st.needOptions=true;
+        st.needOptions[seat]=true;
         return;
     }
-    if(st.needOptions || frame%15==0 || gPanel.pending) {
-        st.available.clear();
-        for(auto* t:st.trial)
-            if(t->TechLevel>=0 && st.trialId!=t->ID && !(st.quota>0 && st.reverseId==t->ID) &&
-               owner->CanBuild(t,false,false)==CanBuildResult::Unbuildable) st.available.emplace_back(t->ID);
-        st.needOptions=false;
+    if(st.needOptions[seat] || frame%15==0 || (seat==int(gLocal) && gPanel.pending)) {
+        st.available[seat].clear();
+        const int side=owner->Type?owner->Type->SideIndex:-1;
+        if(side>=0 && side<4) for(auto* t:st.trialSides[side])
+            if(t->TechLevel>=0 && st.trialId[seat]!=t->ID && !(st.quota[seat]>0 && st.reverseId[seat]==t->ID) &&
+               owner->CanBuild(t,false,false)==CanBuildResult::Unbuildable) st.available[seat].emplace_back(t->ID);
+        st.needOptions[seat]=false;
     }
-    f.t4Options=st.available;
-    for(unsigned h=0;h<gHouses.size();++h) {
-        if(h==gLocal || !gFrameFacts[h].active || owner->IsAlliedWith(gHouses[h])) continue;
-        for(const auto& grant:gDriver->current().view(h).grants) f.mirrorable.push_back(grant.card);
+    f.t4Options=st.available[seat];
+    for(unsigned other=0;other<gHouses.size();++other) {
+        if(other==unsigned(seat) || !gFrameFacts[other].active || owner->IsAlliedWith(gHouses[other])) continue;
+        for(const auto& grant:gDriver->current().view(other).grants) f.mirrorable.push_back(grant.card);
     }
 }

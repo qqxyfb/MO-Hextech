@@ -6,6 +6,12 @@
 
 在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、worldfacts、save、replay、integration、runtime、panel。`worldfacts` 带第四个参数时回放实机录制：`.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini HEXCore.facts`（校验每段 `D` 摘要与影子会话一致）。CMake 入口见[根目录说明](../../README.md)。
 
+## 开发规则
+
+- 新增或修改通用卡效果必须同时覆盖单机与联机，不得只实现单机：核心效果、运行时按席位执行、联机命令/事件同步、`NetworkDraft` 可用性以及 `network` 联机回归用例一并提交。
+- 联机目录必须与本地阵营无关，保证双方卡池指纹一致；阵营限定改由核心 `sideAllows` 按席位判定。
+- 超武权柄随机到已持有的超武时不自动跳过，本次不重复授予。
+
 ## 从一局开始
 
 ```cpp
@@ -39,6 +45,6 @@ void firstFrame(hex::WorldPort& world) {
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、升级标记、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
 - 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 登记 60 种处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
 - [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。N1 使用主阵营统一 T2（[TechNodes.h](integration/TechNodes.h)：盟军 `ALLT2` 展开为 `GAMERC/GASCEA/GASCPF` 任一，苏军 `NARADR`，厄普西隆 `YAPSIS`，焚风 `FACLDP`），卡片解锁与购买①共用。时间节拍为 9:00 / 20:00 / 30:00（8100 / 18000 / 27000 帧）。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车、区域维修与侦察。其他未接入事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。
-- 联机白名单见 [NetworkDraft.h](integration/NetworkDraft.h)，当前 40 张；运行时按席位对全部席位应用属性、生产计时、科技许可、超武冷却与维修，保持锁步一致。
+- 联机白名单见 [NetworkDraft.h](integration/NetworkDraft.h)，当前 60 张（完整通用池）；运行时按席位对全部席位应用属性、生产计时、科技许可、超武冷却与维修，目标卡通过命令包携带目标卡索引，事件卡通过同步事件队列在双端按席位执行，保持锁步一致。单机与联机共用同一套核心合法性判定，阵营限制由 `Match::sides` / `HouseState::side` 控制。
 - 新录制使用 HXF8，每条战损追加仅供死亡行军使用的标记。头部保存纯步兵模式标志和电脑席位掩码，HXF6 及以前按旧购买规则回放，每席损失列表后追加击杀数和每次击杀的建筑标志、造价、科技标志、史诗标志和型号。HXF6 在击杀列表后增加本帧收入、逐车卸矿、试产与镜像目标。回放时使用当局的配置。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 按版本恢复 HXF1 至 HXF7 的旧卡池。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
 - 实机证据与缺口见[验收记录](../../docs/25_运行时重构与实机验收.md)。原生存档流、完整 AI 和网络传输仍待接入。

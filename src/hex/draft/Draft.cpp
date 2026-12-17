@@ -5,6 +5,7 @@
 namespace hex {
 bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) const {
     if (c.deferred) return false;
+    if (!sideAllows(c.effect, p.side)) return false;
     auto has = [&](const Id& id) {
         return std::any_of(p.grants.begin(),p.grants.end(),[&](const Grant& g){return g.card == id;});
     };

@@ -338,6 +338,7 @@ void logFrameSummary(const char* tag) {
 void closeSession() {
     gOnline=false; gSync={}; gHelloStart=gSentAt=-1; gPeerKills={};
     gameCards=Campaign{};
+    gameCards.needOptions.fill(true);
     gSuperDrain.fill(10000);
     products.clear();
     gTooltip={};
@@ -765,11 +766,11 @@ void applyStatsToEngine() {
                                 tip->FullRedraw=true;
                                 tip->MarkToRedraw(tip->CurrentToolTipData);
                             }
-                            if(gameCards.quota>0 && gameCards.reverseId==type->ID) {
-                                --gameCards.quota;
-                                unit->Owner->RecheckTechTree=true;
-                                log("reverse remaining="+std::to_string(gameCards.quota));
-                            }
+                        }
+                        if(gameCards.quota[mapped]>0 && gameCards.reverseId[mapped]==type->ID) {
+                            --gameCards.quota[mapped];
+                            unit->Owner->RecheckTechTree=true;
+                            log("reverse house="+std::to_string(mapped)+" remaining="+std::to_string(gameCards.quota[mapped]));
                         }
                     }
                     if(mapped==int(gLocal) && category==hex::Category::Infantry && gameCards.infantryOrders<20 &&
@@ -989,7 +990,7 @@ struct EngineWorldPort final : hex::WorldPort {
         for(const auto& e:report.events) {
             // CooldownScale 仅作通知，实际冷却缩放由 syncResearch 按席位结算。
             if(e.kind=="CooldownScale") continue;
-            if(gOnline || e.house!=gLocal) return false;
+            if(e.house>=gHouses.size()) return false;
             if((e.kind=="GrantT4" || e.kind=="ReverseEngineer" || e.kind=="RespawnFighter") &&
                !gameCards.models.count(e.subject)) return false;
         }
@@ -1226,9 +1227,12 @@ void activateScenario() {
         if(factory && factory->TechLevel<0) ++disabled;
     }
     match.infantryOnly=(!gOnline && match.infantryOnly) || disabled==4;
-    if(!gOnline) initModels(*local,seed,match.infantryOnly);
+    initModels(*local,seed,match.infantryOnly);
     match.seed = seed;
     match.houses = static_cast<unsigned>(gHouses.size());
+    match.sides.clear();
+    for(unsigned h=0;h<match.houses;++h)
+        match.sides.push_back(gHouses[h]->Type ? gHouses[h]->Type->SideIndex : -1);
     for(unsigned h=0;h<match.houses;++h)
         if(!gHouses[h]->IsHumanPlayer) match.aiMask|=1u<<h;
     if(gOnline) {
@@ -1321,7 +1325,7 @@ bool receiveDraft(void* ptr) {
         unsigned(std::uint16_t(p.Location.X)) | (unsigned(std::uint16_t(p.Location.Y))<<16)};
     for(hex::House h=0;h<gHouses.size();++h) {
         if(gHouses[h]->ArrayIndex!=event->HouseIndex) continue;
-        const bool accepted=gSync.accept(h,packet,gDriver->current().view(h));
+        const bool accepted=gSync.accept(h,packet,gDriver->current().view(h),gCatalog.get());
         log("net receive seat="+std::to_string(h)+" code="+std::to_string(packet.code)+
             " seq="+std::to_string(packet.sequence)+" token="+std::to_string(packet.token)+
             " version="+std::to_string(packet.version)+" accepted="+std::to_string(accepted));
@@ -1383,12 +1387,11 @@ void onFrame() {
             gFrameFacts = result.facts;
             // Disappearance is ambiguous (sale, conversion, embarkation).
             for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].losses=gLosses[i];
-            if(gOnline) {
-                for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].kills=gPeerKills[i];
-            } else {
-                gFrameFacts[gLocal].kills=gKills;
-                collectExtra(driverFrame,gFrameFacts[gLocal]);
+            for(size_t i=0;i<gFrameFacts.size();++i) {
+                if(gOnline) gFrameFacts[i].kills=gPeerKills[i];
+                else if(i==gLocal) gFrameFacts[i].kills=gKills;
             }
+            for(size_t i=0;i<gFrameFacts.size();++i) collectExtra(int(i),driverFrame,gFrameFacts[i]);
         }
         if (gDriver) {
             std::vector<hex::Intent> commands;
@@ -1398,7 +1401,7 @@ void onFrame() {
                 for(const auto& c:commands)
                     if(c.house==gLocal && gPanel.pending && gPanel.pending->sequence==c.sequence) submit=true;
                 if(gPanel.pending && !submit) {
-                    const auto packet=hex::net::encode(*gPanel.pending);
+                    const auto packet=hex::net::encode(*gPanel.pending,gCatalog.get());
                     if(!packet || (gSentAt>=0 && current-gSentAt>=450)) {
                         log("net input timeout or invalid packet");
                         gPanel.pending.reset(); gSentAt=-1;
@@ -1428,16 +1431,18 @@ void onFrame() {
                 gLoadReset=false;
                 if(submit) { gPanel.pending.reset(); gSentAt=-1; }
                 if(gOnline) for(auto& kills:gPeerKills) kills.clear();
-                if(!gOnline) dispatchEvents(driverFrame);
+                dispatchEvents(driverFrame);
                 if(!gameCards.batchActive && !commands.empty()) {
                     for(const auto& grant:gDriver->current().view(gLocal).grants)
                         if(gCatalog->at(grant.card).effect==hex::Effect::BatchProduction) gameCards.batchActive=true;
                 }
                 applyStatsToEngine();
                 syncResearch();
-                gameCards.cash=gHouses[gLocal]->Available_Money();
-                gameCards.spent=gHouses[gLocal]->CreditsSpent;
-                gameCards.sampled=true;
+                for(size_t h=0;h<gHouses.size() && h<8;++h) {
+                    gameCards.cash[h]=gHouses[h]->Available_Money();
+                    gameCards.spent[h]=gHouses[h]->CreditsSpent;
+                    gameCards.sampled[h]=true;
+                }
                 applyRadar(driverFrame);
                 for(const auto& command:commands) {
                     const auto seat=command.house;
@@ -1555,12 +1560,12 @@ int buildLimit(const void* owner,void* ptr,int base) {
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
     if(seat<0) return base;
     auto* type=static_cast<TechnoTypeClass*>(ptr);
-    if(seat==int(gLocal) && gameCards.quota>0 && gameCards.reverseId==type->ID && base==INT_MAX) {
-        const auto* h=gHouses[gLocal];
+    if(gameCards.quota[seat]>0 && gameCards.reverseId[seat]==type->ID && base==INT_MAX) {
+        const auto* h=gHouses[seat];
         const int made=type->WhatAmI()==AbstractType::InfantryType ?
             h->CountOwnedEver(static_cast<InfantryTypeClass*>(type)) :
             h->CountOwnedEver(static_cast<UnitTypeClass*>(type));
-        return -(made+gameCards.quota);
+        return -(made+gameCards.quota[seat]);
     }
     if(gEpicBonus[seat] && hex::runtime::epic(type->ID) && base>0 && base<INT_MAX-gEpicBonus[seat])
         return base+gEpicBonus[seat];
@@ -1627,15 +1632,16 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         std::find(gHouses.begin(),gHouses.end(),k->Owner)!=gHouses.end() &&
         !v->Owner->IsAlliedWith(k->Owner) && !k->Owner->IsAlliedWith(v->Owner);
     // A confirmed vehicle death can lack a credited killer. Never synthesize a kill.
-    if(gOnline && (!gSync.ready() || !combat)) return;
-    if(!combat && (v->Owner!=local || kind!=AbstractType::Unit)) return;
+    if(gOnline && !gSync.ready()) return;
+    if(!combat && kind!=AbstractType::Unit) return;
+    if(!gOnline && !combat && v->Owner!=local) return;
     gDeaths.insert(v->UniqueID);
+    const bool eligible=!building && type->TechLevel>=8 && type->TechLevel<=10 &&
+        gameCards.models.count(type->ID) && (kind==AbstractType::Infantry || (kind==AbstractType::Unit && !type->Naval));
     if(gOnline && combat) {
         const auto killer=std::find(gHouses.begin(),gHouses.end(),k->Owner);
-        gPeerKills[killer-gHouses.begin()].push_back({building,std::max(0,type->Cost),false,false,type->ID});
-    } else if(combat && k->Owner==local) {
-        const bool eligible=!building && type->TechLevel>=8 && type->TechLevel<=10 &&
-            gameCards.models.count(type->ID) && (kind==AbstractType::Infantry || (kind==AbstractType::Unit && !type->Naval));
+        gPeerKills[killer-gHouses.begin()].push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
+    } else if(!gOnline && combat && k->Owner==local) {
         gKills.push_back({building,std::max(0,type->Cost),eligible,hex::runtime::epic(type->ID),type->ID});
     }
     if(building || kind==AbstractType::Unit || kind==AbstractType::Aircraft) {

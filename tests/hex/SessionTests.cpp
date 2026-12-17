@@ -965,23 +965,55 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==40);
-    // 第二批联机卡：属性/生产/科技/资源类效果进入白名单，事件与目标类仍留在单人。
+    CHECK(active==60);
+    // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
                 Effect::AceProduction,Effect::WarBehemoth,Effect::AntiInfantryAmmo,Effect::AntiArmorAmmo,
                 Effect::TotalMobilization,Effect::SteelTorrent,Effect::EliteConscription,
                 Effect::MedicalProtocol,Effect::NanoRepair,Effect::RapidDeploy,Effect::RadarNetwork,
-                Effect::StreakTime,Effect::StreakCost,Effect::BatchProduction,Effect::Immortal})
+                Effect::StreakTime,Effect::StreakCost,Effect::BatchProduction,Effect::Immortal,
+                Effect::OrePrice,Effect::GlobalPrice,Effect::DoubleVein,Effect::SupplyCrates,
+                Effect::FrontlineSupply,Effect::CaptureMCV,Effect::T4Trial,Effect::ReverseEngineering,
+                Effect::FateReforge,Effect::CardRefine,Effect::FateAscension,Effect::MirrorProtocol,
+                Effect::AllIn,Effect::DeathMarch,Effect::AirSupremacy,Effect::AircraftHealth,
+                Effect::AirSuperiority,Effect::CaptureImmunity,Effect::SuperweaponGrant,Effect::CyborgUnlock})
         CHECK(net::enabled(e));
-    for(auto e:{Effect::OrePrice,Effect::SupplyCrates,Effect::DeathMarch,Effect::AirSupremacy,
-                Effect::CaptureMCV,Effect::T4Trial,Effect::ReverseEngineering,Effect::FateReforge})
-        CHECK(!net::enabled(e));
-    // 超武加速发奖产生的 CooldownScale 通知在核心层按席位结算，不影响双端一致。
-    {
-        Game sw({},subset({"HX_U_STR_06"}));
-        prismaticPick(sw,"HX_U_STR_06");
-        CHECK(sw.state().grants.size()==1);
+    { // 目标卡联机编码：卡片索引打包进 token/version 高位
+        Intent pick{0,5,Operation::Pick,3,7,1,{"HX_U_ECO_04","HX_U_UNI_06"}};
+        CHECK(!net::encode(pick));
+        auto packet=net::encode(pick,&catalog);
+        CHECK(packet);
+        net::Sync sync{0x1234u,1};
+        sync.received=1;
+        HouseState hs; hs.lastSequence=4;
+        CHECK(sync.accept(0,*packet,hs,&catalog));
+        CHECK(sync.inbox.size()==1 && sync.inbox[0].token==3 && sync.inbox[0].version==7 &&
+              sync.inbox[0].argument==1 && sync.inbox[0].targets==pick.targets);
+        net::Sync bad{0x1234u,1}; bad.received=1;
+        auto corrupt=*packet; corrupt.code|=3u<<8;
+        CHECK(!bad.accept(0,corrupt,hs,&catalog));
+        Intent one{0,5,Operation::Pick,3,7,0,{"HX_U_ECO_04"}};
+        auto onePacket=net::encode(one,&catalog);
+        CHECK(onePacket);
+        net::Sync oneSync{0x1234u,1}; oneSync.received=1;
+        CHECK(oneSync.accept(0,*onePacket,hs,&catalog));
+        CHECK(oneSync.inbox.size()==1 && oneSync.inbox[0].targets.size()==1 &&
+              oneSync.inbox[0].targets[0]=="HX_U_ECO_04");
+    }
+    { // 阵营限定：焚风（side=3）不出现战机相关卡，盟军可出现
+        Match sm; sm.houses=2; sm.sides={0,3};
+        Catalog ac=subset({"HX_U_UNI_07"});
+        CardSession cs(ac,sm);
+        std::vector<Facts> w(2); w[0].balance=w[1].balance=100000;
+        auto token0=cs.view(0).queue.empty()?0u:0u; (void)token0;
+        cs.step(w);
+        std::vector<Intent> opens;
+        for(House h:{0u,1u}) opens.push_back({h,1,Operation::Open,cs.view(h).queue.front().id,0});
+        auto opened=cs.step(w,opens);
+        CHECK(opened.results[0].second==Result::Ok && opened.results[1].second==Result::Ok);
+        auto has=[&](House h,const Id& id){const auto& c=cs.view(h).offer.choices;return std::find(c.begin(),c.end(),id)!=c.end();};
+        CHECK(has(0,"HX_U_UNI_07") && !has(1,"HX_U_UNI_07"));
     }
     Match m; m.houses=3; m.aiMask=4; m.seed=321;
     Game a(m,defs), b(m,defs);

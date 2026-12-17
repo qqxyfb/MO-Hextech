@@ -21,6 +21,16 @@ inline int reconSeconds(int sector, Rarity tier) {
     };
     return durations[sector][int(tier)];
 }
+// 通用卡的阵营限制：与单机/联机无关，统一在核心合法性判定中生效。
+inline bool sideAllows(Effect e,int side) {
+    if(side<0) return true;
+    switch(e) {
+    case Effect::AircraftHealth: case Effect::AirSuperiority: case Effect::AirSupremacy:
+        return side<3;
+    default:
+        return true;
+    }
+}
 enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
 enum class Operation { Open, Reroll, Pick, Buy, Gift, Return };
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech };
@@ -52,6 +62,7 @@ struct PendingBlast {
     int x = 0, y = 0, radiusBP = 0, damage = 0;
 };
 struct HouseState {
+    int side = -1;                    // 主阵营 0–3；-1 表示未指定（核心测试/旧调用不限制）
     Key lastSequence = 0;
     unsigned used = 0;
     Frame buyAfter = 0;
@@ -136,6 +147,7 @@ struct Match {
     bool campaign = false, disabled = false;
     bool legacyPurchases = false; // Replay HXF1–6 only.
     unsigned aiMask = 0;
+    std::vector<int> sides; // 可选：按席位的主阵营，用于单机/联机共用的阵营限定合法性
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {

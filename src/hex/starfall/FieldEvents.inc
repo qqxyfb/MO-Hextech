@@ -87,17 +87,19 @@ static void pickups() {
     // Spawning an award mutates TechnoClass::Array. Finish scanning first.
     for(auto it=boxes.begin();it!=boxes.end();) {
         HouseClass* claimant=nullptr;
+        int claimantId=0;
         for(auto* u:TechnoClass::Array) {
             if(!UnitHealth::alive(u) || !u->Owner || u->InLimbo || !u->IsOnMap || u->IsInAir() ||
                (u->WhatAmI()!=AbstractType::Infantry && u->WhatAmI()!=AbstractType::Unit)) continue;
             const auto xy=u->GetMapCoords();
             if(xy.X!=it->cell.X || xy.Y!=it->cell.Y ||
                std::find(gHouses.begin(),gHouses.end(),u->Owner)==gHouses.end()) continue;
-            claimant=u->Owner;break;
+            if(!claimant || u->UniqueID<claimantId) {claimant=u->Owner;claimantId=u->UniqueID;}
         }
         if(!claimant) {++it;continue;}
         if(it->cash) {
-            const auto bonus=claimant==gHouses[gLocal]?gDriver->current().query(gLocal,hex::Category::Other).incomeBP:10000;
+            const int seat=seatOf(claimant);
+            const auto bonus=seat>=0?gDriver->current().query(hex::House(seat),hex::Category::Other).incomeBP:10000;
             claimant->GiveMoney(int(std::int64_t(it->cash)*bonus/10000));
         } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell)) {++it;continue;}
         // Keep the fixed reward. The native random crate path would pay a second time.
@@ -158,28 +160,25 @@ static constexpr const char* kSupportSuperweapons[4] = {
 static constexpr const char* kOffenseSuperweapons[4] = {
     "LightningStormSpecial", "NukeSpecial", "PsychicDominatorSpecial", "GreatTempestSpecial"
 };
-static const char* grantOneTimeSuperweapon(HouseClass* owner,const char* const* pool,int start) {
-    if(!owner) return nullptr;
-    for(int i=0;i<4;++i) {
-        const char* id=pool[(start+i)&3];
-        auto* type=SuperWeaponTypeClass::Find(id);
-        if(!type) continue;
-        auto* power=owner->Supers.GetItemOrDefault(type->ArrayIndex);
-        if(!power || power->IsPresent) continue;
-        if(!power->Grant(true,false,false)) continue;
-        power->SetCharge(100);
-        return id;
-    }
-    return nullptr;
+static const char* grantOneTimeSuperweapon(HouseClass* owner,const char* const* pool,int index) {
+    if(!owner || index<0 || index>3) return nullptr;
+    const char* id=pool[index];
+    auto* type=SuperWeaponTypeClass::Find(id);
+    if(!type) return nullptr;
+    auto* power=owner->Supers.GetItemOrDefault(type->ArrayIndex);
+    if(!power || !power->Grant(true,false,false)) return nullptr;
+    power->SetCharge(100);
+    return id;
 }
 static void dispatchEvents(hex::Frame now) {
     auto& state=gameCards;
     auto& active=state.pulses;
     active.erase(std::remove_if(active.begin(),active.end(),[now](const Pulse& p){return p.end<=now;}),active.end());
-    auto* owner=gHouses[gLocal];
     for(auto it=state.pending.begin();it!=state.pending.end();) {
         auto& e=*it;
         if(e.due>now) {++it;continue;}
+        HouseClass* owner=(e.house<gHouses.size())?gHouses[e.house]:nullptr;
+        if(!owner) {it=state.pending.erase(it);continue;}
         bool done=true;
         if(e.kind=="Explode") blast(e);
         else if(e.kind=="Crate" || e.kind=="UnitCrate") {
@@ -194,20 +193,23 @@ static void dispatchEvents(hex::Frame now) {
                 airport=true;
                 CellStruct placed{};
                 if(giftUnit(owner,t,b->GetMapCoords(),&placed)) {
-                    pulse(placed,hex::Effect::AirSupremacy,"制空霸权  战机重生",now,45);
+                    if(e.house==gLocal) pulse(placed,hex::Effect::AirSupremacy,"制空霸权  战机重生",now,45);
                     done=true;break;
                 }
             }
             if(!airport) {log("respawn skipped no airport "+e.subject);done=true;}
         } else if(e.kind=="GrantT4" || e.kind=="ReverseEngineer") {
-            if(e.kind=="GrantT4") state.trialId=e.subject;
-            else {state.reverseId=e.subject;state.quota=e.count;}
+            if(e.house<8) {
+                if(e.kind=="GrantT4") state.trialId[e.house]=e.subject;
+                else {state.reverseId[e.house]=e.subject;state.quota[e.house]=e.count;}
+                state.needOptions[e.house]=true;
+            }
             Research::Detail::installBuildLimitChecks();
             owner->RecheckTechTree=true;
-            state.needOptions=true;
-            log("license "+e.kind+" type="+e.subject+" count="+std::to_string(e.count));
+            log("license "+e.kind+" house="+std::to_string(e.house)+" type="+e.subject+" count="+std::to_string(e.count));
             const auto* name=state.models.at(e.subject)->name;
-            gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
+            if(e.house==gLocal)
+                gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
         } else if(e.kind=="GrantSuperweapon") {
             auto* target=gHouses[e.house];
             const char* support=grantOneTimeSuperweapon(target,kSupportSuperweapons,e.value);
