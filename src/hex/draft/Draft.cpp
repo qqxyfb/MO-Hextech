@@ -83,7 +83,14 @@ static bool aiEffect(Effect e) {
     case Effect::StructureHealth: case Effect::Fortify: case Effect::Allowance:
     case Effect::Blitz: case Effect::Heavy: case Effect::Master: case Effect::Intuition:
     case Effect::Mantis: case Effect::Debt: case Effect::Bonds:
-    case Effect::HexSupply:
+    case Effect::HexSupply: case Effect::ProductionTime: case Effect::DefenseTime:
+    case Effect::PowerSaving: case Effect::CommandAccel: case Effect::SuperweaponResearch:
+    case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::AceProduction:
+    case Effect::WarBehemoth: case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo:
+    case Effect::TotalMobilization: case Effect::SteelTorrent: case Effect::EliteConscription:
+    case Effect::MedicalProtocol: case Effect::NanoRepair: case Effect::RapidDeploy:
+    case Effect::RadarNetwork: case Effect::StreakTime: case Effect::StreakCost:
+    case Effect::BatchProduction: case Effect::Immortal:
         return true;
     default: return false;
     }

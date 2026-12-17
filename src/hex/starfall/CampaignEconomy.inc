@@ -25,7 +25,7 @@ struct Pulse {
 struct Campaign {
     std::vector<Pulse> pulses;
     std::map<hex::Key,hex::runtime::Cargo> cargo;
-    std::map<int,hex::runtime::Cycle> cycles;
+    std::map<std::uint64_t,hex::runtime::Cycle> cycles;
     std::map<std::string,const Model*> models;
     std::vector<TechnoTypeClass*> supply,trial;
     std::vector<hex::Event> pending;
@@ -33,7 +33,7 @@ struct Campaign {
     std::vector<std::string> available;
     std::string trialId,reverseId;
     int quota=0, spent=0, cash=0;
-    bool sampled=false, t2=false, support=false,offense=false;
+    bool sampled=false;
     bool needOptions=true, batchActive=false;
     int batchLogs=0, displayLogs=0;
     int lastBP=-1, noteLine=-1;
@@ -45,7 +45,6 @@ struct Campaign {
     hex::Frame noteUntil=0;
     unsigned random=1;
 } gameCards;
-int gSuperDrain=10000;
 static bool operational(BuildingClass* b) {
     return b && b->Type && b->IsAlive && b->Health>0 && b->IsOnMap && !b->InLimbo &&
         b->CurrentMission!=Mission::Construction && b->CurrentMission!=Mission::Selling;
@@ -68,54 +67,58 @@ static void initModels(HouseClass* house,unsigned seed,bool infantry) {
     }
 }
 static void syncResearch() {
-    auto* owner=gHouses[gLocal];
-    const auto sw=gDriver->current().query(gLocal,hex::Category::Superweapon);
     auto& state=gameCards;
-    const bool online=gFrameFacts[gLocal].nodes[0] || gFrameFacts[gLocal].nodes[1];
-    if(sw.powerDrainBP!=gSuperDrain) {
-        gSuperDrain=sw.powerDrainBP;
-        owner->RecheckPower=true;
-        log("super drainBP="+std::to_string(gSuperDrain));
-    }
-    if(state.t2!=online || state.support!=sw.t2SupportSW || state.offense!=sw.t2OffensiveSW) {
-        state.t2=online;state.support=sw.t2SupportSW;state.offense=sw.t2OffensiveSW;
-        if(state.support || state.offense) Research::Detail::installBuildLimitChecks();
-        owner->RecheckTechTree=true;
-    }
-    for(auto* power:owner->Supers) {
-        if(!power || !power->Type) continue;
-        const auto idx=power->Type->ArrayIndex;
-        if(!power->IsPresent || power->IsOneTime || power->Type->ManualControl || power->Type->RechargeTime<=0) {
-            state.cycles.erase(idx); continue;
+    bool limitsChanged=false;
+    for(size_t h=0;h<gHouses.size() && h<8;++h) {
+        const auto seat=hex::House(h);
+        auto* owner=gHouses[h];
+        const auto sw=gDriver->current().query(seat,hex::Category::Superweapon);
+        const bool online=gFrameFacts[h].nodes[0] || gFrameFacts[h].nodes[1];
+        if(gT2[h]!=online || gSupportSW[h]!=sw.t2SupportSW || gOffenseSW[h]!=sw.t2OffensiveSW) {
+            gT2[h]=online;gSupportSW[h]=sw.t2SupportSW;gOffenseSW[h]=sw.t2OffensiveSW;
+            if(sw.t2SupportSW || sw.t2OffensiveSW) limitsChanged=true;
+            owner->RecheckTechTree=true;
+            log("research house="+std::to_string(h)+" t2="+std::to_string(online)+
+                " support="+std::to_string(sw.t2SupportSW)+" offense="+std::to_string(sw.t2OffensiveSW));
         }
-        auto& timer=power->RechargeTimer;
-        const int left=timer.GetTimeLeft();
-        auto& cycle=state.cycles[idx];
-        const auto bp=hex::runtime::majorPower(power->Type->ID)?sw.superCooldownBP:sw.cooldownBP;
-        const int scaled=cycle.observe(left,bp,power->IsReady);
-        if(left!=scaled) {
-            // Only change remaining ticks. Preserve suspended/low-power state.
-            timer.TimeLeft+=scaled-left;
-            log("cooldown type="+std::string(power->Type->ID)+" left="+std::to_string(left)+"->"+std::to_string(scaled));
+        for(auto* power:owner->Supers) {
+            if(!power || !power->Type) continue;
+            const auto idx=power->Type->ArrayIndex;
+            if(!power->IsPresent || power->IsOneTime || power->Type->ManualControl || power->Type->RechargeTime<=0) {
+                state.cycles.erase((std::uint64_t(h)<<32)|unsigned(idx)); continue;
+            }
+            auto& timer=power->RechargeTimer;
+            const int left=timer.GetTimeLeft();
+            auto& cycle=state.cycles[(std::uint64_t(h)<<32)|unsigned(idx)];
+            const auto bp=hex::runtime::majorPower(power->Type->ID)?sw.superCooldownBP:sw.cooldownBP;
+            const int scaled=cycle.observe(left,bp,power->IsReady);
+            if(left!=scaled) {
+                // Only change remaining ticks. Preserve suspended/low-power state.
+                timer.TimeLeft+=scaled-left;
+                log("cooldown house="+std::to_string(h)+" type="+std::string(power->Type->ID)+" left="+std::to_string(left)+"->"+std::to_string(scaled));
+            }
         }
     }
+    if(limitsChanged) Research::Detail::installBuildLimitChecks();
 }
-static bool cardLicense(TechnoTypeClass* t) {
+static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
     if(t->TechLevel<0) return false;
-    if(state.trialId==id) return true;
-    if(state.quota>0 && state.reverseId==id) {
-        // Native prerequisites still apply to extra copies after the license runs out.
-        int queued=0;
-        for(auto* f:FactoryClass::Array)
-            if(f && f->Owner==gHouses[gLocal]) queued+=f->CountTotal(t);
-        return queued<state.quota;
+    if(seat==int(gLocal)) {
+        if(state.trialId==id) return true;
+        if(state.quota>0 && state.reverseId==id) {
+            // Native prerequisites still apply to extra copies after the license runs out.
+            int queued=0;
+            for(auto* f:FactoryClass::Array)
+                if(f && f->Owner==gHouses[gLocal]) queued+=f->CountTotal(t);
+            return queued<state.quota;
+        }
     }
     const int sw=hex::runtime::superIndex(id);
-    if(sw<0 || !state.t2 || !SessionClass::Instance.Config.SWAllowed ||
-       !(sw%2?state.offense:state.support) || sw/2!=gHouses[gLocal]->Type->SideIndex) return false;
-    for(auto* b:gHouses[gLocal]->Buildings)
+    if(sw<0 || seat<0 || seat>=int(gHouses.size()) || !gT2[seat] || !SessionClass::Instance.Config.SWAllowed ||
+       !(sw%2?gOffenseSW[seat]:gSupportSW[seat]) || sw/2!=gHouses[seat]->Type->SideIndex) return false;
+    for(auto* b:gHouses[seat]->Buildings)
         if(operational(b) && isConstructionYard(b->Type->ID)) return true;
     return false;
 }

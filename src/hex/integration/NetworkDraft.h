@@ -7,6 +7,7 @@ namespace hex::net {
 // Only per-house effects without interactive targets or local world events.
 inline bool enabled(Effect e) {
     switch(e) {
+    // 首批 18 张：按席位结算的持续/经济/选牌卡。
     case Effect::InfantryHealth: case Effect::VehicleHealth:
     case Effect::StructureHealth: case Effect::Fortify:
     case Effect::Discount: case Effect::InfantryDiscount:
@@ -14,6 +15,15 @@ inline bool enabled(Effect e) {
     case Effect::Blitz: case Effect::Heavy: case Effect::LogisticsEngine:
     case Effect::Master: case Effect::Intuition: case Effect::HexSupply:
     case Effect::ChosenOne: case Effect::Debt: case Effect::Mantis:
+    // 第二批 22 张：属性/生产/科技/资源按席位结算，所有客户端对全部席位执行同一规则。
+    case Effect::ProductionTime: case Effect::DefenseTime: case Effect::PowerSaving:
+    case Effect::CommandAccel: case Effect::SuperweaponResearch: case Effect::SuperweaponPrep:
+    case Effect::SuperweaponAccel: case Effect::AceProduction: case Effect::WarBehemoth:
+    case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo: case Effect::TotalMobilization:
+    case Effect::SteelTorrent: case Effect::EliteConscription: case Effect::MedicalProtocol:
+    case Effect::NanoRepair: case Effect::RapidDeploy: case Effect::RadarNetwork:
+    case Effect::StreakTime: case Effect::StreakCost: case Effect::BatchProduction:
+    case Effect::Immortal:
         return true;
     default: return false;
     }

@@ -1,5 +1,6 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
@@ -185,12 +186,12 @@ void timeline() {
         Game bots(match);
         for(unsigned h=1;h<4;++h) bots.facts[h].nodes={true,true,true};
         std::array<int,4> picks{};
-        for(int frame=0;frame<12615;++frame) {
+        for(int frame=0;frame<TimeBeatFrames[3]+15;++frame) {
             std::vector<Intent> commands;
             if(frame==1) commands.push_back({0,1,Operation::Open,bots.state().queue.front().id,0});
             bots.session.appendAiCommands(bots.facts,commands);
             auto report=bots.step(commands);
-            CHECK(report.events.empty());
+            for(const auto& e:report.events) CHECK(e.kind=="CooldownScale");
             for(const auto& [cmd,result]:report.results) {
                 CHECK(result==Result::Ok);
                 if(cmd.op==Operation::Pick) ++picks[cmd.house];
@@ -201,7 +202,7 @@ void timeline() {
     }
     {
         Game chain;
-        chain.until(2700);
+        chain.until(TimeBeatFrames[1]);
         CHECK(chain.state().queue.size()==2);
         ui::Controller panel;
         auto view=ui::present(chain.session,catalog,0,0);
@@ -221,7 +222,7 @@ void timeline() {
         CHECK(!panel.pending);
     }
     Game g;
-    for (int f=0; f<=12600; ++f) {
+    for (int f=0; f<=TimeBeatFrames[3]; ++f) {
         if (f==100 || f==200 || f==300) g.facts[0].nodes[f/100-1]=true;
         if (f==500) g.act(Operation::Buy,3);
         else if (f==501) g.act(Operation::Buy,1,Result::Cooldown);
@@ -229,8 +230,14 @@ void timeline() {
         else if (f==2300) g.act(Operation::Buy,2);
         else if (f==1) g.open();
         else g.step();
-        if (f==4599) CHECK(g.state().queue.size()==5);
-        if (f==4600 || f==4700 || f==4800) CHECK(g.state().queue.size()==unsigned(f/100-40));
+        if (f==4599) CHECK(g.state().queue.size()==4);
+        if (f==4600 || f==4700 || f==4800) CHECK(g.state().queue.size()==unsigned(f/100-41));
+        if (f==TimeBeatFrames[1]-1) CHECK(g.state().queue.size()==7);
+        if (f==TimeBeatFrames[1]) CHECK(g.state().queue.size()==8);
+        if (f==TimeBeatFrames[2]-1) CHECK(g.state().queue.size()==8);
+        if (f==TimeBeatFrames[2]) CHECK(g.state().queue.size()==9);
+        if (f==TimeBeatFrames[3]-1) CHECK(g.state().queue.size()==9);
+        if (f==TimeBeatFrames[3]) CHECK(g.state().queue.size()==10);
     }
     CHECK(g.facts[0].balance==60000);
     CHECK(g.state().queue.size()==10 && g.state().used==1023);
@@ -240,7 +247,13 @@ void timeline() {
     for (int i=0;i<10;++i) {
         if (i) g.open();
         CHECK(g.state().offer.choices.size()>=3);
-        g.act(Operation::Pick);
+        const auto id=g.state().offer.choices.front();
+        std::vector<Id> targets;
+        if (catalog.all().count(id)) {
+            auto options=g.session.choicesFor(0,id,&g.facts[0]);
+            if (!options.empty()) targets.push_back(options.front());
+        }
+        g.command(Operation::Pick,0,targets);
     }
     CHECK(g.state().queue.empty());
     Game reset;
@@ -251,9 +264,9 @@ void timeline() {
     reset.until(4699);
     reset.facts[0].nodes[0]=true;
     reset.until(9199);
-    CHECK(reset.state().queue.size()==3);
+    CHECK(reset.state().queue.size()==2);
     reset.step();
-    CHECK(reset.state().queue.back().source==Source::N1);
+    CHECK(reset.state().queue.size()==3 && reset.state().queue.back().source==Source::N1);
     Game buy;
     buy.facts[0].balance=1;
     buy.act(Operation::Buy,1,Result::NoFunds);
@@ -304,7 +317,7 @@ void draft() {
     armor.pick("HX_U_ARM_10");
     auto stats=armor.session.query(0,Category::Vehicle);
     CHECK(stats.price(1000)==850 && stats.speedBP==12500 && stats.healthBP==9000 && stats.firepowerBP==11000);
-    armor.until(7200);
+    armor.until(TimeBeatFrames[2]);
     armor.open();
     CHECK(!armor.has("HX_U_ARM_11") && !armor.has("HX_U_UNI_11"));
     { // R06: 侦察补位目标地格、普通卡禁止携带目标
@@ -349,7 +362,7 @@ void effects() {
     master.pick("HX_U_STR_15");
     CHECK(master.state().rerolls==remaining+1 && master.state().intuitionGranted==3);
     CHECK(master.session.query(0,Category::Vehicle).price(1000)==700);
-    master.until(2700);
+    master.until(TimeBeatFrames[1]);
     master.open();
     master.pick("HX_U_UNI_08");
     CHECK(master.session.query(0,Category::Vehicle).healthBP==13000);
@@ -802,7 +815,7 @@ void draftOps() {
         g.pickTargets("HX_U_DRF_11",{"HX_U_ECO_04"});
         CHECK(g.session.query(0,Category::Vehicle).priceBP==7000);
         CHECK(g.state().refineReserve);
-        g.until(2700);
+        g.until(TimeBeatFrames[1]);
         g.open();
         g.pick("HX_U_ECO_03");
         CHECK(!g.state().refineReserve);
@@ -861,10 +874,10 @@ void draftOps() {
         reliefToken(g);
         g.open();
         g.pick("HX_U_ARM_10");
-        g.until(2700);
+        g.until(TimeBeatFrames[1]);
         g.open();
         g.act(Operation::Pick); // Time1 普通令牌：池中仅剩已持有的 ECO_04，吃补位战术
-        g.until(7200);
+        g.until(TimeBeatFrames[2]);
         g.open();
         g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
         g.act(Operation::Buy,3);
@@ -921,7 +934,24 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==18);
+    CHECK(active==40);
+    // 第二批联机卡：属性/生产/科技/资源类效果进入白名单，事件与目标类仍留在单人。
+    for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
+                Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
+                Effect::AceProduction,Effect::WarBehemoth,Effect::AntiInfantryAmmo,Effect::AntiArmorAmmo,
+                Effect::TotalMobilization,Effect::SteelTorrent,Effect::EliteConscription,
+                Effect::MedicalProtocol,Effect::NanoRepair,Effect::RapidDeploy,Effect::RadarNetwork,
+                Effect::StreakTime,Effect::StreakCost,Effect::BatchProduction,Effect::Immortal})
+        CHECK(net::enabled(e));
+    for(auto e:{Effect::OrePrice,Effect::SupplyCrates,Effect::DeathMarch,Effect::AirSupremacy,
+                Effect::CaptureMCV,Effect::T4Trial,Effect::ReverseEngineering,Effect::FateReforge})
+        CHECK(!net::enabled(e));
+    // 超武加速发奖产生的 CooldownScale 通知在核心层按席位结算，不影响双端一致。
+    {
+        Game sw({},subset({"HX_U_STR_06"}));
+        prismaticPick(sw,"HX_U_STR_06");
+        CHECK(sw.state().grants.size()==1);
+    }
     Match m; m.houses=3; m.aiMask=4; m.seed=321;
     Game a(m,defs), b(m,defs);
     const auto signature=net::signature(m,defs.fingerprint(),"USA|Russia|AI");
@@ -1177,19 +1207,17 @@ void runtimeSuite() {
     CHECK(runtime::stageDuration(0,0,8000)==0);
     Match m;
     m.houses=2; m.seed=522734;
-    Game g(m);
-    g.until(178); g.open();
-    g.until(477); CHECK(g.state().offer.choices.at(1)=="HX_U_INT_01");
+    Game g(m, subset({"HX_U_INT_01","HX_U_PRO_02","HX_U_SPC_10"}));
+    g.step(); g.open();
     g.pick("HX_U_INT_01");
     CHECK(g.session.query(0,Category::Other).radarFull && g.session.query(0,Category::Other).radarImmune);
     CHECK(!g.session.query(1,Category::Other).radarFull);
-    g.until(3082); g.open();
-    g.until(3282); CHECK(g.state().offer.choices.at(2)=="HX_U_PRO_02");
+    g.until(TimeBeatFrames[1]); g.open();
     g.pick("HX_U_PRO_02");
     CHECK(g.session.query(0,Category::Defense).buildTimeBP==8000);
     CHECK(g.session.query(0,Category::Building).buildTimeBP==10000);
-    g.until(7702); g.open();
-    g.until(7897); CHECK(g.state().offer.choices.at(0)=="HX_U_SPC_10");
+    reliefToken(g); g.open();
+    CHECK(g.has("HX_U_SPC_10"));
     struct Port:WorldPort {
         bool accept=false;
         int spawned=0;
@@ -1202,13 +1230,15 @@ void runtimeSuite() {
             return true;
         }
     } port;
-    const Intent pick{0,6,Operation::Pick,g.state().queue.front().id,g.state().offer.version,0,{}};
+    const auto& st=g.state();
+    const Intent pick{0,st.lastSequence+1,Operation::Pick,st.queue.front().id,st.offer.version,0,{}};
+    const Frame next=g.session.frame()+1;
     FrameDriver d(g.session);
-    CHECK(d.advance(7898,port,{pick})==Advance::Rejected);
+    CHECK(d.advance(next,port,{pick})==Advance::Rejected);
     CHECK(port.spawned==0 && d.current().save()==g.session.save());
     port.accept=true;
-    CHECK(d.advance(7898,port,{pick})==Advance::Applied);
-    CHECK(d.advance(7898,port,{pick})==Advance::Duplicate && port.spawned==1);
+    CHECK(d.advance(next,port,{pick})==Advance::Applied);
+    CHECK(d.advance(next,port,{pick})==Advance::Duplicate && port.spawned==1);
     CHECK(d.current().view(0).queue.empty());
     for(int side=0;side<4;++side) {
         std::set<Id> foreign;
@@ -1464,12 +1494,54 @@ void universalRuntime() {
         g.act(Operation::Buy,2); g.open(); g.pick("HX_U_DRF_12");
         g.open(); g.pick("HX_U_UNI_06");
         CHECK(g.state().refineReserve && g.session.query(0,Category::Infantry).healthBP==13000);
-        g.until(2700); g.open(); g.pick("HX_U_ECO_03");
+        g.until(TimeBeatFrames[1]); g.open(); g.pick("HX_U_ECO_03");
         CHECK(!g.state().refineReserve && g.session.query(0,Category::Infantry).priceBP==7000);
     }
 }
 void worldFacts() {
     using namespace hex;
+    { // 统一 T2 科技定义：盟军任一 T2 建筑、苏军雷达、厄普西隆雷达旋塔、焚风穿云尖塔
+        for (const char* country : {"UnitedStates", "Europeans", "Pacific"}) {
+            auto nodes = runtime::nodeTypesFor(country);
+            CHECK(nodes[0] == "ALLT2" && nodes[1] == "GATECH" && nodes[2] == "GAOREP");
+        }
+        for (const char* country : {"USSR", "Latin", "Chinese"}) {
+            auto nodes = runtime::nodeTypesFor(country);
+            CHECK(nodes[0] == "NARADR" && nodes[2] == "NAINDP");
+        }
+        for (const char* country : {"PsiCorps", "ScorpionCell", "Headquaters"}) {
+            auto nodes = runtime::nodeTypesFor(country);
+            CHECK(nodes[0] == "YAPSIS" && nodes[2] == "NACLON");
+        }
+        for (const char* country : {"Guild1", "Guild2", "Guild3"}) {
+            auto nodes = runtime::nodeTypesFor(country);
+            CHECK(nodes[0] == "FACLDP" && nodes[2] == "FAREPR");
+        }
+        CHECK(runtime::nodeTypesFor(nullptr)[0].empty() && runtime::nodeTypesFor("Unknown")[0].empty());
+        for (const char* building : {"GAMERC", "GASCEA", "GASCPF"}) {
+            FactsTracker tracker;
+            WorldSnapshot world;
+            world.houses.resize(1);
+            world.houses[0].nodeTypes = {"ALLT2", "GATECH", "GAOREP"};
+            WorldObject node;
+            node.owner = 0; node.uniqueId = 1; node.kind = ObjectKind::Building; node.type = building;
+            world.objects.push_back(node);
+            auto facts = tracker.step(world).facts[0];
+            CHECK(facts.nodes[0] && !facts.nodes[1] && !facts.nodes[2]);
+            world.objects[0].operational = false;
+            CHECK(!tracker.step(world).facts[0].nodes[0]);
+        }
+        {
+            FactsTracker tracker;
+            WorldSnapshot world;
+            world.houses.resize(1);
+            world.houses[0].nodeTypes = {"ALLT2", "GATECH", "GAOREP"};
+            WorldObject other;
+            other.owner = 0; other.uniqueId = 2; other.kind = ObjectKind::Building; other.type = "GAAIRC";
+            world.objects.push_back(other);
+            CHECK(!tracker.step(world).facts[0].nodes[0]);
+        }
+    }
     { // 12 席位快照转换：active/team/balance/节点原样映射
         WorldSnapshot snap;
         for (int h = 0; h < 12; ++h) {
@@ -1590,10 +1662,10 @@ void worldFacts() {
             if (f == 200) s.objects = { cy, node };
             auto r = t.step(s);
             session.step(r.facts);
-            if (f == 4599) CHECK(session.view(0).queue.size() == 2); // 初始 + 2700 帧时间①
-            if (f == 4699) CHECK(session.view(0).queue.size() == 2);
+            if (f == 4599) CHECK(session.view(0).queue.size() == 1); // 仅初始牌，时间①延后至 8100 帧
+            if (f == 4699) CHECK(session.view(0).queue.size() == 1);
             if (f == 4700) {
-                CHECK(session.view(0).queue.size() == 3 && session.view(0).queue.back().source == Source::N1);
+                CHECK(session.view(0).queue.size() == 2 && session.view(0).queue.back().source == Source::N1);
                 gotN1 = true;
             }
         }
@@ -1629,7 +1701,7 @@ void saveSuite() {
     a.act(Operation::Buy,3);
     a.open();
     a.pick("HX_U_STR_01");
-    a.until(2700);
+    a.until(TimeBeatFrames[1]);
     a.open();
     const auto snapshot=a.session.save();
     b.facts=a.facts;
@@ -1652,7 +1724,7 @@ void saveSuite() {
     x.open();
     x.pick("HX_U_ECO_11");
     x.until(x.state().crateNext+1);
-    x.until(2700);
+    x.until(TimeBeatFrames[1]);
     x.open();
     x.pick("HX_U_DRF_01");
     x.act(Operation::Buy,3);

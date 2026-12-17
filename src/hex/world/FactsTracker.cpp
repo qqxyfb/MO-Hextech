@@ -3,6 +3,14 @@
 #include <set>
 
 namespace hex {
+namespace {
+// ALLT2 代表盟军三座 T2 科技建筑中的任意一座有效实例。
+bool nodeMatches(const Id& want, const WorldObject& o) {
+    if (want == "ALLT2") return o.type == "GAMERC" || o.type == "GASCEA" || o.type == "GASCPF";
+    return o.type == want || std::find(o.upgrades.begin(), o.upgrades.end(), want) != o.upgrades.end();
+}
+} // namespace
+
 void FactsTracker::reset() {
     active_.clear();
     generations_.clear();
@@ -133,7 +141,7 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
             if (!want.empty()) {
                 for (const auto& o : snap.objects) {
                     if (o.owner == h && o.kind == ObjectKind::Building && o.operational &&
-                        (o.type == want || std::find(o.upgrades.begin(),o.upgrades.end(),want)!=o.upgrades.end())) {
+                        nodeMatches(want, o)) {
                         present = true;
                         break;
                     }

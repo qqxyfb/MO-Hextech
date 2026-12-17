@@ -26,9 +26,8 @@ void CardSession::issue(House h, Source slot) {
 
 void CardSession::acquire(House h, const Facts& facts) {
     auto& p = players_[h];
-    static constexpr Frame times[] = {0,2700,7200,12600};
     for (unsigned i = 0; i < 4; ++i)
-        if (frame_ == times[i]) issue(h,static_cast<Source>(i));
+        if (frame_ == TimeBeatFrames[i]) issue(h,static_cast<Source>(i));
     if (match_.noBases) return;
     for (unsigned n = 0; n < 3; ++n) {
         auto slot = static_cast<Source>(unsigned(Source::N1) + n);

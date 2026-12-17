@@ -3,7 +3,7 @@ static bool airVehicle(const TechnoTypeClass* type) {
     return type->ConsideredAircraft || type->BalloonHover || type->JumpJet;
 }
 
-static hex::ProductTags productTags(TechnoTypeClass* type) {
+static hex::ProductTags productTags(int seat, TechnoTypeClass* type) {
     hex::ProductTags t;
     const auto kind=type->WhatAmI();
     const std::string_view id=type->ID;
@@ -20,7 +20,7 @@ static hex::ProductTags productTags(TechnoTypeClass* type) {
     }
     if(t.epic || t.ace) {
         int n=0;
-        for(auto* b:gHouses[gLocal]->Buildings) {
+        for(auto* b:gHouses[seat]->Buildings) {
             if(!b || !b->Type || !b->IsAlive || b->Health<=0 || b->InLimbo || !b->IsOnMap ||
                b->Deactivated || b->BeingWarpedOut || b->Type->Factory!=kind ||
                b->Type->Naval!=type->Naval || b->CurrentMission==Mission::Construction ||
@@ -51,6 +51,8 @@ static void updateFieldUnit(TechnoClass* unit,TechnoTypeClass* type,const hex::S
                 " hp="+std::to_string(hp.current)+" delta="+std::to_string(delta)+" frame="+std::to_string(now));
         }
     } else mods.recovery.next=-1;
+    // 视野加成只作用于本地玩家的观察结果，不影响共享模拟状态。
+    if(unit->Owner!=gHouses[gLocal]) {mods.sight=0; return;}
     if(!stats.visionBonus || type->Sight<=0 || unit->Deactivated) {mods.sight=0; return;}
     auto xy=unit->GetMapCoords();
     const int radius=std::min(255,type->Sight+stats.visionBonus);
