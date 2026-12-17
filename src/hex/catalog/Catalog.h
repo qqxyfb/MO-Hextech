@@ -120,6 +120,9 @@ struct Card {
     int completeFieldValueBP = 10000;
     bool completeFieldFriendly = false;
     std::vector<Id> completePassengers; // 生产完成时预装载的步兵型号列表
+    // P2 主动技能入口
+    Id activeSkill;                  // 主动技能标识（空=无）
+    int activeCooldown = 0;          // 冷却帧数
 };
 
 class Catalog {

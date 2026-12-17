@@ -1731,6 +1731,16 @@ int adjustDamage(int amount,void* source,void* target,void* warhead) {
         const int bp=int(std::int64_t(am.damageDealtBP)*dm.damageTakenBP/10000);
         if(bp!=10000)
             damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*bp+5000)/10000,1,INT_MAX));
+        if(from && from->Transporter && from->Transporter->Owner) {
+            const int carrierSeat=seatOf(from->Transporter->Owner);
+            auto* carrierType=from->Transporter->GetTechnoType();
+            if(carrierSeat>=0 && carrierType) {
+                const auto cw=gDriver->current().weapon(hex::House(carrierSeat),carrierType->ID,
+                    hex::productTraits(categoryOf(carrierType),productTags(carrierSeat,carrierType)));
+                if(cw.passengerWeaponBP!=10000)
+                    damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*cw.passengerWeaponBP+5000)/10000,1,INT_MAX));
+            }
+        }
     }
     if(!ammoActive() || !source || !warhead || !from || !from->Owner || to->Owner==from->Owner ||
        from->Owner->IsAlliedWith(to->Owner)) return damage;

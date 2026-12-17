@@ -42,7 +42,9 @@ std::string CardSession::save() const {
           << p.intuitionGranted << ' ' << p.crateNext << ' ' << p.supplyNext << ' '
           << p.airReady << ' ' << p.veinCount << ' ' << p.streak << ' '
           << p.batchReady << ' ' << (p.streakType.empty() ? "-" : p.streakType) << ' '
-          << p.altActive << ' ' << p.offerSerial << '\n';
+          << p.altActive << ' ' << p.offerSerial << ' ' << p.skillReady.size();
+        for (const auto& [id, ready] : p.skillReady) s << ' ' << id << ' ' << ready;
+        s << '\n';
         for (auto start : p.since) s << start << ' ';
         s << p.queue.size() << '\n';
         for (const auto& t : p.queue)
@@ -88,6 +90,14 @@ bool CardSession::restore(const std::string& bytes) {
               >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
               >> p.crateNext >> p.supplyNext >> p.airReady >> p.veinCount >> p.streak
               >> p.batchReady >> p.streakType >> p.altActive >> p.offerSerial)) return false;
+        unsigned skillCount = 0;
+        if (!(s >> skillCount) || skillCount > 64) return false;
+        for (unsigned i = 0; i < skillCount; ++i) {
+            Id id; Frame ready = 0;
+            if (!(s >> id >> ready) || !rules_->all().count(id) || rules_->at(id).activeSkill.empty())
+                return false;
+            p.skillReady[id] = ready;
+        }
         if (p.previousTactic == "-") p.previousTactic.clear();
         if (p.streakType == "-") p.streakType.clear();
         for (auto& start : p.since) if (!(s >> start)) return false;

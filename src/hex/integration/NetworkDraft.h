@@ -10,7 +10,7 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=1;
+constexpr Key protocol=2;
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
 inline Key signature(const Match& m,Key catalog,std::string_view seats) {
@@ -25,6 +25,7 @@ inline bool valid(Operation op,unsigned arg) {
     case Operation::Open: case Operation::Reroll: case Operation::Return: return arg==0;
     case Operation::Buy: return arg>=1 && arg<=3;
     case Operation::Pick: return arg<4;
+    case Operation::Activate: return arg>=1 && arg<=3;
     default: return false;
     }
 }

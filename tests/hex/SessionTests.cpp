@@ -1878,6 +1878,35 @@ void capabilitiesSuite() {
         CHECK(c.completePassengers.size()==4 && c.completePassengers[0]=="GGI" &&
               c.completePassengers[2]=="GHOST" && c.completePassengers[3]=="REVTR");
     }
+    { // 主动技能命令入口：冷却、排序、联机编码与存档
+        auto defs=parse(
+            "[HX_U_CAP_19]\nName=CapSkillA\nRarity=Common\nEffect=Discount\nActiveSkill=Freeze\nActiveCooldown=100\n"
+            "[HX_U_CAP_20]\nName=CapSkillB\nRarity=Common\nEffect=InfantryDiscount\nActiveSkill=Buff\nActiveCooldown=50\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_19");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_CAP_20");
+        auto r=g.command(Operation::Activate,1,{});
+        CHECK(r.events.size()==1 && r.events[0].kind=="ActiveSkill" && r.events[0].subject=="Freeze");
+        g.command(Operation::Activate,1,{},Result::Cooldown);
+        g.command(Operation::Activate,3,{},Result::Invalid);
+        auto r2=g.command(Operation::Activate,2,{});
+        CHECK(r2.events.size()==1 && r2.events[0].subject=="Buff");
+        g.until(g.session.frame()+50);
+        g.command(Operation::Activate,2,{});
+        g.command(Operation::Activate,1,{},Result::Cooldown);
+        g.until(g.session.frame()+50);
+        g.command(Operation::Activate,1,{});
+        const auto snap=g.session.save();
+        Game h({},defs); h.facts=g.facts;
+        CHECK(h.session.restore(snap) && h.session.save()==snap);
+        CHECK(h.state().skillReady.count("HX_U_CAP_19") && h.state().skillReady.count("HX_U_CAP_20"));
+        const auto packet=hex::net::encode({0,1,Operation::Activate,0,0,1});
+        CHECK(packet && hex::net::valid(Operation::Activate,1) && !hex::net::valid(Operation::Activate,4));
+        bool failed=false;
+        try { parse("[HX_U_CAP_21]\nName=CapBadSkill\nRarity=Common\nEffect=Discount\nActiveSkill=Freeze\n"); }
+        catch(const std::invalid_argument&) { failed=true; }
+        CHECK(failed);
+    }
 }
 void worldFacts() {
     using namespace hex;

@@ -139,7 +139,8 @@ Catalog Catalog::parse(std::istream& ini) {
             "OnHitStatus","OnHitStatusValueBP","OnHitStatusDuration",
             "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly",
             "CompleteVeteran","CompleteFieldKind","CompleteFieldRadius","CompleteFieldDuration",
-            "CompleteFieldValueBP","CompleteFieldFriendly","CompletePassengers"};
+            "CompleteFieldValueBP","CompleteFieldFriendly","CompletePassengers",
+            "ActiveSkill","ActiveCooldown"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -283,6 +284,12 @@ Catalog Catalog::parse(std::istream& ini) {
             (c.completeFieldValueBP < 1 || c.completeFieldRadius <= 0 || c.completeFieldDuration <= 0))
             throw std::invalid_argument("Invalid CompleteField " + c.id);
         c.completePassengers = refs(f["CompletePassengers"]);
+        c.activeSkill = f["ActiveSkill"];
+        if (f.count("ActiveCooldown")) c.activeCooldown = number("ActiveCooldown", f.at("ActiveCooldown"));
+        if (!c.activeSkill.empty() && c.activeCooldown <= 0)
+            throw std::invalid_argument("Invalid ActiveCooldown " + c.id);
+        if (c.activeSkill.empty() && c.activeCooldown != 0)
+            throw std::invalid_argument("ActiveCooldown requires ActiveSkill " + c.id);
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

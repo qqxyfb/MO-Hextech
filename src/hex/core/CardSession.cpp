@@ -184,6 +184,22 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         repairHand(p, &facts);
         return Result::Ok;
     }
+    if (c.op == Operation::Activate) {
+        if (c.argument < 1 || c.argument > 3) return Result::Invalid;
+        std::vector<const Card*> active;
+        for (const auto& g : p.grants) {
+            const auto& card = rules_->at(g.card);
+            if (!card.activeSkill.empty()) active.push_back(&card);
+        }
+        std::sort(active.begin(), active.end(), [](const Card* a, const Card* b){ return a->id < b->id; });
+        if (c.argument > active.size()) return Result::Invalid;
+        const auto& card = *active[c.argument - 1];
+        auto it = p.skillReady.find(card.id);
+        if (it != p.skillReady.end() && frame_ < it->second) return Result::Cooldown;
+        p.skillReady[card.id] = frame_ + card.activeCooldown;
+        out.events.push_back({c.house, "ActiveSkill", c.targetX, c.targetY, 0, 1, 0, frame_, card.activeSkill});
+        return Result::Ok;
+    }
     if (c.op == Operation::Return) {
         if (!p.altActive || p.queue.empty() || c.token != p.queue.front().id || c.version != p.offer.version)
             return Result::Stale;

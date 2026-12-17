@@ -30,7 +30,7 @@ inline bool sideAllows(Effect e,int side) {
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
 enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply };
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate };
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech, Sequence };
 enum class Category {
     Infantry, Vehicle, Other,
@@ -74,6 +74,7 @@ struct HouseState {
     // 通用卡架构扩展状态
     bool chosenUsed = false;          // 天选之子：每局一次
     bool cardCopyUsed = false;        // 万象摹本：每局一次，本卡不进入手牌
+    std::map<Id, Frame> skillReady;   // 主动技能就绪帧（按卡 ID 排序保存）
     unsigned intuitionGranted = 0;    // 海克斯直觉已赠送的重抽次数
     Frame crateNext = -1;             // 空投补给箱下一次到期帧
     Frame supplyNext = -1;            // 前线补给下一次到期帧

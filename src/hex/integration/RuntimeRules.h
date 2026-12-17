@@ -350,6 +350,8 @@ inline bool supportedBatch(const Report& report, size_t seats) {
             if(e.value<0 || e.radius<=0 || e.radius>32000 || e.x<0 || e.x>511 || e.y<0 || e.y>511) return false;
         } else if(e.kind=="ReverseEngineer" || e.kind=="GrantT4" || e.kind=="RespawnFighter") {
             if(e.subject.empty() || e.count<=0) return false;
+        } else if(e.kind=="ActiveSkill") {
+            if(e.subject.empty() || e.count!=1) return false;
         } else return false;
     }
     return true;
