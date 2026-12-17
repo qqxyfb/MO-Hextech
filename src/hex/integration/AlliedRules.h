@@ -1,0 +1,53 @@
+#pragma once
+#include "hex/core/CardSession.h"
+#include <algorithm>
+#include <string_view>
+
+namespace hex::runtime {
+inline bool alliedMiner(std::string_view id) {
+    return id=="CMIN" || id=="CMON" || id=="UMIN" || id=="UMINW" || id=="UMON";
+}
+inline bool runwayLicense(std::string_view model,std::string_view faction,bool t3,bool lab) {
+    return (model=="STORM" && faction=="USA") || (model=="ORCA" && faction=="EU") ||
+           (model=="BEAG" && faction=="Pacific") || (model=="FORTRESS" && t3) ||
+           (model=="HBIRD" && lab);
+}
+// Additional cargo is kept by ore type. Never manufacture ore on unload.
+struct ExtraCargo {
+    float held[4]{};
+    float amount() const {return held[0]+held[1]+held[2]+held[3];}
+    template<class Storage> void balance(Storage& bin,int capacity,int stages,bool unloading) {
+        if(capacity<=0) return;
+        if(unloading || !stages) {
+            for(int i=0;i<4;++i) {
+                float give=std::min(held[i],float(capacity)-bin.GetTotalAmount());
+                if(give>0) {bin.AddAmount(give,i);held[i]-=give;}
+            }
+        } else {
+            // Leave one load unit in native storage to preserve docking.
+            for(int i=0;i<4;++i) {
+                float take=std::min({bin.GetAmount(i),bin.GetTotalAmount()-1,capacity*stages/2.f-amount()});
+                if(take>0) {bin.RemoveAmount(take,i);held[i]+=take;}
+            }
+        }
+    }
+};
+inline int cargoStages(bool first,bool second,bool third,bool vein) {
+    return int(first)+int(second)+int(third)+int(vein);
+}
+inline int cloudVulnerability(bool first,bool second,bool third) {
+    return third?13000:second?11500:first?11000:10000;
+}
+inline bool passengerRescue(int native,int added,int roll) {
+    return added>0 && (added>=100-native || roll<=added);
+}
+inline int shieldLoss(int& shield,int damage) {
+    int used=std::min(shield,std::max(0,damage));
+    shield-=used;
+    return damage-used;
+}
+inline int rankInterval(int normal,int& remaining) {
+    if(!remaining) remaining=4;
+    return --remaining?std::min(3,normal):normal;
+}
+}

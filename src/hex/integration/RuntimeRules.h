@@ -211,7 +211,7 @@ inline bool hasCompletionEffect(const Card& c) {
            !c.completePassengers.empty() || !c.completeUpgrade.empty();
 }
 inline bool changesProduction(const Card& c) {
-    return c.buildLimitAdd!=0 || !c.unlockModels.empty();
+    return c.buildLimitAdd!=0 || !c.unlockModels.empty() || c.id=="HX_A_AIR_02";
 }
 inline bool changesDamage(const Card& c) {
     return c.damageDealtBP!=10000 || c.damageTakenBP!=10000 || c.passengerWeaponBP!=10000;

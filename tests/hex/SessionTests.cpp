@@ -2,6 +2,7 @@
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/CryoFields.h"
+#include "hex/integration/AlliedRules.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
@@ -1092,7 +1093,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==78);
+    CHECK(active==169);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1738,7 +1739,7 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==66);
+    CHECK(checked==157);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
@@ -1778,7 +1779,104 @@ void cryoSuite() {
         CHECK(rejected);
     }
 }
+void alliedSuite() {
+    using namespace runtime;
+    CHECK(runwayLicense("STORM","USA",false,false));
+    CHECK(!runwayLicense("STORM","EU",true,true));
+    CHECK(runwayLicense("ORCA","EU",false,false));
+    CHECK(!runwayLicense("ORCA","USA",false,false));
+    CHECK(runwayLicense("BEAG","Pacific",false,false));
+    CHECK(!runwayLicense("HBIRD","Pacific",true,false));
+    CHECK(!runwayLicense("FORTRESS","EU",false,true));
+    CHECK(runwayLicense("FORTRESS","USA",true,false));
+    CHECK(runwayLicense("HBIRD","Pacific",false,true));
+    int shield=150;
+    CHECK(shieldLoss(shield,100)==0 && shield==50);
+    CHECK(shieldLoss(shield,75)==25 && !shield);
+    int rounds=4;
+    for(int i=0;i<8;++i) CHECK(rankInterval(100,rounds)==(i%4==3?100:3));
+    CHECK(passengerRescue(50,35,35) && !passengerRescue(50,35,36));
+    CHECK(passengerRescue(70,35,30));
+    struct Bin {
+        float ore[4]{};
+        float GetAmount(int i) {return ore[i];}
+        float GetTotalAmount() {return ore[0]+ore[1]+ore[2]+ore[3];}
+        void AddAmount(float x,int i) {ore[i]+=x;}
+        void RemoveAmount(float x,int i) {ore[i]-=x;}
+    };
+    for(int level=1;level<=4;++level) {
+        ExtraCargo hold;
+        Bin bin;
+        int harvested=0;
+        do {
+            bin.AddAmount(1,harvested++%2);
+            hold.balance(bin,10,level,false);
+            CHECK(harvested==bin.GetTotalAmount()+hold.amount());
+            CHECK(harvested<=30);
+        } while(bin.GetTotalAmount()<10);
+        CHECK(harvested==10+5*level);
+        int paid[2]{};
+        while(bin.GetTotalAmount()>0) {
+            int i=bin.GetAmount(0)>0?0:1;
+            bin.RemoveAmount(1,i);++paid[i];
+            hold.balance(bin,10,level,true);
+            CHECK(bin.GetTotalAmount()<=10);
+        }
+        CHECK(!hold.amount() && paid[0]==(harvested+1)/2 && paid[1]==harvested/2);
+    }
+    Match m; m.factions={"Allied"}; m.subfactions={"Pacific"};
+    {
+        Game g(m,subset({"HX_PA_ROB_02"}));
+        initPick(g,"HX_PA_ROB_02");
+        auto stats=g.session.query(0,Category::Building,"GASCPF");
+        CHECK(stats.priceBP==7500 && stats.buildTimeBP==7500);
+        Loss loss; loss.type="GASCPF"; loss.building=true; loss.paid=901;
+        g.facts[0].losses={loss};
+        CHECK(g.step().cashDelta[0]==450);
+        loss.paid=0; g.facts[0].losses={loss};
+        CHECK(!g.step().cashDelta[0]);
+    }
+    {
+        Game g(m,subset({"HX_A_ECO_02"}));
+        initPick(g,"HX_A_ECO_02");
+        CHECK(g.session.query(0,Category::Building,"GAREFN").powerDrainBP==0);
+        CHECK(g.session.query(0,Category::Building,"GAWEAP").powerDrainBP==10000);
+        CHECK(g.session.unlocks(0,"CMIN") && !g.session.unlocks(0,"UMIN"));
+    }
+    {
+        Game g(m,subset({"HX_PA_ARM_01","HX_PA_ARM_10"}));
+        initPick(g,"HX_PA_ARM_01"); reliefToken(g); g.open(); g.pick("HX_PA_ARM_10");
+        CHECK(g.session.query(0,Category::Vehicle,"BFRT").healthBP==12000);
+        auto riders=catalog.at("HX_PA_ARM_10").completePassengers;
+        CHECK(riders==std::vector<Id>({"GGI","GGI","GHOST","SUPR"}));
+    }
+    {
+        Game g(m,subset({"HX_PA_CRYO_01","HX_PA_CRYO_10"}));
+        initPick(g,"HX_PA_CRYO_01");
+        CHECK(cryoFor(catalog,g.state(),"BEAG",{}).duration==30);
+        reliefToken(g); g.open(); g.pick("HX_PA_CRYO_10");
+        auto cloud=cryoFor(catalog,g.state(),"BLZZ",{});
+        CHECK(cloud.duration==60 && cloud.speedBP==5000 && !cryoFor(catalog,g.state(),"KTNK",{}).active());
+        CHECK(cloudVulnerability(true,true,true)==13000);
+    }
+    m.subfactions={"USA"};
+    {
+        Game g(m,subset({"HX_US_SAT_01"})); initPick(g,"HX_US_SAT_01");
+        auto laser=g.session.queryPower(0,"MercurySpecial");
+        CHECK(laser.priceBP==8000 && laser.cooldownBP==8500);
+        CHECK(g.session.queryPower(0,"TargetPainterSpecial").cooldownBP==8000);
+        CHECK(g.session.queryPower(0,"LightningRodSpecial").cooldownBP==10000);
+    }
+    m.subfactions={"EU"};
+    {
+        Game g(m,subset({"HX_EU_DEF_01","HX_EU_DEF_10"}));
+        initPick(g,"HX_EU_DEF_01"); reliefToken(g); g.open(); g.pick("HX_EU_DEF_10");
+        CHECK(g.session.buildLimitBonus(0,"GASTAS",{})==2);
+        CHECK(g.session.query(0,Category::Building,"GASTAS").powerDrainBP==0);
+    }
+}
 void capabilitiesSuite() {
+    alliedSuite();
     cryoSuite();
     {
         Card c;

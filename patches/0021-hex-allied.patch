@@ -1,0 +1,88 @@
+--- a/src/runtime/CombatHooks.inc
++++ b/src/runtime/CombatHooks.inc
+@@ -77,4 +77,5 @@
+     auto bullet=R->ECX<BulletClass*>();
+     auto scale=VisualScale::projectiles.find(bullet->UniqueID);
++    HexRuntime::alliedBlast(bullet,R->Base<CoordStruct*>(8));
+     HexRuntime::onDetonation(bullet->UniqueID,R->Base<CoordStruct*>(8));
+     impactCenters.emplace_back(R->EBP(),*R->Base<CoordStruct*>(8));
+@@ -295,4 +296,5 @@
+ // EAX already contains the mount chosen by the engine (including elite FLH).
+ DEFINE_HOOK(0x70E190,SF_WeaponMount,5) {
++    if(auto alt=HexRuntime::alliedMount(R->ESI<TechnoClass*>(),R->EDI<int>())) R->EAX(alt);
+     if(!weaponRules.empty() || !volleyWeapons.empty()) applyMount(R,R->ESI<TechnoClass*>()->UniqueID,R->EDI<int>());
+     return 0;
+@@ -393,4 +395,5 @@
+ }
+ DEFINE_HOOK(0x6FC0B0,SF_DisabledSlotCheck,8) {
++    if(HexRuntime::frozen(R->ECX<TechnoClass*>())) {R->EAX(int(FireError::BUSY));return 0x6FC876;}
+     if(UnitMount::mounted(R->Stack<AbstractClass*>(4)) || Stasis::immune(R->Stack<AbstractClass*>(4))) {R->EAX(int(FireError::ILLEGAL));return 0x6FC876;}
+     if(ActSp::Decoys::enabled() && R->Stack<int>(8)==1) {
+@@ -555,4 +558,42 @@
+     applyRandomShot(R->EBP(),unit,bullet);
+     auto origin=R->Stack<CoordStruct>(0x44);
++    const int slotHex=R->Base<int>(12);
++    const int shots=HexRuntime::extraShots(unit,slotHex);
++    if(shots && bullet && bullet->Type && bullet->Target && bullet->WeaponType && unit->Owner) {
++        auto launch=[&](AbstractClass* target,WeaponTypeClass* weapon,int damage) {
++            if(!weapon || !weapon->Projectile || !weapon->Warhead) return;
++            auto extra=weapon->Projectile->CreateBullet(target,unit,damage,weapon->Warhead,weapon->Speed,weapon->Bright);
++            if(!extra) return;
++            extra->SetWeaponType(weapon);
++            extra->DamageMultiplier=bullet->DamageMultiplier;
++            extra->Range=bullet->Range;
++            extra->InheritedColor=bullet->InheritedColor;
++            if(!extra->MoveTo(origin,launchVelocity(weapon,extra->Speed,origin,target,target->GetCenterCoords())))
++                extra->UnInit();
++        };
++        if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);
++        else if(shots<0) {
++            auto mount=unit->GetWeapon(shots==-2?1:0);
++            if(mount && mount->WeaponType && unit->IsCloseEnough(bullet->Target,shots==-2?1:0))
++                launch(bullet->Target,mount->WeaponType,mount->WeaponType->Damage);
++        } else if(bullet->Type->AA && bullet->Health>0) {
++            vector<TechnoClass*> targets;
++            for(auto other:TechnoClass::Array) {
++                if(!alive(other) || !other->Owner || other->InLimbo || !other->IsOnMap ||
++                   other==bullet->Target || !other->IsInAir() || unit->Owner==other->Owner ||
++                   unit->Owner->IsAlliedWith(other->Owner) || other->Owner->IsAlliedWith(unit->Owner) ||
++                   !other->GetTechnoType()->LegalTarget || !unit->IsCloseEnough(other,slotHex)) continue;
++                auto error=unit->GetFireError(other,slotHex,false);
++                if(error==FireError::OK || error==FireError::FACING || error==FireError::ROTATING || error==FireError::REARM)
++                    targets.push_back(other);
++            }
++            std::sort(targets.begin(),targets.end(),[unit](auto a,auto b){
++                int x=unit->DistanceFrom(a),y=unit->DistanceFrom(b);
++                return x!=y?x<y:a->UniqueID<b->UniqueID;
++            });
++            for(int i=0;i<shots && i<int(targets.size());++i)
++                launch(targets[i],bullet->WeaponType,bullet->Health/2);
++        }
++    }
+     auto tracer=ArtSp::Tracers::onShot(unit->UniqueID,bullet?bullet->WeaponType:nullptr,bullet,origin,Unsorted::CurrentFrame);
+     ArtSp::ContinuousBeam::takeExtras(R->EBP());
+@@ -587,4 +628,5 @@
+ DEFINE_HOOK(0x6FF660,SF_ShotCommitted,6) {
+     auto firer=R->ESI<TechnoClass*>();
++    HexRuntime::shotCommitted(firer);
+     if(auto roll=pendingShotRearm.extract(R->EBP());!roll.empty()) {
+         const int original=firer->RearmTimer.GetTimeLeft();
+@@ -754,4 +796,5 @@
+     healthBefore.erase(i);
+     if(damage>0) HexRuntime::onCombat(victim,attacker);
++    if(damage<0) HexRuntime::onHealed(victim,-damage);
+     // Some engine attacks deliver damage directly without detonating a bullet.
+     if(damage!=0 && !grantRules.empty()) {
+--- a/src/ActionSequence.cpp
++++ b/src/ActionSequence.cpp
+@@ -1,3 +1,4 @@
+ #include "ActionSequence.h"
++#include "hex/starfall/HexRuntime.h"
+ #include "ActiveSkills.h"
+ #include "ConfigText.h"
+@@ -295,4 +296,5 @@
+     auto sw=R->ECX<SuperClass*>();
+     if(sw->Type->Type!=ActionSequence::type) {
++        HexRuntime::alliedPower(sw,R->Stack<CellStruct*>(4));
+         ActionSequence::SuperMessages::show(sw);
+         return 0;

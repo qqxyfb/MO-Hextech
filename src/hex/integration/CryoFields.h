@@ -10,11 +10,12 @@ struct CryoShot {
 };
 inline CryoCloud cryoFor(const Catalog& catalog,const HouseState& owner,const Id& model,
                          const std::vector<Id>& traits) {
+    CryoCloud result;
     for(const auto& grant:owner.grants) {
         const auto& c=catalog.at(grant.card);
-        if(c.cryo.active() && c.source.matches(model,traits)) return c.cryo;
+        if(c.cryo.active() && c.source.matches(model,traits) && c.cryo.duration>result.duration) result=c.cryo;
     }
-    return {};
+    return result;
 }
 struct CryoField {
     CryoShot shot;

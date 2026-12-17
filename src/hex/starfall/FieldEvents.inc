@@ -211,6 +211,10 @@ static void dispatchEvents(hex::Frame now) {
             if(e.house==gLocal)
                 gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
         } else if(e.kind=="ActiveSkill") {
+            if(e.subject=="TimeFreeze") {
+                for(auto* t:TechnoClass::Array) if(usable(t) && t->WhatAmI()!=AbstractType::Building &&
+                   opponents(gHouses[e.house],t->Owner)) gUnitMods[t->UniqueID].frozenUntil=now+76;
+            }
             log("active skill house="+std::to_string(e.house)+" skill="+e.subject);
             if(e.house==gLocal) gPanelStatus="主动技能已发动  "+e.subject;
         } else if(e.kind=="GrantSuperweapon") {

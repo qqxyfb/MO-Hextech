@@ -14,6 +14,8 @@ struct Pulse {
 struct Campaign {
     std::vector<Pulse> pulses;
     std::array<std::map<hex::Key,hex::runtime::Cargo>,8> cargo;
+    std::map<hex::Key,hex::runtime::ExtraCargo> holds;
+    std::array<int,8> minerBonus{};
     std::map<std::uint64_t,hex::runtime::Cycle> cycles;
     std::map<std::string,const Model*> models;
     std::vector<TechnoTypeClass*> supply;
@@ -110,6 +112,22 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
     if(t->TechLevel<0) return false;
+    if(seat>=0 && seat<int(gHouses.size()) && gDriver && t->WhatAmI()==AbstractType::AircraftType) {
+        const auto& player=gDriver->current().view(hex::House(seat));
+        bool t3=false,lab=false;
+        for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
+            t3|=std::string_view(b->Type->ID)=="GATECH";
+            lab|=std::string_view(b->Type->ID)=="GACLAB";
+        }
+        if(hex::runtime::runwayLicense(id,player.subfaction,t3,lab) && std::any_of(player.grants.begin(),player.grants.end(),[](const auto& g){return g.card=="HX_A_AIR_02";})) {
+            bool runway=false;
+            for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
+                if(std::string_view(b->Type->ID)=="GAAIRC") return false;
+                if(std::string_view(b->Type->ID)=="GAHPAD") runway=true;
+            }
+            if(runway) return true;
+        }
+    }
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
         // The license bypasses native prerequisites. Still require the actual Allied factory.
         if(id=="CMIN" || id=="UMIN" || id=="AHVYBOT" || id=="PANTHER" || id=="SNIPE") {
@@ -149,21 +167,38 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
     if(st.sampled[seat]) f.income=std::clamp<std::int64_t>(f.balance-st.cash[seat]+
         std::int64_t(owner->CreditsSpent)-st.spent[seat],0,INT_MAX);
     auto& cargo=st.cargo[seat];
+    const auto& grants=gDriver->current().view(hex::House(seat)).grants;
+    auto has=[&](const char* id){return std::any_of(grants.begin(),grants.end(),[&](const auto& g){return g.card==id;});};
+    int stages=hex::runtime::cargoStages(has("HX_A_CHR_01"),has("HX_A_CHR_10"),has("HX_A_CHR_21"),has("HX_A_ECO_21"));
     std::set<hex::Key> seen;
     for(auto* u:UnitClass::Array) {
         if(!u || !u->Type || !u->IsAlive || u->Health<=0 || u->Owner!=owner ||
            !u->Type->Harvester || u->Type->Storage<=0) continue;
         seen.insert(u->UniqueID);
+        const bool miner=hex::runtime::alliedMiner(u->Type->ID);
+        int value=u->Tiberium.GetTotalValue();
+        if(miner && (stages || st.holds.count(u->UniqueID))) {
+            auto& hold=st.holds[u->UniqueID];
+            bool unloading=u->CurrentMission==Mission::Unload || u->CurrentMission==Mission::Enter ||
+                cargo[u->UniqueID].value>value+StorageClass{hold.held[0],hold.held[1],hold.held[2],hold.held[3]}.GetTotalValue();
+            hold.balance(u->Tiberium,u->Type->Storage,stages,unloading);
+            StorageClass stored{hold.held[0],hold.held[1],hold.held[2],hold.held[3]};
+            value=u->Tiberium.GetTotalValue()+stored.GetTotalValue();
+        }
         const auto drop=cargo[u->UniqueID].observe(u->UniqueID,
-            std::max(0,u->Tiberium.GetTotalValue()),u->Tiberium.GetTotalAmount()+0.001f>=u->Type->Storage);
+            std::max(0,value),u->Tiberium.GetTotalAmount()+0.001f>=u->Type->Storage);
         if(drop.baseValue>0) {
             f.unloads.push_back(drop);
+            if(miner && (has("HX_A_CHR_10") || has("HX_A_ECO_21"))) {
+                int bonus=drop.baseValue*(int(has("HX_A_CHR_10"))+int(has("HX_A_ECO_21")))/10;
+                st.minerBonus[seat]+=bonus;
+            }
             log("unload house="+std::to_string(seat)+" miner="+std::to_string(drop.miner)+" base="+std::to_string(drop.baseValue)+
                 " full="+std::to_string(drop.full)+" load="+std::to_string(drop.loadValue));
         }
     }
     for(auto it=cargo.begin();it!=cargo.end();)
-        if(!seen.count(it->first)) it=cargo.erase(it); else ++it;
+        if(!seen.count(it->first)) {st.holds.erase(it->first);it=cargo.erase(it);} else ++it;
     // Only a prismatic hand can use trial and mirror facts.
     const auto& p=gDriver->current().view(hex::House(seat));
     if(p.queue.empty() || p.queue.front().rarity!=hex::Rarity::Prismatic) {

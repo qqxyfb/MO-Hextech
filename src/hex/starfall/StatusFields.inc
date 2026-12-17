@@ -47,9 +47,10 @@ static void addCryo(const hex::runtime::CryoShot& shot,const void* coords) {
 }
 
 static bool strongerBPKind(const hex::Id& kind) {
-    return kind=="slow" || kind=="vulnerable";
+    return kind=="slow" || kind=="damage";
 }
 static int mergeBP(const hex::Id& kind,int a,int b) {
+    if(a<=10000 && b<=10000) return std::min(a,b);
     return strongerBPKind(kind) ? std::min(a,b) : std::max(a,b);
 }
 static void applyEffectMod(UnitEffectMods& mods,const hex::Id& kind,int bp) {
@@ -65,6 +66,11 @@ static const UnitEffectMods& effectModsFor(hex::Key id) {
     return it==gEffectMods.end()?neutral:it->second;
 }
 static void addStatus(TechnoClass* target,int seat,const hex::Id& kind,int valueBP,int duration) {
+    if(target && kind=="slow" && target->WhatAmI()==AbstractType::Infantry && target->Owner) {
+        int h=seatOf(target->Owner);
+        if(h>=0) for(auto& g:gDriver->current().view(hex::House(h)).grants)
+            if(g.card=="HX_A_INF_10") {duration=(duration+1)/2;break;}
+    }
     if(!target || !gDriver || kind.empty() || duration<=0 || valueBP<1) return;
     const auto key=std::make_pair(target->UniqueID,kind);
     const auto expire=gDriver->current().frame()+duration;
@@ -160,13 +166,18 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
         const bool mobile=unit->IsOnMap && !unit->InLimbo && unit->Health>0 &&
             (unit->AbstractFlags & AbstractFlags::Foot)!=AbstractFlags::None;
         if(!mobile) continue;
+        if(unit->IsInAir()) continue;
         hex::runtime::CryoMods mods;
         for(const auto& field:gCryoFields) {
             auto* owner=gHouses[field.shot.seat];
             const bool enemy=owner!=unit->Owner && !owner->IsAlliedWith(unit->Owner) &&
                 !unit->Owner->IsAlliedWith(owner);
-            if(field.contains(now,u.cell.X,u.cell.Y,enemy,mobile))
+            if(field.contains(now,u.cell.X,u.cell.Y,enemy,mobile)) {
                 mods.include(field.shot.cloud,u.category==hex::Category::Infantry);
+                for(const auto& g:gDriver->current().view(field.shot.seat).grants)
+                    mods.takenBP=std::max(mods.takenBP,hex::runtime::cloudVulnerability(
+                        g.card=="HX_PA_CRYO_01",g.card=="HX_PA_CRYO_10",g.card=="HX_PA_CRYO_20"));
+            }
         }
         if(mods.speedBP==10000 && mods.takenBP==10000) continue;
         auto& out=gEffectMods[unit->UniqueID];
@@ -211,12 +222,12 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
                 const bool allied=owner->IsAlliedWith(u.unit->Owner);
                 if(card.auraEnemy ? allied : !allied) continue;
                 if(!card.auraTarget.matches(u.model,u.traits)) continue;
-                bool inRange=false;
+                int layers=0;
                 for(const auto* e:emitters) {
                     const int dx=int(u.cell.X)-int(e->cell.X), dy=int(u.cell.Y)-int(e->cell.Y);
-                    if(dx*dx+dy*dy<=card.auraRadius*card.auraRadius) {inRange=true;break;}
+                    if(dx*dx+dy*dy<=card.auraRadius*card.auraRadius) {if(++layers>=(card.id=="HX_PA_ROB_21"?2:1)) break;}
                 }
-                if(!inRange) continue;
+                if(!layers) continue;
                 auto& byKind=auraMods[u.unit->UniqueID];
                 auto add=[&](const hex::Id& kind,int bp) {
                     if(bp==10000) return;
@@ -226,7 +237,7 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
                 };
                 add("slow",card.auraSpeedBP);
                 add("firepower",card.auraFirepowerBP);
-                add("vulnerable",card.auraDamageTakenBP);
+                add("vulnerable",layers==2?card.auraDamageTakenBP*card.auraDamageTakenBP/10000:card.auraDamageTakenBP);
                 add("damage",card.auraDamageDealtBP);
             }
         }

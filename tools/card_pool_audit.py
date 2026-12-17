@@ -130,7 +130,7 @@ universal, = DOCS.glob('11_*.md')
 tactics = re.findall(r'^\|(B\d\d)\|[^|]+\|[^|]+\|[1-9]\d*\|[1-9]\d*\|[1-9]\d*\|$',
                      universal.read_text('utf-8').replace(' ', ''), re.M)
 require(len(tactics) == len(set(tactics)) == 8, tactics)
-require('Upgrade' not in (DOCS.parent / 'config' / 'HEXCore.ini').read_text('utf-8'),
+require(not re.search(r'^\s*Upgrade\w*\s*=', (DOCS.parent / 'config' / 'HEXCore.ini').read_text('utf-8'), re.M),
         'upgrade fields are removed from card config')
 checks = 0
 for tier in 'CRP':

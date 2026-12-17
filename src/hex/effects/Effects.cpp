@@ -55,6 +55,10 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
         const auto& c = rules_->at(g.card);
         if (superseded(p, c)) continue;
         if (!c.target.matches(model, queryTraits)) continue;
+        if(c.id=="HX_A_BLD_20") {
+            if(model!="GACNST") healthAdd+=2500;
+            if(category==Category::Defense) {mul(priceBP,8000);mul(timeBP,7500);}
+        }
         const Params& pr = c.base;
         mul(priceBP, c.priceBP); mul(timeBP, c.buildTimeBP); mul(powerBP, c.powerDrainBP);
         mul(cdBP, c.cooldownBP); mul(superCdBP, c.superCooldownBP); mul(incomeBP, c.incomeBP);
@@ -251,6 +255,7 @@ PowerStats CardSession::queryPower(House h, const Id& power) const {
     if (players_.empty() || h >= players_.size()) return out;
     for (const auto& g : players_[h].grants) {
         const auto& c = rules_->at(g.card);
+        if (c.id=="HX_US_SAT_01" && power=="TargetPainterSpecial") out.cooldownBP=out.cooldownBP*8/10;
         if (c.powerIds.empty()) continue;
         if (std::find(c.powerIds.begin(), c.powerIds.end(), Id("*")) == c.powerIds.end() &&
             std::find(c.powerIds.begin(), c.powerIds.end(), power) == c.powerIds.end()) continue;
@@ -487,6 +492,8 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
     for (const auto& g : p.grants) {
         const auto& c = rules_->at(g.card);
         const Params& pr = paramsOf(p, g);
+        if(c.id=="HX_A_ECO_20" && frame_>g.start && (frame_-g.start)%(60*TicksPerSecond)==0)
+            out.cashDelta[h]+=std::clamp<int64_t>(facts.balance/50,0,2000);
         if (c.effect == Effect::Allowance && (frame_ - g.start) % 150 == 0) {
             out.cashDelta[h] += pr.v1;
         } else if (c.effect == Effect::SupplyCrates) {
