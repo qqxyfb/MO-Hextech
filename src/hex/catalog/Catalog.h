@@ -86,6 +86,18 @@ struct Card {
     int deathRefundBP = 0;          // 被摧毁时返还实付造价的基点
     bool suppressDeathEffects = false; // 击杀时阻止目标死亡效果（相位抹除基础）
     bool noCorpse = false;             // 击杀后不留残骸
+    // P1 能力层：显式替换 / 生产许可 / 建造上限 / 武器与载员
+    std::vector<Id> replaces;       // 显式替换的卡 ID（默认沿用 EvolveFrom）
+    std::vector<Id> unlockModels;   // 解锁生产权限的型号列表
+    int buildLimitAdd = 0;          // 指定型号建造上限增加
+    int reloadBP = 10000;           // 装填时间倍率（基点，越小越快）
+    int weaponRangeAdd = 0;         // 射程增加（格）
+    int splashAdd = 0;              // 溅射范围增加（格）
+    int multiTargetAdd = 0;         // 额外多目标锁定数
+    int passengerSlotsAdd = 0;      // 载员槽增加
+    int passengerWeaponBP = 10000;  // 载员武器效率倍率（基点）
+    bool moveFire = false;          // 允许移动开火
+    bool simultaneousFire = false;  // 多武器同时开火
 };
 
 class Catalog {

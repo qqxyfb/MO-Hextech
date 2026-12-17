@@ -93,6 +93,7 @@ docs/                       设计文档（archive/ 存历史版本）
   21_Starfall接入与首个可运行版本开发方案.md  单机接入步骤和实机验收
   29_盟军篇卡片实现复杂度分析.md  盟军 129 张卡片实现复杂度、架构缺口与分阶段建议
   30_P0能力层实现说明.md        EffectSpec / TargetSelector / 支援技能覆盖 / 伤害与死亡管线实现说明
+  31_P1能力层实现说明.md        Replaces / 生产许可与建造上限 / 武器载员查询层实现说明
 src/hex/                    独立 C++17 核心与 FrameDriver 适配接口
 config/HEXCore.ini          62 张通用卡配置，游戏按处理器能力过滤
 tests/hex/                  模拟战局与回放测试

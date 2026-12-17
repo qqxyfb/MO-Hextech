@@ -49,11 +49,10 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     const bool matches=product && !model.empty() && model==(run?run->model:p.streakType);
     const bool continuous=matches && (run ? run->completed>=2 : p.streak>=3);
     const bool batch=matches && (run ? run->batch==3 : p.batchReady);
-    const bool evolvedMantis = owns(p, Effect::Immortal);
     const auto queryTraits = productTraits(category, tags);
     for (const auto& g : p.grants) {
         const auto& c = rules_->at(g.card);
-        if (c.effect == Effect::Mantis && evolvedMantis) continue; // 被不朽军团替换
+        if (superseded(p, c)) continue;
         if (!c.target.matches(model, queryTraits)) continue;
         const Params& pr = c.base;
         switch (c.effect) {
@@ -302,6 +301,52 @@ DeathMods CardSession::death(House killer, House victim, const DeathContext& con
     return out;
 }
 
+bool CardSession::superseded(const HouseState& p,const Card& c) const {
+    for (const auto& g : p.grants) {
+        const auto& o = rules_->at(g.card);
+        if (std::find(o.replaces.begin(), o.replaces.end(), c.id) != o.replaces.end()) return true;
+    }
+    return false;
+}
+
+bool CardSession::unlocks(House h,const Id& model) const {
+    if (players_.empty() || h >= players_.size()) return false;
+    for (const auto& g : players_[h].grants) {
+        const auto& c = rules_->at(g.card);
+        if (std::find(c.unlockModels.begin(), c.unlockModels.end(), model) != c.unlockModels.end()) return true;
+    }
+    return false;
+}
+
+int CardSession::buildLimitBonus(House h,const Id& model,const std::vector<Id>& traits) const {
+    if (players_.empty() || h >= players_.size()) return 0;
+    int bonus = 0;
+    for (const auto& g : players_[h].grants) {
+        const auto& c = rules_->at(g.card);
+        if (!c.buildLimitAdd || !c.target.matches(model, traits)) continue;
+        bonus += c.buildLimitAdd;
+    }
+    return bonus;
+}
+
+WeaponStats CardSession::weapon(House h,const Id& model,const std::vector<Id>& traits) const {
+    WeaponStats out;
+    if (players_.empty() || h >= players_.size()) return out;
+    for (const auto& g : players_[h].grants) {
+        const auto& c = rules_->at(g.card);
+        if (!c.target.matches(model, traits)) continue;
+        out.reloadBP = int(std::int64_t(out.reloadBP) * c.reloadBP / 10000);
+        out.passengerWeaponBP = int(std::int64_t(out.passengerWeaponBP) * c.passengerWeaponBP / 10000);
+        out.rangeAdd += c.weaponRangeAdd;
+        out.splashAdd += c.splashAdd;
+        out.multiTargetAdd += c.multiTargetAdd;
+        out.passengerSlotsAdd += c.passengerSlotsAdd;
+        out.moveFire = out.moveFire || c.moveFire;
+        out.simultaneousFire = out.simultaneousFire || c.simultaneousFire;
+    }
+    return out;
+}
+
 void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY, Report& out) {
     auto& p = players_[h];
     p.previousTactic.clear();
@@ -443,8 +488,10 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             }
         }
     }
-    const bool immortal = owns(p, Effect::Immortal);
-    const bool mantis = owns(p, Effect::Mantis) || immortal;
+    const Grant* mantisGrant = grantOf(p, Effect::Mantis);
+    if (mantisGrant && superseded(p, rules_->at(mantisGrant->card))) mantisGrant = nullptr;
+    const Grant* immortalGrant = grantOf(p, Effect::Immortal);
+    if (immortalGrant && superseded(p, rules_->at(immortalGrant->card))) immortalGrant = nullptr;
     for (const auto& loss : facts.losses) {
         if (loss.paid > 0) {
             DeathContext ctx;
@@ -466,16 +513,16 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             }
             continue;
         }
-        if (mantis && !loss.aircraft && !loss.marchOnly) {
-            if (immortal) {
-                const Params& pr = paramsOf(p, *grantOf(p, Effect::Immortal));
+        if ((immortalGrant || mantisGrant) && !loss.aircraft && !loss.marchOnly) {
+            if (immortalGrant) {
+                const Params& pr = paramsOf(p, *immortalGrant);
                 const int refund=int(int64_t(loss.paid)*pr.v1/10000);
                 out.cashDelta[h]+=refund;
                 if(refund>0) out.cues.push_back({h,Effect::Immortal,loss.x,loss.y,refund});
                 const int heal = int(int64_t(loss.maximumHealth) * pr.v2 / 10000);
                 if (heal > 0) out.repairs.push_back({h, loss.x, loss.y, std::max(0, pr.v3), heal,true});
             } else {
-                const Params& pr = paramsOf(p, *grantOf(p, Effect::Mantis));
+                const Params& pr = paramsOf(p, *mantisGrant);
                 const int heal = int(int64_t(loss.maximumHealth) * pr.v1 / 10000);
                 if (heal > 0) out.repairs.push_back({h, loss.x, loss.y, std::max(0, pr.v2), heal});
             }

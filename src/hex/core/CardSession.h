@@ -261,6 +261,12 @@ struct DeathMods {
     int refundBP = 0;
     bool suppressDeathEffects = false, noCorpse = false;
 };
+struct WeaponStats {
+    int reloadBP = 10000;
+    int rangeAdd = 0, splashAdd = 0, multiTargetAdd = 0;
+    int passengerSlotsAdd = 0, passengerWeaponBP = 10000;
+    bool moveFire = false, simultaneousFire = false;
+};
 
 class CardSession {
 public:
@@ -275,6 +281,9 @@ public:
     PowerStats queryPower(House h, const Id& power) const;
     CombatMods combat(House attacker, House defender, const CombatContext& context) const;
     DeathMods death(House killer, House victim, const DeathContext& context) const;
+    bool unlocks(House h, const Id& model) const;
+    int buildLimitBonus(House h, const Id& model, const std::vector<Id>& traits = {}) const;
+    WeaponStats weapon(House h, const Id& model, const std::vector<Id>& traits = {}) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::string save() const;
     bool restore(const std::string& bytes);
@@ -299,6 +308,7 @@ private:
     bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
     bool canRemove(const HouseState&, const Grant&) const;
     bool revocable(Effect) const;
+    bool superseded(const HouseState&, const Card&) const;
     using Exchanges = std::vector<std::vector<Id>>;
     Exchanges exchanges(const HouseState&, Effect, const Grant&, const Facts*) const;
     std::vector<Id> targetsFor(const HouseState&, Effect, const Facts*) const;

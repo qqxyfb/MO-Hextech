@@ -130,7 +130,9 @@ Catalog Catalog::parse(std::istream& ini) {
             "SourceModels","ExcludeSourceModels","SourceTags","ExcludeSourceTags",
             "PowerIds","PowerPriceBP","PowerCooldownBP","PowerDurationBP",
             "PowerRangeAdd","PowerCountAdd","PowerChargesAdd",
-            "DamageDealtBP","DamageTakenBP","DeathRefundBP","SuppressDeathEffects","NoCorpse"};
+            "DamageDealtBP","DamageTakenBP","DeathRefundBP","SuppressDeathEffects","NoCorpse",
+            "Replaces","UnlockModels","BuildLimitAdd","ReloadBP","RangeAdd","SplashAdd",
+            "MultiTargetAdd","PassengerSlotsAdd","PassengerWeaponBP","MoveFire","SimultaneousFire"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -205,6 +207,26 @@ Catalog Catalog::parse(std::istream& ini) {
         }
         c.suppressDeathEffects = f["SuppressDeathEffects"] == "1";
         c.noCorpse = f["NoCorpse"] == "1";
+        c.replaces = refs(f["Replaces"]);
+        if (c.replaces.empty() && !c.evolves.empty()) c.replaces.push_back(c.evolves);
+        c.unlockModels = refs(f["UnlockModels"]);
+        if (f.count("BuildLimitAdd")) c.buildLimitAdd = number("BuildLimitAdd", f.at("BuildLimitAdd"));
+        if (c.buildLimitAdd < -9 || c.buildLimitAdd > 9)
+            throw std::invalid_argument("Invalid BuildLimitAdd " + c.id);
+        if (f.count("ReloadBP")) c.reloadBP = number("ReloadBP", f.at("ReloadBP"));
+        if (f.count("RangeAdd")) c.weaponRangeAdd = number("RangeAdd", f.at("RangeAdd"));
+        if (f.count("SplashAdd")) c.splashAdd = number("SplashAdd", f.at("SplashAdd"));
+        if (f.count("MultiTargetAdd")) c.multiTargetAdd = number("MultiTargetAdd", f.at("MultiTargetAdd"));
+        if (f.count("PassengerSlotsAdd")) c.passengerSlotsAdd = number("PassengerSlotsAdd", f.at("PassengerSlotsAdd"));
+        if (f.count("PassengerWeaponBP")) c.passengerWeaponBP = number("PassengerWeaponBP", f.at("PassengerWeaponBP"));
+        if (c.reloadBP < 1 || c.passengerWeaponBP < 1)
+            throw std::invalid_argument("Invalid weapon BP " + c.id);
+        for (const auto* key : {"MoveFire", "SimultaneousFire"}) {
+            if (f.count(key) && f.at(key) != "0" && f.at(key) != "1")
+                throw std::invalid_argument(std::string("Invalid ") + key + " " + c.id);
+        }
+        c.moveFire = f["MoveFire"] == "1";
+        c.simultaneousFire = f["SimultaneousFire"] == "1";
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;
@@ -216,6 +238,8 @@ Catalog Catalog::parse(std::istream& ini) {
             throw std::invalid_argument("Bad recommendation " + key);
         if (!c.evolves.empty() && std::find(c.all.begin(), c.all.end(), c.evolves) == c.all.end())
             throw std::invalid_argument("Missing evolution prerequisite " + key);
+        for (const auto& ref : c.replaces)
+            if (ref == key || !out.all().count(ref)) throw std::invalid_argument("Unknown replace target " + key);
         for (const auto& ref : c.exclude)
             if (ref == key || !out.all().count(ref)) throw std::invalid_argument("Unknown exclusion " + key);
         std::set<Id> groups(c.groups.begin(), c.groups.end());

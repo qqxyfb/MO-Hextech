@@ -64,7 +64,7 @@ bool CardSession::canRemove(const HouseState& p, const Grant& g) const {
     for (const auto& o : p.grants) {
         if (&o == &g) continue;
         const auto& oc = rules_->at(o.card);
-        if (oc.evolves == g.card) return false;
+        if (std::find(oc.replaces.begin(), oc.replaces.end(), g.card) != oc.replaces.end()) return false;
         if (std::find(oc.all.begin(), oc.all.end(), g.card) != oc.all.end()) return false;
         if (std::find(oc.any.begin(), oc.any.end(), g.card) != oc.any.end()) return false;
     }

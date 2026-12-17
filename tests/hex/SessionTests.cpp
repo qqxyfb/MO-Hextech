@@ -1799,6 +1799,43 @@ void capabilitiesSuite() {
         g.facts[0].losses.push_back(loss);
         CHECK(g.step().cashDelta[0]==300);
     }
+    { // Replaces：显式替换通用生效
+        auto defs=parse(
+            "[HX_U_CAP_09]\nName=CapOld\nRarity=Common\nEffect=Discount\nValue=5000\n"
+            "[HX_U_CAP_10]\nName=CapNew\nRarity=Common\nEffect=InfantryDiscount\nValue=2500\nReplaces=HX_U_CAP_09\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_09");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_CAP_10");
+        CHECK(g.session.query(0,Category::Vehicle,"MTNK").priceBP==10000);
+        CHECK(g.session.query(0,Category::Infantry,"E1").priceBP==7500);
+        CHECK(catalog.at("HX_U_STR_13").replaces.size()==1 && catalog.at("HX_U_STR_13").replaces[0]=="HX_U_UNI_11");
+    }
+    { // 生产许可与建造上限
+        auto defs=parse(
+            "[HX_U_CAP_11]\nName=CapUnlock\nRarity=Common\nEffect=Discount\nUnlockModels=CYCOM,MTNK\nBuildLimitAdd=1\nTargetModels=MTNK\n"
+            "[HX_U_CAP_12]\nName=CapLimitTag\nRarity=Common\nEffect=InfantryDiscount\nBuildLimitAdd=2\nTargetTags=hero\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_11");
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_CAP_12");
+        CHECK(g.session.unlocks(0,"CYCOM") && g.session.unlocks(0,"MTNK") && !g.session.unlocks(0,"E1"));
+        CHECK(g.session.buildLimitBonus(0,"MTNK")==1);
+        CHECK(g.session.buildLimitBonus(0,"E1",{"hero"})==2);
+        CHECK(g.session.buildLimitBonus(0,"E1")==0);
+    }
+    { // 武器与载员查询层
+        auto defs=parse(
+            "[HX_U_CAP_13]\nName=CapWeapon\nRarity=Common\nEffect=Discount\nTargetModels=MTNK\n"
+            "ReloadBP=5000\nRangeAdd=1\nSplashAdd=1\nMultiTargetAdd=2\n"
+            "PassengerSlotsAdd=1\nPassengerWeaponBP=5000\nMoveFire=1\nSimultaneousFire=1\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_13");
+        const auto w=g.session.weapon(0,"MTNK");
+        CHECK(w.reloadBP==5000 && w.rangeAdd==1 && w.splashAdd==1 && w.multiTargetAdd==2 &&
+              w.passengerSlotsAdd==1 && w.passengerWeaponBP==5000 && w.moveFire && w.simultaneousFire);
+        const auto other=g.session.weapon(0,"GRIZZLY");
+        CHECK(other.reloadBP==10000 && other.rangeAdd==0 && other.passengerSlotsAdd==0 &&
+              !other.moveFire && !other.simultaneousFire);
+    }
 }
 void worldFacts() {
     using namespace hex;

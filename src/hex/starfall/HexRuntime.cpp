@@ -1570,6 +1570,11 @@ int buildLimit(const void* owner,void* ptr,int base) {
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
     if(seat<0) return base;
     auto* type=static_cast<TechnoTypeClass*>(ptr);
+    if(gDriver && gCatalog) {
+        const int bonus=gDriver->current().buildLimitBonus(hex::House(seat),type->ID,
+            hex::productTraits(categoryOf(type),productTags(seat,type)));
+        if(bonus>0 && base>=0 && base<INT_MAX-bonus) base+=bonus;
+    }
     if(gameCards.quota[seat]>0 && gameCards.reverseId[seat]==type->ID && base==INT_MAX) {
         const auto* h=gHouses[seat];
         const int made=type->WhatAmI()==AbstractType::InfantryType ?
