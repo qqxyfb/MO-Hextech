@@ -1,0 +1,11 @@
+diff --git a/src/runtime/CombatHooks.inc b/src/runtime/CombatHooks.inc
+--- a/src/runtime/CombatHooks.inc
++++ b/src/runtime/CombatHooks.inc
+@@ -614,6 +614,7 @@
+     if(alive(unit) && unit->IsOnMap && !unit->InLimbo && unit->WhatAmI()==AbstractType::Building &&
+        BuildingSpawn::supported(static_cast<BuildingClass*>(unit)->Type)) {
+         EntityWalls::built(static_cast<BuildingClass*>(unit));
++        HexRuntime::onBuildingProduced(unit);
+         capture("onbuilt",unit,nullptr,unit,unit,0);
+     }
+ }

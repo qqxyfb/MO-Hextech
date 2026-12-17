@@ -137,7 +137,9 @@ Catalog Catalog::parse(std::istream& ini) {
             "AuraModels","ExcludeAuraModels","AuraTags","ExcludeAuraTags",
             "AuraSourceModels","ExcludeAuraSourceModels","AuraSourceTags","ExcludeAuraSourceTags","AuraEnemy",
             "OnHitStatus","OnHitStatusValueBP","OnHitStatusDuration",
-            "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly"};
+            "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly",
+            "CompleteVeteran","CompleteFieldKind","CompleteFieldRadius","CompleteFieldDuration",
+            "CompleteFieldValueBP","CompleteFieldFriendly"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -267,6 +269,19 @@ Catalog Catalog::parse(std::istream& ini) {
         if (!c.onHitFieldKind.empty() &&
             (c.onHitFieldValueBP < 1 || c.onHitFieldRadius <= 0 || c.onHitFieldDuration <= 0))
             throw std::invalid_argument("Invalid OnHitField " + c.id);
+        if (f.count("CompleteVeteran") && f.at("CompleteVeteran") != "0" && f.at("CompleteVeteran") != "1")
+            throw std::invalid_argument("Invalid CompleteVeteran " + c.id);
+        c.completeVeteran = f["CompleteVeteran"] == "1";
+        c.completeFieldKind = f["CompleteFieldKind"];
+        if (f.count("CompleteFieldRadius")) c.completeFieldRadius = number("CompleteFieldRadius", f.at("CompleteFieldRadius"));
+        if (f.count("CompleteFieldDuration")) c.completeFieldDuration = number("CompleteFieldDuration", f.at("CompleteFieldDuration"));
+        if (f.count("CompleteFieldValueBP")) c.completeFieldValueBP = number("CompleteFieldValueBP", f.at("CompleteFieldValueBP"));
+        if (f.count("CompleteFieldFriendly") && f.at("CompleteFieldFriendly") != "0" && f.at("CompleteFieldFriendly") != "1")
+            throw std::invalid_argument("Invalid CompleteFieldFriendly " + c.id);
+        c.completeFieldFriendly = f["CompleteFieldFriendly"] == "1";
+        if (!c.completeFieldKind.empty() &&
+            (c.completeFieldValueBP < 1 || c.completeFieldRadius <= 0 || c.completeFieldDuration <= 0))
+            throw std::invalid_argument("Invalid CompleteField " + c.id);
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

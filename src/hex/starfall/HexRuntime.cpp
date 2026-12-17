@@ -564,6 +564,31 @@ static int lineOf(TechnoTypeClass* type) {
 }
 #include "ProductionTags.inc"
 #include "StatusFields.inc"
+static void handleProduced(TechnoClass* unit) {
+    if(!unit || !unit->Owner || !unit->GetTechnoType() || !gDriver || !gCatalog || gState!=State::Active) return;
+    const int seat=seatOf(unit->Owner);
+    if(seat<0) return;
+    auto* type=unit->GetTechnoType();
+    const auto category=categoryOf(type);
+    const auto traits=hex::productTraits(category,productTags(seat,type));
+    for(const auto& g:gDriver->current().view(hex::House(seat)).grants) {
+        if(!gCatalog->all().count(g.card)) continue;
+        const auto& card=gCatalog->at(g.card);
+        if(!card.completeVeteran && card.completeFieldKind.empty()) continue;
+        if(!card.target.matches(type->ID,traits)) continue;
+        if(card.completeVeteran && type->Trainable && unit->Veterancy.IsRookie())
+            unit->Veterancy.SetVeteran();
+        if(!card.completeFieldKind.empty()) {
+            const auto cell=unit->GetMapCoords();
+            if(cell.X>=0 && cell.Y>=0 && cell.X<=511 && cell.Y<=511)
+                addField(seat,card.completeFieldKind,cell,card.completeFieldRadius,
+                         card.completeFieldValueBP,card.completeFieldDuration,card.completeFieldFriendly);
+        }
+        if(traceEnabled) log("complete house="+std::to_string(seat)+" type="+std::string(type->ID)+
+            " veteran="+std::to_string(card.completeVeteran)+" field="+card.completeFieldKind);
+    }
+}
+
 static hex::Stats orderStats(int seat,TechnoTypeClass* type) {
     const int line=lineOf(type);
     return gDriver->current().query(hex::House(seat),categoryOf(type),type->ID,line>=0 ? &gRuns[seat][line] : nullptr,productTags(seat,type));
@@ -744,6 +769,7 @@ void applyStatsToEngine() {
                 const bool ground=category!=hex::Category::Aircraft && !type->Naval && !type->BalloonHover && !type->ConsideredAircraft && !type->JumpJet;
                 if(order.deploy(session.frame(),unit->IsOnMap && !unit->InLimbo && unit->Health>0,
                     ground?stats.rapidDeployFrames:0)) {
+                    handleProduced(unit);
                     auto& run=gRuns[mapped][lineOf(type)];
                     const bool combat=category==hex::Category::Vehicle && unit->IsArmed() &&
                         !static_cast<UnitTypeClass*>(type)->Harvester;
@@ -1552,6 +1578,9 @@ bool spyInfiltrationBlocked(const void* actorPtr,const void* buildingPtr) {
     if(!actor->Type->Infiltrate) return false;
     if(actor->Owner==building->Owner || actor->Owner->IsAlliedWith(building->Owner)) return false;
     return ownsEffect(building->Owner,hex::Effect::CaptureImmunity);
+}
+void onBuildingProduced(void* buildingPtr) {
+    handleProduced(static_cast<TechnoClass*>(buildingPtr));
 }
 bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
     if(gState!=State::Active || !gDriver || !gCatalog) return false;

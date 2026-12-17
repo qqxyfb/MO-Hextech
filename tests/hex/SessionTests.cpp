@@ -1857,6 +1857,19 @@ void capabilitiesSuite() {
         catch(const std::invalid_argument&) { failed=true; }
         CHECK(failed);
     }
+    { // 完工事件字段解析
+        auto defs=parse(
+            "[HX_U_CAP_16]\nName=CapComplete\nRarity=Common\nEffect=Discount\n"
+            "CompleteVeteran=1\nCompleteFieldKind=slow\nCompleteFieldRadius=2\n"
+            "CompleteFieldDuration=60\nCompleteFieldValueBP=8000\nCompleteFieldFriendly=0\n");
+        const auto& c=defs.at("HX_U_CAP_16");
+        CHECK(c.completeVeteran && c.completeFieldKind=="slow" && c.completeFieldRadius==2 &&
+              c.completeFieldDuration==60 && c.completeFieldValueBP==8000 && !c.completeFieldFriendly);
+        bool failed=false;
+        try { parse("[HX_U_CAP_17]\nName=CapBad2\nRarity=Common\nEffect=Discount\nCompleteFieldKind=slow\nCompleteFieldDuration=0\n"); }
+        catch(const std::invalid_argument&) { failed=true; }
+        CHECK(failed);
+    }
 }
 void worldFacts() {
     using namespace hex;

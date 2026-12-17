@@ -20,6 +20,7 @@ bool engineerCaptureBlocked(const void* actor,const void* building);
 bool spyInfiltrationBlocked(const void* actor,const void* building);
 bool crushBlocked(const void* victim,const void* crusher);
 bool damagePipelineActive();
+void onBuildingProduced(void* building);
 void onCombat(void* victim,void* attacker);
 void onDestroyed(void* victim,void* killer);
 void onMainLoop();

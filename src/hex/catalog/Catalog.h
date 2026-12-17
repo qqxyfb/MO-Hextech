@@ -112,6 +112,13 @@ struct Card {
     int onHitFieldDuration = 0;      // 区域场持续（帧）
     int onHitFieldValueBP = 10000;   // 区域场倍率（基点）
     bool onHitFieldFriendly = false; // 区域场影响己方（默认敌方）
+    // P1 完工事件
+    bool completeVeteran = false;    // 生产完成时设为老兵
+    Id completeFieldKind;            // 生产完成时生成区域场 kind
+    int completeFieldRadius = 0;
+    int completeFieldDuration = 0;
+    int completeFieldValueBP = 10000;
+    bool completeFieldFriendly = false;
 };
 
 class Catalog {
