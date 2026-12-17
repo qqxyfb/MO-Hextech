@@ -3,6 +3,7 @@ struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
     bool station=false;
     int docksAdded=0;
+    bool paladinReady=false;
     hex::runtime::SpareCharge reserve;
     CellStruct source{};
     int warpKind=0;

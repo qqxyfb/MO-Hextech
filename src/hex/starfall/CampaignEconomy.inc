@@ -129,7 +129,12 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     }
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
         // The license bypasses native prerequisites. Still require the actual Allied factory.
-        if(id=="CMIN" || id=="UMIN" || id=="AHVYBOT" || id=="PANTHER" || id=="SNIPE") {
+        if(id=="PANTHER") {
+            for(auto* b:gHouses[seat]->Buildings)
+                if(b && b->Type && hex::runtime::paladinFactory(true,b->Type->ID,operational(b))) return true;
+            return false;
+        }
+        if(id=="CMIN" || id=="UMIN" || id=="AHVYBOT" || id=="SNIPE") {
             if(id=="SNIPE" && !gT2[seat]) return false;
             for(auto* b:gHouses[seat]->Buildings)
                 if(operational(b) && std::string_view(b->Type->ID)==(id=="SNIPE"?"GAPILE":"GAWEAP")) return true;

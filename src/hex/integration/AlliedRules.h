@@ -4,6 +4,14 @@
 #include <string_view>
 
 namespace hex::runtime {
+inline bool alliedAirfield(std::string_view id) { return id=="GAAIRC" || id=="GAHPAD"; }
+inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy) {
+    if(native!=4 || (current!=4 && current!=8)) return current;
+    return granted || overflowBusy ? 8 : 4;
+}
+inline bool paladinFactory(bool license,std::string_view factory,bool operational) {
+    return license && factory=="GAWEAP" && operational;
+}
 inline bool alliedMiner(std::string_view id) {
     return id=="CMIN" || id=="CMON" || id=="UMIN" || id=="UMINW" || id=="UMON";
 }

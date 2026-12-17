@@ -277,6 +277,36 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
 }
 struct Reflection {hex::Key source,target;int damage;};
 static std::vector<Reflection> reflected;
+// Only the coordinate table is shared. Never change NumberOfDocks on the
+// building type: other players and new buildings must keep four links.
+static int updateRunway(BuildingClass* b,bool granted) {
+    auto* type=b->Type;
+    auto& links=b->RadioLinks;
+    auto& offsets=type->DockingOffsets;
+    const int old=links.Capacity;
+    if(type->NumberOfDocks!=4 || (old!=4 && old!=8) || !links.Items) return 0;
+    bool busy=false;
+    for(int i=4;i<old;++i) busy|=links.Items[i]!=nullptr;
+    const int target=hex::runtime::runwayCapacity(type->NumberOfDocks,old,granted,busy);
+    if(target!=old) {
+        if(target==8) {
+            if(offsets.Capacity<4 || !offsets.Items) return 0;
+            if(offsets.Capacity<8) {
+                if(!offsets.SetCapacity(8,nullptr)) return 0;
+                for(int i=0;i<4;++i) {
+                    offsets.Items[4+i]=offsets.Items[i];
+                    offsets.Items[4+i].X+=128;
+                    offsets.Items[4+i].Y-=128;
+                }
+            }
+        }
+        // Preserve docked aircraft and radio reservations during expansion.
+        if(!links.SetCapacity(target,nullptr)) return 0;
+        for(int i=old;i<target;++i) links.Items[i]=nullptr;
+        log("runway id="+std::to_string(b->UniqueID)+" links="+std::to_string(links.Capacity));
+    }
+    return granted && links.Capacity==8 ? 4 : 0;
+}
 static void processPowers(hex::Frame now) {
     tickZones(now);
     resolveSecondaryHits();
@@ -293,7 +323,24 @@ static void processPowers(hex::Frame now) {
     for(size_t h=0;h<gHouses.size();++h) {
         auto* owner=gHouses[h];
         auto& a=alliedSeats[h];
-        if(a.cards.empty()) continue;
+        if(a.cards.empty() && !a.docksAdded && !a.paladinReady) {
+            bool expanded=false;
+            for(auto* b:owner->Buildings) if(operational(b) && b->RadioLinks.Capacity==8 &&
+                hex::runtime::alliedAirfield(b->Type->ID)) {expanded=true;break;}
+            if(!expanded) continue;
+        }
+        if(a.has("HX_EU_INF_11") || a.paladinReady) {
+            auto* tank=UnitTypeClass::Find("PANTHER");
+            const bool ready=tank && cardLicense(int(h),tank);
+            if(ready!=a.paladinReady) {
+                a.paladinReady=ready;
+                Research::Detail::installBuildLimitChecks();
+                owner->RecheckTechTree=true;
+                if(ready && owner->IsCurrentPlayer() && SidebarClass::Instance.AddCameo(AbstractType::UnitType,tank->ArrayIndex))
+                    SidebarClass::Instance.RepaintSidebar(1);
+                log("paladin house="+std::to_string(h)+" ready="+std::to_string(ready));
+            }
+        }
         if(a.has("HX_US_SAT_20")) for(auto* sw:owner->Supers)
             if(sw && sw->Type && std::string_view(sw->Type->ID)=="MercurySpecial")
                 a.reserve.advance(sw->IsPresent,sw->IsReady && !sw->IsSuspended && !owner->HasLowPower(),mercuryPeriod(sw,int(h)));
@@ -308,18 +355,25 @@ static void processPowers(hex::Frame now) {
                     sw->SetOnHold(false);
             }
         }
-        int purifiers=0,airports=0;
+        int purifiers=0,extraDocks=0,baseDocks=0;
         bool station=false;
         for(auto* b:owner->Buildings) if(operational(b)) {
             if(std::string_view(b->Type->ID)=="GAOREP" && !b->Deactivated) ++purifiers;
-            if(std::string_view(b->Type->ID)=="GAAIRC" || std::string_view(b->Type->ID)=="GAHPAD") ++airports;
+            if(b->Type->Helipad) baseDocks+=b->Type->NumberOfDocks;
+            if(hex::runtime::alliedAirfield(b->Type->ID))
+                extraDocks+=updateRunway(b,a.has("HX_A_AIR_12"));
             if(std::string_view(b->Type->ID)=="GAAIRC")
                 for(auto* upgrade:b->Upgrades) if(upgrade && std::string_view(upgrade->ID)=="GAAIRC_D") station=true;
         }
         if(a.has("HX_A_AIR_12") || a.docksAdded) {
-            int wanted=a.has("HX_A_AIR_12")?4*airports:0;
-            owner->AirportDocks=std::max(0,owner->AirportDocks-a.docksAdded)+wanted;
-            a.docksAdded=wanted;
+            // The engine can rebuild the house total from the native building types.
+            const int total=baseDocks+extraDocks;
+            if(owner->AirportDocks!=total || a.docksAdded!=extraDocks) {
+                owner->AirportDocks=total;
+                a.docksAdded=extraDocks;
+                owner->RecheckTechTree=true;
+                log("runway house="+std::to_string(h)+" capacity="+std::to_string(total));
+            }
         }
         if(a.has("HX_US_ABN_03")) {
             for(auto* sw:owner->Supers) {

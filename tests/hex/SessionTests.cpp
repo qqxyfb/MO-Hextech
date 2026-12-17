@@ -1857,6 +1857,13 @@ void alliedSuite() {
         CHECK(g.session.queryPower(0,"ChronoSphereSpecial").durationBP==10000);
     }
     using namespace runtime;
+    CHECK(paladinFactory(true,"GAWEAP",true));
+    CHECK(!paladinFactory(false,"GAWEAP",true) && !paladinFactory(true,"GAWEAP",false));
+    CHECK(!paladinFactory(true,"GAHPAD",true));
+    CHECK(alliedAirfield("GAAIRC") && alliedAirfield("GAHPAD") && !alliedAirfield("GAWEAP"));
+    CHECK(runwayCapacity(4,4,true,false)==8 && runwayCapacity(4,8,true,true)==8);
+    CHECK(runwayCapacity(4,4,false,false)==4 && runwayCapacity(4,8,false,true)==8);
+    CHECK(runwayCapacity(4,8,false,false)==4 && runwayCapacity(6,6,true,false)==6);
     CHECK(runwayLicense("STORM","USA",false,false));
     CHECK(!runwayLicense("STORM","EU",true,true));
     CHECK(runwayLicense("ORCA","EU",false,false));
