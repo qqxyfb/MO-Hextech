@@ -21,5 +21,6 @@
 | 0018 | 建筑完工回调接入通用完工事件（CompleteVeteran/CompleteField/CompletePassengers） |
 | 0019 | 武器装填与射程接入 WeaponStats（ReloadBP/RangeAdd） |
 | 0020 | 复用 Starfall 弹头发射、引爆、销毁与直接范围爆炸回调，按来源席位生成冷冻云 |
+| 0021 | 对接盟军武器选择、附加射击、爆炸半径、死亡派生、技能释放与安全传送，按席位读取效果 |
 
 0003 模块裁剪尚未采用。0009 工时补丁在实机中未出现预期调用，已移除。当前由 [HexRuntime.cpp](../src/hex/starfall/HexRuntime.cpp) 处理原生生产阶段计时。不要再叠加旧工时补丁。
