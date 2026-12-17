@@ -23,7 +23,7 @@ CardSession::Exchanges CardSession::exchanges(const HouseState& p,Effect effect,
         if (ascend) {result.push_back({pool[i]});continue;}
         probe.grants.push_back({0,pool[i],frame_});
         for (size_t j=i+1;j<pool.size();++j)
-            if (legal(probe,rules_->at(pool[j]),facts)) result.push_back({pool[i],pool[j]});
+            if (freeChoiceAllowed(probe,rules_->at(pool[j]),facts)) result.push_back({pool[i],pool[j]});
         probe.grants.pop_back();
     }
     return result;
@@ -570,13 +570,12 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
         }
     }
     const auto* dv=grantOf(p,Effect::DoubleVein);
-    const auto* ore=grantOf(p,Effect::OrePrice);
     const auto generic=query(h,Category::Other);
     for(const auto& u:facts.unloads) {
         if(u.baseValue<=0) continue;
-        if(ore) out.cashDelta[h]+=int64_t(u.baseValue)*paramsOf(p,*ore).v1/10000;
-        if(generic.genericOrePriceBP!=10000)
-            out.cashDelta[h]+=int64_t(u.baseValue)*(generic.genericOrePriceBP-10000)/10000;
+        // Multiply independent mining bonuses before rounding the unloading payment.
+        const auto oreBP=int64_t(generic.orePriceBP)*generic.genericOrePriceBP/10000;
+        out.cashDelta[h]+=int64_t(u.baseValue)*(oreBP-10000)/10000;
         if(!dv || !u.full) continue;
         const auto& pr=paramsOf(p,*dv);
         auto& n=u.miner?p.fullLoads[u.miner]:p.veinCount;

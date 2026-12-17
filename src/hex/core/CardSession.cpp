@@ -85,7 +85,7 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
         for(const auto& id:facts->copyable) {
             if(!rules_->all().count(id)) continue;
             const auto& c=rules_->at(id);
-            if(!copyableEffect(c.effect) || !freeChoiceAllowed(p,c,facts,true)) continue;
+            if(!copyableEffect(c.effect) || !freeChoiceAllowed(p,c,facts)) continue;
             if(std::find(result.begin(),result.end(),id)!=result.end()) continue;
             result.push_back(id);
         }
@@ -97,7 +97,7 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
             const auto& c=rules_->at(id);
             if(c.rarity==Rarity::Prismatic || !revocable(c.effect) ||
                c.effect==Effect::SuperweaponPrep || c.effect==Effect::SuperweaponResearch ||
-               !freeChoiceAllowed(p,c,facts,true) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
+               !freeChoiceAllowed(p,c,facts) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
             result.push_back(id);
         }
         return result;

@@ -981,6 +981,17 @@ void draftOps() {
         prereq.facts[0].copyable={"HX_U_ECO_11"};
         CHECK(prereq.session.choicesFor(0,"HX_U_STR_17",&prereq.facts[0]).size()==1);
         CHECK(prereq.session.choicesFor(0,"HX_U_STR_25",&prereq.facts[0]).size()==1);
+        Match eu; eu.sides={0}; eu.factions={"Allied"}; eu.subfactions={"EU"};
+        Game copy(eu);
+        auto& facts=copy.facts[0];
+        facts.mirrorable=facts.copyable={"HX_US_ARM_01","HX_EU_ARM_01","HX_A_ECO_01"};
+        const std::vector<Id> eligible={"HX_EU_ARM_01","HX_A_ECO_01"};
+        Match soviet; soviet.sides={1}; soviet.factions={"Soviet"};
+        Game other(soviet);
+        for(auto card:{"HX_U_STR_25","HX_U_STR_17"}) {
+            CHECK(copy.session.choicesFor(0,card,&facts)==eligible);
+            CHECK(other.session.choicesFor(0,card,&facts).empty());
+        }
         Match foehn; foehn.houses=1; foehn.sides={3};
         Game f(foehn,subset({"HX_U_UNI_07","HX_U_STR_25"}));
         f.facts[0].copyable={"HX_U_UNI_07"};
@@ -1040,6 +1051,14 @@ void draftOps() {
         g.pickTargets("HX_U_STR_17",{"HX_U_ARM_10"});
         CHECK(g.state().grants.size()==3 && g.state().grants.back().card=="HX_U_ARM_10");
         CHECK(g.session.query(0,Category::Vehicle).speedBP==12500);
+    }
+    { // 第二张奖励的前置是刚丢弃的卡，自由选择仍应允许这对奖励。
+        Game g({},parse(section("HX_U_DRF_10")+section("HX_U_STR_18")+
+            "[HX_U_A]\nName=A\nRarity=Common\nEffect=Data\n"
+            "[HX_U_B]\nName=B\nRarity=Common\nEffect=Data\n"
+            "[HX_U_C]\nName=C\nRarity=Common\nEffect=Data\nPrereq=HX_U_A\n"));
+        initPick(g,"HX_U_A");
+        CHECK(g.session.choicesFor(0,"HX_U_STR_18",&g.facts[0])==std::vector<Id>{"HX_U_A"});
     }
     { // 孤注一掷：弃一张普通卡换两张同品质兼容卡
         Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_03","HX_U_DRF_10","HX_U_STR_18"}));
@@ -1672,6 +1691,8 @@ void standaloneSuite() {
         Catalog isolated=catalog;
         isolated.restrictTo([&](const Card& x){return x.id=="HX_U_STR_25" || x.id==c.id;});
         Match m; m.houses=1; m.seed=1;
+        if(c.pool.rfind("Faction:",0)==0) m.factions={c.pool.substr(8)};
+        if(c.pool.rfind("SubFaction:",0)==0) m.subfactions={c.pool.substr(11)};
         Game g(m,isolated);
         g.step(); g.open();
         const auto& first=g.state().offer.choices;
@@ -1951,6 +1972,13 @@ void capabilitiesSuite() {
             initPick(g,"HX_A_ECO_01");
             g.facts[0].unloads.push_back({1000,true});
             CHECK(g.step().cashDelta[0]==120);
+        }
+        {
+            Game g(allied,subset({"HX_U_ECO_01","HX_A_ECO_01"}));
+            initPick(g,"HX_U_ECO_01");
+            g.act(Operation::Buy,1); g.open(); g.pick("HX_A_ECO_01");
+            g.facts[0].unloads.push_back({1000,true});
+            CHECK(g.step().cashDelta[0]==568);
         }
         {
             Game g(allied,subset({"HX_A_IFV_03"}));

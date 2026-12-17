@@ -319,7 +319,7 @@ private:
     std::vector<Id> targetsFor(const HouseState&, Effect, const Facts*) const;
     bool modeAllowed(Effect e) const;
     bool poolAllows(const HouseState&, const Card&) const;
-    bool freeChoiceAllowed(const HouseState&, const Card&, const Facts* = nullptr, bool ignorePool = false) const;
+    bool freeChoiceAllowed(const HouseState&, const Card&, const Facts* = nullptr) const;
     std::vector<Id> commonGrantPool(const HouseState&, const Facts*, const Id& exclude = {}) const;
     void tick(House, const Facts&, Report&);
     bool validState() const;

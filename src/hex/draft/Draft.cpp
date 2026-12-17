@@ -66,9 +66,9 @@ bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     return false;
 }
 
-bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*,bool ignorePool) const {
+bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*) const {
     if (c.deferred || !sideAllows(c.effect,p.side) || !modeAllowed(c.effect)) return false;
-    if (!ignorePool && !poolAllows(p,c)) return false;
+    if (!poolAllows(p,c)) return false;
     for (const auto& g : p.grants) {
         if (g.card == c.id) return false;
         const auto& o = rules_->at(g.card);
