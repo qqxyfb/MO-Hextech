@@ -123,6 +123,7 @@ struct Card {
     // P2 主动技能入口
     Id activeSkill;                  // 主动技能标识（空=无）
     int activeCooldown = 0;          // 冷却帧数
+    Id completeUpgrade;              // 建筑完工时自动安装的升级建筑类型 ID
 };
 
 class Catalog {

@@ -140,7 +140,7 @@ Catalog Catalog::parse(std::istream& ini) {
             "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly",
             "CompleteVeteran","CompleteFieldKind","CompleteFieldRadius","CompleteFieldDuration",
             "CompleteFieldValueBP","CompleteFieldFriendly","CompletePassengers",
-            "ActiveSkill","ActiveCooldown"};
+            "ActiveSkill","ActiveCooldown","CompleteUpgrade"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -290,6 +290,7 @@ Catalog Catalog::parse(std::istream& ini) {
             throw std::invalid_argument("Invalid ActiveCooldown " + c.id);
         if (c.activeSkill.empty() && c.activeCooldown != 0)
             throw std::invalid_argument("ActiveCooldown requires ActiveSkill " + c.id);
+        c.completeUpgrade = f["CompleteUpgrade"];
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

@@ -606,6 +606,26 @@ static void handleProduced(TechnoClass* unit) {
                 addField(seat,card.completeFieldKind,cell,card.completeFieldRadius,
                          card.completeFieldValueBP,card.completeFieldDuration,card.completeFieldFriendly);
         }
+        if(!card.completeUpgrade.empty() && unit->WhatAmI()==AbstractType::Building) {
+            auto* host=static_cast<BuildingClass*>(unit);
+            auto* upgradeType=BuildingTypeClass::Find(card.completeUpgrade.c_str());
+            if(upgradeType) {
+                bool present=false; int slot=-1;
+                for(int i=0;i<3;++i) {
+                    if(host->Upgrades[i]==upgradeType) present=true;
+                    else if(!host->Upgrades[i] && slot<0) slot=i;
+                }
+                if(!present && slot>=0) {
+                    host->Upgrades[slot]=upgradeType;
+                    if(host->UpgradeLevel<3) ++host->UpgradeLevel;
+                    unit->Owner->RecheckPower=true;
+                    unit->Owner->RecheckTechTree=true;
+                    unit->MarkForRedraw();
+                    if(traceEnabled) log("complete upgrade house="+std::to_string(seat)+" host="+std::string(type->ID)+
+                        " upgrade="+card.completeUpgrade+" slot="+std::to_string(slot));
+                }
+            }
+        }
         if(traceEnabled) log("complete house="+std::to_string(seat)+" type="+std::string(type->ID)+
             " veteran="+std::to_string(card.completeVeteran)+" field="+card.completeFieldKind);
     }

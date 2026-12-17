@@ -36,8 +36,15 @@ inline std::vector<Id> orderedCards(const Catalog& catalog) {
     return ids;
 }
 inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nullptr) {
-    if(!cmd.sequence || !valid(cmd.op,cmd.argument) ||
-       cmd.targetX!=-1 || cmd.targetY!=-1) return {};
+    if(!cmd.sequence || !valid(cmd.op,cmd.argument)) return {};
+    if(cmd.op==Operation::Activate) {
+        if(!cmd.targets.empty() || (cmd.targetX==-1)!=(cmd.targetY==-1) ||
+           cmd.targetX < -1 || cmd.targetX > 511 || cmd.targetY < -1 || cmd.targetY > 511) return {};
+        const Key token=cmd.targetX<0?0:Key(cmd.targetX+1);
+        const Key version=cmd.targetX<0?0:Key(cmd.targetY+1);
+        return Packet{tag|(Key(cmd.op)<<4)|cmd.argument,cmd.sequence,token,version};
+    }
+    if(cmd.targetX!=-1 || cmd.targetY!=-1) return {};
     if(cmd.targets.size()>2 || (!cmd.targets.empty() && cmd.op!=Operation::Pick)) return {};
     Key token=cmd.token, version=cmd.version;
     if(!cmd.targets.empty()) {
@@ -82,6 +89,13 @@ struct Sync {
         if(!valid(op,arg)) return false;
         const unsigned count=(p.code>>8)&3;
         if(count>2 || (count && (!catalog || op!=Operation::Pick))) return false;
+        if(op==Operation::Activate) {
+            if(count || (p.token==0)!=(p.version==0) || p.token>512 || p.version>512) return false;
+            for(const auto& c:inbox) if(c.house==seat) return false;
+            inbox.push_back({seat,p.sequence,op,0,0,arg,{},
+                             p.token?int(p.token)-1:-1,p.token?int(p.version)-1:-1});
+            return true;
+        }
         if(count==1 && ((p.token>>22) || (p.version>>24))) return false;
         if(count==2 && ((p.token>>22) || (p.version>>30))) return false;
         std::vector<Id> targets;

@@ -186,6 +186,8 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     }
     if (c.op == Operation::Activate) {
         if (c.argument < 1 || c.argument > 3) return Result::Invalid;
+        if ((c.targetX == -1) != (c.targetY == -1) ||
+            c.targetX < -1 || c.targetX > 511 || c.targetY < -1 || c.targetY > 511) return Result::Invalid;
         std::vector<const Card*> active;
         for (const auto& g : p.grants) {
             const auto& card = rules_->at(g.card);

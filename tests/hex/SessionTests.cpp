@@ -1907,6 +1907,28 @@ void capabilitiesSuite() {
         catch(const std::invalid_argument&) { failed=true; }
         CHECK(failed);
     }
+    { // 目标型主动技能：核心坐标校验与联机编码
+        auto defs=parse("[HX_U_CAP_22]\nName=CapSkillT\nRarity=Common\nEffect=Discount\nActiveSkill=Freeze\nActiveCooldown=100\n");
+        Game g({},defs);
+        initPick(g,"HX_U_CAP_22");
+        Intent cmd{0,g.state().lastSequence+1,Operation::Activate,0,0,1,{},10,20};
+        auto r=g.step({cmd});
+        CHECK(r.results[0].second==Result::Ok && r.events.size()==1 &&
+              r.events[0].kind=="ActiveSkill" && r.events[0].x==10 && r.events[0].y==20);
+        Intent bad{0,g.state().lastSequence+1,Operation::Activate,0,0,1,{},10,-1};
+        CHECK(g.step({bad}).results[0].second==Result::Invalid);
+        const auto packet=hex::net::encode({0,1,Operation::Activate,0,0,1,{},10,20});
+        CHECK(packet);
+        hex::net::Sync sync; sync.humans=1; sync.received=1;
+        HouseState state; state.lastSequence=0;
+        CHECK(sync.accept(0,*packet,state) && sync.inbox.size()==1 &&
+              sync.inbox[0].targetX==10 && sync.inbox[0].targetY==20);
+        CHECK(!hex::net::encode({0,1,Operation::Activate,0,0,1,{},10,-1}));
+    }
+    { // 建筑完工自动升级字段解析
+        auto defs=parse("[HX_U_CAP_23]\nName=CapUpgrade\nRarity=Common\nEffect=Discount\nCompleteUpgrade=GAPOWRUP\n");
+        CHECK(defs.at("HX_U_CAP_23").completeUpgrade=="GAPOWRUP");
+    }
 }
 void worldFacts() {
     using namespace hex;
