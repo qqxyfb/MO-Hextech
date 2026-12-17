@@ -130,12 +130,8 @@ universal, = DOCS.glob('11_*.md')
 tactics = re.findall(r'^\|(B\d\d)\|[^|]+\|[^|]+\|[1-9]\d*\|[1-9]\d*\|[1-9]\d*\|$',
                      universal.read_text('utf-8').replace(' ', ''), re.M)
 require(len(tactics) == len(set(tactics)) == 8, tactics)
-body = {v[2]: v[4] for v in cards.values() if v[0] == 11 and v[-1] == '普通'}
-appendix = universal.read_text('utf-8').split('## 附录 A')[-1]
-entries = [re.sub(r'[*` ]', '', line).strip('|').split('|')
-           for line in appendix.splitlines() if line.startswith('|')][2:]
-require(len(entries) == len(body) and {name: effect for name, effect, upgrade in entries if upgrade} == body,
-        'appendix A must match the ordinary pool')
+require('Upgrade' not in (DOCS.parent / 'config' / 'HEXCore.ini').read_text('utf-8'),
+        'upgrade fields are removed from card config')
 checks = 0
 for tier in 'CRP':
     for width in (3, 4):

@@ -43,9 +43,7 @@ struct Card {
     Id group, branch, evolves;      // ExcludeGroup 首项、推荐来源、被替换来源
     std::vector<Id> groups;         // ExcludeGroup（可多个）
     std::vector<Id> all, any, exclude;
-    Params base;                    // 原效果参数
-    Params up;                      // 升级后参数
-    bool upgradable = false;        // 附录 A 有升级项
+    Params base;                    // 效果参数（不再有升级版）
 };
 
 class Catalog {

@@ -4,13 +4,15 @@
 
 ## 构建和复测
 
-在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、worldfacts、save、replay、integration、runtime、panel。`worldfacts` 带第四个参数时回放实机录制：`.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini HEXCore.facts`（校验每段 `D` 摘要与影子会话一致）。CMake 入口见[根目录说明](../../README.md)。
+在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、worldfacts、save、replay、integration、runtime、panel、standalone。`worldfacts` 带第四个参数时回放实机录制：`.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini HEXCore.facts`（校验每段 `D` 摘要与影子会话一致）。CMake 入口见[根目录说明](../../README.md)。
 
 ## 开发规则
 
 - 新增或修改通用卡效果必须同时覆盖单机与联机，不得只实现单机：核心效果、运行时按席位执行、联机命令/事件同步、`NetworkDraft` 可用性以及 `network` 联机回归用例一并提交。
 - 联机目录必须与本地阵营无关，保证双方卡池指纹一致；阵营限定改由核心 `sideAllows` 按席位判定。
 - 超武权柄随机到已持有的超武时不自动跳过，本次不重复授予。
+- **不再支持升级系统**：禁止 `Upgrade*`、`upgradable`、`upgraded`、升星与升级预留字段；每张卡只有一套基础参数。
+- **前置只影响抽取**：`Prereq`/`PrereqAny`/`EvolveFrom`/`BranchOf` 仅用于发牌资格与推荐权重；自由选择忽略前置/任选/进化来源，但保留互斥组、直接互斥、阵营限制与模式限制。效果处理器不得假定前置卡存在或读取其参数；后置卡必须独立完整、以增量或显式替换方式扩展。新增可被动授予卡须通过 `standalone` 孤立运行测试。
 
 ## 从一局开始
 
@@ -41,7 +43,7 @@ void firstFrame(hex::WorldPort& world) {
 
 ## 首版范围
 
-- 62 张通用卡全部有固定处理器，数值与升级在 [HEXCore.ini](../../config/HEXCore.ini)，升级结算遵循 11 号 §6.1（海克斯大师 > 海克斯补给自带升级 > 卡牌精炼预留；海克斯直觉只补差额）。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*/Upgrade*` 参数。尚未加入阵营池映射、时机权重、落后升档和八种主战术的原生执行。
+- 62 张通用卡全部有固定处理器，数值在 [HEXCore.ini](../../config/HEXCore.ini)（无升级字段）；选牌卡效果与自由选择规则见 11 号 §6.1、§7。INI 支持品质、权重、开局优先、推荐、硬前置、任选、互斥组/直接互斥、进化、暂缓标记与 `Value*` 参数。尚未加入阵营池映射、时机权重、落后升档和八种主战术的原生执行。
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、升级标记、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
 - 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 登记 62 种处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
 - [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。N1 使用主阵营统一 T2（[TechNodes.h](integration/TechNodes.h)：盟军 `ALLT2` 展开为 `GAMERC/GASCEA/GASCPF` 任一，苏军 `NARADR`，厄普西隆 `YAPSIS`，焚风 `FACLDP`），卡片解锁与购买①共用。时间节拍为 9:00 / 20:00 / 30:00（8100 / 18000 / 27000 帧）。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车、区域维修与侦察。其他未接入事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。

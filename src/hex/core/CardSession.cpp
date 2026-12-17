@@ -54,14 +54,8 @@ const Grant* CardSession::grantOf(const HouseState& p, Effect effect) const {
     return nullptr;
 }
 
-const Params& CardSession::paramsOf(const HouseState& p, const Grant& g) const {
-    const auto& c = rules_->at(g.card);
-    return upgraded(p, g) ? c.up : c.base;
-}
-
-bool CardSession::upgraded(const HouseState& p, const Grant& g) const {
-    const auto& c = rules_->at(g.card);
-    return c.upgradable && (p.master || g.upgraded);
+const Params& CardSession::paramsOf(const HouseState&, const Grant& g) const {
+    return rules_->at(g.card).base;
 }
 
 bool CardSession::revocable(Effect e) const {
@@ -88,49 +82,18 @@ bool CardSession::canRemove(const HouseState& p, const Grant& g) const {
     return true;
 }
 
-bool CardSession::hasFutureCommon(const HouseState& p) const {
-    static constexpr Source slots[] = {Source::Initial, Source::Time1, Source::N1, Source::Buy1};
-    if (p.master) return false;
-    bool future=false;
-    for (auto s : slots)
-        if (!(match_.noBases && s==Source::N1) && !(p.used & (1u << unsigned(s)))) future=true;
-    for (const auto& t : p.queue)
-        if (t.rarity == Rarity::Common && t.source!=Source::Supply) future=true;
-    if (!future) return false;
-    for (const auto& entry:rules_->all()) {
-        const auto& c=entry.second;
-        if (c.rarity==Rarity::Common && c.upgradable && legal(p,c)) return true;
-    }
-    return false;
-}
-
-std::vector<Id> CardSession::upgradeTargets(const HouseState& p) const {
-    std::vector<Id> ids;
-    for (const auto& g : p.grants) {
-        const auto& c = rules_->at(g.card);
-        if (c.rarity!=Rarity::Common || !c.upgradable || upgraded(p, g)) continue;
-        bool evolved = false;
-        for (const auto& o : p.grants)
-            if (rules_->at(o.card).evolves == g.card) evolved = true;
-        if (!evolved) ids.push_back(g.card);
-    }
-    return ids;
-}
-
 std::vector<Id> CardSession::choicesFor(House h,const Id& id,const Facts* facts) const {
     return targetsFor(players_.at(h),rules_->at(id).effect,facts);
 }
 
 std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const Facts* facts) const {
-    if (effect==Effect::FateReforge || effect==Effect::CardRefine) return upgradeTargets(p);
     std::vector<Id> result;
     if(effect==Effect::T4Trial && facts) return facts->t4Options;
     if(effect==Effect::CardCopy && facts) {
         for(const auto& id:facts->copyable) {
             if(!rules_->all().count(id)) continue;
             const auto& c=rules_->at(id);
-            if(!copyableEffect(c.effect)) continue;
-            if(std::any_of(p.grants.begin(),p.grants.end(),[&](const Grant& g){return g.card==id;})) continue;
+            if(!copyableEffect(c.effect) || !freeChoiceAllowed(p,c,facts)) continue;
             if(std::find(result.begin(),result.end(),id)!=result.end()) continue;
             result.push_back(id);
         }
@@ -142,8 +105,28 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
             const auto& c=rules_->at(id);
             if(c.rarity==Rarity::Prismatic || !revocable(c.effect) ||
                c.effect==Effect::SuperweaponPrep || c.effect==Effect::SuperweaponResearch ||
-               !legal(p,c,facts) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
+               !freeChoiceAllowed(p,c,facts) || std::find(result.begin(),result.end(),id)!=result.end()) continue;
             result.push_back(id);
+        }
+        return result;
+    }
+    if(effect==Effect::CardRefine) {
+        for(const auto& entry:rules_->all()) {
+            const auto& c=entry.second;
+            if(c.rarity!=Rarity::Common || !copyableEffect(c.effect)) continue;
+            if(!freeChoiceAllowed(p,c,facts)) continue;
+            result.push_back(c.id);
+        }
+        return result;
+    }
+    if(effect==Effect::FateReforge) {
+        for(const auto& g:p.grants) {
+            const auto& c=rules_->at(g.card);
+            if(c.rarity!=Rarity::Common || !canRemove(p,g)) continue;
+            HouseState probe=p;
+            probe.grants.erase(std::remove_if(probe.grants.begin(),probe.grants.end(),
+                [&](const Grant& x){return x.id==g.id;}),probe.grants.end());
+            if(!commonGrantPool(probe,facts,g.card).empty()) result.push_back(g.card);
         }
         return result;
     }
@@ -161,22 +144,8 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
 bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent& cmd, const Facts& facts) const {
     switch(c.effect) {
     case Effect::FateReforge: case Effect::CardRefine:
-    case Effect::FateAscension: case Effect::AllIn: {
-        const auto eligible=targetsFor(p,c.effect,&facts);
-        if (cmd.targets.empty())
-            return c.effect==Effect::CardRefine && eligible.empty() && hasFutureCommon(p);
-        const size_t limit=c.effect==Effect::FateReforge ? size_t(std::clamp(c.base.v1,1,2)) : 1;
-        if (cmd.targets.size()>limit) return false;
-        std::set<Id> unique;
-        for (const auto& t:cmd.targets)
-            if (!unique.insert(t).second || std::find(eligible.begin(),eligible.end(),t)==eligible.end()) return false;
-        return true;
-    }
-    case Effect::MirrorProtocol: {
-        const auto options=targetsFor(p,c.effect,&facts);
-        return cmd.targets.size()==1 && std::find(options.begin(),options.end(),cmd.targets.front())!=options.end();
-    }
-    case Effect::CardCopy: {
+    case Effect::FateAscension: case Effect::AllIn:
+    case Effect::MirrorProtocol: case Effect::CardCopy: {
         const auto options=targetsFor(p,c.effect,&facts);
         return cmd.targets.size()==1 && std::find(options.begin(),options.end(),cmd.targets.front())!=options.end();
     }
@@ -269,8 +238,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
             return Result::Ok;
         }
         if (!validTargets(p, card, c, facts)) return Result::Invalid;
-        const bool supply = p.offer.supply;
-        grantCard(c.house, id, supply, c, facts, out);
+        grantCard(c.house, id, c, facts, out);
     } else {
         if (!c.targets.empty() || (c.targetX == -1) != (c.targetY == -1)) return Result::Invalid;
         activateTactic(c.house, id, c.targetX, c.targetY, out);

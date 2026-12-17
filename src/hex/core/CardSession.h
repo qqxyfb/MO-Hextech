@@ -62,12 +62,10 @@ struct Grant {
     Key id;
     Id card;
     Frame start;
-    bool upgraded = false;
 };
 struct Offer {
     Key version = 0;
     std::vector<Id> choices;
-    bool supply = false;   // 海克斯补给：候选仅限可升级普通卡，选中即升级
 };
 struct PendingBlast {
     Frame due = 0;
@@ -88,8 +86,6 @@ struct HouseState {
     std::vector<Frame> debtExpiry;
     Id previousTactic;
     // 通用卡架构扩展状态
-    bool master = false;              // 海克斯大师：所有普通卡按升级后结算
-    bool refineReserve = false;       // 卡牌精炼：下一张可升级普通卡预留升级
     bool chosenUsed = false;          // 天选之子：每局一次
     bool cardCopyUsed = false;        // 万象摹本：每局一次，本卡不进入手牌
     unsigned intuitionGranted = 0;    // 海克斯直觉已赠送的重抽次数
@@ -233,7 +229,6 @@ public:
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
     bool enabled() const { return !players_.empty(); }
-    bool canReserve(House h) const {return hasFutureCommon(players_.at(h));}
     void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
@@ -249,14 +244,13 @@ private:
     bool owns(const HouseState&, Effect) const;
     const Grant* grantOf(const HouseState&, Effect) const;
     const Params& paramsOf(const HouseState&, const Grant&) const;
-    bool upgraded(const HouseState&, const Grant&) const;
     bool legal(const HouseState&, const Card&, const Facts* = nullptr) const;
     void issue(House, Source);
     void acquire(House, const Facts&);
     void fill(HouseState&, bool refresh, const Facts* = nullptr);
     void repairHand(HouseState&, const Facts* = nullptr);
     Result execute(const Intent&, const std::vector<Facts>&, Report&);
-    void grantCard(House, const Id&, bool forceUpgraded, const Intent&, const Facts&, Report&);
+    void grantCard(House, const Id&, const Intent&, const Facts&, Report&);
     void activateTactic(House, const Id&, int targetX, int targetY, Report&);
     bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
     bool canRemove(const HouseState&, const Grant&) const;
@@ -264,8 +258,9 @@ private:
     using Exchanges = std::vector<std::vector<Id>>;
     Exchanges exchanges(const HouseState&, Effect, const Grant&, const Facts*) const;
     std::vector<Id> targetsFor(const HouseState&, Effect, const Facts*) const;
-    bool hasFutureCommon(const HouseState&) const;
-    std::vector<Id> upgradeTargets(const HouseState&) const;
+    bool modeAllowed(Effect e) const;
+    bool freeChoiceAllowed(const HouseState&, const Card&, const Facts* = nullptr) const;
+    std::vector<Id> commonGrantPool(const HouseState&, const Facts*, const Id& exclude = {}) const;
     void tick(House, const Facts&, Report&);
     bool validState() const;
 };

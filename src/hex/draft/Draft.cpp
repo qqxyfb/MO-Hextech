@@ -18,48 +18,20 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
         if (std::find(c.exclude.begin(), c.exclude.end(), g.card) != c.exclude.end()) return false;
         if (std::find(o.exclude.begin(), o.exclude.end(), c.id) != o.exclude.end()) return false;
     }
-    if (match_.infantryOnly) {
-        switch (c.effect) {
-        case Effect::AntiArmorAmmo: case Effect::VehicleHealth: case Effect::Discount: case Effect::Blitz: case Effect::Heavy:
-        case Effect::Mantis: case Effect::Immortal: case Effect::AirSuperiority:
-        case Effect::AirSupremacy: case Effect::SteelTorrent: case Effect::DeathMarch:
-        case Effect::WarBehemoth: case Effect::TotalMobilization: case Effect::AircraftHealth:
-        case Effect::LogisticsEngine: case Effect::BatchProduction: case Effect::NanoRepair:
-            return false;
-        default:
-            break;
-        }
-    }
-    if (match_.noBases) {
-        switch (c.effect) {
-        case Effect::Debt: case Effect::Discount: case Effect::Bonds:
-        case Effect::RapidDeploy: case Effect::StreakTime: case Effect::StreakCost: case Effect::BatchProduction:
-        case Effect::StructureHealth: case Effect::ProductionTime: case Effect::DefenseTime:
-        case Effect::Fortify: case Effect::PowerSaving: case Effect::SuperweaponResearch:
-        case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::SupplyCrates:
-        case Effect::FrontlineSupply: case Effect::CaptureMCV:
-            return false;
-        default:
-            break;
-        }
-    }
+    if (!modeAllowed(c.effect)) return false;
     switch (c.effect) {
     case Effect::Intuition: {
         unsigned allowed = match_.noBases ? 0x38fu : 0x3ffu;
         return p.queue.size() > 1 || (p.used & allowed) != allowed;
     }
     case Effect::FateReforge:
-        return !upgradeTargets(p).empty();
+        return !targetsFor(p,Effect::FateReforge,facts).empty();
     case Effect::CardRefine:
-        return !upgradeTargets(p).empty() || hasFutureCommon(p);
-    case Effect::HexSupply: {
-        if (p.master) return false;
-        for (const auto& entry : rules_->all()) {
-            const auto& other = entry.second;
-            if (other.rarity == Rarity::Common && other.upgradable && legal(p, other, facts)) return true;
-        }
-        return false;
-    }
+        return !targetsFor(p,Effect::CardRefine,facts).empty();
+    case Effect::HexSupply:
+        return true;
+    case Effect::Master:
+        return !commonGrantPool(p,facts).empty();
     case Effect::FateAscension: case Effect::AllIn:
         return !targetsFor(p,c.effect,facts).empty();
     case Effect::MirrorProtocol:
@@ -100,6 +72,60 @@ static bool aiEffect(Effect e) {
     }
 }
 
+bool CardSession::modeAllowed(Effect e) const {
+    if (match_.infantryOnly) {
+        switch (e) {
+        case Effect::AntiArmorAmmo: case Effect::VehicleHealth: case Effect::Discount: case Effect::Blitz: case Effect::Heavy:
+        case Effect::Mantis: case Effect::Immortal: case Effect::AirSuperiority:
+        case Effect::AirSupremacy: case Effect::SteelTorrent: case Effect::DeathMarch:
+        case Effect::WarBehemoth: case Effect::TotalMobilization: case Effect::AircraftHealth:
+        case Effect::LogisticsEngine: case Effect::BatchProduction: case Effect::NanoRepair:
+            return false;
+        default:
+            break;
+        }
+    }
+    if (match_.noBases) {
+        switch (e) {
+        case Effect::Debt: case Effect::Discount: case Effect::Bonds:
+        case Effect::RapidDeploy: case Effect::StreakTime: case Effect::StreakCost: case Effect::BatchProduction:
+        case Effect::StructureHealth: case Effect::ProductionTime: case Effect::DefenseTime:
+        case Effect::Fortify: case Effect::PowerSaving: case Effect::SuperweaponResearch:
+        case Effect::SuperweaponPrep: case Effect::SuperweaponAccel: case Effect::SupplyCrates:
+        case Effect::FrontlineSupply: case Effect::CaptureMCV:
+            return false;
+        default:
+            break;
+        }
+    }
+    return true;
+}
+
+// 自由选择/复制：忽略前置、任选与进化来源，但保留互斥组、直接互斥、阵营与模式限制。
+bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*) const {
+    if (c.deferred || !sideAllows(c.effect,p.side) || !modeAllowed(c.effect)) return false;
+    for (const auto& g : p.grants) {
+        if (g.card == c.id) return false;
+        const auto& o = rules_->at(g.card);
+        for (const auto& grp : c.groups)
+            if (std::find(o.groups.begin(),o.groups.end(),grp)!=o.groups.end()) return false;
+        if (std::find(c.exclude.begin(),c.exclude.end(),g.card)!=c.exclude.end()) return false;
+        if (std::find(o.exclude.begin(),o.exclude.end(),c.id)!=o.exclude.end()) return false;
+    }
+    return true;
+}
+
+std::vector<Id> CardSession::commonGrantPool(const HouseState& p,const Facts* facts,const Id& exclude) const {
+    std::vector<Id> ids;
+    for (const auto& entry:rules_->all()) {
+        const auto& c=entry.second;
+        if (c.rarity!=Rarity::Common || c.id==exclude || !copyableEffect(c.effect)) continue;
+        if (!freeChoiceAllowed(p,c,facts)) continue;
+        ids.push_back(c.id);
+    }
+    return ids;
+}
+
 void CardSession::appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const {
     for(House h=0;h<players_.size();++h) {
         const auto& p=players_[h];
@@ -121,8 +147,6 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     const auto& token = p.queue.front();
     const auto seat=std::find_if(players_.begin(),players_.end(),[&](const HouseState& s){return &s==&p;});
     const bool ai=seat!=players_.end() && (match_.aiMask & (1u<<unsigned(seat-players_.begin())));
-    const bool supply = token.source == Source::Supply;
-    offer.supply = supply;
     const unsigned width = owns(p,Effect::Intuition) ? 4 : 3;
     std::set<Id> excluded(offer.choices.begin(),offer.choices.end());
     if (p.altActive) excluded.insert(p.savedOffer.choices.begin(),p.savedOffer.choices.end());
@@ -133,7 +157,6 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
         auto& c = entry.second;
         if (ai && !aiEffect(c.effect)) continue;
         if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
-        if (supply && !c.upgradable) continue;
         pool.push_back(&c);
     }
     bool reserved = false;
@@ -147,7 +170,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
                 std::find(c.any.begin(),c.any.end(),id) != c.any.end();
         };
         Id route;
-        if (!reserved && !supply) {
+        if (!reserved) {
             for (auto it = p.grants.rbegin(); it != p.grants.rend(); ++it) {
                 if (std::any_of(pool.begin(),pool.end(),[&](auto c){
                     return eligible(c) && linked(*c,it->card);

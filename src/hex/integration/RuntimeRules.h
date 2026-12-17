@@ -87,7 +87,7 @@ inline constexpr Binding bindings[] = {
     {Effect::AirSupremacy,"翔","飞行器造价和工时 −%1%。战机被击毁有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
     {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
     {Effect::ReverseEngineering,"逆","随机获得已击毁的敌方 T3 及以上非史诗型号生产权，可生产 %1 件。",6},
-    {Effect::MirrorProtocol,"镜","选择并复制一张己方可用的敌方非炫彩持续卡。",6},
+    {Effect::MirrorProtocol,"镜","复制一张敌方非炫彩持续卡（忽略前置，保留互斥与阵营限制）。",6},
     {Effect::AntiInfantryAmmo,"靶","对步兵原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
     {Effect::AntiArmorAmmo,"破","对载具原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
     {Effect::AceProduction,"冠","英雄和史诗单位享受多厂加速。",5},
@@ -115,12 +115,12 @@ inline constexpr Binding bindings[] = {
     {Effect::CaptureMCV,"援","在己方基地附近获得一辆其他阵营的基地车。"},
     {Effect::Bonds,"债","立即获得 $%1。%2 分钟后生产和建造价格翻倍。"},
     {Effect::ChosenOne,"选","另看一手炫彩。可返回原页，最终只选一张。"},
-    {Effect::FateReforge,"铸","选 1 至 %1 张已有普通卡，立即升星。",4},
-    {Effect::CardRefine,"炼","选一张普通卡升星，下一张可升级普通卡也升星。",4},
-    {Effect::HexSupply,"补","额外选一张普通卡并升星。补位侦察延长 %1 秒。",4},
-    {Effect::Master,"师","已有和未来可升级普通卡全部升星。",4},
-    {Effect::FateAscension,"升","消耗机动名额，弃一张稀有卡，随机获得一张炫彩卡。",4},
-    {Effect::AllIn,"赌","弃一张普通或稀有卡，随机获得两张同品质卡。",4},
+    {Effect::FateReforge,"铸","选一张已持有的普通卡，随机替换为另一张未持有的普通卡。",4},
+    {Effect::CardRefine,"炼","选一张未持有的普通卡，直接加入手牌。",4},
+    {Effect::HexSupply,"补","追加一次普通选牌，不占基础槽。",4},
+    {Effect::Master,"师","立即获得两张随机未持有的普通卡，不占基础槽。",4},
+    {Effect::FateAscension,"升","弃一张稀有卡，随机获得一张炫彩卡（忽略前置，保留互斥与阵营限制）。",4},
+    {Effect::AllIn,"赌","弃一张普通或稀有卡，随机获得两张同品质卡（忽略前置，保留互斥与阵营限制）。",4},
     {Effect::LogisticsEngine,"运","采矿车速度 +%1，气垫运输艇速度 +%2%。",4},
     {Effect::RapidDeploy,"疾","地面单位出厂后 %2 秒内速度 +%1%。",4},
     {Effect::PowerSaving,"电","所有建筑耗电降低 %1%，发电量不变。",4},
@@ -135,7 +135,7 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponGrant,"权","立即获得一次随机的支援型与攻击型超级武器使用权。",6},
     {Effect::CyborgUnlock,"械","解锁半机械特种兵（CYCOM）的建造权限，仍需兵营。",6},
     {Effect::CrushImmunity,"稳","己方所有步兵和载具免疫所有碾压。",6},
-    {Effect::CardCopy,"摹","复制任意玩家一张你未持有的海克斯卡，本卡不计入手牌，复制卡无视前置。",6}
+    {Effect::CardCopy,"摹","复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不计入手牌。",6}
 };
 inline const Binding* binding(Effect effect) {
     for (const auto& b : bindings) if (b.effect == effect) return &b;
@@ -224,8 +224,7 @@ inline std::string describe(const Binding& b, const Params& p) {
         case Effect::AirSupremacy: if(i==2) divisor=TicksPerSecond; break;
         case Effect::AirSuperiority: if(i==2) divisor=1; break;
         case Effect::WarBehemoth: if(i==1) divisor=1; break;
-        case Effect::Allowance: case Effect::Intuition: case Effect::FateReforge:
-        case Effect::HexSupply: divisor=1; break;
+        case Effect::Allowance: case Effect::Intuition: divisor=1; break;
         case Effect::Bonds: divisor=i==1 ? 60*TicksPerSecond : 1; break;
         case Effect::LogisticsEngine: if(i==0) divisor=1; break;
         case Effect::Immortal: if(i==2) divisor=1; break;

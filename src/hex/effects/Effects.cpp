@@ -30,12 +30,12 @@ CardSession::Exchanges CardSession::exchanges(const HouseState& p,Effect effect,
         if (c.deferred || c.rarity!=rarity || c.id==lost.card || draftLike(c.effect) ||
             c.effect==Effect::Intuition || c.effect==Effect::CaptureMCV || c.effect==Effect::T4Trial ||
             c.effect==Effect::ReverseEngineering || c.effect==Effect::CardCopy) continue;
-        if (legal(probe,c,facts)) pool.push_back(c.id);
+        if (freeChoiceAllowed(probe,c,facts)) pool.push_back(c.id);
     }
     Exchanges result;
     for (size_t i=0;i<pool.size();++i) {
         if (ascend) {result.push_back({pool[i]});continue;}
-        probe.grants.push_back({0,pool[i],frame_,false});
+        probe.grants.push_back({0,pool[i],frame_});
         for (size_t j=i+1;j<pool.size();++j)
             if (legal(probe,rules_->at(pool[j]),facts)) result.push_back({pool[i],pool[j]});
         probe.grants.pop_back();
@@ -67,8 +67,7 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     for (const auto& g : p.grants) {
         const auto& c = rules_->at(g.card);
         if (c.effect == Effect::Mantis && evolvedMantis) continue; // 被不朽军团替换
-        const bool up = upgraded(p, g);
-        const Params& pr = up ? c.up : c.base;
+        const Params& pr = c.base;
         switch (c.effect) {
         case Effect::OrePrice: s.orePriceBP = 10000 + pr.v1; break;
         case Effect::GlobalPrice: mul(incomeBP, 10000 + pr.v1); break;
@@ -156,9 +155,6 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
         case Effect::RadarNetwork:
             s.radarFull = true;
             s.radarImmune = true;
-            if (up && (category == Category::Infantry || category == Category::Vehicle ||
-                       category == Category::Aircraft))
-                vision += pr.v1;
             break;
         case Effect::Debt:
             fireAdd += int(p.debtExpiry.size()) * pr.v1;
@@ -193,7 +189,6 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             if (tags.ace || tags.epic || category == Category::Hero || category == Category::Epic) {
                 if(tags.multipleBP>0 && tags.multipleBP<10000)
                     for(int n=1;n<tags.factories && timeBP>1;++n) mul(timeBP,tags.multipleBP);
-                if(up) mul(timeBP, 10000 - pr.v1);
             }
             break;
         case Effect::TotalMobilization:
@@ -214,8 +209,8 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
         case Effect::DeathMarch:
             if (category == Category::Vehicle) healthAdd += pr.v4;
             break;
-        case Effect::AntiInfantryAmmo: s.infantryAmmo=pr; s.antiInfantry = up ? 2 : 1; break;
-        case Effect::AntiArmorAmmo: s.armorAmmo=pr; s.antiArmor = up ? 2 : 1; break;
+        case Effect::AntiInfantryAmmo: s.infantryAmmo=pr; s.antiInfantry = 1; break;
+        case Effect::AntiArmorAmmo: s.armorAmmo=pr; s.antiArmor = 1; break;
         case Effect::RapidDeploy:
             if (category == Category::Infantry || category == Category::Vehicle) {
                 s.rapidDeployBP = pr.v1;
@@ -257,29 +252,22 @@ void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY
     // 11 §6.2：八种内置战术三档时长（游戏秒）
     const int sector = id[2] - '1';
     const int tier = int(p.queue.front().rarity);
-    const int extra = p.offer.supply ? 15 * 15 : 0; // 海克斯补给：补位战术延长 15 秒
-    out.recon.push_back({h,-1,6,(tier+1)*5*15 + extra,-1,-1});
-    out.recon.push_back({h,sector,7,reconSeconds(sector, Rarity(tier))*15 + extra,targetX,targetY});
+    out.recon.push_back({h,-1,6,(tier+1)*5*15,-1,-1});
+    out.recon.push_back({h,sector,7,reconSeconds(sector, Rarity(tier))*15,targetX,targetY});
     p.previousTactic = id.substr(0,3);
 }
 
-void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Intent& cmd, const Facts& facts, Report& out) {
+void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Facts& facts, Report& out) {
     auto& p = players_[h];
     const auto& c = rules_->at(id);
     if (c.effect == Effect::CardCopy) {
         if (cmd.targets.size() != 1) throw std::logic_error("CardCopy target missing");
         p.cardCopyUsed = true;
-        grantCard(h, cmd.targets[0], false, Intent{}, facts, out);
+        grantCard(h, cmd.targets[0], Intent{}, facts, out);
         return;
     }
-    bool up = c.upgradable && (p.master || forceUpgraded);
-    if (c.upgradable && p.refineReserve && !p.master && !forceUpgraded) {
-        up = true;
-        p.refineReserve = false;
-    }
-    if (p.master) p.refineReserve = false;
-    p.grants.push_back({nextGrant_++, id, frame_, up});
-    const Params& pr = up ? c.up : c.base;
+    p.grants.push_back({nextGrant_++, id, frame_});
+    const Params& pr = c.base;
     switch (c.effect) {
     case Effect::Bonds:
         out.cashDelta[h] += pr.v1;
@@ -290,20 +278,6 @@ void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Int
             p.rerolls += want - p.intuitionGranted;
             p.intuitionGranted = want;
         }
-        break;
-    }
-    case Effect::Master: {
-        p.master = true;
-        for (auto& g : p.grants)
-            if (rules_->at(g.card).upgradable) g.upgraded = true;
-        if (const Grant* ig = grantOf(p, Effect::Intuition)) {
-            const unsigned want = unsigned(std::max(0, rules_->at(ig->card).up.v1));
-            if (want > p.intuitionGranted) {
-                p.rerolls += want - p.intuitionGranted;
-                p.intuitionGranted = want;
-            }
-        }
-        p.refineReserve = false;
         break;
     }
     case Effect::SupplyCrates:
@@ -324,25 +298,33 @@ void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Int
         out.events.push_back({h, "GrantSuperweapon", 0, 0, support, offense, 0, frame_, {}});
         break;
     }
-    case Effect::FateReforge: case Effect::CardRefine: {
-        for (auto& g:p.grants) {
-            if (std::find(cmd.targets.begin(),cmd.targets.end(),g.card)==cmd.targets.end()) continue;
-            g.upgraded=true;
-            const auto& target=rules_->at(g.card);
-            if (target.effect==Effect::Intuition) {
-                const unsigned want=unsigned(std::max(0,target.up.v1));
-                if (want>p.intuitionGranted) {
-                    p.rerolls+=want-p.intuitionGranted;
-                    p.intuitionGranted=want;
-                }
-            }
-        }
-        if (c.effect==Effect::CardRefine) p.refineReserve=hasFutureCommon(p);
+    case Effect::FateReforge: {
+        if (cmd.targets.size() != 1) throw std::logic_error("FateReforge target missing");
+        auto lost = std::find_if(p.grants.begin(), p.grants.end(), [&](const Grant& g){ return g.card == cmd.targets[0]; });
+        if (lost == p.grants.end()) throw std::logic_error("FateReforge target lost");
+        const Id removed = lost->card;
+        p.grants.erase(lost);
+        const auto pool = commonGrantPool(p, &facts, removed);
+        if (pool.empty()) throw std::logic_error("FateReforge preflight mismatch");
+        grantCard(h, pool[draw(unsigned(pool.size()))], Intent{}, facts, out);
+        break;
+    }
+    case Effect::CardRefine: {
+        if (cmd.targets.size() != 1) throw std::logic_error("CardRefine target missing");
+        grantCard(h, cmd.targets[0], Intent{}, facts, out);
         break;
     }
     case Effect::HexSupply:
         p.queue.push_back({nextToken_++, Source::Supply, Rarity::Common, h});
         break;
+    case Effect::Master: {
+        for (int n = 0; n < 2; ++n) {
+            const auto pool = commonGrantPool(p, &facts);
+            if (pool.empty()) break;
+            grantCard(h, pool[draw(unsigned(pool.size()))], Intent{}, facts, out);
+        }
+        break;
+    }
     case Effect::T4Trial: {
         out.events.push_back({h, "GrantT4", 0, 0, 0, 1, 0, frame_, cmd.targets.at(0)});
         break;
@@ -359,11 +341,11 @@ void CardSession::grantCard(House h, const Id& id, bool forceUpgraded, const Int
         const auto& selected=options[draw(unsigned(options.size()))];
         if(c.effect==Effect::FateAscension) p.flexUsed=true;
         p.grants.erase(lost);
-        for(const auto& replacement:selected) grantCard(h,replacement,false,Intent{},facts,out);
+        for(const auto& replacement:selected) grantCard(h,replacement,Intent{},facts,out);
         break;
     }
     case Effect::MirrorProtocol: {
-        grantCard(h,cmd.targets.at(0),false,Intent{},facts,out);
+        grantCard(h,cmd.targets.at(0),Intent{},facts,out);
         break;
     }
     default:

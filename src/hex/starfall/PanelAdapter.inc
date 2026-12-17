@@ -221,7 +221,7 @@ void drawPanel() {
         const auto page=gPanel.page;
         const auto pages=(list.options.size()+3)/4;
         text(p.x+16,p.y+12,p.w-170,16,gold,gView.cards[gPanel.selected].title+
-             (list.trial?"   选择型号":list.mirror?"   选择复制目标":list.copy?"   选择摹本目标":list.exchange?"   选择弃牌":"   选择升级目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
+             (list.trial?"   选择型号":list.mirror?"   选择复制目标":list.copy?"   选择摹本目标":list.reforge?"   选择重铸目标":list.tutor?"   选择精炼目标":list.exchange?"   选择弃牌":"   选择目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
         for(int i=0;i<4 && page*4+i<list.options.size();++i) {
             const auto r=l.option(i);
             const auto& f=list.options[page*4+i];
@@ -234,15 +234,17 @@ void drawPanel() {
             text(r.x+52,r.y+22,r.w-60,12,muted,f.summary);
         }
         button(l.action,"返回候选");
-        button(l.confirm,list.trial?"确认试产":list.mirror?"确认复制":list.copy?"确认摹制":list.exchange?"确认置换":"确认升级",!gPanel.choices.empty(),gold);
+        button(l.confirm,list.trial?"确认试产":list.mirror?"确认复制":list.copy?"确认摹制":list.reforge?"确认重铸":list.tutor?"确认精炼":list.exchange?"确认置换":"确认",!gPanel.choices.empty(),gold);
         if(pages>1) {
             button(l.buy[0],"上一页",page>0);
             center(l.buy[1],std::to_string(page+1)+" / "+std::to_string(pages),14,ink);
             button(l.buy[2],"下一页",page+1<pages);
         }
         text(p.x+16,p.y+p.h-27,p.w-32,13,muted,list.trial?"本局可持续生产所选型号，仍受限造约束。":list.mirror?"复制一张符合条件的敌方持续卡。":list.copy?
-            "复制任意玩家一张你未持有的卡，本卡不计入手牌，复制卡无视前置。":list.exchange?
-            "确认后失去所选强化，随机获得符合条件的新卡。":"下方数值为升级后的效果，再次点击可取消勾选。");
+            "复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不计入手牌。":list.reforge?
+            "选一张已有普通卡，随机替换为另一张未持有的普通卡。":list.tutor?
+            "选一张未持有的普通卡，直接加入手牌（忽略前置，保留互斥与阵营）。":list.exchange?
+            "确认后失去所选卡牌，随机获得符合条件的新卡。":"再次点击可取消勾选。");
         return;
     }
     text(p.x+16,p.y+12,132,compact?16:19,gold,"海克斯  × "+std::to_string(gView.queued));
@@ -289,8 +291,6 @@ void drawPanel() {
         bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
     text(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
         gPanel.selected>=0?"已预选  "+gView.cards[gPanel.selected].title+"    确认后生效":
-        gView.supply?"海克斯补给   ·   本手普通卡直接升级":
-        gView.reserved?"精炼已预留   ·   下一张可升级普通卡自动升星":
         gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    按住 ~ 速览":gPanelStatus);
 }
 

@@ -70,22 +70,21 @@ inline Layout scoreboard(Rect v,int seats) {
     return l;
 }
 struct Face {Id id; std::string title,summary,icon; Rarity rarity;};
-inline Face cardFace(const Card& c,bool upgraded=false) {
+inline Face cardFace(const Card& c) {
     const auto* b=runtime::binding(c.effect);
     if(!b || c.deferred) throw std::logic_error("Unbound offer");
-    auto summary=runtime::describe(*b,upgraded?c.up:c.base);
-    return {c.id,c.name+(upgraded?" ★":""),summary,b->icon,c.rarity};
+    return {c.id,c.name,runtime::describe(*b,c.base),b->icon,c.rarity};
 }
-inline Face reconFace(const Id& id,Rarity tier,bool supply=false) {
+inline Face reconFace(const Id& id,Rarity tier) {
     static const char* names[]={"北","东北","东","东南","南","西南","西","西北"};
     const int sector=id.at(2)-'1';
     return {id,std::string(names[sector])+"向侦察",
-        "探查该方向 7 格区域，持续 "+std::to_string(reconSeconds(sector,tier)+(supply?15:0))+" 秒。","侦",tier};
+        "探查该方向 7 格区域，持续 "+std::to_string(reconSeconds(sector,tier))+" 秒。","侦",tier};
 }
 struct Picked {Face face; Frame when;};
 // A public projection of committed cards only. Never expose another seat's hand or finances.
 inline std::vector<Picked> picked(const HouseState& p,const Catalog& catalog,std::vector<Picked> tactics) {
-    for(const auto& g:p.grants) tactics.push_back({cardFace(catalog.at(g.card),g.upgraded),g.start});
+    for(const auto& g:p.grants) tactics.push_back({cardFace(catalog.at(g.card)),g.start});
     std::stable_sort(tactics.begin(),tactics.end(),[](const Picked& a,const Picked& b){return a.when>b.when;});
     return tactics;
 }
@@ -101,7 +100,7 @@ struct Collection {
 };
 struct TargetList {
     unsigned limit=0;
-    bool exchange=false,trial=false,mirror=false,copy=false;
+    bool exchange=false,trial=false,mirror=false,copy=false,reforge=false,tutor=false;
     std::vector<Face> options;
 };
 struct View {
@@ -114,12 +113,10 @@ struct View {
     std::array<std::string,3> disabled;
     std::vector<Face> cards;
     std::array<TargetList,4> targets;
-    bool reserved=false,supply=false;
 };
 inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr) {
     const auto& p=game.view(h);
     View v;
-    v.reserved=p.refineReserve; v.supply=p.offer.supply;
     v.house=h; v.balance=cash; v.sequence=p.lastSequence+1;
     v.version=p.offer.version; v.alt=p.altActive;
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
@@ -138,31 +135,24 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             const auto& c=catalog.at(id);
             auto& list=v.targets.at(v.cards.size());
             list.exchange=c.effect==Effect::AllIn || c.effect==Effect::FateAscension;
-            const bool upgrade=c.effect==Effect::FateReforge || c.effect==Effect::CardRefine;
+            list.reforge=c.effect==Effect::FateReforge;
+            list.tutor=c.effect==Effect::CardRefine;
             list.trial=c.effect==Effect::T4Trial;
             list.mirror=c.effect==Effect::MirrorProtocol;
             list.copy=c.effect==Effect::CardCopy;
-            if(list.exchange || upgrade || list.trial || list.mirror || list.copy) {
+            if(list.exchange || list.reforge || list.tutor || list.trial || list.mirror || list.copy) {
                 for(const auto& option:game.choicesFor(h,id,facts)) {
                     if(list.trial) {
                         list.options.push_back({option,option,"解锁本局生产权限，仍需对应生产建筑。","研",Rarity::Prismatic});
                         continue;
                     }
-                    const auto& item=catalog.at(option);
-                    const bool star=upgrade || std::any_of(p.grants.begin(),p.grants.end(),
-                        [&](const Grant& g){return g.card==option && g.upgraded;});
-                    list.options.push_back(cardFace(item,star));
+                    list.options.push_back(cardFace(catalog.at(option)));
                 }
-                list.limit=std::min<unsigned>(unsigned(list.options.size()),c.effect==Effect::FateReforge?
-                    unsigned(std::clamp(c.base.v1,1,2)):1u);
+                list.limit=std::min<unsigned>(unsigned(list.options.size()),1u);
             }
-            auto face=cardFace(c,c.upgradable && (p.master || p.refineReserve || v.supply));
-            if(c.effect==Effect::CardRefine && list.options.empty()) face.summary="预留下次升级，下一张可升级普通卡自动升星。";
-            if(c.effect==Effect::CardRefine && !list.options.empty() && !game.canReserve(h))
-                face.summary="立即升级一张普通卡。本局没有后续普通卡机会。";
-            v.cards.push_back(std::move(face));
+            v.cards.push_back(cardFace(c));
         } else {
-            v.cards.push_back(reconFace(id,p.queue.front().rarity,v.supply));
+            v.cards.push_back(reconFace(id,p.queue.front().rarity));
         }
     }
     return v;

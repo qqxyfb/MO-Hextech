@@ -14,13 +14,13 @@ bool tactic(const Id& code) {
     return code.size()==3 && code[0]=='B' && code[1]=='0' && code[2]>='1' && code[2]<='8';
 }
 void writeOffer(std::ostringstream& s, const Offer& o) {
-    s << o.version << ' ' << o.supply << ' ' << o.choices.size();
+    s << o.version << ' ' << o.choices.size();
     for (const auto& id : o.choices) s << ' ' << id;
     s << '\n';
 }
 bool readOffer(std::istream& s, Offer& o) {
     unsigned n;
-    if (!(s >> o.version >> o.supply >> n) || n > 4) return false;
+    if (!(s >> o.version >> n) || n > 4) return false;
     o.choices.resize(n);
     for (auto& id : o.choices) if (!(s >> id)) return false;
     return true;
@@ -38,8 +38,7 @@ std::string CardSession::save() const {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
           << p.flexUsed << ' ' << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
           << (p.previousTactic.empty() ? "-" : p.previousTactic) << ' '
-          << p.master << ' ' << p.refineReserve << ' ' << p.chosenUsed << ' '
-          << p.cardCopyUsed << ' '
+          << p.chosenUsed << ' ' << p.cardCopyUsed << ' '
           << p.intuitionGranted << ' ' << p.crateNext << ' ' << p.supplyNext << ' '
           << p.airReady << ' ' << p.veinCount << ' ' << p.streak << ' '
           << p.batchReady << ' ' << (p.streakType.empty() ? "-" : p.streakType) << ' '
@@ -51,7 +50,7 @@ std::string CardSession::save() const {
         writeOffer(s, p.offer);
         writeOffer(s, p.savedOffer);
         s << p.grants.size() << '\n';
-        for (const auto& g : p.grants) s << g.id << ' ' << g.card << ' ' << g.start << ' ' << g.upgraded << '\n';
+        for (const auto& g : p.grants) s << g.id << ' ' << g.card << ' ' << g.start << '\n';
         s << p.debtExpiry.size();
         for (auto end : p.debtExpiry) s << ' ' << end;
         s << '\n' << p.blasts.size();
@@ -86,7 +85,7 @@ bool CardSession::restore(const std::string& bytes) {
     for (auto& p : tmp.players_) {
         if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.flexUsed >> p.sent
               >> p.received >> p.rerolls >> p.previousTactic
-              >> p.master >> p.refineReserve >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
+              >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
               >> p.crateNext >> p.supplyNext >> p.airReady >> p.veinCount >> p.streak
               >> p.batchReady >> p.streakType >> p.altActive >> p.offerSerial)) return false;
         if (p.previousTactic == "-") p.previousTactic.clear();
@@ -104,7 +103,7 @@ bool CardSession::restore(const std::string& bytes) {
         if (!(s >> n) || n > 64) return false;
         p.grants.resize(n);
         for (auto& g : p.grants)
-            if (!(s >> g.id >> g.card >> g.start >> g.upgraded)) return false;
+            if (!(s >> g.id >> g.card >> g.start)) return false;
         if (!(s >> n) || n > 5) return false;
         p.debtExpiry.resize(n);
         for (auto& end : p.debtExpiry) if (!(s >> end)) return false;
@@ -167,7 +166,6 @@ bool CardSession::validState() const {
                 if (rules_->all().count(id)) {
                     const auto& c = rules_->at(id);
                     if (c.rarity != rarity || c.deferred) return false;
-                    if (o.supply && !c.upgradable) return false;
                 } else if (id.size()!=5 || !tactic(id.substr(0,3)) || id[3]!='-' ||
                            id[4]!="CRP"[unsigned(rarity)]) {
                     return false;

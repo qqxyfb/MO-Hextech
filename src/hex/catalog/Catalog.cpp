@@ -63,24 +63,20 @@ const std::map<std::string, Effect> handlers{
     {"CyborgUnlock",Effect::CyborgUnlock}, {"CrushImmunity",Effect::CrushImmunity},
     {"CardCopy",Effect::CardCopy}
 };
-struct Defaults {
-    Params base, up;
-    bool upgradable;
-};
-Defaults defaultsFor(Effect e) {
+Params defaultsFor(Effect e) {
     switch (e) {
-    case Effect::Allowance: return {{100,0,0,0},{150,0,0,0},true};
-    case Effect::Discount: return {{1500,0,0,0},{3000,0,0,0},true};
-    case Effect::InfantryHealth: return {{1000,0,0,0},{3000,0,0,0},true};
-    case Effect::VehicleHealth: return {{1000,0,0,0},{3000,0,0,0},true};
-    case Effect::Intuition: return {{2,0,0,0},{3,0,0,0},true};
-    case Effect::Blitz: return {{2500,1000,-1000,0},{2500,1000,-1000,0},false};
-    case Effect::Heavy: return {{3000,-1000,0,0},{3000,-1000,0,0},false};
-    case Effect::Mantis: return {{2000,3,0,0},{2000,3,0,0},false};
-    case Effect::Debt: return {{500,900,5,0},{500,900,5,0},false};
-    case Effect::Bonds: return {{45000,9000,10000,0},{45000,9000,10000,0},false};
-    case Effect::Immortal: return {{5000,2500,3,0},{5000,2500,3,0},false};
-    default: return {{0,0,0,0},{0,0,0,0},false};
+    case Effect::Allowance: return {100,0,0,0};
+    case Effect::Discount: return {1500,0,0,0};
+    case Effect::InfantryHealth: return {1000,0,0,0};
+    case Effect::VehicleHealth: return {1000,0,0,0};
+    case Effect::Intuition: return {2,0,0,0};
+    case Effect::Blitz: return {2500,1000,-1000,0};
+    case Effect::Heavy: return {3000,-1000,0,0};
+    case Effect::Mantis: return {2000,3,0,0};
+    case Effect::Debt: return {500,900,5,0};
+    case Effect::Bonds: return {45000,9000,10000,0};
+    case Effect::Immortal: return {5000,2500,3,0};
+    default: return {0,0,0,0};
     }
 }
 void applyParam(Params& p, const std::string& key, int value) {
@@ -129,7 +125,7 @@ Catalog Catalog::parse(std::istream& ini) {
         hash(c.id);
         static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
             "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom",
-            "Value","Value2","Value3","Value4","Upgrade","Upgrade2","Upgrade3","Upgrade4"};
+            "Value","Value2","Value3","Value4"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -169,29 +165,10 @@ Catalog Catalog::parse(std::istream& ini) {
         c.any = refs(f["PrereqAny"]);
         c.exclude = refs(f["Exclude"]);
         c.evolves = f["EvolveFrom"];
-        const auto defaults = defaultsFor(c.effect);
-        c.base = defaults.base;
+        c.base = defaultsFor(c.effect);
         for (int i = 1; i <= 4; ++i) {
             const std::string key = i == 1 ? "Value" : "Value" + std::to_string(i);
             if (f.count(key)) applyParam(c.base, key, number(key, f.at(key)));
-        }
-        bool hasUpgrade = false;
-        for (int i = 1; i <= 4; ++i) {
-            const std::string key = i == 1 ? "Upgrade" : "Upgrade" + std::to_string(i);
-            if (f.count(key)) hasUpgrade = true;
-        }
-        if (hasUpgrade) {
-            c.upgradable = true;
-            c.up = c.base;
-            for (int i = 1; i <= 4; ++i) {
-                const std::string key = i == 1 ? "Upgrade" : "Upgrade" + std::to_string(i);
-                if (f.count(key)) applyParam(c.up, i == 1 ? "Value" : "Value" + std::to_string(i), number(key, f.at(key)));
-            }
-        } else if (defaults.upgradable) {
-            c.upgradable = true;
-            c.up = defaults.up;
-        } else {
-            c.up = c.base;
         }
         out.cards_.emplace(c.id, c);
     }

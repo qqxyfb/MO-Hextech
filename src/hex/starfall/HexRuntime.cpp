@@ -1029,7 +1029,7 @@ struct EngineWorldPort final : hex::WorldPort {
                     if(intent.house!=gLocal) log(std::string(gHouses[intent.house]->IsHumanPlayer?"peer":"AI")+" pick house="+std::to_string(intent.house)+" id="+id+
                         " source="+std::to_string(int(before.queue.front().source))+" frame="+std::to_string(frame));
                     if(!gCatalog->all().count(id))
-                        gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity,before.offer.supply),frame});
+                        gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity),frame});
                 }
             }
             if (intent.house == gLocal) {
