@@ -100,8 +100,9 @@ docs/                       设计文档（archive/ 存历史版本）
   35_主动技能命令入口与载员武器效率说明.md  主动技能 Activate 命令/存档/协议与 PassengerWeaponBP 说明
   36_建筑升级注入与目标型主动技能说明.md  CompleteUpgrade 建筑自动升级与目标型主动技能坐标编码说明
   37_通用数值字段与阵营卡池说明.md  Effect=Data 共享效果、通用数值字段与阵营/子阵营卡池过滤
+  38_盟军卡片接入与进度.md      盟军 129 张卡片配置骨架、卡池映射与接入进度
 src/hex/                    独立 C++17 核心与 FrameDriver 适配接口
-config/HEXCore.ini          62 张通用卡配置，游戏按处理器能力过滤
+config/HEXCore.ini          62 张通用卡 + 129 张盟军卡定义（盟军暂以 Deferred 占位）
 tests/hex/                  模拟战局与回放测试
 tools/build_core.cmd        MSVC x86 一键构建和测试
 tools/hook_audit.py         hook 审计：提取 → 落点校验 → 冲突矩阵（构建门禁）

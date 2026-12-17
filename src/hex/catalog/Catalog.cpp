@@ -125,7 +125,7 @@ Catalog Catalog::parse(std::istream& ini) {
         c.id = entry.first;
         hash(c.id);
         static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
-            "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom",
+            "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom","Summary",
             "Value","Value2","Value3","Value4",
             "TargetModels","ExcludeModels","TargetTags","ExcludeTags",
             "SourceModels","ExcludeSourceModels","SourceTags","ExcludeSourceTags",
@@ -151,6 +151,7 @@ Catalog Catalog::parse(std::istream& ini) {
             hash(pair.second);
         }
         c.name = f["Name"];
+        c.summary = f["Summary"];
         if (c.name.empty() || !names.insert(c.name).second || !handlers.count(f["Effect"]))
             throw std::invalid_argument("Missing name, duplicate name or unknown effect in " + c.id);
         c.effect = handlers.at(f["Effect"]);

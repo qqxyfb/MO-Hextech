@@ -10,7 +10,7 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=2;
+constexpr Key protocol=3;
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
 inline Key signature(const Match& m,Key catalog,std::string_view seats) {
@@ -48,19 +48,19 @@ inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nul
     if(cmd.targets.size()>2 || (!cmd.targets.empty() && cmd.op!=Operation::Pick)) return {};
     Key token=cmd.token, version=cmd.version;
     if(!cmd.targets.empty()) {
-        if(!catalog || cmd.token>0xffffu || cmd.version>0xffffffu) return {};
+        if(!catalog || cmd.token>0xffffu || cmd.version>0xffffu) return {};
         const auto ids=orderedCards(*catalog);
         const auto index=[&](const Id& id)->unsigned {
             for(size_t i=0;i<ids.size();++i) if(ids[i]==id) return unsigned(i)+1;
             return 0;
         };
         const unsigned first=index(cmd.targets[0]);
-        if(!first || first>63) return {};
+        if(!first || first>0xffff) return {};
         token|=Key(first)<<16;
         if(cmd.targets.size()==2) {
             const unsigned second=index(cmd.targets[1]);
-            if(!second || second>63) return {};
-            version|=Key(second)<<24;
+            if(!second || second>0xffff) return {};
+            version|=Key(second)<<16;
         }
     }
     return Packet{tag|(Key(cmd.op)<<4)|cmd.argument|(Key(cmd.targets.size())<<8),
@@ -96,16 +96,18 @@ struct Sync {
                              p.token?int(p.token)-1:-1,p.token?int(p.version)-1:-1});
             return true;
         }
-        if(count==1 && ((p.token>>22) || (p.version>>24))) return false;
-        if(count==2 && ((p.token>>22) || (p.version>>30))) return false;
+        if(count==1 && (p.version>>16)) return false;
         std::vector<Id> targets;
+        Key originalToken=p.token, originalVersion=p.version;
         if(count) {
             const auto ids=orderedCards(*catalog);
-            const unsigned first=(p.token>>16)&0x3f;
+            const unsigned first=p.token>>16;
             if(!first || first>ids.size()) return false;
             targets.push_back(ids[first-1]);
+            originalToken=p.token&0xffffu;
+            originalVersion=p.version&0xffffu;
             if(count==2) {
-                const unsigned second=(p.version>>24)&0x3f;
+                const unsigned second=p.version>>16;
                 if(!second || second>ids.size()) return false;
                 targets.push_back(ids[second-1]);
             }
@@ -113,8 +115,7 @@ struct Sync {
         for(const auto& c:inbox) if(c.house==seat) return false;
         // Preserve original offer identity. CardSession rejects stale selections
         // and validates current funds, tech and cooldown at execution time.
-        inbox.push_back({seat,p.sequence,op,count?p.token&0xffffu:p.token,
-                         count?p.version&0xffffffu:p.version,arg,targets});
+        inbox.push_back({seat,p.sequence,op,originalToken,originalVersion,arg,targets});
         return true;
     }
 };

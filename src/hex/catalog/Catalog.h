@@ -67,6 +67,7 @@ struct PowerMod {
 struct Card {
     Id id;
     std::string name;
+    std::string summary;             // 可选卡面描述（Data 共享效果卡使用）
     Rarity rarity{};
     Effect effect{};
     std::string pool = "Universal";

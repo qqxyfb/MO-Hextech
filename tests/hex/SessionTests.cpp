@@ -157,10 +157,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==62);
+    CHECK(catalog.all().size()==191);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==22 && count[1]==19 && count[2]==21);
+    CHECK(count[0]==67 && count[1]==59 && count[2]==65);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -1522,7 +1522,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==62);
+    CHECK(enabled==191);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1668,7 +1668,7 @@ void standaloneSuite() {
     int checked=0;
     for (const auto& entry:catalog.all()) {
         const auto& c=entry.second;
-        if (c.effect==Effect::CardCopy || !copyableEffect(c.effect)) continue;
+        if (c.deferred || c.effect==Effect::CardCopy || !copyableEffect(c.effect)) continue;
         Catalog isolated=catalog;
         isolated.restrictTo([&](const Card& x){return x.id=="HX_U_STR_25" || x.id==c.id;});
         Match m; m.houses=1; m.seed=1;

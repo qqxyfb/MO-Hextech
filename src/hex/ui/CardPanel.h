@@ -72,8 +72,8 @@ inline Layout scoreboard(Rect v,int seats) {
 struct Face {Id id; std::string title,summary,icon; Rarity rarity;};
 inline Face cardFace(const Card& c) {
     const auto* b=runtime::binding(c.effect);
-    if(!b || c.deferred) throw std::logic_error("Unbound offer");
-    return {c.id,c.name,runtime::describe(*b,c.base),b->icon,c.rarity};
+    if(!b) throw std::logic_error("Unbound offer");
+    return {c.id,c.name,c.summary.empty()?runtime::describe(*b,c.base):c.summary,b->icon,c.rarity};
 }
 inline Face reconFace(const Id& id,Rarity tier) {
     static const char* names[]={"北","东北","东","东南","南","西南","西","西北"};

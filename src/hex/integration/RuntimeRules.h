@@ -135,7 +135,8 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponGrant,"权","立即获得一次随机的支援型与攻击型超级武器使用权。",6},
     {Effect::CyborgUnlock,"械","解锁半机械特种兵（CYCOM）的建造权限，仍需兵营。",6},
     {Effect::CrushImmunity,"稳","己方所有步兵和载具免疫所有碾压。",6},
-    {Effect::CardCopy,"摹","复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不计入手牌。",6}
+    {Effect::CardCopy,"摹","复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不计入手牌。",6},
+    {Effect::Data,"数","数据驱动卡牌效果。",6}
 };
 inline const Binding* binding(Effect effect) {
     for (const auto& b : bindings) if (b.effect == effect) return &b;
