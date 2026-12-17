@@ -1,5 +1,6 @@
 #pragma once
 #include "hex/core/CardSession.h"
+#include "hex/integration/TrialModels.h"
 #include <optional>
 #include <string_view>
 
@@ -10,7 +11,7 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=3;
+constexpr Key protocol=4;
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
 inline Key signature(const Match& m,Key catalog,std::string_view seats) {
@@ -29,10 +30,12 @@ inline bool valid(Operation op,unsigned arg) {
     default: return false;
     }
 }
-inline std::vector<Id> orderedCards(const Catalog& catalog) {
+inline std::vector<Id> orderedTargets(const Catalog& catalog) {
     std::vector<Id> ids;
     ids.reserve(catalog.all().size());
     for(const auto& entry:catalog.all()) ids.push_back(entry.first);
+    // T4 picks carry a unit model. Availability is checked against live Facts at execution.
+    for(const auto& model:runtime::infiltration) ids.emplace_back(model.id);
     return ids;
 }
 inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nullptr) {
@@ -49,7 +52,7 @@ inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nul
     Key token=cmd.token, version=cmd.version;
     if(!cmd.targets.empty()) {
         if(!catalog || cmd.token>0xffffu || cmd.version>0xffffu) return {};
-        const auto ids=orderedCards(*catalog);
+        const auto ids=orderedTargets(*catalog);
         const auto index=[&](const Id& id)->unsigned {
             for(size_t i=0;i<ids.size();++i) if(ids[i]==id) return unsigned(i)+1;
             return 0;
@@ -100,7 +103,7 @@ struct Sync {
         std::vector<Id> targets;
         Key originalToken=p.token, originalVersion=p.version;
         if(count) {
-            const auto ids=orderedCards(*catalog);
+            const auto ids=orderedTargets(*catalog);
             const unsigned first=p.token>>16;
             if(!first || first>ids.size()) return false;
             targets.push_back(ids[first-1]);

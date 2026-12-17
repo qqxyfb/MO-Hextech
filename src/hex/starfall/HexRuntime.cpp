@@ -1277,7 +1277,7 @@ void activateScenario() {
     });
     char trace[2]{};
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
-    gDefenseTest=traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
+    gDefenseTest=!gOnline && traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
         GetEnvironmentVariableA("HEX_QA_DEFENSE90",trace,sizeof(trace))==1 && trace[0]=='1';
     if(gDefenseTest) log("qa defense override=1000 minimum=1");
     const auto moee=GetModuleHandleW(L"MOExperience.dll");

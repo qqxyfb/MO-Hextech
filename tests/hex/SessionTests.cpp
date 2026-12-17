@@ -1100,6 +1100,16 @@ void networkDraft() {
                 Effect::AirSuperiority,Effect::CaptureImmunity,Effect::SuperweaponGrant,Effect::CyborgUnlock,
                 Effect::CrushImmunity,Effect::CardCopy})
         CHECK(net::enabled(e));
+    { // T4 IDs have stable positions on both peers even when a model is unavailable.
+        for(const auto& model:runtime::infiltration) {
+            Intent pick{0,1,Operation::Pick,2,3,0,{model.id}};
+            auto packet=net::encode(pick,&defs);
+            net::Sync peer{1,1,1};
+            CHECK(packet && peer.accept(0,*packet,HouseState{},&defs));
+            CHECK(peer.inbox.front().targets==pick.targets);
+        }
+        CHECK(!net::encode({0,1,Operation::Pick,2,3,0,{"UNKNOWN"}},&defs));
+    }
     { // 目标卡联机编码：卡片索引打包进 token/version 高位
         Intent pick{0,5,Operation::Pick,3,7,1,{"HX_U_ECO_04","HX_U_UNI_06"}};
         CHECK(!net::encode(pick));

@@ -1,19 +1,8 @@
 // All references to game objects expire at scenario teardown. Stable IDs
 // identify cargo and licenses across production, capture and destruction.
-struct Model { const char* id; const char* name; int side; const char* country; };
+using hex::runtime::Model;
 constexpr Model roster[]={
 #include "UnitRoster.inc"
-};
-// The infiltration rewards are shared across the three countries of each side.
-constexpr Model infiltration[]={
-    {"QUICK","跃迁载具",0,""},{"LIONH","狮心王轰炸机",0,""},
-    {"CHRP","超时空监狱",0,""},{"AHVYBOT2","未来坦克阿尔法",0,""},
-    {"GRUMBLE","轰鸣防空导弹",1,""},{"MAMM","天启坦克",1,""},
-    {"SYCKLE","镰刃摩托车",1,""},{"IDRAG","铁龙坦克",1,""},
-    {"TRACTOR","清道夫坦克",2,""},{"WORMQ","虫群女王",2,""},
-    {"SEIZER","恶灵摄魂师",2,""},{"SALA","火蜥蜴空中战舰",2,""},
-    {"PHNT","幻光多管火箭炮",3,""},{"SEITAAD","塞泰龙弩炮",3,""},
-    {"ARCH","恐龟突击炮",3,""},{"RAMW","公羊",3,""}
 };
 struct Box { CellStruct cell; int cash; std::string model; };
 struct Pulse {
@@ -61,7 +50,7 @@ static void initModels(HouseClass* house,unsigned seed,bool infantry) {
         if(item.side<0 && t->TechLevel<10) gameCards.supply.push_back(t);
     }
     if(infantry) return;
-    for(const auto& item:infiltration) {
+    for(const auto& item:hex::runtime::infiltration) {
         auto* t=TechnoTypeClass::Find(item.id);
         if(!t || t->TechLevel<0 || t->Cost<=0) continue;
         gameCards.models.emplace(item.id,&item);
@@ -172,7 +161,8 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
         st.needOptions[seat]=true;
         return;
     }
-    if(st.needOptions[seat] || frame%15==0 || (seat==int(gLocal) && gPanel.pending)) {
+    // Both peers must refresh from the same simulation inputs.
+    if(st.needOptions[seat] || frame%15==0 || (!gOnline && seat==int(gLocal) && gPanel.pending)) {
         st.available[seat].clear();
         const int side=owner->Type?owner->Type->SideIndex:-1;
         if(side>=0 && side<4) for(auto* t:st.trialSides[side])
