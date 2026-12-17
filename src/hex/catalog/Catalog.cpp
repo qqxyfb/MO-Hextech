@@ -139,7 +139,7 @@ Catalog Catalog::parse(std::istream& ini) {
             "OnHitStatus","OnHitStatusValueBP","OnHitStatusDuration",
             "OnHitFieldKind","OnHitFieldRadius","OnHitFieldDuration","OnHitFieldValueBP","OnHitFieldFriendly",
             "CompleteVeteran","CompleteFieldKind","CompleteFieldRadius","CompleteFieldDuration",
-            "CompleteFieldValueBP","CompleteFieldFriendly"};
+            "CompleteFieldValueBP","CompleteFieldFriendly","CompletePassengers"};
         for (const auto& pair : f) {
             if (!known.count(pair.first)) throw std::invalid_argument("Unknown field " + pair.first);
             hash(pair.first);
@@ -282,6 +282,7 @@ Catalog Catalog::parse(std::istream& ini) {
         if (!c.completeFieldKind.empty() &&
             (c.completeFieldValueBP < 1 || c.completeFieldRadius <= 0 || c.completeFieldDuration <= 0))
             throw std::invalid_argument("Invalid CompleteField " + c.id);
+        c.completePassengers = refs(f["CompletePassengers"]);
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

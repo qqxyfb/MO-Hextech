@@ -1870,6 +1870,14 @@ void capabilitiesSuite() {
         catch(const std::invalid_argument&) { failed=true; }
         CHECK(failed);
     }
+    { // 预装载员字段解析
+        auto defs=parse(
+            "[HX_U_CAP_18]\nName=CapPreload\nRarity=Common\nEffect=Discount\n"
+            "CompletePassengers=GGI,GGI,GHOST,REVTR\n");
+        const auto& c=defs.at("HX_U_CAP_18");
+        CHECK(c.completePassengers.size()==4 && c.completePassengers[0]=="GGI" &&
+              c.completePassengers[2]=="GHOST" && c.completePassengers[3]=="REVTR");
+    }
 }
 void worldFacts() {
     using namespace hex;

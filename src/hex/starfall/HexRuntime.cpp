@@ -578,6 +578,28 @@ static void handleProduced(TechnoClass* unit) {
         if(!card.target.matches(type->ID,traits)) continue;
         if(card.completeVeteran && type->Trainable && unit->Veterancy.IsRookie())
             unit->Veterancy.SetVeteran();
+        if(!card.completePassengers.empty() && (unit->AbstractFlags & AbstractFlags::Foot) != AbstractFlags::None) {
+            auto* foot=static_cast<FootClass*>(unit);
+            auto* cargo=unit->GetTechnoType();
+            int loaded=0;
+            for(const auto& model:card.completePassengers) {
+                auto* infType=InfantryTypeClass::Find(model.c_str());
+                if(!infType || !cargo || cargo->Passengers<=0 || infType->Size()>cargo->SizeLimit ||
+                   unit->Passengers.NumPassengers>=cargo->Passengers) continue;
+                auto* inf=static_cast<FootClass*>(infType->CreateObject(unit->Owner));
+                if(!inf) continue;
+                inf->SetLocation(unit->GetCenterCoords());
+                if(inf->SendCommand(RadioCommand::QueryCanEnter,foot)!=RadioCommand::AnswerPositive) {
+                    inf->UnInit(); continue;
+                }
+                foot->EnterAsPassenger(inf);
+                inf->Transporter=foot;
+                if(cargo->OpenTopped) foot->EnteredOpenTopped(inf);
+                ++loaded;
+            }
+            if(traceEnabled && loaded)
+                log("preload house="+std::to_string(seat)+" type="+std::string(type->ID)+" loaded="+std::to_string(loaded));
+        }
         if(!card.completeFieldKind.empty()) {
             const auto cell=unit->GetMapCoords();
             if(cell.X>=0 && cell.Y>=0 && cell.X<=511 && cell.Y<=511)
@@ -1578,6 +1600,46 @@ bool spyInfiltrationBlocked(const void* actorPtr,const void* buildingPtr) {
     if(!actor->Type->Infiltrate) return false;
     if(actor->Owner==building->Owner || actor->Owner->IsAlliedWith(building->Owner)) return false;
     return ownsEffect(building->Owner,hex::Effect::CaptureImmunity);
+}
+int adjustWeaponReload(const void* unitPtr,int frames) {
+    if(!unitPtr || frames<=0 || !gDriver || !gCatalog || gState!=State::Active) return frames;
+    auto* unit=static_cast<const TechnoClass*>(unitPtr);
+    if(!unit->Owner) return frames;
+    const int seat=seatOf(unit->Owner);
+    auto* type=unit->GetTechnoType();
+    if(seat<0 || !type) return frames;
+    const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
+        hex::productTraits(categoryOf(type),productTags(seat,type)));
+    if(w.reloadBP==10000) return frames;
+    const int out=int(std::clamp<std::int64_t>((std::int64_t(frames)*w.reloadBP+5000)/10000,1,INT_MAX));
+    if(traceEnabled) log("weapon reload type="+std::string(type->ID)+" frames="+std::to_string(frames)+
+        "->"+std::to_string(out)+" bp="+std::to_string(w.reloadBP));
+    return out;
+}
+int adjustWeaponRange(const void* unitPtr,int range) {
+    if(!unitPtr || range<=0 || !gDriver || !gCatalog || gState!=State::Active) return range;
+    auto* unit=static_cast<const TechnoClass*>(unitPtr);
+    if(!unit->Owner) return range;
+    const int seat=seatOf(unit->Owner);
+    auto* type=unit->GetTechnoType();
+    if(seat<0 || !type) return range;
+    const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
+        hex::productTraits(categoryOf(type),productTags(seat,type)));
+    if(w.rangeAdd==0) return range;
+    const int out=int(std::clamp<std::int64_t>(std::int64_t(range)+std::int64_t(w.rangeAdd)*256,1,INT_MAX/2));
+    if(traceEnabled) log("weapon range type="+std::string(type->ID)+" range="+std::to_string(range)+
+        "->"+std::to_string(out)+" add="+std::to_string(w.rangeAdd));
+    return out;
+}
+bool hasWeaponRangeModifier(const void* unitPtr) {
+    if(!unitPtr || !gDriver || !gCatalog || gState!=State::Active) return false;
+    auto* unit=static_cast<const TechnoClass*>(unitPtr);
+    if(!unit->Owner) return false;
+    const int seat=seatOf(unit->Owner);
+    auto* type=unit->GetTechnoType();
+    if(seat<0 || !type) return false;
+    return gDriver->current().weapon(hex::House(seat),type->ID,
+        hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd!=0;
 }
 void onBuildingProduced(void* buildingPtr) {
     handleProduced(static_cast<TechnoClass*>(buildingPtr));

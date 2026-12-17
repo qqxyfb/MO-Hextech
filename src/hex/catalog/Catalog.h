@@ -119,6 +119,7 @@ struct Card {
     int completeFieldDuration = 0;
     int completeFieldValueBP = 10000;
     bool completeFieldFriendly = false;
+    std::vector<Id> completePassengers; // 生产完成时预装载的步兵型号列表
 };
 
 class Catalog {
