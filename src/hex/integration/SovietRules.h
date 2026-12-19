@@ -1,0 +1,72 @@
+#pragma once
+#include <algorithm>
+#include <string_view>
+namespace hex::soviet {
+using std::string_view;
+inline bool apc(string_view id) {return id=="HTK" || id=="SCAR";}
+inline bool tesla(string_view id) {return id=="SHK" || id=="SHOCK";}
+inline bool magnetic(string_view id) {
+    return tesla(id) || id=="TESLA" || id=="TTNK" || id=="VOLKOV" || id=="WORMQ";
+}
+inline int capacity(string_view id,int base,bool transport,bool fortress,bool heavy) {
+    if(apc(id) && transport) return base+1;
+    if(id=="CNTR" && fortress) return base+3;
+    if(id=="APOC" && heavy) return 0;
+    return base;
+}
+inline bool conscript(int& trained,bool mass,bool flood) {
+    if(flood) return true;
+    if(!mass) return false;
+    trained=(trained+1)%2;
+    return !trained;
+}
+inline const char* country(int side,string_view id) {
+    if(side==1) {
+        if(id=="USSR") return "USSR";
+        if(id=="Chinese") return "Chinese";
+        if(id=="Latin") return "Latin";
+    }
+    return "";
+}
+struct Overdrive {
+    unsigned end=0,ready=0;
+    bool active(unsigned now) const {return now<end;}
+    bool trigger(unsigned now,bool tank) {
+        if(now<ready) return false;
+        end=now+(tank?225:300);
+        ready=now+750;
+        return true;
+    }
+};
+inline bool ironArea(int x,int y,bool wide) {
+    const int limit=wide?2:1;
+    return x>=-1 && x<=limit && y>=-1 && y<=limit;
+}
+inline int ironFrames(bool coordination,bool capstone) {
+    return 600+150*(int(coordination)+int(capstone));
+}
+inline int supportPrice(string_view id) {
+    if(id=="TankDropSpecial") return 2400;
+    if(id=="MotorAmbushSpecial") return 2000;
+    if(id=="EliteReservesSpecial" || id=="PackAttackSpecial") return 1500;
+    if(id=="RepairDronesSpecial" || id=="WallbusterSpecial" || id=="RadAttackSpecial") return 1200;
+    if(id=="TerrorDropSpecial") return 1100;
+    if(id=="SmokebombsSpecial" || id=="IrradiateBetaSpecial") return 1000;
+    if(id=="RepairDroneSpecial") return 900;
+    if(id=="InstantShelterSpecial" || id=="NuclearPathSpecial" || id=="DisruptorSpecial" || id=="IrradiateSpecial") return 800;
+    return id=="FlameTowerSpecial"?500:0;
+}
+inline int sharedFunds(long long total,int alive,int ordinal) {
+    return alive>0 ? int(total/alive)+(ordinal<total%alive) : 0;
+}
+inline int thirdHit(int& count) {count=(count+1)%3;return count==0?30:0;}
+struct Manifest {
+    int hydra,killer,tesla;
+    bool elite;
+};
+inline Manifest tanks(bool reinforcement,bool heavy,bool rain) {
+    if(rain) return {4,4,0,true};
+    int n=2+int(reinforcement);
+    return {n,n+2*int(heavy),2*int(heavy),heavy};
+}
+} // namespace hex::soviet

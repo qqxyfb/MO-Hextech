@@ -26,8 +26,62 @@ inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy)
     if(native!=4 || (current!=4 && current!=8)) return current;
     return granted || overflowBusy ? 8 : 4;
 }
-inline bool paladinFactory(bool license,std::string_view factory,bool operational) {
-    return license && (factory=="GAWEAP" || factory=="GAWEAPB") && operational;
+inline int eraseBoost(bool trained,bool dual) {
+    return (trained?25:0)+(dual?40:0);
+}
+// TemporalClass objects share the sentinel UniqueID -1 in MO. Compare only
+// live instances, never select a beam by that ID or by its position in Array.
+template<class Beam,class Unit>
+inline bool isAuxiliary(const Beam* live,const Beam* expected,const Unit* owner) {
+    return live && live==expected && owner && live->Owner==owner && owner->TemporalImUsing!=live;
+}
+inline bool auxiliaryStep(int& credit,bool trained) {
+    credit+=100+eraseBoost(trained,true);
+    if(credit<200) return false;
+    credit-=200;
+    return true;
+}
+inline bool sphereActive(Frame now,Frame domeUntil,Frame freezeUntil,bool frozen) {
+    return now<domeUntil || (now<freezeUntil && frozen);
+}
+inline int freezeAmbient(int tick) {
+    constexpr int levels[]={95,92,89,87,85,83,81,79,77,75};
+    return levels[std::clamp(tick/5,0,9)];
+}
+inline int ifvCapacity(int native,bool granted) {
+    return native==1 && granted ? 2 : native;
+}
+inline int legionRange(int effective,int mounted) {
+    return mounted>0 ? std::min(effective,mounted) : effective;
+}
+inline int ifvPassengerWeaponSlot(int mode,int weaponCount) {
+    return mode>=0 && mode<weaponCount ? mode : -1;
+}
+inline bool alliedLicenseTank(std::string_view id) {
+    return id=="PANTHER" || id=="AHVYBOT";
+}
+inline bool alliedFactoryLicense(std::string_view model,std::string_view factory,bool operational) {
+    const bool alliedWarFactory=factory=="GAWEAP" || factory=="GAWEAPB";
+    return alliedLicenseTank(model) && alliedWarFactory && operational;
+}
+// AmericanParaDropSpecial in rulesmo.ini carries six GIs and four GGIs.
+// Only append to that intact manifest. Never hijack another support flight.
+inline bool americanManifest(int passengers,int gi,int guardian) {
+    return passengers==10 && gi==6 && guardian==4;
+}
+inline constexpr const char* airbornePairs[]={"GHOST","ENFO","RIOT","AMEDIC"};
+inline int airbornePairsFor(bool rare,bool prismatic) {
+    return prismatic?4:rare?2:0;
+}
+// A negative quota means unlimited card-granted purchases. A positive quota
+// tracks remaining purchases. An order already admitted into the factory must
+// still be allowed to finish.
+inline int reverseAdmission(int quota,int queued,bool processing,int limit,int owned) {
+    if(quota==0) return 0;
+    if(processing && queued>0) return 1;
+    if(quota>0 && queued>=quota) return -1;
+    const auto ceiling=limit<0?-std::int64_t(limit):std::int64_t(limit);
+    return std::int64_t(owned)+queued<ceiling?1:-1;
 }
 inline bool alliedMiner(std::string_view id) {
     return id=="CMIN" || id=="CMON" || id=="UMIN" || id=="UMINW" || id=="UMON";
@@ -66,6 +120,25 @@ inline int cloudVulnerability(bool first,bool second,bool third) {
 inline bool passengerRescue(int native,int added,int roll) {
     return added>0 && (added>=100-native || roll<=added);
 }
+inline int shieldWidth(int value,int maximum,int width) {
+    if(value<=0 || maximum<=0 || width<=0) return 0;
+    return int((std::int64_t(std::min(value,maximum))*width+maximum-1)/maximum);
+}
+struct StatusArrows {
+    bool fireUp=false,armorUp=false,speedUp=false,fireDown=false,armorDown=false,speedDown=false;
+    void include(int speed,int fire,int taken,int dealt) {
+        speedUp|=speed>10000; speedDown|=speed<10000;
+        fireUp|=fire>10000 || dealt>10000; fireDown|=fire<10000 || dealt<10000;
+        armorUp|=taken<10000; armorDown|=taken>10000;
+    }
+    const char* positive() const {
+        return fireUp && armorUp?"AE-FD-X":fireUp?"AE-F-X":armorUp?"AE-D-X":speedUp?"AE-S-X":nullptr;
+    }
+    const char* negative() const {
+        if(fireDown && armorDown) return speedDown?"AE-X-FDS":"AE-X-FD";
+        return fireDown?(speedDown?"AE-X-FS":"AE-X-F"):armorDown?"AE-X-D":speedDown?"AE-X-S":nullptr;
+    }
+};
 inline int shieldLoss(int& shield,int damage) {
     int used=std::min(shield,std::max(0,damage));
     shield-=used;

@@ -9,18 +9,23 @@
 +    return (card || hasProductionLicense(house,type)) && type->FindFactory(true,false,false,house);
  }
  bool sidebarTech(int player,const std::string& id,int source) {
-@@ -232,2 +234,4 @@
+@@ -232,2 +234,6 @@
  CanBuildResult __fastcall checkLicensedProduction(const HouseClass* house,void*,TechnoTypeClass* type,bool limitsOnly,bool queued) {
-+    if(type && !strcmp(type->ID,"PANTHER") && HexRuntime::licensed(house,type))
++    if(const int reverse=HexRuntime::reverseLicense(house,type,queued))
++        return reverse>0?CanBuildResult::Buildable:CanBuildResult::TemporarilyUnbuildable;
++    if(type && (!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT")) && HexRuntime::licensed(house,type))
 +        return CanBuildResult::Buildable;
      PlacementRotations::CountScope counts(house);
-@@ -252,3 +257,4 @@
+@@ -252,3 +259,5 @@
      if(!type) return check(house,type);
-+    if(!strcmp(type->ID,"PANTHER") && HexRuntime::licensed(house,type)) return false;
++    if(const int reverse=HexRuntime::reverseLicense(house,type,false)) return reverse<0;
++    if((!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT")) && HexRuntime::licensed(house,type)) return false;
      PlacementRotations::CountScope counts(house);
      if(parentLimitReached(house,type,false)) return true;
-@@ -302,3 +308,4 @@
+@@ -302,3 +311,6 @@
  DEFINE_HOOK(0x4F787C,SF_NativeProductionLicense,7) {
      auto house=R->EBP<HouseClass*>();auto type=R->Stack<TechnoTypeClass*>(0x4C);
-+    if(!strcmp(type->ID,"PANTHER") && HexRuntime::licensed(house,type)) return 0x4F7BE3;
++    if(const int reverse=HexRuntime::reverseLicense(house,type,R->Stack<bool>(0x54)))
++        return reverse>0?0x4F7BE3:0x4F833C;
++    if((!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT")) && HexRuntime::licensed(house,type)) return 0x4F7BE3;
      int adjusted=adjustedBuildLimit(house,type,ScopedLimit::original(type));

@@ -12,7 +12,8 @@ if (Get-Process gamemd,MentalOmegaClient,clientdx,clientogl,clientxna,Syringe,Sy
 if (!(Test-Path -LiteralPath "$Game\gamemd.exe" -PathType Leaf)) { throw 'Expected a Mental Omega folder.' }
 $client='Resources\ClientDefinitions.ini'
 $names=@('HEXCore.dll','HEXCore.ini','HEXCore.mix','MOExperience.dll','MOExperience.ini',
-    'MOExperienceResources\zh-CN.ini','MOExperienceResources\en-US.ini',$client)
+    'MOExperienceResources\zh-CN.ini','MOExperienceResources\en-US.ini',
+    $client,'select_common.wav','select_rare.wav','select_epic.wav','select_prismatic.wav','appear_all.wav','appear_notify.wav')
 function Get-BundleHash($path) {
     if (Test-Path -LiteralPath $path -PathType Leaf) { return (Get-FileHash -LiteralPath $path).Hash }
     return '-'
@@ -63,17 +64,20 @@ if (!$Artifacts) { $Artifacts=Join-Path $PSScriptRoot 'files' }
 $Artifacts=(Resolve-Path -LiteralPath $Artifacts).Path
 if (!(Test-Path -LiteralPath "$Game\SyringeEx.exe" -PathType Leaf)) { throw 'Missing SyringeEx.exe in game folder. Installation stopped before any changes. Do not copy files manually. See README.md.' }
 foreach ($name in $names) {
-    if ($name -ne $client -and !(Test-Path -LiteralPath "$Artifacts\$name" -PathType Leaf)) { throw "Missing $name" }
+    if ($name -eq $client) { continue }
+    if (Test-Path -LiteralPath "$Artifacts\$name" -PathType Leaf) { continue }
+    if ($name -like 'MOExperience*' -and (Test-Path -LiteralPath "$Game\$name" -PathType Leaf)) { continue }
+    throw "Missing $name"
 }
 # Preserve unrelated bytes, comments, line endings and encoding.
 $encoding=[Text.Encoding]::GetEncoding(28591)
 $ini=$encoding.GetString([IO.File]::ReadAllBytes("$Game\$client"))
 $launcher='GameLauncherExecutableName=SyringeEx.exe'
 $ini=$ini -creplace '(?m)^GameLauncherExecutableName=Syringe\.exe(?=\r?$)',$launcher
-$affinity=[regex]::Match($ini,'(?m)^ExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:(\d+)(?=\r?$)')
+$affinity=[regex]::Match($ini,'(?m)^ExtraCommandLineParams=(?: -CD -SPEEDCONTROL -LOG -AFFINITY:(\d+)| --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:(\d+)" --nodetach)(?=\r?$)')
 if (!$affinity.Success) { throw 'Custom launcher arguments. Review docs/26 before installing.' }
-$flags='ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:'+$affinity.Groups[1].Value+'" --nodetach'
-$ini=$ini -creplace '(?m)^ExtraCommandLineParams= -CD -SPEEDCONTROL -LOG -AFFINITY:\d+(?=\r?$)',$flags
+$mask=if ($affinity.Groups[1].Success) { $affinity.Groups[1].Value } else { $affinity.Groups[2].Value }
+$flags='ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:'+$mask+'" --nodetach'
 if (($ini -split '\r?\n') -cnotcontains $launcher -or ($ini -split '\r?\n') -cnotcontains $flags) {
     throw 'Custom launcher arguments. Review docs/26 before installing.'
 }
@@ -91,6 +95,7 @@ $rows=foreach ($name in $names) {
         if ((Get-BundleHash "$backup\$name") -ne $before) { throw "Invalid backup: $name" }
     }
     $sources[$name]=if ($name -eq $client) { "$backup\launcher.new" }
+        elseif ($before -ne '-' -and $name -like 'MOExperience*' -and !(Test-Path -LiteralPath "$Artifacts\$name" -PathType Leaf)) { $path }
         elseif ($name -eq 'HEXCore.ini' -and $before -eq '3C2B0E6C81CBC5211D69B3AB206A9569238710CC1779D9BCE12DCEDA3DD262D8' -and
             (Get-BundleHash "$Artifacts\$name") -eq 'DC20CC01248FD65D346857AA8012D2369316DADE465A0490EA5D82D97F079CCC') { "$Artifacts\$name" }
         elseif ($before -ne '-' -and $name -in 'HEXCore.ini','MOExperience.ini') { $path }
@@ -111,3 +116,12 @@ try {
     & $PSCommandPath -Game $Game -Restore $backup
     throw
 }
+
+
+
+
+
+
+
+
+

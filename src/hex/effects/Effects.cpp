@@ -224,6 +224,12 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     }
     // 10 §14 封顶：造价 −60%、工时至少一帧、冷却 −65%、伤害/生命 +100%、移速 +60%
     priceBP = std::max<int64_t>(priceBP, 4000);
+    if (model=="E2" && std::any_of(p.grants.begin(),p.grants.end(),[](const auto& grant){
+        return grant.card=="HX_S_INF_03";
+    })) {
+        priceBP /= 10; // §13 独立于常规价格下限
+        timeBP /= 10;
+    }
     timeBP = std::max<int64_t>(timeBP, 1);
     cdBP = std::max<int64_t>(cdBP, 3500);
     superCdBP = std::max<int64_t>(superCdBP, 3500);

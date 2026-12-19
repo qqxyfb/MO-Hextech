@@ -42,7 +42,8 @@ template<class Accept> static bool nearby(CellStruct around,int range,Accept acc
     }
     return false;
 }
-static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed=nullptr) {
+static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed,
+                     bool steelTorrentConscript) {
     if(!t || !owner) return false;
     const bool aircraft=t->WhatAmI()==AbstractType::AircraftType;
     return nearby(nearCell,t->Naval?48:12,[&](CellStruct pos) {
@@ -53,6 +54,7 @@ static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,Ce
         if(!unit->Unlimbo(where,DirType::North)) {
             unit->UnInit();return false;
         }
+        if(steelTorrentConscript) gUnitMods[unit->UniqueID].soviet.conscriptGift=true;
         if(placed) *placed=pos;
         unit->QueueMission(aircraft?Mission::Enter:Mission::Guard,false);
         owner->RecheckTechTree=true;
@@ -110,7 +112,7 @@ static void pickups() {
             const int seat=seatOf(claimant);
             const auto bonus=seat>=0?gDriver->current().query(hex::House(seat),hex::Category::Other).incomeBP:10000;
             claimant->GiveMoney(int(std::int64_t(it->cash)*bonus/10000));
-        } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell)) {++it;continue;}
+        } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell,nullptr,false)) {++it;continue;}
         // Keep the fixed reward. The native random crate path would pay a second time.
         const int anim=Powerups::Anims[int(it->cash?Powerup::Money:Powerup::Unit)];
         auto* cell=MapClass::Instance.TryGetCellAt(it->cell);
@@ -209,7 +211,11 @@ static void dispatchEvents(hex::Frame now) {
         } else if(e.kind=="GrantT4" || e.kind=="ReverseEngineer") {
             if(e.house<8) {
                 if(e.kind=="GrantT4") state.trialId[e.house]=e.subject;
-                else {state.reverseId[e.house]=e.subject;state.quota[e.house]=e.count;}
+                else {
+                    state.reverseId[e.house]=e.subject;
+                    state.quota[e.house]=-1;
+                    state.reverseReady[e.house]=false;
+                }
                 state.needOptions[e.house]=true;
             }
             Research::Detail::installBuildLimitChecks();
@@ -219,11 +225,7 @@ static void dispatchEvents(hex::Frame now) {
             if(e.house==gLocal)
                 gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
         } else if(e.kind=="ActiveSkill") {
-            if(e.subject=="TimeFreeze") {
-                alliedSeats[e.house].freezeFxEnd=now+76;
-                for(auto* t:TechnoClass::Array) if(usable(t) && t->WhatAmI()!=AbstractType::Building &&
-                   opponents(gHouses[e.house],t->Owner)) gUnitMods[t->UniqueID].frozenUntil=now+76;
-            }
+            if(e.subject=="TimeFreeze") startFreeze(gHouses[e.house],now);
             log("active skill house="+std::to_string(e.house)+" skill="+e.subject);
             if(e.house==gLocal) gPanelStatus="主动技能已发动  "+e.subject;
         } else if(e.kind=="GrantSuperweapon") {

@@ -24,59 +24,16 @@ void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint) {
     }
     surface->Unlock();
 }
-// Generate one short, cached PCM cue per tier. Use the normal mixer for volume and voice lifetime.
+// Use the supplied PCM voice cues through the normal mixer.
 void HexRuntime::playPick(int tier) {
+    static constexpr const char* cues[]={"select_common.wav","select_rare.wav","select_prismatic.wav"};
     if(tier<0 || tier>2) return;
-    const auto key=std::string("builtin:hex-pick-")+std::to_string(tier);
-    ResearchAudio::sampleCache().get(key,[tier] {
-        constexpr int rate=32000;
-        constexpr double tau=6.283185307179586;
-        constexpr double chord[]={146.83,220,293.66,369.99,440,587.33,880,1174.66};
-        ResearchAudio::Sample sample;
-        sample.format={WAVE_FORMAT_PCM,2,rate,rate*4,4,16,0};
-        const int frames=rate*(90+45*tier)/100;
-        sample.data.resize(frames*4);
-        unsigned seed=1771;
-        double low=0;
-        std::vector<double> echo(2*frames);
-        for(int i=0;i<frames;++i) {
-            const double t=double(i)/rate;
-            seed=1664525u*seed+1013904223u;
-            const double noise=(seed>>8)/8388608.0-1;
-            low+=0.19*(noise-low);
-            // Descending impact, bright transient and a rising crystal sweep.
-            const double strike=0.8*std::exp(-8*t)*std::sin(tau*(62*t+5*(1-std::exp(-42*t))))+
-                0.36*std::exp(-13*t)*std::sin(tau*121*t)+0.47*std::exp(-55*t)*(noise-low)+
-                low*0.65*std::exp(-6*t)+0.16*std::sin(tau*(330*t+1800*t*t))*std::exp(-14*t);
-            double left=strike,right=strike;
-            for(int n=0;n<4+2*tier;++n) {
-                const double a=t-(n<3?0.0:0.052*(n-2));
-                if(a<=0) continue;
-                const double p=tau*chord[n]*a;
-                const double env=(1-std::exp(-220*a))*std::exp(-(5.6-1.15*tier)*a);
-                const double bell=env*(0.24*std::sin(p)+0.09*std::sin(2.006*p)+
-                    0.12*std::exp(-12*a)*std::sin(3.97*p));
-                left+=bell*(n%2?0.52:1.0);
-                right+=bell*(n%2?1.0:0.52);
-            }
-            for(int c=0;c<2;++c) {
-                const int delayed=i-(c?4831:3541);
-                const double wave=(c?right:left)+(delayed<0?0:(0.23+0.065*tier)*echo[2*delayed+1-c]);
-                echo[2*i+c]=wave;
-                const auto value=short(30600*std::tanh(2.1*wave)*std::min(1.0,(frames-i)/2400.0));
-                std::memcpy(sample.data.data()+i*4+c*2,&value,2);
-            }
-        }
-        return sample;
-    },[](const std::string& path,const ResearchAudio::Sample& s) {
-        return sizeof(s)+s.data.capacity()+2*(path.size()+1);
-    });
-    ResearchAudio::playPath(key);
+    ResearchAudio::playPath(cues[tier]);
 }
-bool HexRuntime::playArrival() {
+bool HexRuntime::playArrival(bool firstNotice) {
     ResearchAudio::pump();
     const auto count=ResearchAudio::voices().size();
-    return ResearchAudio::playPath("builtin:available") && ResearchAudio::voices().size()>count;
+    return ResearchAudio::playPath(firstNotice?"appear_all.wav":"appear_notify.wav") && ResearchAudio::voices().size()>count;
 }
 void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* title,
                            const char* text,int tier,bool selected,bool hover) {
@@ -118,7 +75,12 @@ void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* 
              rect,y+h*43/100+26,accent,14,surface);
     const int bodySize=w<162?13:15;
     const int bodyY=titleY+49;
-    const int lines=std::clamp((y+h-9-bodyY)/(bodySize+4),1,4);
+    const int lines=std::clamp((y+h-44-bodyY)/(bodySize+4),1,8);
     cardLines(ConfigText::displayText(text),rect,bodyY,bodySize,color(205,224,233),lines,surface);
     if(selected && bodyY+lines*(bodySize+4)<=y+h-35) centered(L"已选中",rect,y+h-35,edge,14,surface);
 }
+
+
+
+
+

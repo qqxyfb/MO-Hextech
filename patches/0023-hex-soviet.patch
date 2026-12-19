@@ -1,0 +1,108 @@
+--- a/src/Starfall.cpp
++++ b/src/Starfall.cpp
+@@ -1730,18 +1730,23 @@
+ // there so the calculation also works when Phobos adds enhanced power itself.
+ constexpr int powerOutputBeforeBuilding=0x14;
+ DEFINE_HOOK(0x508CB0,SF_BuildingPowerOutputBegin,6) {
+-    if(!buildingPower.empty())
++    if(!buildingPower.empty() || HexRuntime::reactorBonus(R->ESI<HouseClass*>()))
+         R->Stack<int>(powerOutputBeforeBuilding,R->ESI<HouseClass*>()->PowerOutput);
+     return 0;
+ }
+ DEFINE_HOOK(0x508D07,SF_BuildingPowerOutput,7) {
+-    if(buildingPower.empty()) return 0;
+     auto house=R->ESI<HouseClass*>();
++    const bool reactor=HexRuntime::reactorBonus(house);
++    if(buildingPower.empty() && !reactor) return 0;
+     auto building=R->EDI<BuildingClass*>();
+     const int before=R->Stack<int>(powerOutputBeforeBuilding);
+     // Recover the unscaled contribution even if the native addition wrapped.
+     const int output=static_cast<int>(static_cast<unsigned>(house->PowerOutput)-static_cast<unsigned>(before));
+-    if(output>0) house->PowerOutput=before+powerContribution(building,output,before);
++    if(output>0) {
++        const int scaled=reactor && building && building->Type && !strcmp(building->Type->ID,"NANRCT") ?
++            output+output/2 : output;
++        house->PowerOutput=before+powerContribution(building,scaled,before);
++    }
+     return 0;
+ }
+ DEFINE_HOOK(0x508D0E,SF_BuildingPowerDrain,6) {
+@@ -1752,9 +1757,11 @@
+ }
+ // The blackout check queries output a second time, outside the accumulation.
+ DEFINE_HOOK(0x508D29,SF_BuildingPowerOutageCheck,5) {
+-    if(buildingPower.empty()) return 0;
+     auto building=R->EDI<BuildingClass*>();
+-    R->EAX(powerContribution(building,building->GetPowerOutput(),0));
++    const bool reactor=building && building->Type && !strcmp(building->Type->ID,"NANRCT") && HexRuntime::reactorBonus(building->Owner);
++    if(buildingPower.empty() && !reactor) return 0;
++    const int output=building->GetPowerOutput();
++    R->EAX(powerContribution(building,reactor?output+output/2:output,0));
+     return 0x508D2E;
+ }
+ void ActionSequence::executeSteps(DWORD id,const Cast& cast,const vector<Skill>& steps) {
+@@ -1770,6 +1777,8 @@
+     auto event=R->ECX<EventClass*>();
+     if(Taunt::blocksOrder(*event) || Training::order(*event)) return 0x4C6CEF;
+     if(event->Type==EventType::Deploy) if(auto unit=event->Deploy.Whom.As_Techno();alive(unit)) {
++        if(unit->Owner && unit->Owner->ArrayIndex==event->HouseIndex && HexRuntime::sovietDeploy(unit,true))
++            return 0x4C6CEF;
+         const int skill=ActiveSkills::deploySkill(unit);
+         if(skill>=0 && unit->Owner && unit->Owner->ArrayIndex==event->HouseIndex) {
+             ActiveSkills::execute(event->HouseIndex,skill,unit->UniqueID,0,unit->GetMapCoords());
+@@ -1787,6 +1796,14 @@
+ 
+ DEFINE_HOOK(0x730D0F,SF_DeployKeyActiveSkill,6) {
+     auto unit=R->ESI<TechnoClass*>();
++    if(HexRuntime::sovietDeploy(unit,false)) {
++        if(unit->Owner && unit->Owner==HouseClass::CurrentPlayer) {
++            EventClass order(unit->Owner->ArrayIndex,EventType::Deploy);
++            order.Deploy.Whom=TargetClass(unit);
++            EventClass::OutList.Add(order);
++        }
++        return 0x730D24;
++    }
+     const int skill=ActiveSkills::deploySkill(unit);
+     if(skill<0) return 0;
+     auto owner=HouseClass::CurrentPlayer;
+@@ -2331,6 +2348,10 @@
+ 
+ #include "runtime/Savegame.inc"
+ 
++bool HexRuntime::garrison(void* host,const char* id) {
++    auto* building=static_cast<BuildingClass*>(host);
++    return spawnInside(InfantryTypeClass::Find(id),building->Owner,building)!=nullptr;
++}
+ bool HexRuntime::warpNearby(void* unit,short x,short y,int radius) {
+     return chronoTeleport(static_cast<TechnoClass*>(unit),CellStruct{x,y},radius);
+ }
+--- a/src/runtime/CombatHooks.inc
++++ b/src/runtime/CombatHooks.inc
+@@ -122,6 +122,8 @@
+     if(!bombImpacts.empty() && !bombImpacts.back().areaFrame) {
+         auto& impact=bombImpacts.back();impact.areaFrame=R->ESP()-sizeof(DWORD);
+         R->EDX(ordnanceDamage(R->EDX<int>(),impact.snapshot.firepower));
++        if(impact.bomb) HexRuntime::ivanSplash(impact.bomb,R->ECX<CoordStruct*>(),
++            R->Stack<WarheadTypeClass*>(8),R->EDX<int>());
+         enterSpread(impact.areaFrame,R->Stack<WarheadTypeClass*>(8),impact.snapshot.scale);
+         return 0;
+     }
+@@ -631,7 +633,8 @@
+                unit->IsCloseEnough(bullet->Target,rider))
+                 launch(bullet->Target,w,w->Damage/2);
+         }
+-        if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);
++        if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
++        else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);
+         else if(shots<0) {
+             auto mount=unit->GetWeapon(shots==-2?1:0);
+             if(mount && mount->WeaponType && unit->IsCloseEnough(bullet->Target,shots==-2?1:0))
+@@ -652,7 +655,7 @@
+                 return x!=y?x<y:a->UniqueID<b->UniqueID;
+             });
+             for(int i=0;i<shots && i<int(targets.size());++i)
+-                launch(targets[i],bullet->WeaponType,bullet->Health/2);
++                launch(targets[i],bullet->WeaponType,!strcmp(unit->GetTechnoType()->ID,"SENT")?bullet->Health:bullet->Health/2);
+         }
+     }
+     auto tracer=ArtSp::Tracers::onShot(unit->UniqueID,bullet?bullet->WeaponType:nullptr,bullet,origin,Unsorted::CurrentFrame);

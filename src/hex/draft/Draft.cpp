@@ -61,8 +61,20 @@ bool CardSession::modeAllowed(Effect e) const {
 // 自由选择/复制：忽略前置、任选与进化来源，但保留互斥组、直接互斥、阵营与模式限制。
 bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     if (c.pool=="Universal") return true;
-    if (c.pool.rfind("Faction:",0)==0) return !p.faction.empty() && c.pool.substr(8)==p.faction;
-    if (c.pool.rfind("SubFaction:",0)==0) return !p.subfaction.empty() && c.pool.substr(11)==p.subfaction;
+    if (c.pool.rfind("Faction:",0)==0) {
+        if (c.pool=="Faction:Soviet" && p.side>=0 && p.side!=1) return false;
+        if (c.pool=="Faction:Allied" && p.side>=0 && p.side!=0) return false;
+        return !p.faction.empty() && c.pool.substr(8)==p.faction;
+    }
+    if (c.pool.rfind("SubFaction:",0)==0) {
+        if (p.subfaction.empty() || c.pool.substr(11)!=p.subfaction) return false;
+        // Older recordings can omit the side, but contradictory seat data cannot unlock a pool.
+        if (p.subfaction=="USSR" || p.subfaction=="Chinese" || p.subfaction=="Latin")
+            return (p.side<0 || p.side==1) && (p.faction.empty() || p.faction=="Soviet");
+        if (p.subfaction=="USA" || p.subfaction=="EU" || p.subfaction=="Pacific")
+            return (p.side<0 || p.side==0) && (p.faction.empty() || p.faction=="Allied");
+        return true;
+    }
     return false;
 }
 

@@ -25,6 +25,63 @@ static hex::ui::Rect freezeButton(const hex::ui::Layout& l) {
 static bool testAvailable() {
     return !gPanel.visible && !(gDriver->current().view(gLocal).used & hex::TestUsed) && !gNotice.bright(GetTickCount64());
 }
+// Same bracket projection and fog, cloak, disguise and transport tests as
+// Starfall's native unit labels. Only local drawing, never attach a warhead.
+static void drawUnitFeedback(hex::Frame now) {
+    auto* viewer=HouseClass::CurrentPlayer;
+    auto* surface=DSurface::Composite;
+    auto bounds=DSurface::ViewBounds;
+    if(!viewer || !surface || !TacticalClass::Instance) return;
+    auto arrow=[&](const char* name,Point2D at) {
+        auto* anim=AnimTypeClass::Find(name);
+        auto* shp=anim?anim->GetImage():nullptr;
+        auto* image=shp?shp->GetData():nullptr;
+        if(!image || !image->Frames || !FileSystem::ANIM_PAL) return;
+        TacticalClass::Instance->RegisterDirtyArea({at.X-image->Width/2,at.Y-image->Height/2,image->Width,image->Height},false);
+        surface->DrawSHP(FileSystem::ANIM_PAL,image,int(now%image->Frames),&at,&bounds,
+            BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
+    };
+    for(auto* u:TechnoClass::Array) {
+        if(!u || !u->IsVisible || !u->IsOnMap || u->InLimbo || !u->Owner) continue;
+        auto it=gUnitMods.find(u->UniqueID);
+        if(it==gUnitMods.end()) continue;
+        const auto& m=it->second;
+        auto a=m.arrows;
+        a.armorUp|=m.immune>now || m.domeUntil>now || m.glacialEnd>now;
+        a.speedUp|=m.boostEnd>now;
+        a.fireUp|=m.haste>0;
+        a.fireDown|=m.invertedUntil>now || m.weakenedUntil>now || (m.weakened && m.paintEnd>now);
+        a.armorDown|=m.noHeal>now || m.markedUntil>now || (m.painted && m.paintEnd>now);
+        a.speedDown|=m.rootedUntil>now || m.frozenUntil>now || m.glacialEnd>now || m.domeUntil>now;
+        const std::string_view id=u->GetTechnoType()->ID;
+        if((id=="AERO" || id=="AERO2") && alliedFor(u->Owner).skyUntil>now) a.fireUp=true;
+        const int timed=u->IronCurtainTimer.GetTimeLeft();
+        if(!m.shield && !timed && !a.positive() && !a.negative()) continue;
+        Point2D anchor{};
+        if(!ArtSp::TipsLabel::project(u,viewer,anchor)) continue;
+        const bool inf=u->WhatAmI()==AbstractType::Infantry;
+        const int w=2*(inf?Unsorted::HealthBarSectionsInfantry:Unsorted::HealthBarSectionsOther);
+        const int x=anchor.X-w/2;
+        int y=anchor.Y-4;
+        auto shield=[&](int value,int maximum,int tint) {
+            const int pixels=hex::runtime::shieldWidth(value,maximum,w);
+            if(!pixels || x-1<bounds.X || y-1<bounds.Y ||
+               x+w+1>bounds.X+bounds.Width || y+4>bounds.Y+bounds.Height) return;
+            RectangleStruct back{x-1,y-1,w+2,5},fill{x,y,pixels,3};
+            surface->FillRect(&back,Drawing::RGB_To_Int(5,20,39));
+            surface->FillRect(&fill,tint);
+            TacticalClass::Instance->RegisterDirtyArea(back,false);
+            y-=5;
+        };
+        shield(m.shield,m.shieldMax,Drawing::RGB_To_Int(38,228,255));
+        shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
+        auto [at,visible]=TacticalClass::Instance->CoordsToClient(u->GetCenterCoords());
+        if(!visible) continue;
+        const auto up=a.positive(),down=a.negative();
+        if(up) arrow(up,{at.X-(down?9:0),at.Y});
+        if(down) arrow(down,{at.X+(up?9:0),at.Y});
+    }
+}
 void drawPanel() {
     if(!panelReady() || !WWMouseClass::Instance) return;
     // Some game hotkeys bypass the window message handler. Sample only
@@ -81,6 +138,7 @@ void drawPanel() {
             BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
     };
     if(TacticalClass::Instance && !gPanel.visible) {
+        drawUnitFeedback(now);
         const int tier=domeTier(alliedSeats[gLocal]);
         if(tier) for(auto* b:gHouses[gLocal]->Buildings) {
             if(!operational(b) || !b->IsSelected || b->Deactivated || std::string_view(b->Type->ID)!="GASTAS") continue;
@@ -103,25 +161,20 @@ void drawPanel() {
             auto* shp=anim?anim->GetImage():nullptr;
             if(shp) sprite(pos,shp->GetData(),FileSystem::ANIM_PAL,tick);
         };
-        for(const auto& a:alliedSeats) if(a.freezeFxEnd>now) {
-            const int tick=int(now+76-a.freezeFxEnd);
-            for(auto* t:TechnoClass::Array) {
-                if(!usable(t) || !t->IsClearlyVisibleTo(gHouses[gLocal]) || !frozen(t)) continue;
-                const auto pos=t->GetMapCoords();
-                if(tick<18) animate(pos,"THORING",tick);
-                animate(pos,"SPHERE",tick/2);
-            }
-            break;
-        }
-        for(const auto& field:gCryoFields) {
-            if(now>=field.expire) continue;
-            const int tick=int(now+1+field.shot.cloud.duration-field.expire);
-            const int r=std::max(1,field.shot.cloud.radius-1);
-            int i=0;
-            for(auto d:std::array<CellStruct,5>{{{0,0},{1,0},{-1,0},{0,1},{0,-1}}}) {
-                static constexpr const char* clouds[]={"CRCLOUD1B","CRCLOUD2B","CRCLOUD3B"};
-                animate({short(field.x+r*d.X),short(field.y+r*d.Y)},clouds[i%3],tick/2+5*i);
-                ++i;
+        // Maverick2 -> BEAGAP -> CRYEXPB -> IceCloud1 -> IceCloudD1.
+        // Read the original FCLOUD1 / FCLOUD1D images and timing, without
+        // spawning a second damaging IceCloudWH on top of the card effects.
+        if(!gCryoFields.empty()) {
+            auto* blast=AnimTypeClass::Find("CRYEXPB");
+            auto* gas=blast?ParticleTypeClass::Array.GetItemOrDefault(blast->SpawnsParticle):nullptr;
+            auto* fade=gas?ParticleTypeClass::Array.GetItemOrDefault(gas->NextParticle):nullptr;
+            if(gas && fade) for(const auto& field:gCryoFields) {
+                int tick=field.visualTick(now,gas->MaxEC,fade->MaxEC);
+                if(tick<0) continue;
+                auto* stage=gas;
+                if(tick>=gas->MaxEC) {tick-=gas->MaxEC;stage=fade;}
+                const int frame=stage->StartFrame+tick/std::max(1,int(stage->StateAIAdvance));
+                animate({short(field.x),short(field.y)},stage->ImageFile,frame);
             }
         }
         for(const auto& field:recalls) {
@@ -212,6 +265,18 @@ void drawPanel() {
                 y+=25;
             }
         }
+        if(gameCards.quota[gLocal]!=0) {
+            auto model=gameCards.models.find(gameCards.reverseId[gLocal]);
+            if(model!=gameCards.models.end()) {
+                const std::string hint=gameCards.reverseReady[gLocal]?
+                    (gameCards.quota[gLocal]<0?"无限生产":"剩余 "+std::to_string(gameCards.quota[gLocal])):"等待生产设施";
+                const auto label=std::string("逆向工程  ")+model->second->name+"  "+hint;
+                const int w=std::min(360,int(ResearchText::maskFor(ConfigText::displayText(label).c_str(),14).w)+18);
+                box({right-w,y,w,23},color(10,26,39),color(48,91,113));
+                text(right-w+8,y+3,w-12,14,cyan,label);
+                y+=25;
+            }
+        }
         if(gameCards.noteUntil>now)
             text(std::max(0,right-330),y+25,330,15,gold,gameCards.batchNote);
         if(gView.queued) {
@@ -226,11 +291,11 @@ void drawPanel() {
         }
         if(testAvailable()) button(testButton(l),"测试 +30",!gPanel.pending,gold);
         const auto& seat=alliedSeats[gLocal];
-        if(seat.has("HX_US_SAT_20") && seat.mercuryPeriodTicks>0) {
+        if((seat.has("HX_US_SAT_20") || seat.has("HX_CN_BUNK_02")) && seat.mercuryPeriodTicks>0) {
             const int pct=std::min(100,int(100LL*seat.reserve.ticks/seat.mercuryPeriodTicks));
             const int n=seat.mercuryReady?(pct==100?2:1):0;
             box({right-172,y,172,25},color(10,26,39),color(48,91,113));
-            text(right-165,y+2,164,14,n==2?gold:cyan,"墨丘利  "+std::to_string(n)+"/2"+
+            text(right-165,y+2,164,14,n==2?gold:cyan,std::string(seat.has("HX_CN_BUNK_02")?"壁垒杀手 ":"墨丘利  ")+std::to_string(n)+"/2"+
                 (n==1?"   储备 "+std::to_string(pct)+"%":""));
             if(pct) bar(right-170,y+21,168*pct/100,2,gold);
             y+=27;
@@ -239,14 +304,6 @@ void drawPanel() {
         if(facility<10000) {
             box({right-156,y,156,23},color(10,26,39),color(48,91,113));
             text(right-150,y+3,150,14,cyan,"生产设施工时 −"+std::to_string((10000-facility)/100)+"%");
-        }
-        if(alliedSeats[gLocal].has("HX_A_IFV_21")) for(auto* t:UnitClass::Array) {
-            if(!usable(t) || t->Owner!=gHouses[gLocal] || !t->IsSelected || !isIFV(t->Type->ID)) continue;
-            const int n=t->Passengers.NumPassengers;
-            const int top=y+(facility<10000?25:0);
-            box({right-260,top,260,23},color(10,26,39),color(48,91,113));
-            text(right-254,top+3,250,14,cyan,"载员 "+std::to_string(n)+"/2"+(n==1?"  步兵靠近后按 G 警戒登车":""));
-            break;
         }
         button(l.tab,"海克斯   × "+std::to_string(gView.queued),true,gView.queued?gold:cyan);
         return;

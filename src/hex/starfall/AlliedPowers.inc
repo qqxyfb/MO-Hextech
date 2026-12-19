@@ -1,5 +1,5 @@
 // A launch notification alone is insufficient. Require a spent, previously ready charge.
-struct PendingPower {int seat,index; CellStruct cell,source{}; int warpKind=0;};
+struct PendingPower {int seat,index; CellStruct cell,source{}; int warpKind=0; std::set<hex::Key> existing{};};
 struct WarpArrival {CellStruct target; hex::Frame deadline;};
 static std::map<hex::Key,WarpArrival> arrivals;
 static void protectArrivals(hex::Frame now) {
@@ -19,7 +19,7 @@ struct Beacon {CellStruct center; hex::Frame until; int durationBP; hex::Key bui
 static std::vector<Beacon> beacons;
 static int mercuryPeriod(SuperClass* sw,int seat) {
     auto bp=gDriver->current().query(hex::House(seat),hex::Category::Superweapon).cooldownBP;
-    auto factor=gDriver->current().queryPower(hex::House(seat),"MercurySpecial").cooldownBP;
+    auto factor=gDriver->current().queryPower(hex::House(seat),sw->Type->ID).cooldownBP;
     return std::max(1,int(std::int64_t(sw->Type->RechargeTime)*std::max(3500,bp*factor/10000)/10000));
 }
 // Use the existing foundation validator and keep the original object, orders
@@ -109,7 +109,8 @@ static void launchSeekers(int seat,int count,CellStruct target) {
     for(auto* b:owner->Buildings) if(operational(b) && !b->Deactivated &&
         (std::string_view(b->Type->ID)=="GAWEAP" || std::string_view(b->Type->ID)=="GAWEAPB"))
         starts.push_back(b->GetMapCoords());
-    for(auto cell:starts) for(int i=0;i<count;++i) {
+    int launched=0;
+    for(auto origin:starts) for(int i=0;i<count;++i) {
         TechnoClass* best=nullptr;
         int distance=INT_MAX;
         for(auto* t:TechnoClass::Array) {
@@ -119,8 +120,21 @@ static void launchSeekers(int seat,int count,CellStruct target) {
             int dx=p.X-target.X,dy=p.Y-target.Y,d=dx*dx+dy*dy;
             if(d<distance || (d==distance && best && t->UniqueID<best->UniqueID)) {best=t;distance=d;}
         }
-        auto* start=MapClass::Instance.TryGetCellAt(cell);
-        if(!best || !start) continue;
+        if(!best) continue;
+        // The native special launches from a factory, whose center cell is occupied.
+        // Start each additional seeker at the nearest clear cell around that factory.
+        CellClass* start=nullptr;
+        for(int r=1;r<=4 && !start;++r)
+            for(int y=-r;y<=r && !start;++y) for(int x=-r;x<=r && !start;++x) {
+                if(std::max(std::abs(x),std::abs(y))!=r) continue;
+                CellStruct xy{short(origin.X+x),short(origin.Y+y)};
+                if(!MapClass::Instance.IsWithinUsableArea(xy,false)) continue;
+                auto* candidate=MapClass::Instance.TryGetCellAt(xy);
+                if(candidate && !candidate->GetContent() && !candidate->GetBuilding() &&
+                   candidate->IsClearToMove(type->SpeedType,false,false,-1,type->MovementZone,-1,false))
+                    start=candidate;
+            }
+        if(!start) continue;
         auto* u=static_cast<UnitClass*>(type->CreateObject(owner));
         if(!u) continue;
         auto point=start->GetCoordsWithBridge();point.Z+=400;
@@ -128,7 +142,10 @@ static void launchSeekers(int seat,int count,CellStruct target) {
         u->SetTarget(best);
         u->SetDestination(best,true);
         u->QueueMission(Mission::Attack,false);
+        ++launched;
     }
+    log("hunter seeker bonus seat="+std::to_string(seat)+" requested="+
+        std::to_string(count*int(starts.size()))+" launched="+std::to_string(launched));
 }
 static void tickZones(hex::Frame now) {
     for(const auto& field:gCryoFields) if(field.damageDue(now)) {
@@ -173,12 +190,54 @@ struct DropZone {
     int seat;
     CellStruct center;
     hex::Frame end;
-    bool vehicles;
+    int pairs=0;
     std::map<hex::Id,int> left;
+    std::set<hex::Key> existing;
 };
 static std::vector<DropZone> drops;
 struct ShieldZone {int seat; CellStruct center; hex::Frame end; int tier;};
 static std::vector<ShieldZone> shieldZones;
+// Use the native paradrop cargo list. The plane controls the release point,
+// stagger, parachutes and loss of undelivered cargo if it gets shot down.
+static bool boardAirborne(const DropZone& zone) {
+    auto* owner=gHouses[zone.seat];
+    for(auto* plane:AircraftClass::Array) {
+        if(!plane || plane->Owner!=owner || !plane->IsAlive || !plane->Type ||
+           zone.existing.count(plane->UniqueID) || plane->Passengers.NumPassengers!=10 ||
+           !std::string_view(plane->Type->ID).starts_with("PDPLANE")) continue;
+        int gi=0,guardian=0;
+        auto* first=plane->Passengers.FirstPassenger;
+        int left=plane->Passengers.NumPassengers;
+        for(auto* p=first;p && left-->0;p=static_cast<FootClass*>(p->NextObject)) {
+            const std::string_view model=p->GetTechnoType()->ID;
+            gi+=model=="E1"; guardian+=model=="GGI";
+        }
+        if(!hex::runtime::americanManifest(plane->Passengers.NumPassengers,gi,guardian)) continue;
+        const bool linked=first && first->Transporter==plane;
+        for(int i=0;i<zone.pairs;++i) {
+            auto* type=InfantryTypeClass::Find(hex::runtime::airbornePairs[i]);
+            if(!type) continue;
+            for(int n=0;n<2;++n) {
+                auto* p=static_cast<FootClass*>(type->CreateObject(owner));
+                if(!p) continue;
+                p->SetLocation(plane->GetCenterCoords());
+                if(linked) p->Transporter=plane;
+                plane->Passengers.AddPassenger(p);
+            }
+        }
+        // Some carriers count release runs, not individual soldiers.
+        if(plane->NumParadropsLeft==10) plane->NumParadropsLeft=char(plane->Passengers.NumPassengers);
+        left=plane->Passengers.NumPassengers;
+        for(auto* p=plane->Passengers.FirstPassenger;p && left-->0;p=static_cast<FootClass*>(p->NextObject)) {
+            p->Veterancy.SetElite();
+            gUnitMods[p->UniqueID].reinforcement=1;
+        }
+        log("airborne seat="+std::to_string(zone.seat)+" plane="+std::to_string(plane->UniqueID)+
+            " aboard="+std::to_string(plane->Passengers.NumPassengers));
+        return true;
+    }
+    return false;
+}
 static void launchDrop(int seat,const char* id,CellStruct center,int count,bool elite) {
     auto* type=TechnoTypeClass::Find(id);
     if(!type || type->WhatAmI()==AbstractType::BuildingType) return;
@@ -212,13 +271,14 @@ static void spendMercury(SuperClass* sw,AlliedSeat& a,int seat) {
         sw->RechargeTimer.TimeLeft+=native-sw->RechargeTimer.GetTimeLeft();
     }
     a.mercuryReady=sw->IsReady;
-    log("mercury seat="+std::to_string(seat)+" remaining="+std::to_string(left));
+    log(std::string(sw->Type->ID)+" seat="+std::to_string(seat)+" remaining="+std::to_string(left));
 }
 static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame now) {
     auto* owner=gHouses[cast.seat];
     const std::string_view id=sw->Type->ID;
     auto& a=alliedSeats[cast.seat];
     const auto p=gDriver->current().queryPower(hex::House(cast.seat),sw->Type->ID);
+    sovietPower(cast.seat,id,cast.cell,cast.existing,now,p.priceBP);
     const int full=id=="AmericanParaDropSpecial"?1000:id=="BloodhoundsSpecial"?1500:
         id=="PaladinAidSpecial"?2600:id=="ZephyrBeaconSpecial"?500:
         id=="MercurySpecial" || id=="HunterSeekerSpecial" || id=="GlacialScreenSpecial" || id=="ChronoboostSpecial"?800:0;
@@ -248,6 +308,7 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
             }
         }
     }
+    if(id=="WallbusterSpecial" && p.chargesAdd) spendMercury(sw,a,cast.seat);
     if(id=="MercurySpecial") {
         a.mercuryUntil=now+450;
         if(p.chargesAdd) {
@@ -286,19 +347,20 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
         bool last=a.has(vehicles?"HX_US_ABN_21":"HX_US_ABN_20");
         bool first=a.has(vehicles?"HX_US_ABN_02":"HX_US_ABN_01");
         if(first || second || last) {
-            DropZone zone{cast.seat,cast.cell,now+900,vehicles,{}};
-            if(vehicles) zone.left={{"FV",2},{"AHMV",3}};
-            else zone.left={{"E1",6},{"GGI",4}};
-            drops.push_back(zone);
-            if(second && vehicles) launchDrop(cast.seat,"ETNK",cast.cell,2,true);
-            if(second && !vehicles) {
-                launchDrop(cast.seat,"GHOST",cast.cell,2,true);
-                launchDrop(cast.seat,"ENFO",cast.cell,2,true);
+            DropZone zone{cast.seat,cast.cell,now+900};
+            if(vehicles) {
+                zone.left={{"FV",2},{"AHMV",3}};
+                if(second) launchDrop(cast.seat,"ETNK",cast.cell,2,true);
+                if(last) {
+                    launchDrop(cast.seat,"ABRM",cast.cell,1,true);
+                    launchDrop(cast.seat,"AERO",cast.cell,1,true);
+                }
+            } else {
+                zone.left={{"E1",6},{"GGI",4}};
+                zone.pairs=hex::runtime::airbornePairsFor(second,last);
+                zone.existing=cast.existing;
             }
-            if(last) {
-                launchDrop(cast.seat,vehicles?"ABRM":"RIOT",cast.cell,vehicles?1:2,true);
-                launchDrop(cast.seat,vehicles?"AERO":"AMEDIC",cast.cell,vehicles?1:2,true);
-            }
+            drops.push_back(std::move(zone));
         }
     }
     if(id=="PaladinAidSpecial" && (a.has("HX_EU_INF_02") || a.has("HX_EU_INF_21"))) {
@@ -314,7 +376,7 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
             // not a parachute at the event's often empty target coordinates.
             auto center=ownerStartCell(owner);
             for(auto* b:owner->Buildings) if(operational(b) &&
-               hex::runtime::paladinFactory(true,b->Type->ID,true)) {center=b->GetMapCoords();break;}
+               hex::runtime::alliedFactoryLicense("PANTHER",b->Type->ID,true)) {center=b->GetMapCoords();break;}
             for(auto* t:UnitClass::Array) if(usable(t) && t->Owner==owner &&
                std::string_view(t->Type->ID)=="PANTHER" && !gOrders.count(t->UniqueID) &&
                !gUnitMods.count(t->UniqueID)) {center=t->GetMapCoords();break;}
@@ -372,6 +434,107 @@ static int updateRunway(BuildingClass* b,bool granted) {
         log("runway id="+std::to_string(b->UniqueID)+" links="+std::to_string(links.Capacity));
     }
     return granted && links.Capacity==8 ? 4 : 0;
+}
+// AINSOMNIA.MAP 01TIME05 (142/143/144), 01TIME09..27 (73).
+// Restore the running map's values instead of copying 01TIME07's map defaults.
+struct FreezeLighting {
+    bool active=false;
+    TintStruct tint{};
+    int original=0,target=0,applied=0;
+    hex::Frame start=0,end=0;
+};
+static FreezeLighting freezeLight;
+static void freezeSound(const char* id) {
+    const int sound=VocClass::FindIndex(id);
+    if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayGlobal(sound,0x2000,1.0f);
+}
+static void setAmbient(int value) {
+    // TAction 73 also handles an active lightning storm. Its sole input is
+    // the action parameter at +0x90.
+    struct { unsigned char padding[0x90]; int parameter; } action{{},value};
+    using Invoke=bool(__thiscall*)(void*,HouseClass*,ObjectClass*,TriggerClass*,CellStruct const&);
+    CellStruct here{};
+    reinterpret_cast<Invoke>(0x6E2F50)(&action,nullptr,nullptr,nullptr,here);
+}
+// AINSOMNIA overrides TemporalShieldWH to attach SPHERE for 60 ticks per
+// pulse. The multiplayer warheads last 615/7200 ticks and also apply EMP.
+// ChronoFreezeWH uses the same SPHERE with EMP and DisableWeapons.
+// Share only its animation. The dome and time stop keep independent timers.
+static std::map<hex::Key,hex::Key> freezeSpheres;
+static std::set<hex::Key> attachedSpheres() {
+    std::set<hex::Key> attached;
+    for(auto* anim:AnimClass::Array)
+        if(anim && anim->OwnerObject && freezeSpheres.count(anim->UniqueID))
+            attached.insert(anim->OwnerObject->UniqueID);
+    return attached;
+}
+static void attachSphere(AnimTypeClass* sphere,TechnoClass* t,const std::set<hex::Key>& attached) {
+    if(!sphere || attached.count(t->UniqueID)) return;
+    auto* anim=GameCreate<AnimClass>(sphere,t->GetCenterCoords(),0,255);
+    anim->SetOwnerObject(t);
+    freezeSpheres.emplace(anim->UniqueID,t->UniqueID);
+}
+static void syncSpheres(hex::Frame now) {
+    if(freezeSpheres.empty()) return;
+    std::vector<AnimClass*> expired;
+    std::map<hex::Key,hex::Key> live;
+    for(auto* anim:AnimClass::Array) {
+        if(!anim) continue;
+        auto it=freezeSpheres.find(anim->UniqueID);
+        if(it==freezeSpheres.end()) continue;
+        auto* unit=anim->OwnerObject;
+        auto mods=gUnitMods.find(it->second);
+        if(unit && unit->UniqueID==it->second && unit->IsAlive && !unit->InLimbo &&
+           mods!=gUnitMods.end() && hex::runtime::sphereActive(now,mods->second.domeUntil,freezeLight.end,frozen(unit)))
+            live.insert(*it);
+        else expired.push_back(anim);
+    }
+    freezeSpheres.swap(live);
+    for(auto* anim:expired) anim->UnInit();
+}
+static void updateFreeze(hex::Frame now) {
+    syncSpheres(now);
+    auto& f=freezeLight;
+    if(!f.active) return;
+    auto* sc=ScenarioClass::Instance;
+    if(!sc) return;
+    if(now>=f.end) {
+        if(sc->NormalLighting.Tint==TintStruct(50,50,50)) {
+            sc->NormalLighting.Tint=f.tint;
+            ScenarioClass::RecalcLighting(f.tint.Red*10,f.tint.Green*10,f.tint.Blue*10,false);
+        }
+        if(sc->AmbientOriginal==f.applied) sc->AmbientOriginal=f.original;
+        if(sc->AmbientTarget==f.applied) sc->AmbientTarget=f.target;
+        freezeSound("HarmonizerPowerDown");
+        f={};
+        return;
+    }
+    const int level=hex::runtime::freezeAmbient(int(now-f.start));
+    if(level!=f.applied) {
+        setAmbient(level);
+        f.applied=level;
+    }
+}
+static void startFreeze(HouseClass* owner,hex::Frame now) {
+    auto* sc=ScenarioClass::Instance;
+    if(!sc) return;
+    auto& f=freezeLight;
+    if(!f.active) {
+        f={true,sc->NormalLighting.Tint,sc->AmbientOriginal,sc->AmbientTarget,0,now,0};
+        sc->NormalLighting.Tint=TintStruct(50,50,50);
+        ScenarioClass::RecalcLighting(500,500,500,false);
+        freezeSound("HarmonizerPowerUpSingle");
+    }
+    f.end=now+75;
+    auto* sphere=AnimTypeClass::Find("SPHERE");
+    const auto attached=attachedSpheres();
+    for(auto* t:TechnoClass::Array) {
+        if(!usable(t) || t->WhatAmI()==AbstractType::Building || !opponents(owner,t->Owner)) continue;
+        auto& mods=gUnitMods[t->UniqueID];
+        mods.frozenUntil=std::max(mods.frozenUntil,f.end);
+        if(frozen(t)) attachSphere(sphere,t,attached);
+    }
+    updateFreeze(now);
 }
 static hex::Frame freezeRemaining(hex::House seat) {
     const auto& session=gDriver->current();
@@ -443,11 +606,13 @@ static void processPowers(hex::Frame now) {
             auto* tank=UnitTypeClass::Find(model);
             const bool ready=tank && std::string_view(tank->ID)==model && cardLicense(int(h),tank);
             if(ready==available) return;
-            if(ready && std::string_view(model)=="PANTHER") {
-                // PANTHER is a delivery-only type with no Owner entry.
-                // Supply factory compatibility while retaining TechLevel=11.
+            if(ready && hex::runtime::alliedLicenseTank(model)) {
+                // Both X-0 and Paladin lack Owner in rulesmo. FindFactory
+                // checks compatibility independently of the per-house license.
+                // Leave TechLevel=11 and the native prerequisites intact.
                 auto* factory=BuildingTypeClass::Find("GAWEAP");
-                if(factory) tank->OwnerFlags|=factory->OwnerFlags;
+                if(!factory) return;
+                tank->OwnerFlags|=factory->OwnerFlags;
             }
             int slot=0;
             for(auto* candidate:UnitTypeClass::Array) {
@@ -460,12 +625,14 @@ static void processPowers(hex::Frame now) {
             owner->RecheckTechTree=true;
             if(ready && owner->IsCurrentPlayer() && SidebarClass::Instance.AddCameo(AbstractType::UnitType,slot))
                 SidebarClass::Instance.RepaintSidebar(1);
-            log("license "+std::string(model)+" house="+std::to_string(h)+" slot="+std::to_string(slot)+" ready="+std::to_string(ready));
+            log("license "+std::string(model)+" house="+std::to_string(h)+" slot="+std::to_string(slot)+" ready="+std::to_string(ready)+
+                " compatible="+std::to_string(ready && tank->FindFactory(true,false,false,owner)!=nullptr));
         };
         if(a.has("HX_EU_INF_11") || a.paladinReady) refreshTank("PANTHER",a.paladinReady);
         if(a.has("HX_PA_ROB_11") || a.futureReady) refreshTank("AHVYBOT",a.futureReady);
-        if(a.has("HX_US_SAT_20")) for(auto* sw:owner->Supers) {
-            if(!sw || !sw->Type || std::string_view(sw->Type->ID)!="MercurySpecial") continue;
+        // The two pools are mutually exclusive, including mirror and card copy.
+        if(a.has("HX_US_SAT_20") || a.has("HX_CN_BUNK_02")) for(auto* sw:owner->Supers) {
+            if(!sw || !sw->Type || std::string_view(sw->Type->ID)!=(a.has("HX_CN_BUNK_02")?"WallbusterSpecial":"MercurySpecial")) continue;
             const int period=mercuryPeriod(sw,int(h));
             a.mercuryPeriodTicks=sw->IsPresent?period:0;
             // Ares may spend the charge without a Launch event. Look for a
@@ -554,6 +721,13 @@ static void processPowers(hex::Frame now) {
     protectArrivals(now);
     for(auto it=drops.begin();it!=drops.end();) {
         if(it->end<=now || it->left.empty()) {it=drops.erase(it);continue;}
+        if(it->pairs) {
+            if(boardAirborne(*it)) {it=drops.erase(it);continue;}
+            if(now+810>=it->end) {
+                log("airborne manifest missing seat="+std::to_string(it->seat));
+                it->pairs=0;
+            }
+        }
         for(auto* t:TechnoClass::Array) {
             if(!usable(t) || t->Owner!=gHouses[it->seat] || !t->HasParachute ||
                !around(it->center,t->GetMapCoords(),12)) continue;

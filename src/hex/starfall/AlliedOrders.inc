@@ -1,87 +1,128 @@
-// Guard an occupied IFV to request the second seat. Only consume a synchronized
-// guard order, never poll selection or keyboard state on the local client.
-static void boardGunner(InfantryClass* rider,UnitClass* requested=nullptr) {
-    auto* destination=rider->CurrentMission==Mission::Area_Guard ? rider->ArchiveTarget : rider->Destination;
-    if(!destination && rider->CurrentMission==Mission::Area_Guard) destination=rider->Target;
-    if(requested) destination=requested;
-    if(!usable(rider) || !destination || destination->WhatAmI()!=AbstractType::Unit ||
-       rider->Transporter || rider->IsImmobilized || rider->IsInAir() || rider->IsUnderEMP() ||
-       rider->IsDeployed() || rider->MindControlledBy || rider->IsSinking) return;
-    auto* host=static_cast<UnitClass*>(destination);
-    if(!usable(host) || host->Owner!=rider->Owner || !isIFV(host->Type->ID) ||
-       !host->Type->Gunner || host->Passengers.NumPassengers!=1 || host->IsInAir() ||
-       host->IsImmobilized || host->IsSinking || host->CurrentMission==Mission::Unload ||
-       !around(rider->GetMapCoords(),host->GetMapCoords(),2) ||
-       static_cast<TechnoTypeClass*>(rider->Type)->Size>host->Type->SizeLimit || !host->Passengers.FirstPassenger ||
-       !alliedFor(host->Owner).has("HX_A_IFV_21")) return;
-    auto* first=host->Passengers.FirstPassenger;
-    if(!rider->Limbo()) return;
-    rider->SetArchiveTarget(nullptr);
-    rider->SetTarget(nullptr);
-    rider->SetDestination(nullptr,false);
-    rider->QueueUpToEnter=nullptr;
-    host->EnterAsPassenger(rider);
-    rider->Transporter=host;
-    host->ReceiveGunner(first);
-    gUnitMods[host->UniqueID].secondRider=rider->UniqueID;
+// Both the hover query and boarding handshake go through UnitClass::ReceiveCommand.
+// Ares also reads Passengers in its pip renderer. Scope the extra seat to the
+// receiving instance for each native call, including nested calls on another IFV.
+struct SeatCapacity {
+    UnitTypeClass* type;
+    int saved;
+    static inline SeatCapacity* active=nullptr;
+    SeatCapacity* outer=active;
+    explicit SeatCapacity(UnitClass* host):type(host->Type),saved(type?type->Passengers:0) {
+        if(type && type->Gunner && isIFV(type->ID))
+        {
+            int base=saved;
+            for(auto* scope=outer;scope;scope=scope->outer) if(scope->type==type) base=scope->saved;
+            type->Passengers=hex::runtime::ifvCapacity(base,gState==State::Active &&
+                alliedFor(host->Owner).has("HX_A_IFV_21"));
+        }
+        if(type && gState==State::Active && !isIFV(type->ID)) {
+            int base=saved;
+            for(auto* scope=outer;scope;scope=scope->outer) if(scope->type==type) base=scope->saved;
+            const auto& cards=alliedFor(host->Owner);
+            type->Passengers=hex::soviet::capacity(type->ID,base,cards.has("HX_S_APC_02"),
+                cards.has("HX_CN_CENT_04"),cards.has("HX_LC_CATA_04"));
+        }
+        active=this;
+    }
+    ~SeatCapacity() { active=outer; if(type && type->Passengers!=saved) type->Passengers=saved; }
+};
+using ReceiveOrder=RadioCommand(__thiscall*)(UnitClass*,TechnoClass*,RadioCommand,AbstractClass*&);
+using DrawSeats=void(__thiscall*)(UnitClass*,Point2D*,Point2D*,RectangleStruct*);
+static ReceiveOrder nativeReceive=nullptr;
+static DrawSeats nativeDraw=nullptr;
+static RadioCommand __fastcall receiveOrder(UnitClass* host,void*,TechnoClass* sender,RadioCommand cmd,AbstractClass*& data) {
+    SeatCapacity capacity(host);
+    return nativeReceive(host,sender,cmd,data);
 }
-// The original IFV gunner owns the primary shot. Sample the other passenger
-// from the live native list, so unload, death and capture cannot leave a stale gun.
+static void __fastcall drawSeats(UnitClass* host,void*,Point2D* pos,Point2D* original,RectangleStruct* bounds) {
+    SeatCapacity capacity(host);
+    nativeDraw(host,pos,original,bounds);
+}
+static void installSeats() {
+    // Chain the loaded methods (including Ares), as for Starfall's range getter.
+    auto chain=[](unsigned index,auto& previous,auto replacement) {
+        if(previous) return;
+        auto* slot=reinterpret_cast<std::remove_reference_t<decltype(previous)>*>(UnitClass::AbsVTable+index*4);
+        DWORD protection;
+        if(!VirtualProtect(slot,sizeof(*slot),PAGE_READWRITE,&protection)) {log("IFV method unavailable");return;}
+        previous=*slot;
+        *slot=reinterpret_cast<std::remove_reference_t<decltype(previous)>>(replacement);
+        VirtualProtect(slot,sizeof(*slot),protection,&protection);
+    };
+    chain(101,nativeReceive,&receiveOrder);
+    chain(276,nativeDraw,&drawSeats);
+}
+// FootClass::EnterAsPassenger prepends each rider but assigns the gunner
+// only on 0 -> 1. The newest rider is therefore the auxiliary weapon.
 static int secondWeapon(TechnoClass* host) {
     if(host->Passengers.NumPassengers!=2 || !isIFV(host->GetTechnoType()->ID) ||
        !alliedFor(host->Owner).has("HX_A_IFV_21")) return -1;
-    auto it=gUnitMods.find(host->UniqueID);
-    if(it==gUnitMods.end() || !it->second.secondRider) return -1;
     auto* rider=host->Passengers.FirstPassenger;
-    for(int i=0;i<2 && rider;++i,rider=static_cast<FootClass*>(rider->NextObject)) {
-        if(rider->UniqueID!=it->second.secondRider || rider->Transporter!=host ||
-           rider->WhatAmI()!=AbstractType::Infantry) continue;
-        const int mode=rider->GetTechnoType()->IFVMode;
-        // Gunner modes map to weapon indices through the IFV turret settings.
-        return mode>=0 && mode<host->GetTechnoType()->WeaponCount?mode:-1;
-    }
-    return -1;
+    if(!rider || rider->Transporter!=host || rider->WhatAmI()!=AbstractType::Infantry) return -1;
+    return hex::runtime::ifvPassengerWeaponSlot(rider->GetTechnoType()->IFVMode,host->GetTechnoType()->WeaponCount);
 }
-// Only the engine owns TemporalClass. Track the second target by stable ID.
-// Accumulate half of the actual primary progress including card acceleration.
-struct SecondErase {hex::Key main=0,target=0; int last=0,progress=0;};
-static std::map<hex::Key,SecondErase> secondErases;
+// Temporal is updated by its TARGET. The owner slot is consulted by Fire
+// (which would otherwise release the primary) and by pointer invalidation.
+struct AuxiliaryErase { TemporalClass* beam; TechnoClass* owner; int credit=0; };
+static std::map<hex::Key,AuxiliaryErase> secondErases;
+static TemporalClass* auxiliary(const AuxiliaryErase& record) {
+    // Stored pointers are identity tokens. Only dereference a live array entry.
+    for(auto* beam:TemporalClass::Array)
+        if(hex::runtime::isAuxiliary(beam,record.beam,record.owner)) return beam;
+    return nullptr;
+}
+static TechnoClass* livePointer(TechnoClass* ptr) {
+    if(!ptr) return nullptr;
+    for(auto* t:TechnoClass::Array) if(t==ptr && usable(t)) return t;
+    return nullptr;
+}
+static void retireBeam(TemporalClass* beam) {
+    if(!beam) return;
+    if(livePointer(beam->Target)) beam->LetGo();
+    else {
+        beam->Target=nullptr;
+        beam->JustLetGo();
+    }
+    GameDelete(beam);
+}
 static void secondBeam(TechnoClass* u,TemporalClass* primary) {
-    if(!primary || !primary->Target || !alliedFor(u->Owner).has("HX_A_CHR_22")) return;
-    auto& state=secondErases[u->UniqueID];
-    const int left=primary->WarpRemaining;
-    auto valid=[&](TechnoClass* t) {
-        return usable(t) && t!=primary->Target && opponents(u->Owner,t->Owner) &&
-            t->GetTechnoType()->LegalTarget && t->GetTechnoType()->Warpable &&
-            !t->TemporalTargetingMe && !t->IsIronCurtained() && !t->IsInAir() &&
-            !t->Transporter && !t->WarpingOut && std::string_view(t->GetTechnoType()->ID)!="CLEG" &&
-            u->IsCloseEnough(t,0) && primary->CanWarpTarget(t);
-    };
-    auto* best=state.target?findLive(state.target):nullptr;
-    if(state.main!=primary->Target->UniqueID || !valid(best)) {
-        best=nullptr;
-        for(auto* t:TechnoClass::Array) if(valid(t) && t->IsClearlyVisibleTo(u->Owner) &&
-            (!best || u->DistanceFrom(t)<u->DistanceFrom(best))) best=t;
-        state={primary->Target->UniqueID,best?best->UniqueID:0u,left,0};
+    if(!alliedFor(u->Owner).has("HX_A_CHR_22") || secondErases.count(u->UniqueID) ||
+       primary->NextTemporal || u->TemporalTargetingMe) return;
+    TechnoClass* best=nullptr;
+    for(auto* t:TechnoClass::Array) {
+        if(!usable(t) || t==primary->Target || !opponents(u->Owner,t->Owner) ||
+           !t->GetTechnoType()->LegalTarget || !t->GetTechnoType()->Warpable ||
+           t->TemporalTargetingMe || t->IsIronCurtained() || t->IsInAir() || t->Transporter ||
+           t->WarpingOut || std::string_view(t->GetTechnoType()->ID)=="CLEG" ||
+           !u->IsCloseEnough(t,0) || !t->IsClearlyVisibleTo(u->Owner) || !primary->CanWarpTarget(t)) continue;
+        if(!best || u->DistanceFrom(t)<u->DistanceFrom(best)) best=t;
     }
     if(!best) return;
-    state.progress+=std::max(0,state.last-left);
-    state.last=left;
-    const auto now=gDriver->current().frame();
-    if(now%8==0) GameCreate<LaserDrawClass>(u->GetCenterCoords(),best->GetCenterCoords(),
-        ColorStruct{90,160,255},ColorStruct{160,255,255},ColorStruct{100,180,255},9);
-    if(state.progress>=2*best->GetTechnoType()->Strength) {
-        secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,"Super",{{best->UniqueID,1,false,true}}});
-        state={};
-    }
+    // Same native constructor as Starfall's chronoInfantryPair conversion.
+    using Construct=TemporalClass*(__thiscall*)(void*,TechnoClass*);
+    auto* beam=reinterpret_cast<Construct>(0x71A4E0)(YRMemory::AllocateChecked(sizeof(TemporalClass)),u);
+    beam->WarpPerStep=primary->WarpPerStep;
+    u->TemporalImUsing=beam;
+    beam->Fire(best);
+    u->TemporalImUsing=primary;
+    if(beam->Target==best) secondErases.emplace(u->UniqueID,AuxiliaryErase{beam,u});
+    else retireBeam(beam);
 }
 static void alliedOrders() {
-    std::erase_if(secondErases,[](const auto& pair){
-        auto* u=findLive(pair.first);
-        return !u || !u->TemporalImUsing || !u->TemporalImUsing->Target ||
-            !alliedFor(u->Owner).has("HX_A_CHR_22");
-    });
-    std::vector<hex::Key> riders,moving;
+    for(auto it=secondErases.begin();it!=secondErases.end();) {
+        auto* beam=auxiliary(it->second);
+        auto* u=findLive(it->first);
+        auto* target=beam?livePointer(beam->Target):nullptr;
+        auto* primaryTarget=(u && u->TemporalImUsing)?livePointer(u->TemporalImUsing->Target):nullptr;
+        if(beam && u && beam->Owner==u && target && target->TemporalTargetingMe==beam &&
+           u->TemporalImUsing && primaryTarget && !u->TemporalTargetingMe &&
+           opponents(u->Owner,target->Owner) && alliedFor(u->Owner).has("HX_A_CHR_22")) {
+            ++it;
+        } else {
+            it=secondErases.erase(it);
+            retireBeam(beam);
+        }
+    }
+    std::vector<hex::Key> moving;
     for(auto* u:TechnoClass::Array) {
         if(!usable(u)) continue;
         const auto& a=alliedFor(u->Owner);
@@ -95,8 +136,6 @@ static void alliedOrders() {
                 inf->QueueUpToEnter=nullptr;inf->QueueMission(Mission::Guard,true);
                 break;
             }
-            if(a.has("HX_A_IFV_21") && (u->CurrentMission==Mission::Area_Guard ||
-               u->CurrentMission==Mission::Enter || u->CurrentMission==Mission::Move)) riders.push_back(u->UniqueID);
         }
         if(u->WhatAmI()==AbstractType::Unit && std::string_view(u->GetTechnoType()->ID)=="CHRTNK") {
             auto& state=gUnitMods[u->UniqueID];
@@ -123,7 +162,6 @@ static void alliedOrders() {
            !u->IsUnderEMP() && !u->Deactivated && u->Ammo>0 && u->RearmTimer.GetTimeLeft()<=0)
             moving.push_back(u->UniqueID);
     }
-    for(auto key:riders) if(auto* t=findLive(key)) boardGunner(static_cast<InfantryClass*>(t));
     for(auto key:moving) if(auto* t=findLive(key)) {
         auto* u=static_cast<UnitClass*>(t);
         if(!u->Locomotor || !u->Locomotor->Is_Moving() || frozen(u) ||

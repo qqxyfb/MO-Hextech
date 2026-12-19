@@ -9,6 +9,7 @@ struct CryoShot {
     CryoCloud cloud;
     bool mine=false;
     Key mineId=0;
+    bool nativeCloud=false;
 };
 inline CryoCloud cryoFor(const Catalog& catalog,const HouseState& owner,const Id& model,
                          const std::vector<Id>& traits) {
@@ -25,6 +26,13 @@ struct CryoField {
     Frame expire;
     CryoField(CryoShot source,int cx,int cy,Frame frame)
         :shot(source),x(cx),y(cy),expire(frame+1+source.cloud.duration) {}
+    // Original aircraft/tank impacts already spawn their own particles.
+    // Only additional fields need visuals. Scale both gas stages to the card.
+    int visualTick(Frame now,int grow,int fade) const {
+        const auto elapsed=now-(expire-shot.cloud.duration);
+        if(shot.nativeCloud || elapsed<0 || now>=expire || grow<=0 || fade<=0) return -1;
+        return int(elapsed*(grow+fade)/shot.cloud.duration);
+    }
     bool damageDue(Frame now) const {
         const auto start=expire-shot.cloud.duration;
         return shot.mine && now>=start && now<expire && (now-start)%TicksPerSecond==0;

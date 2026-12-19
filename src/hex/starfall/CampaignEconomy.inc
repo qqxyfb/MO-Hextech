@@ -26,6 +26,7 @@ struct Campaign {
     std::array<std::vector<std::string>,8> available;
     std::array<std::string,8> trialId,reverseId;
     std::array<int,8> quota{};
+    std::array<bool,8> reverseReady{};
     std::array<int,8> spent{}, cash{};
     std::array<bool,8> sampled{}, needOptions{};
     bool batchActive=false;
@@ -42,6 +43,33 @@ struct Campaign {
 static bool operational(BuildingClass* b) {
     return b && b->Type && b->IsAlive && b->Health>0 && b->IsOnMap && !b->InLimbo &&
         b->CurrentMission!=Mission::Construction && b->CurrentMission!=Mission::Selling;
+}
+static bool reverseFactory(HouseClass* owner,TechnoTypeClass* t) {
+    const auto kind=t->WhatAmI();
+    if(t->Naval || (kind!=AbstractType::InfantryType && kind!=AbstractType::UnitType)) return false;
+    for(auto* b:owner->Buildings)
+        if(operational(b) && b->Owner==owner && !b->Type->Naval && b->Type->Factory==kind) return true;
+    return false;
+}
+static void refreshReverse(int seat) {
+    auto& st=gameCards;
+    if(st.quota[seat]==0 && !st.reverseReady[seat]) return;
+    auto* owner=gHouses[seat];
+    auto* t=TechnoTypeClass::Find(st.reverseId[seat].c_str());
+    const bool ready=st.quota[seat]!=0 && t && reverseFactory(owner,t);
+    if(st.reverseReady[seat]==ready) return;
+    st.reverseReady[seat]=ready;
+    owner->RecheckTechTree=true;
+    if(ready) {
+        const auto kind=t->WhatAmI();
+        const int slot=kind==AbstractType::InfantryType ?
+            InfantryTypeClass::Array.FindItemIndex(static_cast<InfantryTypeClass*>(t)) :
+            UnitTypeClass::Array.FindItemIndex(static_cast<UnitTypeClass*>(t));
+        if(owner->IsCurrentPlayer() && slot>=0 && SidebarClass::Instance.AddCameo(kind,slot))
+            SidebarClass::Instance.RepaintSidebar(1);
+        log("reverse ready house="+std::to_string(seat)+" type="+t->ID+" slot="+std::to_string(slot)+
+            " factory="+std::to_string(t->FindFactory(true,false,false,owner)!=nullptr));
+    }
 }
 static void initModels(HouseClass* house,unsigned seed,bool infantry) {
     gameCards.random=seed;
@@ -66,6 +94,7 @@ static void syncResearch() {
     for(size_t h=0;h<gHouses.size() && h<8;++h) {
         const auto seat=hex::House(h);
         auto* owner=gHouses[h];
+        refreshReverse(int(h));
         const auto sw=gDriver->current().query(seat,hex::Category::Superweapon);
         const bool online=gFrameFacts[h].nodes[0] || gFrameFacts[h].nodes[1];
         if(gT2[h]!=online || gSupportSW[h]!=sw.t2SupportSW || gOffenseSW[h]!=sw.t2OffensiveSW) {
@@ -130,10 +159,20 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
         }
     }
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
+        if(id=="CYBO" || id=="REZNOV" || id=="KRUKOV" || id=="NANRCT" || id=="GOTTER") {
+            bool factory=false,tech=false;
+            for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
+                const std::string_view model=b->Type->ID;
+                factory|=model==(id=="NANRCT"?"NACNST":id=="GOTTER"?"NAWEAP":"NAHAND");
+                tech|=model==(id=="CYBO"?"NAINDP":"NATECHR") ||
+                    (id=="GOTTER" && (model=="NATEK" || model=="NATECHC"));
+            }
+            return factory && (id=="NANRCT" || tech);
+        }
         // The license bypasses native prerequisites. Still require the actual Allied factory.
-        if(id=="PANTHER" || id=="AHVYBOT") {
+        if(hex::runtime::alliedLicenseTank(id)) {
             for(auto* b:gHouses[seat]->Buildings)
-                if(b && b->Type && hex::runtime::paladinFactory(true,b->Type->ID,operational(b))) return true;
+                if(b && b->Type && hex::runtime::alliedFactoryLicense(id,b->Type->ID,operational(b))) return true;
             return false;
         }
         if(id=="CMIN" || id=="UMIN" || id=="SNIPE") {
@@ -146,13 +185,6 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     }
     if(seat>=0 && seat<int(gHouses.size()) && seat<8) {
         if(std::string_view(state.trialId[seat])==id) return true;
-        if(state.quota[seat]>0 && state.reverseId[seat]==id) {
-            // Native prerequisites still apply to extra copies after the license runs out.
-            int queued=0;
-            for(auto* f:FactoryClass::Array)
-                if(f && f->Owner==gHouses[seat]) queued+=f->CountTotal(t);
-            return queued<state.quota[seat];
-        }
     }
     if(id=="CYCOM" && seat>=0 && seat<int(gHouses.size())) {
         const auto& grants=gDriver->current().view(hex::House(seat)).grants;
@@ -216,7 +248,7 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
         st.available[seat].clear();
         const int side=owner->Type?owner->Type->SideIndex:-1;
         if(side>=0 && side<4) for(auto* t:st.trialSides[side])
-            if(t->TechLevel>=0 && st.trialId[seat]!=t->ID && !(st.quota[seat]>0 && st.reverseId[seat]==t->ID) &&
+            if(t->TechLevel>=0 && st.trialId[seat]!=t->ID && !(st.quota[seat]!=0 && st.reverseId[seat]==t->ID) &&
                owner->CanBuild(t,false,false)==CanBuildResult::Unbuildable) st.available[seat].emplace_back(t->ID);
         st.needOptions[seat]=false;
     }

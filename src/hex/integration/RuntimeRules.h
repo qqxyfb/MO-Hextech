@@ -86,7 +86,7 @@ inline constexpr Binding bindings[] = {
     {Effect::DeathMarch,"爆","载具生命 −15%，阵亡 3 秒后对 1.5 格内敌军和中立目标造成阵亡载具最大生命 %1% 的伤害。",6},
     {Effect::AirSupremacy,"翔","飞行器造价和工时 −%1%。战机被击毁有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
     {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
-    {Effect::ReverseEngineering,"逆","随机获得已击毁的敌方 T3 及以上非史诗型号生产权，可生产 %1 件。",6},
+    {Effect::ReverseEngineering,"逆","随机解锁一种敌方已损失的合法非史诗型号，拥有对应生产设施后可无限生产。",6},
     {Effect::MirrorProtocol,"镜","复制一张敌方非炫彩持续卡（忽略前置，保留互斥与阵营限制）。",6},
     {Effect::AntiInfantryAmmo,"靶","对步兵原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
     {Effect::AntiArmorAmmo,"破","对载具原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},

@@ -6,7 +6,6 @@ struct AlliedSeat {
     bool paladinReady=false,futureReady=false,mercuryReady=false;
     int mercuryPeriodTicks=0;
     bool freezeCameo=false;
-    hex::Frame freezeFxEnd=0;
     hex::runtime::SpareCharge reserve;
     CellStruct source{};
     int warpKind=0;
@@ -74,7 +73,6 @@ struct AlliedHit {
     hex::Key id;
     int amount;
     bool purge;
-    bool erase=false;
 };
 struct SecondaryBatch {
     int seat;
@@ -231,16 +229,7 @@ static void resolveSecondaryHits() {
         for(auto hit:batch.hits) if(auto* t=findLive(hit.id)) {
             auto* attacker=findLive(batch.source);
             if(attacker && attacker->Owner!=owner) attacker=nullptr;
-            if(hit.erase) {
-                if(!attacker || !opponents(owner,t->Owner) || t->TemporalTargetingMe ||
-                   t->IsIronCurtained() || !t->GetTechnoType()->Warpable || !attacker->TemporalImUsing ||
-                   !attacker->TemporalImUsing->Target || !attacker->IsCloseEnough(t,0)) continue;
-                const auto key=t->UniqueID;
-                erasedUnits.insert(key);
-                int lethal=UnitHealth::read(t).maximum;
-                t->ReceiveDamage(&lethal,0,wh,attacker,true,false,owner);
-                if(findLive(key)) erasedUnits.erase(key);
-            } else if(hit.purge) {
+            if(hit.purge) {
                 if(attacker && t->WhatAmI()==AbstractType::Building)
                     static_cast<BuildingClass*>(t)->KillOccupants(attacker);
             } else if(hit.amount<0) {
@@ -291,7 +280,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         bool vehicle=u->WhatAmI()==AbstractType::Unit;
         if(a.has(vehicle?"HX_US_ABN_11":"HX_US_ABN_10"))
             addStatus(u,seatOf(u->Owner),"vulnerable",vehicle?8000:8500,120);
-        if(!vehicle && a.has("HX_US_ABN_20")) {state.shield=100;state.immune=now+120;}
+        if(!vehicle && a.has("HX_US_ABN_20")) {state.shield=state.shieldMax=100;state.immune=now+120;}
     }
     if(state.immune>now) stats.speedBP=std::max(10000,stats.speedBP);
     if(state.paintEnd>now) {
@@ -310,7 +299,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         }
     }
     if(id=="PANTHER" && a.has("HX_EU_INF_21") && (!state.shieldInitialized || now>=state.regen)) {
-        state.shield=150;state.shieldInitialized=true;
+        state.shield=state.shieldMax=150;state.shieldInitialized=true;
     }
     if(id=="PANTHER" && a.has("HX_EU_INF_22")) {
         u->PrimaryFacing.SetROT(6);
@@ -349,7 +338,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
             state.warp=beam->WarpRemaining;
             state.fraction=0;
         }
-        int boost=(a.has("HX_A_CHR_11")?25:0)+(a.has("HX_A_CHR_22")?40:0);
+        const int boost=hex::runtime::eraseBoost(a.has("HX_A_CHR_11"),a.has("HX_A_CHR_22"));
         if(beam->WarpRemaining>0 && boost) {
             state.fraction+=(state.warp-beam->WarpRemaining)*boost;
             beam->WarpRemaining=std::max(1,beam->WarpRemaining-state.fraction/100);
@@ -403,8 +392,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     } else if(state.cloakGranted) {
         u->Cloakable=false; state.cloakGranted=false; u->Uncloak(false);
     }
-    if(id=="GACPIL" && a.has("HX_EU_DEF_11") && !u->IsUnderEMP() && u->CloakState==CloakState::Uncloaked)
-        u->Cloak(false);
+
 }
 static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadTypeClass* wh) {
     const auto& d=alliedFor(to->Owner);

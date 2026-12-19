@@ -3,6 +3,7 @@
 #include "hex/integration/Recording.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/AlliedRules.h"
+#include "hex/integration/SovietRules.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
@@ -160,10 +161,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==191);
+    CHECK(catalog.all().size()==319);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==67 && count[1]==59 && count[2]==65);
+    CHECK(count[0]==105 && count[1]==101 && count[2]==113);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -845,7 +846,7 @@ void general() {
         auto r=g.pick("HX_U_STR_10");
         bool found=false;
         for (const auto& e:r.events)
-            if (e.kind=="ReverseEngineer" && e.subject=="T3_UNIT" && e.count==3) found=true;
+            if (e.kind=="ReverseEngineer" && e.subject=="T3_UNIT" && e.count==1) found=true;
         CHECK(found);
     }
     { // 反步兵弹 / 穿甲弹芯
@@ -1109,7 +1110,7 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==191);
+    CHECK(active==304);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1587,7 +1588,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==191);
+    CHECK(enabled==319);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1728,6 +1729,67 @@ void universalRuntime() {
         CHECK(g.session.query(0,Category::Infantry).priceBP==8000);
     }
 }
+void sovietSuite() {
+    using namespace hex::soviet;
+    const std::vector<Id> nations={"USSR","Chinese","Latin"};
+    const std::vector<Id> local={"HX_USR_TNK_01","HX_CN_GYRO_01","HX_LC_CATA_01"};
+    for(size_t i=0;i<nations.size();++i) {
+        CHECK(country(1,nations[i])==nations[i]);
+        CHECK(Id(country(0,nations[i])).empty());
+        Match m; m.sides={1}; m.factions={"Soviet"}; m.subfactions={nations[i]};
+        Game g(m,subset({"HX_S_INF_01","HX_USR_TNK_01","HX_CN_GYRO_01","HX_LC_CATA_01","HX_A_ECO_01"}));
+        g.step(); g.open();
+        CHECK(g.has("HX_S_INF_01") && !g.has("HX_A_ECO_01"));
+        for(size_t j=0;j<local.size();++j) CHECK(g.has(local[j])==(i==j));
+        Facts f; f.copyable=f.mirrorable={"HX_A_ECO_01","HX_USR_TNK_01","HX_CN_GYRO_01","HX_LC_CATA_01","HX_S_INF_01"};
+        Game copy(m);
+        const std::vector<Id> valid={local[i],"HX_S_INF_01"};
+        for(auto id:{"HX_U_STR_25","HX_U_STR_17"}) CHECK(copy.session.choicesFor(0,id,&f)==valid);
+        m.sides={0}; m.factions={"Allied"};
+        Game mismatch(m);
+        for(auto id:{"HX_U_STR_25","HX_U_STR_17"})
+            CHECK(mismatch.session.choicesFor(0,id,&f)==std::vector<Id>{"HX_A_ECO_01"});
+    }
+    CHECK(Id(country(1,"UNKNOWN")).empty());
+    Match m; m.sides={1}; m.factions={"Soviet"}; m.subfactions={"USSR"};
+    Game g(m,subset({"HX_S_INF_01","HX_S_INF_02","HX_S_INF_03","HX_S_KIR_01","HX_S_KIR_02"}));
+    initPick(g,"HX_S_INF_01");
+    CHECK(g.session.query(0,Category::Infantry,"E2").priceBP==8000);
+    CHECK(g.session.query(0,Category::Infantry,"SHK").priceBP==10000);
+    reliefToken(g); g.open(); CHECK(!g.has("HX_S_KIR_02")); g.pick("HX_S_INF_02");
+    buyTier(g,3); g.open(); g.pick("HX_S_INF_03");
+    CHECK(g.session.query(0,Category::Infantry,"E2").priceBP==800);
+    CHECK(catalog.at("HX_USR_ABN_04").all==std::vector<Id>{"HX_USR_ABN_02"});
+    CHECK(!catalog.at("HX_USR_ABN_04").groups.empty());
+    CHECK(catalog.at("HX_USR_ABN_03").groups==catalog.at("HX_USR_ABN_04").groups);
+    CHECK(catalog.at("HX_S_IRON_02").all.empty());
+    int count=0;
+    CHECK(!conscript(count,false,false) && !count);
+    CHECK(!conscript(count,true,false) && count==1);
+    CHECK(conscript(count,true,false) && !count);
+    CHECK(conscript(count,true,true) && !count);
+    CHECK(!thirdHit(count) && !thirdHit(count) && thirdHit(count)==30 && !count);
+    CHECK(capacity("HTK",2,true,false,false)==3 && capacity("SCAR",2,true,false,false)==3);
+    CHECK(capacity("CNTR",5,true,true,false)==8 && capacity("APOC",1,false,false,true)==0);
+    CHECK(capacity("FV",1,true,true,true)==1);
+    CHECK(sharedFunds(100,3,0)==34 && sharedFunds(100,3,1)==33 && sharedFunds(100,3,2)==33);
+    CHECK(sharedFunds(1,0,0)==0);
+    for(bool wide:{false,true}) {
+        int cells=0;
+        for(int x=-3;x<=3;x++) for(int y=-3;y<=3;y++) cells+=ironArea(x,y,wide);
+        CHECK(cells==(wide?16:9));
+    }
+    Overdrive first,second;
+    CHECK(first.trigger(1,false) && first.active(300) && !first.active(301));
+    CHECK(first.trigger(751,false));
+    CHECK(second.trigger(1,true) && second.active(225) && !second.active(226));
+    CHECK(!second.trigger(600,true));
+    CHECK(ironFrames(false,false)==600 && ironFrames(true,false)==750 && ironFrames(true,true)==900);
+    const auto heavy=tanks(true,true,false),rain=tanks(true,false,true),base=tanks(false,false,false);
+    CHECK(base.hydra==2 && base.killer==2 && !base.elite);
+    CHECK(heavy.hydra==3 && heavy.killer==5 && heavy.tesla==2 && heavy.elite);
+    CHECK(rain.hydra==4 && rain.killer==4 && !rain.tesla && rain.elite);
+}
 void standaloneSuite() {
     // 规范门禁：每张可被动授予/复制的卡，在没有任何前置卡时也能独立授予并结算。
     int checked=0;
@@ -1762,7 +1824,7 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==179);
+    CHECK(checked==292);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
@@ -1923,15 +1985,44 @@ void alliedSuite() {
     }
     using namespace runtime;
     CHECK(nearCharge(3,1,3,2) && nearCharge(-1,0,3,2) && !nearCharge(4,1,3,2));
-    CHECK(paladinFactory(true,"GAWEAP",true) && paladinFactory(true,"GAWEAPB",true));
+    CHECK(alliedFactoryLicense("PANTHER","GAWEAP",true) && alliedFactoryLicense("PANTHER","GAWEAPB",true));
+    CHECK(alliedFactoryLicense("AHVYBOT","GAWEAP",true) && alliedFactoryLicense("AHVYBOT","GAWEAPB",true));
     CHECK(sniperBlock==225);
     CHECK(holdTowerVisible(true,0,50) && holdTowerVisible(false,51,50) && !holdTowerVisible(false,50,50));
-    CHECK(!paladinFactory(false,"GAWEAP",true) && !paladinFactory(true,"GAWEAP",false));
-    CHECK(!paladinFactory(true,"GAHPAD",true));
+    CHECK(!alliedFactoryLicense("PANTHER","GAWEAP",false) && !alliedFactoryLicense("AHVYBOT","GAWEAP",false));
+    CHECK(!alliedFactoryLicense("PANTHER","GAHPAD",true) && !alliedFactoryLicense("AHVYBOT","ALLWEAP",true));
+    CHECK(!alliedFactoryLicense("ABRM","GAWEAP",true));
+    CHECK(reverseAdmission(3,0,false,INT_MAX,0)==1);
+    CHECK(reverseAdmission(3,3,false,INT_MAX,0)==-1);
+    CHECK(reverseAdmission(3,3,true,INT_MAX,0)==1);
+    CHECK(reverseAdmission(3,2,false,INT_MAX,0)==1);
+    CHECK(reverseAdmission(1,1,false,INT_MAX,0)==-1);
+    CHECK(reverseAdmission(0,0,false,INT_MAX,0)==0);
+    CHECK(reverseAdmission(3,0,false,1,1)==-1 && reverseAdmission(3,1,false,-2,1)==-1);
+    CHECK(reverseAdmission(-1,0,false,INT_MAX,0)==1);
+    CHECK(reverseAdmission(-1,80,false,INT_MAX,0)==1);
+    CHECK(reverseAdmission(-1,0,false,1,1)==-1);
+    CHECK(americanManifest(10,6,4) && !americanManifest(10,7,3));
+    CHECK(!americanManifest(14,6,4) && !americanManifest(9,5,4));
+    CHECK(airbornePairsFor(false,false)==0 && airbornePairsFor(true,false)==2);
+    CHECK(airbornePairsFor(true,true)==4 && airbornePairsFor(false,true)==4);
+    CHECK(std::string_view(airbornePairs[0])=="GHOST" && std::string_view(airbornePairs[1])=="ENFO");
+    CHECK(std::string_view(airbornePairs[2])=="RIOT" && std::string_view(airbornePairs[3])=="AMEDIC");
     CHECK(alliedAirfield("GAAIRC") && alliedAirfield("GAHPAD") && !alliedAirfield("GAWEAP"));
     CHECK(runwayCapacity(4,4,true,false)==8 && runwayCapacity(4,8,true,true)==8);
     CHECK(runwayCapacity(4,4,false,false)==4 && runwayCapacity(4,8,false,true)==8);
     CHECK(runwayCapacity(4,8,false,false)==4 && runwayCapacity(6,6,true,false)==6);
+    CHECK(freezeAmbient(0)==95 && freezeAmbient(5)==92 && freezeAmbient(45)==75 && freezeAmbient(75)==75);
+    for(bool trained:{false,true}) {
+        int credit=0,steps=0;
+        for(int i=0;i<200;++i) steps+=auxiliaryStep(credit,trained);
+        CHECK(steps==(trained?165:140) && credit==0);
+    }
+    CHECK(ifvCapacity(1,true)==2 && ifvCapacity(1,false)==1);
+    CHECK(ifvCapacity(0,true)==0 && ifvCapacity(2,true)==2);
+    CHECK(legionRange(4608,3456)==3456 && legionRange(3000,3456)==3000);
+    CHECK(legionRange(3456,2816)==2816 && legionRange(3456,0)==3456);
+    CHECK(ifvPassengerWeaponSlot(2,56)==2 && ifvPassengerWeaponSlot(56,56)==-1 && ifvPassengerWeaponSlot(-1,56)==-1);
     CHECK(runwayLicense("STORM","USA",false,false));
     CHECK(!runwayLicense("STORM","EU",true,true));
     CHECK(runwayLicense("ORCA","EU",false,false));
@@ -1942,6 +2033,15 @@ void alliedSuite() {
     CHECK(runwayLicense("FORTRESS","USA",true,false));
     CHECK(runwayLicense("HBIRD","Pacific",false,true));
     int shield=150;
+    CHECK(shieldWidth(100,100,16)==16 && shieldWidth(150,150,34)==34);
+    CHECK(shieldWidth(75,150,34)==17 && shieldWidth(1,150,34)==1);
+    CHECK(!shieldWidth(0,100,16) && !shieldWidth(40,0,34) && shieldWidth(200,150,34)==34);
+    StatusArrows arrows;
+    CHECK(!arrows.positive() && !arrows.negative());
+    arrows.include(8000,10000,8500,10000);
+    CHECK(std::string_view(arrows.positive())=="AE-D-X" && std::string_view(arrows.negative())=="AE-X-S");
+    arrows.include(10000,12000,11500,8000);
+    CHECK(std::string_view(arrows.positive())=="AE-FD-X" && std::string_view(arrows.negative())=="AE-X-FDS");
     CHECK(shieldLoss(shield,100)==0 && shield==50);
     CHECK(shieldLoss(shield,75)==25 && !shield);
     CHECK(needsAirSlot(false,false) && !needsAirSlot(true,false) && !needsAirSlot(false,true));
@@ -2733,7 +2833,7 @@ int main(int argc,char** argv) {
         { std::istringstream in(rawConfig); catalog = hex::Catalog::parse(in); }
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
-            {"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
+            {"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
             {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"capabilities",capabilitiesSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;

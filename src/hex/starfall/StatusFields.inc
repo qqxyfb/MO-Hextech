@@ -29,7 +29,9 @@ static std::optional<hex::runtime::CryoShot> cryoSource(void* ptr) {
     const auto cloud=hex::runtime::cryoFor(*gCatalog,gDriver->current().view(owner),type->ID,
         hex::productTraits(categoryOf(type),productTags(seat,type)));
     if(!cloud.active()) return {};
-    return hex::runtime::CryoShot{owner,cloud,std::string_view(type->ID)=="GACRYO",source->UniqueID};
+    const std::string_view model=type->ID;
+    return hex::runtime::CryoShot{owner,cloud,model=="GACRYO",source->UniqueID,
+        model=="BEAG" || model=="BLZZ" || model=="VENTREX"};
 }
 static void addCryo(const hex::runtime::CryoShot& shot,const void* coords) {
     if(!coords || gState!=State::Active || !gDriver || shot.seat>=gHouses.size()) return;
