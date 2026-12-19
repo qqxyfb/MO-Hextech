@@ -241,14 +241,19 @@ static void foehnFields(TechnoClass* u,int h,std::string_view id,FoehnUnit& m,he
     }
     if(id=="MEGA" && a.has("HX_FH_V1P_01")) {
         bool covered=false;
-        for(auto* b:u->Owner->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="FAAREN" &&
-           around(b->GetMapCoords(),u->GetMapCoords(),18)) {
-            if(m.arena==b->UniqueID) covered=true;
-            if(m.arenas.insert(b->UniqueID).second && !m.arena) {
-                m.arena=b->UniqueID;covered=true;
-                m.shields.grant(hex::foehn::Arena,UnitHealth::read(u).maximum,100);
-            }
+        hex::Key entered=0;
+        for(auto* b:u->Owner->Buildings) if(operational(b) && !b->Deactivated &&
+           std::string_view(b->Type->ID)=="FAAREN" && around(b->GetMapCoords(),u->GetMapCoords(),18)) {
+            const hex::Key key=b->UniqueID;
+            if(m.arena==key) covered=true;
+            if(m.arenas.insert(key).second && (!entered || key<entered)) entered=key;
         }
-        if(!covered) {m.arena=0;m.shields.layers[hex::foehn::Arena]={};}
+        // Remove only the departing tower's shield before granting a new one.
+        // Walking out of an overlap is never a second first entry.
+        if(!covered) {
+            m.arena=entered;
+            m.shields.layers[hex::foehn::Arena]={};
+            if(entered) m.shields.grant(hex::foehn::Arena,UnitHealth::read(u).maximum,100);
+        }
     }
 }

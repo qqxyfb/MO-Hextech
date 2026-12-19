@@ -269,16 +269,8 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     if(full && p.priceBP<10000) owner->GiveMoney(full*(10000-p.priceBP)/10000);
     auto& state=foehnHouses[cast.seat];
     if(id=="SpinbladeSpecial") {
-        if(state.freeSpin || a.has("HX_F_V1C_12")) owner->GiveMoney(500);
-        if(state.freeSpin) {
-            state.freeSpin=false;state.spinCast=-1;
-            sw->RechargeTimer.Start(state.spinLeft);
-            if(!state.spinLeft) sw->SetCharge(100);
-            sw->SetReadiness(!state.spinLeft);
-        } else state.spinCast=now;
+        state.spinCast=state.freeSpin?-1:now;
     }
-    if(id=="DevourerSpecial" && a.has("HX_F_V1R_15")) owner->GiveMoney(1000);
-    if(id=="MegaarenaSpecial" && a.has("HX_FH_V1P_01")) owner->GiveMoney(1000);
     if(id=="ZephyrBeaconSpecial" && a.has("HX_FC_V1P_11")) {
         state.beaconCell=cast.cell;state.beaconUntil=now+30;
     }

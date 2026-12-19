@@ -122,6 +122,9 @@ static void syncResearch() {
             if(!power->IsPresent || power->IsOneTime || power->Type->ManualControl || power->Type->RechargeTime<=0) {
                 state.cycles.erase((std::uint64_t(h)<<32)|unsigned(idx)); continue;
             }
+            // The one-use spin is a separate ready charge. Preserve the
+            // original cycle's factor so restoration cannot scale it twice.
+            if(foehnHouses[h].freeSpin && std::string_view(power->Type->ID)=="SpinbladeSpecial") continue;
             auto& timer=power->RechargeTimer;
             const int left=timer.GetTimeLeft();
             auto& cycle=state.cycles[(std::uint64_t(h)<<32)|unsigned(idx)];

@@ -213,13 +213,18 @@ struct FoehnHouse {
     std::vector<CoordStruct> detonations;
     bool diverDue=false;
     hex::Key diverReserved=0;
-    bool beaconGranted=false,freeSpin=false,spinGiven=false,route=false;
+    bool beaconGranted=false,freeSpin=false,spinSpent=false,spinGiven=false,route=false;
     int spinLeft=0;
     std::set<hex::Key> endpoints;
     CellStruct start{},finish{};
     bool deployed=false;
 };
 std::array<FoehnHouse,8> foehnHouses;
+// Children of an airburst are created during the parent's native detonation.
+// Save only seat and projectile ID. Never dereference the destroyed vehicle.
+struct MadImpact {unsigned frame;int seat;WarheadTypeClass* wh;};
+std::map<unsigned,int> madShots;
+std::vector<MadImpact> madImpacts;
 struct UnitMods {
     FoehnUnit foehn;
     SovietUnit soviet;
@@ -512,7 +517,7 @@ void closeSession() {
     gActiveRecon.clear();
     gUnitMods.clear();
     sovietHouses={};
-    foehnHouses={};
+    foehnHouses={};madShots.clear();madImpacts.clear();
     clearSoviet();
     capturedBases.clear(); gOrders.clear(); gDeaths.clear(); gKills.clear(); for(auto& losses:gLosses) losses.clear();
     gDrainBP.fill(10000); gSuperDrain.fill(10000);
@@ -769,6 +774,7 @@ static bool giftUnit(HouseClass*,TechnoTypeClass*,CellStruct,CellStruct*);
 #include "AlliedPowers.inc"
 #include "AlliedOrders.inc"
 #include "Foehn.inc"
+#include "FoehnNative.inc"
 static void handleProduced(TechnoClass* unit) {
     if(!unit || !unit->Owner || !unit->GetTechnoType() || !gDriver || !gCatalog || gState!=State::Active) return;
     const int seat=seatOf(unit->Owner);
@@ -1624,7 +1630,12 @@ void activateScenario() {
         const auto* id=hex::runtime::foreignVehicle(side,i);
         if(!id || !UnitTypeClass::Find(id)) mcvReady=false;
     }
+    const bool nativeFoehn=std::none_of(gCatalog->all().begin(),gCatalog->all().end(),[](const auto& e){
+        return !e.second.deferred && requiresFoehnNative(e.first);
+    }) || installFoehnNative();
+    if(!nativeFoehn) log("Foehn: unsupported native skill or bounty interface, six cards disabled");
     gCatalog->restrictTo([&](const hex::Card& card){
+        if(!nativeFoehn && requiresFoehnNative(card.id)) return false;
         // 联机目录必须与本地阵营无关，否则不同阵营玩家的规则指纹会不一致。
         return gOnline ? hex::net::enabled(card.effect) : hex::runtime::available(card.effect,mcvReady,side);
     });
@@ -2240,6 +2251,13 @@ int adjustDamage(int amount,void* source,void* target,void* warhead) {
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
     auto* from=source?static_cast<TechnoClass*>(source):nullptr;
     const int defender=seatOf(to->Owner);
+    if(!madImpacts.empty()) {
+        const auto& hit=madImpacts.back();
+        if(hit.seat>=0 && hit.wh && hit.wh==warhead && hex::foehn::madWarhead(hit.wh->ID)) {
+            auto* house=gHouses[hit.seat];
+            if(house==to->Owner || house->IsAlliedWith(to->Owner)) return 0;
+        }
+    }
     if(defender<0 || erasedUnits.count(to->UniqueID)) return amount;
     amount=sovietDamage(from,to,amount,static_cast<WarheadTypeClass*>(warhead));
     if(!amount) return 0;
@@ -2419,7 +2437,10 @@ void prepareShot(void* unit,void* projectile) {
        (a.has("HX_F_V1C_18") || a.has("HX_FL_V1C_06") || a.has("HX_FL_V1R_06"))) foehnSweepShot(u,b,a);
     if(id=="EUREKA" && a.has("HX_FC_V1R_09") && weapon.starts_with("EurekaBlast"))
         b->Speed=std::max(1,b->Speed*2);
-    if(id=="MAD" && a.has("HX_FH_V1P_08") && weapon.starts_with("MadBlastStart")) gUnitMods[u->UniqueID].foehn.madFired=true;
+    if((id=="MAD" || id=="MADAI") && a.has("HX_FH_V1P_08") && weapon.starts_with("MadBlastStart")) {
+        gUnitMods[u->UniqueID].foehn.madFired=true;
+        madShots[b->UniqueID]=seatOf(u->Owner);
+    }
     if(goldWeapon(id,weapon) && a.has("HX_F_V1C_15") && closeTo(u,"FAMSA",7)) b->Health=b->Health*6/5;
     if(weapon=="HXFFin" && u->Ammo%3==0) ++b->Health;
     if((id=="PROME" && (weapon=="PrometheusBlast" || weapon=="HXFBlast")) || (id=="FAAVAL" && weapon=="AvalonBlast")) {
@@ -2623,7 +2644,15 @@ bool sovietDeploy(void* ptr,bool execute) {
     if(id=="FASPIN" && alliedFor(u->Owner).has("HX_F_V1P_04")) {
         if(execute) {
             auto& enabled=foehnHouses[seatOf(u->Owner)].endpoints;
-            if(!enabled.erase(u->UniqueID) && enabled.size()<2) enabled.insert(u->UniqueID);
+            const bool off=enabled.erase(u->UniqueID)!=0;
+            const bool full=!off && enabled.size()>=2;
+            if(!off && !full) enabled.insert(u->UniqueID);
+            if(u->Owner->IsCurrentPlayer()) {
+                const auto* message=full?L"顺风航线：请先关闭一座旋塔":
+                    off?L"顺风航线：旋塔已关闭":
+                    enabled.size()==2?L"顺风航线：已选定两座旋塔":L"顺风航线：请再开启一座旋塔";
+                MessageListClass::Instance.PrintMessage(message,60,-1,true);
+            }
         }
         return true;
     }
@@ -2806,9 +2835,26 @@ int gunnerSlot(void* ptr) {
     if(!u || gState!=State::Active || !gDriver || !u->GetTechnoType()) return -1;
     return u==firingSeal || sealPassenger(u)?-1:secondWeapon(u);
 }
+int beginFoehnImpact(void* projectile,unsigned frame) {
+    if(gState!=State::Active || (madShots.empty() && madImpacts.empty())) return -1;
+    auto* b=static_cast<BulletClass*>(projectile);
+    auto it=madShots.find(b->UniqueID);
+    if(it==madShots.end() && madImpacts.empty()) return -1;
+    const int seat=it==madShots.end()?-1:it->second;
+    madImpacts.push_back({frame,seat,b->WH});
+    return seat<0?-1:gHouses[seat]->ArrayIndex;
+}
+void endFoehnImpact(unsigned frame) {
+    if(!madImpacts.empty() && madImpacts.back().frame==frame) madImpacts.pop_back();
+}
 void foehnProjectile(void* projectile) {
     if(!projectile || gState!=State::Active || !gDriver) return;
     auto* b=static_cast<BulletClass*>(projectile);
+    if(!madImpacts.empty() && b->WH) {
+        const auto& parent=madImpacts.back();
+        if(parent.seat>=0 && parent.wh && hex::foehn::madChild(parent.wh->ID,b->WH->ID))
+            madShots[b->UniqueID]=parent.seat;
+    }
     if(!b->Owner || !b->Owner->GetTechnoType() || !b->WH || std::string_view(b->WH->ID)!="Eureka2WH" ||
        std::string_view(b->Owner->GetTechnoType()->ID)!="EUREKA") return;
     const auto& cards=alliedFor(b->Owner->Owner);
@@ -2916,6 +2962,7 @@ void onDirectBlast(void* firer,const void* coords,void* warhead) {
     if(auto shot=cryoSource(firer)) addCryo(*shot,coords);
 }
 void forgetProjectile(unsigned id) {
+    if(!madShots.empty()) madShots.erase(id);
     if(!gCryoShots.empty()) gCryoShots.erase(id);
 }
 

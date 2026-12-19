@@ -35,6 +35,8 @@ bool warpNearby(void* unit,short x,short y,int radius);
 void prepareShot(void* unit,void* bullet);
 int gunnerSlot(void* unit);
 void foehnProjectile(void* projectile);
+int beginFoehnImpact(void* projectile,unsigned frame);
+void endFoehnImpact(unsigned frame);
 int secondaryDamage(void* unit,void* projectile);
 void* secondaryOrb(void* unit,void* projectile);
 int extraShots(void* unit,int slot);

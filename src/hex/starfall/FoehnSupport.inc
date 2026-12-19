@@ -126,6 +126,7 @@ static void foehnTracker(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now
         if(!cell) continue;
         auto* bullet=weapon->Projectile->CreateBullet(cell,nullptr,weapon->Damage,weapon->Warhead,weapon->Speed,weapon->Bright);
         if(!bullet) continue;
+        madShots[bullet->UniqueID]=h;
         bullet->SetWeaponType(weapon);
         if(!bullet->MoveTo(pos,BulletVelocity{})) bullet->UnInit();
     }

@@ -1,0 +1,19 @@
+--- a/src/runtime/CombatHooks.inc
++++ b/src/runtime/CombatHooks.inc
+@@ -76,6 +76,8 @@
+ // exits of BulletClass::Detonate and keep an enclosing passive impact suppressed.
+ DEFINE_HOOK(0x4690BC,SF_ImpactEnter,5) {
+     auto bullet=R->ECX<BulletClass*>();
++    int houseHex=HexRuntime::beginFoehnImpact(bullet,R->EBP());
++    if(houseHex>=0) passiveBulletOwners[bullet->UniqueID]=houseHex;
+     auto scale=VisualScale::projectiles.find(bullet->UniqueID);
+     const int spreadHex=HexRuntime::alliedSpread(bullet,scale==VisualScale::projectiles.end()?100:scale->second);
+     HexRuntime::alliedBlast(bullet,R->Base<CoordStruct*>(8));
+@@ -187,6 +189,7 @@
+ DEFINE_HOOK(0x46A290,SF_ImpactLeave,5) {
+     auto frame=R->EBP();
+     leaveImpactCenter(frame);endReapplyImpact(frame);finishExplosions(frame);leaveSpread(frame);
++    HexRuntime::endFoehnImpact(frame);
+     bulletGrantImpacts.erase(frame);passiveDetonations.erase(frame);
+     finishWarheadScript(frame);
+     return 0;

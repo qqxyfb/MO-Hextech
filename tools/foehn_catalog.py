@@ -144,8 +144,8 @@ FL P12 URAGAN HealthBP=7500
 data={key(a,b):(['TargetModels='+model] if model!='-' else [])+fields
       for a,b,model,*fields in (s.split() for s in mods.splitlines() if s)}
 qa={key(a,b) for a,line in {
- 'F':'C02 C03 C06 C07 C13 C14 C15 C18 C19 C20 C22 C23 C25 C26 C27 R03 R06 R07 R08 R10 R12 R16 R17 P02 P03 P09',
- 'FH':'C01 C02 C04 C05 C06 C07 C08 C09 R01 R02 R04 R05 R07 R08 R09 R10 P02 P03 P06 P07',
+ 'F':'C02 C03 C06 C07 C12 C13 C14 C15 C18 C19 C20 C22 C23 C25 C26 C27 R03 R06 R07 R08 R10 R12 R15 R16 R17 P02 P03 P04 P09 P10',
+ 'FH':'C01 C02 C04 C05 C06 C07 C08 C09 R01 R02 R04 R05 R07 R08 R09 R10 P01 P02 P03 P05 P06 P07 P08',
  'FC':'C01 C03 C04 C05 C06 C07 C09 R01 R04 R05 R06 R07 R08 R09 P01 P03 P06 P08 P09 P10 P11',
  'FL':'C01 C03 C04 C05 C06 C07 C08 C09 R02 R03 R04 R05 R06 R08 R09 P03 P04 P05 P06 P09 P10 P11 P12',
 }.items() for b in line.split()}
@@ -155,12 +155,14 @@ def render(test=False):
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==len(gates)==97 and set(gates)==set(names.values()) and qa<=set(gates)
+    assert len(rows)==len(gates)==97 and set(gates)==set(names.values()) and qa==set(gates)
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')
         rarity={'C':'Common','R':'Rare','P':'Prismatic'}[tier[-1]]
         faction={'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool]
+        if id=='HX_F_V1P_04':
+            text=text.replace('分别开启两座己方旋塔','选中己方旋塔按 Ctrl+Alt+R 开关，开启两座')
         ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data','FoehnNeeds='+gates[id]]
         if not test or id not in qa: ls.append('Deferred=1')
         if '推荐←' in relation: ls.append('BranchOf='+names[relation.split('←')[1].split('（')[0].strip()])

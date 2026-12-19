@@ -1741,6 +1741,36 @@ void universalRuntime() {
 }
 void foehnSuite() {
     using namespace hex::foehn;
+    struct Owned {
+        std::string_view card;
+        bool has(std::string_view query) const {return query==card;}
+    };
+    for(auto [power,price,card]:std::array<std::tuple<const char*,int,const char*>,3>{{
+        {"SpinbladeSpecial",-500,"HX_F_V1C_12"},
+        {"DevourerSpecial",-1000,"HX_F_V1R_15"},
+        {"MegaarenaSpecial",-1000,"HX_FH_V1P_01"}}}) {
+        CHECK(powerAmount(power,price,Owned{card},false)==0);
+        CHECK(powerAmount(power,price,Owned{""},false)==price);
+        CHECK(powerAmount(power,100,Owned{card},true)==100);
+        CHECK(powerAmount("BlackoutMissileSpecial",price,Owned{card},true)==price);
+    }
+    Owned gift{"HX_F_V1P_04"};
+    CHECK(powerAmount("SpinbladeSpecial",-500,gift,true)==0);
+    CHECK(powerAmount("SpinbladeSpecial",-500,gift,false)==-500);
+    CHECK(powerAmount("DevourerSpecial",-1000,gift,true)==-1000);
+    CHECK(payout(160,true)==320 && payout(160,false)==160 && payout(-50,true)==-50);
+    CHECK(payout(0,true)==0 && payout(INT32_MAX,true)==INT32_MAX);
+    CHECK(jammerRange(9,false)==9 && jammerRange(9,true)==11 && jammerRange(8,true)==10);
+    CHECK(madChild("MadEMPWH","MadWH") && madChild("MadWH","Mad2WH"));
+    CHECK(!madChild("MadMineWH","Mad2WH") && !madChild("Mad2WH","Mad2WH"));
+    CHECK(madWarhead("MadWH") && madWarhead("Mad2WH") && !madWarhead("MadEMPWH"));
+    Shields hunt;
+    hunt.grant(Hunter,120,50);CHECK(hunt.total()==60);
+    hunt.grant(Hunter,120,50);hunt.grant(Hunter,120,50);CHECK(hunt.total()==120);
+    Shields arena;
+    arena.grant(Jammer,500,20);arena.grant(Arena,500,100);
+    CHECK(arena.total()==500 && arena.layers[Arena].hp==400);
+    arena.layers[Arena]={};CHECK(arena.total()==100);
     hex::runtime::SpareCharge charges;
     for(int i=0;i<50;++i) charges.advance(true,true,20);
     CHECK(charges.ticks==20 && charges.spend(10)==0 && charges.ticks==10);

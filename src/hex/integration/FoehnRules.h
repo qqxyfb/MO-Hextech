@@ -7,6 +7,24 @@
 
 namespace hex::foehn {
 using Tick=std::int64_t;
+// Money.Amount is signed. Preserve positive rewards and all unrelated skills.
+template<class Cards>
+inline int powerAmount(std::string_view id,int amount,const Cards& cards,bool gift) {
+    if(amount>=0) return amount;
+    if(id=="SpinbladeSpecial" && (cards.has("HX_F_V1C_12") ||
+       (gift && cards.has("HX_F_V1P_04")))) return 0;
+    if(id=="DevourerSpecial" && cards.has("HX_F_V1R_15")) return 0;
+    if(id=="MegaarenaSpecial" && cards.has("HX_FH_V1P_01")) return 0;
+    return amount;
+}
+inline int payout(int amount,bool upgraded) {
+    return upgraded && amount>0 ? int(std::min<std::int64_t>(INT32_MAX,2LL*amount)) : amount;
+}
+inline int jammerRange(int original,bool wide) {return original+(wide?2:0);}
+inline bool madWarhead(std::string_view id) {return id=="MadWH" || id=="Mad2WH";}
+inline bool madChild(std::string_view parent,std::string_view child) {
+    return (parent=="MadAIWH" && child=="MadEMPWH") || (parent=="MadEMPWH" && child=="MadWH") || (parent=="MadWH" && child=="Mad2WH");
+}
 inline bool aircraft(std::string_view id) {
     return id=="BUZZ" || id=="COND" || id=="VIPER" || id=="HURR" || id=="DIVER" || id=="DRACOD";
 }

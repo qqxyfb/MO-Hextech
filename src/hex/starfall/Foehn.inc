@@ -184,6 +184,17 @@ static void foehnTick(hex::Frame now) {
             if(operational(b) && std::string_view(b->Type->ID)=="FASPIN") towers.push_back(b);
         std::sort(towers.begin(),towers.end(),[](auto* x,auto* y){return x->UniqueID<y->UniqueID;});
         state.route=false;
+        if(state.freeSpin && (state.spinSpent || !cards.has("HX_F_V1P_04"))) {
+            for(auto* sw:owner->Supers) if(sw && sw->Type && sw->IsPresent &&
+               std::string_view(sw->Type->ID)=="SpinbladeSpecial") {
+                sw->SetCharge(state.spinLeft?0:100);
+                sw->RechargeTimer.Start(state.spinLeft);
+                sw->SetReadiness(!state.spinLeft);
+                if(owner->IsCurrentPlayer()) SidebarClass::Instance.RepaintSidebar(1);
+            }
+            state.freeSpin=state.spinSpent=false;
+            state.spinCast=-1;
+        }
         if(cards.has("HX_F_V1P_04")) {
             std::erase_if(state.endpoints,[&](auto key){
                 return std::none_of(towers.begin(),towers.end(),[key](auto* t){return t->UniqueID==key;});
@@ -194,10 +205,11 @@ static void foehnTick(hex::Frame now) {
                 else {state.finish=t->GetMapCoords();state.route=true;}
             }
             if(!state.spinGiven && !towers.empty()) for(auto* sw:owner->Supers) {
-                if(!sw || !sw->Type || !sw->IsPresent || std::string_view(sw->Type->ID)!="SpinbladeSpecial") continue;
+                if(!sw || !sw->Type || !sw->IsPresent || sw->IsSuspended || std::string_view(sw->Type->ID)!="SpinbladeSpecial") continue;
                 state.spinLeft=sw->IsReady?0:std::max(0,sw->RechargeTimer.GetTimeLeft());
                 state.freeSpin=state.spinGiven=true;
                 sw->RechargeTimer.Start(0);sw->SetCharge(100);sw->SetReadiness(true);
+                if(owner->IsCurrentPlayer()) SidebarClass::Instance.RepaintSidebar(1);
                 break;
             }
         } else state.endpoints.clear();
@@ -280,8 +292,11 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
     if(m.seat>=0 && m.seat!=h) m={};
     m.seat=h;
     m.shields.expire(now);
+    if(!a.has("HX_FH_V1P_01")) {m.arena=0;m.shields.layers[Arena]={};}
+    if(!a.has("HX_F_V1R_15")) m.shields.layers[Hunter]={};
     if(a.cards.empty()) return;
     const auto kind=u->WhatAmI();
+    m.inCorridor=false;
     if(u->Transporter) m.spin=0;
     if(kind==AbstractType::Infantry && u->Transporter && u->Transporter->Owner==u->Owner && u->Transporter->GetTechnoType()) {
         const std::string_view car=u->Transporter->GetTechnoType()->ID;
@@ -411,16 +426,19 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
         if((id=="MEGA" || id=="CYCL") && a.has("HX_FH_V1P_02")) stats.speedBP+=3500;
     }
     auto& track=foehnHouses[h];
-    m.inCorridor=false;
-    if(track.route && !u->IsInAir() && kind!=AbstractType::Building && !u->GetTechnoType()->Naval) {
+    if(track.route && !u->Transporter && !u->IsInAir() && kind!=AbstractType::Building && !u->GetTechnoType()->Naval) {
         auto cell=u->GetMapCoords();
         m.inCorridor=corridor(cell.X,cell.Y,track.start.X,track.start.Y,track.finish.X,track.finish.Y);
-        if(m.inCorridor) stats.speedBP+=4500;
+        if(m.inCorridor) {
+            stats.speedBP+=4500;
+            mods.arrows.speedUp=mods.arrows.armorUp=true;
+        }
     }
     const bool jam=a.has("HX_FH_V1R_08"),wide=a.has("HX_FH_V1P_05");
-    if((jam || wide) && foehnCombat(u) && closeTo(u,"FAJAMM",wide?11:9)) {
+    if((jam || wide) && foehnCombat(u) && closeTo(u,"FAJAMM",jammerRange(9,wide))) {
         int add=(jam?2500:0)+(wide?1500:0);
         stats.firepowerBP+=add;stats.speedBP+=add;
+        mods.arrows.speedUp=true;
     }
     if(a.has("HX_F_V1R_07") && (kind==AbstractType::Infantry ||
        (kind==AbstractType::Unit && !u->IsInAir() && foehnCombat(u) && !u->GetTechnoType()->Naval))) {
@@ -478,7 +496,8 @@ static void foehnKill(TechnoClass* k,TechnoClass* v) {
                 native,v->GetMapCoords(),gDriver->current().frame(),v->Veterancy,pair?2:1,inherit});
         }
     }
-    if(std::string_view(v->GetTechnoType()->ID)=="MAD" && alliedFor(v->Owner).has("HX_FH_V1P_08") &&
+    const std::string_view carrier=v->GetTechnoType()->ID;
+    if((carrier=="MAD" || carrier=="MADAI") && alliedFor(v->Owner).has("HX_FH_V1P_08") &&
        !gUnitMods[v->UniqueID].foehn.madFired)
         foehnHouses[seatOf(v->Owner)].detonations.push_back(v->GetCenterCoords());
     if(!usable(k) || k->Berzerk) return;
@@ -502,7 +521,7 @@ static void foehnKill(TechnoClass* k,TechnoClass* v) {
     if((id=="HUNTR" || id=="DEVI") && a.has("HX_F_V1R_15"))
         shields.grant(Hunter,UnitHealth::read(k).maximum,50);
     int jam=int(a.has("HX_FH_V1R_08"))+int(a.has("HX_FH_V1P_05"));
-    if(jam && closeTo(k,"FAJAMM",a.has("HX_FH_V1P_05")?11:9)) shields.grant(Jammer,UnitHealth::read(k).maximum,10*jam);
+    if(jam && closeTo(k,"FAJAMM",jammerRange(9,a.has("HX_FH_V1P_05")))) shields.grant(Jammer,UnitHealth::read(k).maximum,10*jam);
     if((id=="SICALI" || id=="SIBFIN") && a.has("HX_FH_V1R_04")) {
         for(auto* t:TechnoClass::Array) if(usable(t) && t->Owner==k->Owner &&
            std::string_view(t->GetTechnoType()->ID)==(id=="SICALI"?"SIBFIN":"SICALI")) {
@@ -543,7 +562,7 @@ static int foehnDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTypeC
     if((id=="D_KNIGHT" || id=="D_COVE") && a.has("HX_F_V1C_19")) return 0;
     if(from->Owner==to->Owner && warhead=="FirestormWH" && a.has("HX_F_V1R_17")) return 0;
     if(!opponents(from->Owner,to->Owner)) {
-        if(id=="MAD" && a.has("HX_FH_V1P_08") && (warhead=="MadWH" || warhead=="Mad2WH") &&
+        if((id=="MAD" || id=="MADAI") && a.has("HX_FH_V1P_08") && madWarhead(warhead) &&
            (from->Owner==to->Owner || from->Owner->IsAlliedWith(to->Owner))) return 0;
         if(id=="URAGAN" && a.has("HX_FL_V1R_09") && (warhead=="Uragan1WH" || warhead=="Uragan2WH") &&
            (from->Owner==to->Owner || from->Owner->IsAlliedWith(to->Owner))) return 0;
