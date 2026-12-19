@@ -1,4 +1,6 @@
 // Native surface/input boundary. Layout and command selection live in ui/CardPanel.h.
+static int detailPage=0;
+static std::string detailTitle;
 static hex::ui::Layout panelLayout() {
     const auto& r=DSurface::ViewBounds;
     const hex::ui::Rect viewport{r.X,r.Y,r.Width,r.Height};
@@ -56,7 +58,8 @@ static void drawUnitFeedback(hex::Frame now) {
         const std::string_view id=u->GetTechnoType()->ID;
         if((id=="AERO" || id=="AERO2") && alliedFor(u->Owner).skyUntil>now) a.fireUp=true;
         const int timed=u->IronCurtainTimer.GetTimeLeft();
-        if(!m.shield && !timed && !a.positive() && !a.negative()) continue;
+        const int layers=m.foehn.shields.total();
+        if(!layers && !m.shield && !timed && !a.positive() && !a.negative()) continue;
         Point2D anchor{};
         if(!ArtSp::TipsLabel::project(u,viewer,anchor)) continue;
         const bool inf=u->WhatAmI()==AbstractType::Infantry;
@@ -73,7 +76,7 @@ static void drawUnitFeedback(hex::Frame now) {
             TacticalClass::Instance->RegisterDirtyArea(back,false);
             y-=5;
         };
-        shield(m.shield,m.shieldMax,Drawing::RGB_To_Int(38,228,255));
+        shield(m.shield+layers,m.shieldMax+(layers?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
         shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
         auto [at,visible]=TacticalClass::Instance->CoordsToClient(u->GetCenterCoords());
         if(!visible) continue;
@@ -156,6 +159,29 @@ void drawPanel() {
                 bar(xy.X-3,xy.Y-1,7,3,cyan);
             }
         }
+        if(alliedSeats[gLocal].has("HX_S_DEF_02")) for(auto* b:gHouses[gLocal]->Buildings) {
+            if(!operational(b) || !b->IsSelected || b->Deactivated || !b->Type ||
+               std::string_view(b->Type->ID)!="NAIRDM") continue;
+            auto* wh=WarheadTypeClass::Find("IronGuardWH");
+            if(!wh || wh->CellSpread<=0) continue;
+            // Match the scaled CellSpread used by alliedSpread/enterSpread (+2 cells).
+            const int pct=100+int(100.0*2/wh->CellSpread+0.5);
+            const double radius=double(wh->CellSpread)*pct/100.0;
+            const auto p=CellClass::Coord2Cell(b->GetCenterCoords());
+            const int r=int(radius)+2;
+            auto inside=[&](int dx,int dy){return double(dx*dx+dy*dy)<=radius*radius+0.001;};
+            for(int dy=-r;dy<=r;++dy) for(int dx=-r;dx<=r;++dx) {
+                if(!inside(dx,dy)) continue;
+                if(inside(dx+1,dy) && inside(dx-1,dy) && inside(dx,dy+1) && inside(dx,dy-1)) continue;
+                auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(p.X+dx),short(p.Y+dy)});
+                if(!cell || cell->IsShrouded()) continue;
+                auto pos=cell->GetCoordsWithBridge();
+                Point2D xy{};
+                if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) continue;
+                TacticalClass::Instance->RegisterDirtyArea({xy.X-3,xy.Y-2,7,5},false);
+                bar(xy.X-3,xy.Y-1,7,3,color(255,188,96));
+            }
+        }
         auto animate=[&](CellStruct pos,const char* name,int tick) {
             auto* anim=AnimTypeClass::Find(name);
             auto* shp=anim?anim->GetImage():nullptr;
@@ -236,6 +262,14 @@ void drawPanel() {
     if(!gPanel.visible) {
         int y=l.tab.y+l.tab.h+6;
         const int right=l.tab.x+l.tab.w;
+        if(alliedSeats[gLocal].has("HX_F_V1C_27")) {
+            const auto& cd=session.view(gLocal).skillReady;
+            auto it=cd.find("HX_F_V1C_27");
+            auto left=it==cd.end()?0:std::max<hex::Frame>(0,it->second-now);
+            button(freezeButton(l),reverseAiming?"点击目标区域  右键取消":"反向同步  "+(left?hex::ui::countdown(left):std::string("就绪")),
+                   !left && !gPanel.pending,cyan);
+            y+=27;
+        }
         if(alliedSeats[gLocal].has("HX_A_CHR_23")) {
             const auto left=freezeRemaining(gLocal);
             button(freezeButton(l),"时空冻结  "+(left?hex::ui::countdown(left):std::string("就绪")),
@@ -291,12 +325,14 @@ void drawPanel() {
         }
         if(testAvailable()) button(testButton(l),"测试 +30",!gPanel.pending,gold);
         const auto& seat=alliedSeats[gLocal];
-        if((seat.has("HX_US_SAT_20") || seat.has("HX_CN_BUNK_02")) && seat.mercuryPeriodTicks>0) {
-            const int pct=std::min(100,int(100LL*seat.reserve.ticks/seat.mercuryPeriodTicks));
-            const int n=seat.mercuryReady?(pct==100?2:1):0;
+        const bool harbinger=seat.has("HX_FC_V1P_08");
+        if((seat.has("HX_US_SAT_20") || seat.has("HX_CN_BUNK_02") || harbinger) && seat.mercuryPeriodTicks>0) {
+            const int capacity=harbinger?3:2;
+            const int n=seat.mercuryReady?std::min(capacity,1+seat.reserve.ticks/seat.mercuryPeriodTicks):0;
+            const int pct=n==capacity?100:int(100LL*(seat.reserve.ticks%seat.mercuryPeriodTicks)/seat.mercuryPeriodTicks);
             box({right-172,y,172,25},color(10,26,39),color(48,91,113));
-            text(right-165,y+2,164,14,n==2?gold:cyan,std::string(seat.has("HX_CN_BUNK_02")?"壁垒杀手 ":"墨丘利  ")+std::to_string(n)+"/2"+
-                (n==1?"   储备 "+std::to_string(pct)+"%":""));
+            text(right-165,y+2,164,14,n==capacity?gold:cyan,std::string(harbinger?"先锋炮艇 ":seat.has("HX_CN_BUNK_02")?"壁垒杀手 ":"墨丘利  ")+std::to_string(n)+"/"+std::to_string(capacity)+
+                (n>0 && n<capacity?"   储备 "+std::to_string(pct)+"%":""));
             if(pct) bar(right-170,y+21,168*pct/100,2,gold);
             y+=27;
         }
@@ -413,11 +449,14 @@ void drawPanel() {
         center({p.x+12,p.y+52,p.w-24,38},gView.queued?"选择一项战场强化":"等待下一次强化",20,ink);
         center({p.x+12,p.y+90,p.w-24,30},mine.empty()?"获得卡片后可在右上角查看":("最近选择   "+mine.front().face.title),14,cyan);
     }
+    int hoverCard=-1;
     for(int i=0;i<int(gView.cards.size());++i) {
         const auto& r=l.cards[i];
         const auto& c=gView.cards[i];
+        const bool hover=r.contains(pointer.X,pointer.Y);
+        if(hover) hoverCard=i;
         paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),summary(c).c_str(),
-                  int(c.rarity),i==gPanel.selected,r.contains(pointer.X,pointer.Y));
+                  int(c.rarity),i==gPanel.selected,hover);
     }
     button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0,cyan);
     if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
@@ -451,7 +490,13 @@ void drawPanel() {
         bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
     text(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
         gPanel.selected>=0?"已预选  "+gView.cards[gPanel.selected].title+"    确认后生效":
-        gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    按住 ~ 速览":gPanelStatus);
+        gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    悬停卡片查看完整说明    按住 ~ 速览":gPanelStatus);
+    if(hoverCard>=0) {
+        const auto& r=l.cards[hoverCard];
+        const auto& c=gView.cards[hoverCard];
+        if(detailTitle!=c.title) {detailTitle=c.title;detailPage=0;}
+        paintCardDetail(r.x,r.y,r.w,r.h,c.title.c_str(),summary(c).c_str(),int(c.rarity),detailPage);
+    } else {detailTitle.clear();detailPage=0;}
 }
 
 bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
@@ -461,6 +506,37 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     }
     if(!panelReady() || !WWMouseClass::Instance || Unsorted::UserInputLocked ||
        !ScenarioClass::Instance || ScenarioClass::Instance->UserInputLocked) return false;
+    if(msg==WM_KEYDOWN && key=='R' && !gPaused && !gPanel.visible &&
+       (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
+       !MessageListClass::Instance.IsEdit && alliedSeats[gLocal].has("HX_F_V1P_04")) {
+        if(!(coordinates&(1L<<30))) for(auto* b:HouseClass::CurrentPlayer->Buildings)
+            if(operational(b) && b->IsSelected && std::string_view(b->Type->ID)=="FASPIN") {
+                EventClass order(b->Owner->ArrayIndex,EventType::Deploy);
+                order.Deploy.Whom=TargetClass(b);
+                EventClass::OutList.Add(order);
+            }
+        return true;
+    }
+    // Non-deployable infantry may never reach the engine's deploy hook.
+    // Keep native handling for mixed selections. Only enqueue synchronized orders.
+    if(msg==WM_KEYDOWN && !gPaused && !gPanel.visible && !MessageListClass::Instance.IsEdit &&
+       !(GetKeyState(VK_CONTROL)&0x8000) && !(GetKeyState(VK_SHIFT)&0x8000) &&
+       CommandClass::Hotkeys.IsPresent((unsigned short)key)) {
+        auto* cmd=CommandClass::Hotkeys.FetchIndex((unsigned short)key);
+        if(cmd && std::string_view(cmd->GetName())=="DeployObject") {
+            std::vector<TechnoClass*> selected;
+            for(auto* t:TechnoClass::Array) if(t && t->IsSelected && t->Owner==HouseClass::CurrentPlayer) {
+                if(t->WhatAmI()==AbstractType::Building || !sovietDeploy(t,false)) return false;
+                selected.push_back(t);
+            }
+            if(!(coordinates&(1L<<30))) for(auto* t:selected) {
+                EventClass order(t->Owner->ArrayIndex,EventType::Deploy);
+                order.Deploy.Whom=TargetClass(t);
+                EventClass::OutList.Add(order);
+            }
+            if(!selected.empty()) return true;
+        }
+    }
     if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='T' &&
        (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
        gLocal<gHouses.size() && alliedSeats[gLocal].has("HX_A_CHR_23")) {
@@ -480,6 +556,28 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
     const auto l=panelLayout();
     const auto p=WWMouseClass::Instance->XY1;
+    if(!gPanel.visible && alliedSeats[gLocal].has("HX_F_V1C_27")) {
+        if(freezeButton(l).contains(p.X,p.Y)) {
+            if(msg==WM_LBUTTONDOWN && !gPaused && !gPanel.pending) {
+                const auto& cd=gDriver->current().view(gLocal).skillReady;
+                auto it=cd.find("HX_F_V1C_27");
+                if(it==cd.end() || it->second<=gDriver->current().frame()) reverseAiming=!reverseAiming;
+                gCaptured=true;
+            }
+            return true;
+        }
+        if(reverseAiming && msg==WM_RBUTTONDOWN) {reverseAiming=false;return true;}
+        if(reverseAiming && msg==WM_LBUTTONDOWN && TacticalClass::Instance && !gPanel.pending && !gPaused) {
+            auto xy=CellClass::Coord2Cell(TacticalClass::Instance->ClientToCoords(p));
+            if(inBounds(xy.X,xy.Y)) {
+                hex::Intent activate{gLocal,gView.sequence,hex::Operation::Activate,0,0,1};
+                activate.targetX=xy.X;activate.targetY=xy.Y;
+                gPanel.pending=activate;
+                reverseAiming=false;
+            }
+            gCaptured=true;return true;
+        }
+    }
     if(!gPanel.visible && alliedSeats[gLocal].has("HX_A_CHR_23") && freezeButton(l).contains(p.X,p.Y)) {
         if(msg==WM_LBUTTONDOWN && !gPaused && !gPanel.pending && !freezeRemaining(gLocal)) {
             gCaptured=true;
@@ -506,6 +604,12 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
         if(gPanel.collection.visible) {
             const auto& target=GET_WHEEL_DELTA_WPARAM(key)>0?l.prevPage:l.nextPage;
             gPanel.collection.click(l,target.x,target.y,longestRow());
+        }
+        else if(!gPanel.targeting && !detailTitle.empty()) {
+            for(int i=0;i<int(gView.cards.size());++i) if(l.cards[i].contains(p.X,p.Y)) {
+                detailPage=std::max(0,detailPage+(GET_WHEEL_DELTA_WPARAM(key)>0?-1:1));
+                break;
+            }
         }
         else if(gPanel.targeting && gPanel.selected>=0) {
             const auto count=gView.targets[gPanel.selected].options.size();

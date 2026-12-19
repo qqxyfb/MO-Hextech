@@ -42,6 +42,8 @@ function Start-IsolatedSession {
     if ($Mode -ne 'Moee') {
         $modules+=' -i=HEXCore.dll'
         foreach ($file in 'HEXCore.dll','HEXCore.mix') { Copy-Item -LiteralPath "$art\$file" -Destination $qa }
+        [IO.Directory]::CreateDirectory("$qa\MO-Hextech\Audio") | Out-Null
+        Copy-Item "$art\MO-Hextech\Audio\*.wav" "$qa\MO-Hextech\Audio"
         $config=[IO.File]::ReadAllText("$art\HEXCore.ini")
         if ($Pool -ne 'Full') {
             $ids=if ($Pool -eq 'Focus') { 'INT_01','PRO_02','SPC_10' } elseif ($Pool -eq 'Health') {

@@ -96,6 +96,9 @@ def package(name, version=None):
     entries = {f: art / f for f in (
         "HEXCore.dll", "HEXCore.mix", "HEXCore.ini", "MOExperience.dll", "MOExperience.ini",
         "MOExperienceResources/en-US.ini", "MOExperienceResources/zh-CN.ini")}
+    for sound in ("appear_all", "appear_notify", "select_common", "select_rare", "select_epic", "select_prismatic"):
+        path = "MO-Hextech/Audio/" + sound + ".wav"
+        entries[path] = art / path
     client = "Resources/ClientDefinitions.ini"
     entries[client] = ROOT / "config/overlay" / client
     # Keep generic license and manifest names out of the game's root.
@@ -116,7 +119,10 @@ def package(name, version=None):
         for path, data in files.items():
             z.writestr(path, data)
     digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
-    (out / "SHA256SUMS.txt").write_text(f"{digest}  {bundle.name}\n", encoding="ascii")
+    # Keep checksums for every full package in this build (QA and default).
+    bundles = sorted(out.glob("MO-Hextech-*.zip"))
+    sums = "".join(f"{hashlib.sha256(item.read_bytes()).hexdigest()}  {item.name}\n" for item in bundles)
+    (out / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
     print("Packaged", bundle.relative_to(ROOT), digest)
     return bundle
 

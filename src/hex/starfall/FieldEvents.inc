@@ -42,8 +42,7 @@ template<class Accept> static bool nearby(CellStruct around,int range,Accept acc
     }
     return false;
 }
-static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed,
-                     bool steelTorrentConscript) {
+static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed) {
     if(!t || !owner) return false;
     const bool aircraft=t->WhatAmI()==AbstractType::AircraftType;
     return nearby(nearCell,t->Naval?48:12,[&](CellStruct pos) {
@@ -54,7 +53,6 @@ static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,Ce
         if(!unit->Unlimbo(where,DirType::North)) {
             unit->UnInit();return false;
         }
-        if(steelTorrentConscript) gUnitMods[unit->UniqueID].soviet.conscriptGift=true;
         if(placed) *placed=pos;
         unit->QueueMission(aircraft?Mission::Enter:Mission::Guard,false);
         owner->RecheckTechTree=true;
@@ -112,7 +110,7 @@ static void pickups() {
             const int seat=seatOf(claimant);
             const auto bonus=seat>=0?gDriver->current().query(hex::House(seat),hex::Category::Other).incomeBP:10000;
             claimant->GiveMoney(int(std::int64_t(it->cash)*bonus/10000));
-        } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell,nullptr,false)) {++it;continue;}
+        } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell,nullptr)) {++it;continue;}
         // Keep the fixed reward. The native random crate path would pay a second time.
         const int anim=Powerups::Anims[int(it->cash?Powerup::Money:Powerup::Unit)];
         auto* cell=MapClass::Instance.TryGetCellAt(it->cell);
@@ -226,6 +224,7 @@ static void dispatchEvents(hex::Frame now) {
                 gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
         } else if(e.kind=="ActiveSkill") {
             if(e.subject=="TimeFreeze") startFreeze(gHouses[e.house],now);
+            if(e.subject=="ReverseSync") reverseSquad(e.house,e.x,e.y);
             log("active skill house="+std::to_string(e.house)+" skill="+e.subject);
             if(e.house==gLocal) gPanelStatus="主动技能已发动  "+e.subject;
         } else if(e.kind=="GrantSuperweapon") {

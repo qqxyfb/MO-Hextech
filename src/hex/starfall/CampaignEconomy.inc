@@ -223,9 +223,10 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
             StorageClass stored{hold.held[0],hold.held[1],hold.held[2],hold.held[3]};
             value=u->Tiberium.GetTotalValue()+stored.GetTotalValue();
         }
-        const auto drop=cargo[u->UniqueID].observe(u->UniqueID,
+        auto drop=cargo[u->UniqueID].observe(u->UniqueID,
             std::max(0,value),u->Tiberium.GetTotalAmount()+0.001f>=u->Type->Storage);
         if(drop.baseValue>0) {
+            drop.mite=std::string_view(u->Type->ID)=="NMIN" && drop.full && f.income>0;
             f.unloads.push_back(drop);
             if(miner && (has("HX_A_CHR_10") || has("HX_A_ECO_21"))) {
                 int bonus=drop.baseValue*(int(has("HX_A_CHR_10"))+int(has("HX_A_ECO_21")))/10;

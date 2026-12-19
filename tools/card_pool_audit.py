@@ -30,10 +30,14 @@ def read_tables():
                 continue
             row = [re.sub(r'[*` ]', '', col) for col in line.strip('|').split('|')]
             key, name, relation, effect, *tail = row
-            require(tier and len(row) == (6 if tier == '炫彩' else 5), (path, line_no))
+            if i == 13:  # Soviet tables include development notes before the implementation flag.
+                require(tier and len(row) == 6, (path, line_no))
+                tail = tail[1:]
+            else:
+                require(tier and len(row) == (6 if tier == '炫彩' else 5), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tail[0] if len(tail) == 1 else '主表未列', tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (198, 180, 180))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (187, 173, 176))), 'tier counts')
     return cards
 
 
@@ -88,8 +92,6 @@ def index_text():
     for key, (i, line, name, rel, effect, impl, tier) in cards.items():
         path = chain(key)
         flags = []
-        if i != 11 and tier == '普通':
-            flags.append('升级表缺项')
         if '焚风池排除' in rel:
             flags.append('排除焚风')
         if tier == '炫彩' and len(path) == 1:
@@ -194,15 +196,16 @@ require('HX_EU_ARM_24' not in cards and 'EU_Prism' not in groups
         and parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'merged prism route')
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
+foehn_tiers = {'F': (16, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
-    require(counts == ((23, 15, 12) if prefix == 'F' else (8, 8, 8)), (prefix, counts))
+    require(counts == foehn_tiers[prefix], (prefix, counts))
     for k in subset:
         require(legal(k, set()), ('unexpected prerequisite', k))
         for source in hints[k]:
             require(source.split('_')[1] in ('F', prefix) and legal(k, {source}), ('route', k))
-for group in ('F_Form', 'F_Wind', 'FH_Hunt', 'FC_Lizard', 'FL_Line'):
+for group in ('FH_Hunt', 'FC_Eureka', 'FL_Mastodon', 'FL_Uragan'):
     a, b = groups[group]
     require(not legal(a, {b}) and not legal(b, {a}), group)
 require(not legal('HX_U_STR_02', {'HX_U_INF_10'}), 'explicit exclusion')

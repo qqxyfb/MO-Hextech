@@ -206,6 +206,8 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         std::sort(active.begin(), active.end(), [](const Card* a, const Card* b){ return a->id < b->id; });
         if (c.argument > active.size()) return Result::Invalid;
         const auto& card = *active[c.argument - 1];
+        if(card.activeSkill=="ReverseSync" && (c.targetX<0 || !facts.fielded.count(
+            "!reverse."+std::to_string(c.targetX)+"."+std::to_string(c.targetY)))) return Result::Invalid;
         auto it = p.skillReady.find(card.id);
         if (it != p.skillReady.end() && frame_ < it->second) return Result::Cooldown;
         p.skillReady[card.id] = frame_ + card.activeCooldown;

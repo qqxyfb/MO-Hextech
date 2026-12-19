@@ -66,6 +66,9 @@ inline bool alliedFactoryLicense(std::string_view model,std::string_view factory
 }
 // AmericanParaDropSpecial in rulesmo.ini carries six GIs and four GGIs.
 // Only append to that intact manifest. Never hijack another support flight.
+inline bool houndManifest(int passengers,int strykers,int humvees) {
+    return passengers==5 && strykers==2 && humvees==3;
+}
 inline bool americanManifest(int passengers,int gi,int guardian) {
     return passengers==10 && gi==6 && guardian==4;
 }
@@ -153,7 +156,7 @@ struct SpareCharge {
     }
     int spend(int period) {
         const int remaining=std::max(0,period-ticks);
-        ticks=0;
+        ticks=std::max(0,ticks-period);
         return remaining;
     }
 };

@@ -1,5 +1,7 @@
 # MO-Hextech 整合版
 
+**焚风 v1.2 开发测试**　foehn-03-qa-full 开放 90 张测试候选，其余 7 张关闭。foehn-03-full 默认关闭焚风测试卡。两包都可以独立覆盖原游戏目录，选择其中一包即可。请先在本地新开遭遇战。下文旧版的联机测试结论不覆盖焚风卡，焚风尚未完成原生读档、双人同步和逐卡验收。
+
 **关闭游戏和客户端，将 ZIP 全部内容解压到 `MentalOmegaClient.exe` 所在目录，合并同名文件夹并选择覆盖。** 重新打开客户端即可，无需运行脚本。
 
 适用于《心灵终结》3.3.6。覆盖包包含 `SyringeEx.exe`、启动配置和适配版 MOEE。原版 `Syringe.exe` 会保留。联机请所有玩家使用同一版本。
@@ -7,6 +9,12 @@
 直接覆盖不会自动备份。如已有 `SyringeEx.exe`，请先备份该文件。若需保留自定义设置，请先备份 `Resources\ClientDefinitions.ini`、`HEXCore.ini`、`MOExperience.ini`。完整回退还需备份原有的 `HEXCore.dll`、`HEXCore.mix`、`MOExperience.dll` 和 `MOExperienceResources` 下的 `zh-CN.ini`、`en-US.ini`。卸载时恢复备份，仅删除本次新增的文件。`MO-Hextech` 子目录存放说明、许可和校验清单。
 
 若出现“Error launching SyringeEx.exe”，先关闭客户端。在资源管理器中显示文件扩展名，核对 `MentalOmegaClient.exe`、`gamemd.exe`、`SyringeEx.exe` 位于同一层。包内启动器为 1,127,424 字节，文件版本 0.1.0.4。请勿把旧版 `Syringe.exe` 改名。若仍报错，请保留本次 `Client\client.log` 中的 `Launch executable`、`Launch arguments` 和随后几行错误，分享时遮盖个人路径和地址。
+
+## 音效和升级
+
+本版把六个选卡和提示音统一放在 `MO-Hextech/Audio/`。删除这个子目录可停用这些声音。升级旧版后，游戏根目录下的 `appear_all.wav`、`appear_notify.wav`、`select_common.wav`、`select_rare.wav`、`select_epic.wav`、`select_prismatic.wav` 不再使用，确认属于旧版插件后可移走。完整卸载还需按上文还原启动配置及插件文件。
+
+候选卡悬停显示完整说明，内容超过屏幕时用滚轮翻页。超时空矿车·极限 III 仅对手动采矿指令尝试传送，自动寻矿和普通移动沿用原版。
 
 ## 盟军测试版第二次修订
 

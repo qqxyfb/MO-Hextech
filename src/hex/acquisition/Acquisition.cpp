@@ -28,6 +28,7 @@ void CardSession::acquire(House h, const Facts& facts) {
     auto& p = players_[h];
     for (unsigned i = 0; i < 4; ++i)
         if (frame_ == TimeBeatFrames[i]) issue(h,static_cast<Source>(i));
+    if(p.faction=="Foehn" && facts.nodes[1]) p.extensionBuilt=true;
     if (match_.noBases) return;
     for (unsigned n = 0; n < 3; ++n) {
         auto slot = static_cast<Source>(unsigned(Source::N1) + n);

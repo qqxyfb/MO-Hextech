@@ -287,17 +287,6 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         if(state.painted && now-state.paintStart<150) u->Uncloak(false);
         if(state.weakened) stats.firepowerBP=stats.firepowerBP*8/10;
     }
-    if(hex::runtime::alliedMiner(id) && a.has("HX_A_CHR_21") && now>=state.nextWarp &&
-       u->WhatAmI()==AbstractType::Unit && (u->CurrentMission==Mission::Harvest || u->CurrentMission==Mission::Move)) {
-        auto* foot=static_cast<FootClass*>(u);
-        if(foot->Destination && foot->Destination->WhatAmI()==AbstractType::Cell) {
-            auto* cell=static_cast<CellClass*>(foot->Destination);
-            if(cell->GetContainedTiberiumIndex()>=0 && !around(cell->MapCoords,u->GetMapCoords(),1)) {
-                state.nextWarp=now+15;
-                if(warpNearby(u,cell->MapCoords.X,cell->MapCoords.Y,1)) state.nextWarp=now+75;
-            }
-        }
-    }
     if(id=="PANTHER" && a.has("HX_EU_INF_21") && (!state.shieldInitialized || now>=state.regen)) {
         state.shield=state.shieldMax=150;state.shieldInitialized=true;
     }

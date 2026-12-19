@@ -42,3 +42,7 @@ desktop.ini
 work/
 *.chm
 *.scel
+
+# Python build tooling
+__pycache__/
+*.py[cod]

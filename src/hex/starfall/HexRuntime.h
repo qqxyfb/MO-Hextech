@@ -34,6 +34,9 @@ bool airSlot(void* unit,void* target);
 bool warpNearby(void* unit,short x,short y,int radius);
 void prepareShot(void* unit,void* bullet);
 int gunnerSlot(void* unit);
+void foehnProjectile(void* projectile);
+int secondaryDamage(void* unit,void* projectile);
+void* secondaryOrb(void* unit,void* projectile);
 int extraShots(void* unit,int slot);
 void onHealed(void* unit,int amount);
 void* alliedMount(void* unit,int slot);
@@ -66,6 +69,8 @@ void beforeTooltipDraw(void* data);
 void drawPanel();
 void paintIcon(int x,int y,int size,const char* key,int tint);
 void paintFace(int x,int y,int w,int h,const char* icon,const char* name,const char* text,int tier,bool selected,bool hover);
+void paintCardDetail(int x,int y,int w,int h,const char* name,const char* text,int tier,int& page);
+bool duplicateSalvo(void* unit,void* bullet);
 bool panelMouse(void* window, unsigned msg, unsigned key, long coordinates);
 }
 

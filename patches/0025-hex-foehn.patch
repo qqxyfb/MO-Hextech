@@ -1,0 +1,20 @@
+--- a/src/runtime/CombatHooks.inc
++++ b/src/runtime/CombatHooks.inc
+@@ -615,7 +615,8 @@
+     const int shots=HexRuntime::extraShots(unit,slotHex);
+     const int rider=HexRuntime::gunnerSlot(unit);
+     const bool salvo=HexRuntime::duplicateSalvo(unit,bullet);
+-    if((shots || rider>=0 || salvo) && bullet && bullet->Type && bullet->Target && bullet->WeaponType && unit->Owner) {
++    auto* orb=static_cast<AbstractClass*>(HexRuntime::secondaryOrb(unit,bullet));
++    if((shots || rider>=0 || salvo || orb) && bullet && bullet->Type && bullet->Target && bullet->WeaponType && unit->Owner) {
+         auto launch=[&](AbstractClass* target,WeaponTypeClass* weapon,int damage) {
+             if(!weapon || !weapon->Projectile || !weapon->Warhead) return;
+             auto extra=weapon->Projectile->CreateBullet(target,unit,damage,weapon->Warhead,weapon->Speed,weapon->Bright);
+@@ -635,6 +636,7 @@
+                unit->IsCloseEnough(bullet->Target,rider))
+                 launch(bullet->Target,w,w->Damage/2);
+         }
++        if(orb) launch(orb,bullet->WeaponType,HexRuntime::secondaryDamage(unit,bullet));
+         if(salvo) launch(bullet->Target,bullet->WeaponType,bullet->Health);
+         if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
+         else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);

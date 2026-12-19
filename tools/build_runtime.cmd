@@ -103,7 +103,7 @@ if not exist "%OUT%\artifacts\integrated" mkdir "%OUT%\artifacts\integrated" || 
 call :build_tree "%OUT%\src-integrated" "%OUT%\artifacts\integrated" integrated HEXCore.dll HEXCore.mix
 if errorlevel 1 exit /b %errorlevel%
 copy /y "%ROOT%\config\HEXCore.ini" "%OUT%\artifacts\integrated\HEXCore.ini" >nul || exit /b 51
-xcopy /Y "%ROOT%\assets\audio\*.wav" "%OUT%\artifacts\integrated\" >nul || exit /b 52
+xcopy /I /Y "%ROOT%\assets\audio\*.wav" "%OUT%\artifacts\integrated\MO-Hextech\Audio\" >nul || exit /b 52
 
 :after_patches
 echo [6/6] collecting artifact manifest

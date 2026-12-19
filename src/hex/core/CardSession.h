@@ -83,6 +83,8 @@ struct HouseState {
     Frame supplyNext = -1;            // 前线补给下一次到期帧
     Frame airReady = 0;               // 制空霸权重生冷却
     std::map<Key,int> fullLoads;
+    bool extensionBuilt=false;
+    int miteDeliveries=0;
     int veinCount = 0;                // 双倍矿脉满载卸载计数
     std::vector<PendingBlast> blasts; // 死亡行军延时自爆
     int streak = 0;                   // 当前订单的连续生产序号
@@ -123,6 +125,7 @@ struct Unload {
     bool full = false;
     Key miner = 0;
     int loadValue = 0;
+    bool mite=false;
 };
 struct Facts {
     bool active = true;
@@ -140,6 +143,7 @@ struct Facts {
     bool batchReady = false;       // 批次生产已满足 3 辆条件，下一辆同型号享受减免
     std::vector<Id> mirrorable;    // 镜像协议可复制的对手卡
     std::vector<Id> copyable;      // 万象摹本：任意其他玩家已持有的卡（核心再排除已持有与不可复制）
+    std::set<Id> fielded,buildable;
     std::vector<Id> t4Options;     // T4 试产可选型号
 };
 struct Match {

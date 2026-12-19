@@ -64,6 +64,10 @@ std::string CardSession::save() const {
     // Leave the original bytes intact for older recordings with no per-miner data.
     for(size_t i=0;i<players_.size();++i) for(auto [id,n]:players_[i].fullLoads)
         s<<"M "<<i<<' '<<id<<' '<<n<<'\n';
+    for(size_t i=0;i<players_.size();++i) {
+        const auto& p=players_[i];
+        if(p.extensionBuilt || p.miteDeliveries) s<<"F "<<i<<' '<<p.extensionBuilt<<' '<<p.miteDeliveries<<'\n';
+    }
     const auto body = s.str();
     return body + "#" + std::to_string(checksum(body));
 }
@@ -128,6 +132,13 @@ bool CardSession::restore(const std::string& bytes) {
     std::string marker;
     while(s>>marker) {
         unsigned seat=0,id=0; int n=0;
+        if(marker=="F") {
+            bool built=false;
+            if(!(s>>seat>>built>>n) || seat>=houses || n<0 || n>5) return false;
+            tmp.players_[seat].extensionBuilt=built;
+            tmp.players_[seat].miteDeliveries=n;
+            continue;
+        }
         if(marker!="M" || !(s>>seat>>id>>n) || seat>=houses || !id || n<=0 ||
            !tmp.players_[seat].fullLoads.emplace(id,n).second) return false;
     }

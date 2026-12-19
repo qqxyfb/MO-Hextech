@@ -3,8 +3,24 @@
 #include <stdexcept>
 
 namespace hex {
+// 0 unavailable, 1 needs production, 2 usable immediately.
+static int readiness(const Card& c,const Facts* f) {
+    if(c.foehnNeeds.empty()) return 2;
+    if(!f) return 0;
+    int score=2;
+    for(const auto& options:c.foehnNeeds) {
+        int best=0;
+        for(const auto& id:options) {
+            if(f->fielded.count(id)) {best=2; break;}
+            if(f->buildable.count(id)) best=1;
+        }
+        score=std::min(score,best);
+    }
+    return score;
+}
 bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) const {
-    if (c.deferred) return false;
+    if (c.deferred || !readiness(c,facts)) return false;
+    if(c.id=="HX_F_V1C_25" && (p.extensionBuilt || p.miteDeliveries>=5 || readiness(c,facts)!=2)) return false;
     if (!sideAllows(c.effect, p.side)) return false;
     if (!poolAllows(p, c)) return false;
     auto has = [&](const Id& id) {
@@ -62,6 +78,7 @@ bool CardSession::modeAllowed(Effect e) const {
 bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     if (c.pool=="Universal") return true;
     if (c.pool.rfind("Faction:",0)==0) {
+        if (c.pool=="Faction:Foehn" && p.side>=0 && p.side!=3) return false;
         if (c.pool=="Faction:Soviet" && p.side>=0 && p.side!=1) return false;
         if (c.pool=="Faction:Allied" && p.side>=0 && p.side!=0) return false;
         return !p.faction.empty() && c.pool.substr(8)==p.faction;
@@ -69,6 +86,8 @@ bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     if (c.pool.rfind("SubFaction:",0)==0) {
         if (p.subfaction.empty() || c.pool.substr(11)!=p.subfaction) return false;
         // Older recordings can omit the side, but contradictory seat data cannot unlock a pool.
+        if(p.subfaction=="Guild1" || p.subfaction=="Guild2" || p.subfaction=="Guild3")
+            return (p.side<0 || p.side==3) && p.faction=="Foehn";
         if (p.subfaction=="USSR" || p.subfaction=="Chinese" || p.subfaction=="Latin")
             return (p.side<0 || p.side==1) && (p.faction.empty() || p.faction=="Soviet");
         if (p.subfaction=="USA" || p.subfaction=="EU" || p.subfaction=="Pacific")
@@ -78,7 +97,9 @@ bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     return false;
 }
 
-bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*) const {
+bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts* facts) const {
+    if(!readiness(c,facts)) return false;
+    if(c.id=="HX_F_V1C_25" && (p.extensionBuilt || p.miteDeliveries>=5 || readiness(c,facts)!=2)) return false;
     if (c.deferred || !sideAllows(c.effect,p.side) || !modeAllowed(c.effect)) return false;
     if (!poolAllows(p,c)) return false;
     for (const auto& g : p.grants) {
@@ -143,7 +164,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
             std::any_of(pool.begin(),pool.end(),[](auto c){return c->early;});
         auto eligible = [&](const Card* c){return !early || c->early || c->pool!="Universal";};
         auto linked = [](const Card& c, const Id& id) {
-            return c.branch == id || std::find(c.all.begin(),c.all.end(),id) != c.all.end() ||
+            return (c.foehnNeeds.empty() && c.branch == id) || std::find(c.all.begin(),c.all.end(),id) != c.all.end() ||
                 std::find(c.any.begin(),c.any.end(),id) != c.any.end();
         };
         Id route;
@@ -162,7 +183,35 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
         unsigned total = 0;
         for (auto c : pool) {
             if (!eligible(c) || (!route.empty() && !linked(*c,route))) continue;
-            total += unsigned(c->weight);
+            unsigned weight=unsigned(c->weight);
+            if(!c->foehnNeeds.empty()) {
+                bool repeat=false,newBuild=false;
+                for(const auto& id:offer.choices) if(rules_->all().count(id)) {
+                    const auto& other=rules_->at(id);
+                    if(other.foehnNeeds.empty()) continue;
+                    newBuild|=readiness(other,facts)==1;
+                    for(const auto& model:c->foehnNeeds.front())
+                        repeat|=std::find(other.foehnNeeds.front().begin(),other.foehnNeeds.front().end(),model)!=other.foehnNeeds.front().end();
+                }
+                if(repeat || (newBuild && readiness(*c,facts)==1)) {
+                    bool alternative=std::any_of(pool.begin(),pool.end(),[&](auto x){
+                        if(!eligible(x) || (!route.empty() && !linked(*x,route))) return false;
+                        if(x->foehnNeeds.empty()) return true;
+                        if(newBuild && readiness(*x,facts)==1) return false;
+                        for(const auto& id:offer.choices) if(rules_->all().count(id)) {
+                            const auto& other=rules_->at(id);
+                            if(other.foehnNeeds.empty()) continue;
+                            for(const auto& model:x->foehnNeeds.front())
+                                if(std::find(other.foehnNeeds.front().begin(),other.foehnNeeds.front().end(),model)!=other.foehnNeeds.front().end()) return false;
+                        }
+                        return true;
+                    });
+                    if(alternative) continue;
+                }
+                if(readiness(*c,facts)==2) weight*=2;
+                for(const auto& g:p.grants) if(g.card==c->branch) {weight*=2;break;}
+            }
+            total += weight;
             weights.emplace_back(c->id,total);
         }
         if (!total) {

@@ -4,6 +4,7 @@
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/AlliedRules.h"
 #include "hex/integration/SovietRules.h"
+#include "hex/integration/FoehnRules.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
@@ -161,10 +162,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==319);
+    CHECK(catalog.all().size()==416);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==105 && count[1]==101 && count[2]==113);
+    CHECK(count[0]==144 && count[1]==132 && count[2]==140);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -1110,7 +1111,9 @@ void networkDraft() {
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
-    CHECK(active==304);
+    unsigned foehn=0;
+    for(auto& [id,c]:defs.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++foehn;
+    CHECK(active==304+foehn);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1226,8 +1229,8 @@ void replayRecording(std::istream& f) {
     if(tag.size()<4 || tag.substr(0,3)!="HXF" || tag.size()>5)
         throw std::runtime_error("bad recording header");
     const int format=std::stoi(tag.substr(3));
-    if(format<1 || format>13) throw std::runtime_error("bad recording format");
-    const bool online=format==9 || format==11 || format==13;
+    if(format<1 || format>15) throw std::runtime_error("bad recording format");
+    const bool online=format==9 || format==11 || format==13 || format==15;
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -1304,7 +1307,10 @@ void replayRecording(std::istream& f) {
                     in>>entry.income>>items;
                     CHECK(in && items>=0 && items<=65536);
                     entry.unloads.resize(items);
-                    for(auto& u:entry.unloads) in>>u.baseValue>>u.full>>u.miner>>u.loadValue;
+                    for(auto& u:entry.unloads) {
+                        in>>u.baseValue>>u.full>>u.miner>>u.loadValue;
+                        if(format>=14) in>>u.mite;
+                    }
                     for(auto* list:{&entry.t4Options,&entry.mirrorable}) {
                         in>>items;
                         CHECK(in && items>=0 && items<=256);
@@ -1316,6 +1322,10 @@ void replayRecording(std::istream& f) {
                         CHECK(in && items>=0 && items<=256);
                         entry.copyable.resize(items);
                         for(auto& id:entry.copyable) in>>id;
+                        if(format>=14) for(auto* set:{&entry.fielded,&entry.buildable}) {
+                            in>>items; CHECK(in && items>=0 && items<=1024);
+                            for(int j=0;j<items;++j) {Id model; in>>model; set->insert(model);}
+                        }
                     }
                 }
             }
@@ -1588,7 +1598,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==319);
+    CHECK(enabled==416);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1729,6 +1739,112 @@ void universalRuntime() {
         CHECK(g.session.query(0,Category::Infantry).priceBP==8000);
     }
 }
+void foehnSuite() {
+    using namespace hex::foehn;
+    hex::runtime::SpareCharge charges;
+    for(int i=0;i<50;++i) charges.advance(true,true,20);
+    CHECK(charges.ticks==20 && charges.spend(10)==0 && charges.ticks==10);
+    CHECK(charges.spend(10)==0 && charges.spend(10)==10);
+    Shields s;
+    for(int i=0;i<5;++i) s.grant(Knight,1000,10);
+    CHECK(s.total()==300);
+    s.grant(Tower,1000,30,225);
+    CHECK(s.total()==500 && s.absorb(120)==0);
+    s.expire(225);
+    CHECK(s.total()==300);
+    for(int i=0;i<5;++i) s.grant(Mega,1000,25);
+    CHECK(s.total()==1000 && s.absorb(1100)==100 && !s.total());
+    Slash slash;
+    for(int i=1;i<=5;++i) {
+        CHECK(slash.hit(i) && !slash.hit(i));
+        CHECK(slash.bonus==std::min(90,(i-1)*33));
+    }
+    CHECK(corridor(5,3,0,0,10,0) && !corridor(5,4,0,0,10,0));
+    CHECK(!corridor(11,0,0,0,10,0) && !corridor(0,0,0,0,0,0));
+    Flight flight;
+    for(int i=0;i<15;++i) CHECK(!flight.sample(10,1));
+    CHECK(flight.sample(10,-1) && !flight.sample(-10,0) && !flight.sample(0,0));
+    std::map<Id,int> pools;
+    for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
+        ++pools[c.pool];
+        CHECK(c.all.empty() && c.any.empty());
+    }
+    CHECK(pools["Faction:Foehn"]==30 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==23);
+    for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
+        if(!c.branch.empty()) CHECK(catalog.all().count(c.branch));
+        for(const auto& group:c.foehnNeeds) CHECK(!group.empty());
+    }
+    CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
+    CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
+    const Id cyclops="HX_FH_V1C_01";
+    auto text=section(cyclops);
+    if(auto pos=text.find("Deferred=1");pos!=Id::npos) text.erase(pos,10);
+    auto defs=parse(text);
+    Match m;
+    m.factions={"Foehn"};m.sides={3};m.subfactions={"Guild1"};
+    auto ore=section("HX_F_V1C_25");
+    if(auto pos=ore.find("Deferred=1");pos!=Id::npos) ore.erase(pos,10);
+    auto mine=parse(ore);
+    Game mining(m,mine);
+    mining.facts[0].fielded={"FAREFN","NMIN"};
+    initPick(mining,"HX_F_V1C_25");
+    for(int i=0;i<6;++i) {
+        mining.facts[0].unloads={{30,false,1,600,true},{50,true,2,600,false},{50,true,3,600,true}};
+        CHECK(mining.step().cashDelta[0]==(i<5?200:0));
+    }
+    Game saved(m,mine);
+    CHECK(saved.session.restore(mining.session.save()) && saved.state().miteDeliveries==5);
+    Game late(m,mine);
+    late.facts[0].fielded={"FAREFN","NMIN"};
+    late.facts[0].nodes[1]=true;
+    late.step();
+    late.facts[0].nodes[1]=false;
+    late.open();
+    CHECK(!late.has("HX_F_V1C_25"));
+    auto reverse=section("HX_F_V1C_27");
+    if(auto pos=reverse.find("Deferred=1");pos!=Id::npos) reverse.erase(pos,10);
+    Game uniforms(m,parse(reverse));
+    uniforms.facts[0].fielded={"KINGS"};
+    initPick(uniforms,"HX_F_V1C_27");
+    Intent cast{0,uniforms.state().lastSequence+1,Operation::Activate,0,0,1};
+    cast.targetX=32;cast.targetY=45;
+    CHECK(uniforms.step({cast}).results.at(0).second==Result::Invalid && uniforms.state().skillReady.empty());
+    cast.sequence=uniforms.state().lastSequence+1;
+    uniforms.facts[0].fielded.insert("!reverse.32.45");
+    CHECK(uniforms.step({cast}).results.at(0).second==Result::Ok);
+    CHECK(uniforms.state().skillReady.at("HX_F_V1C_27")==uniforms.session.frame()+900);
+    Game allowed(m,defs);
+    allowed.facts[0].buildable.insert("CYCL");
+    initPick(allowed,cyclops);
+    auto stats=allowed.session.query(0,Category::Vehicle,"CYCL");
+    CHECK(stats.priceBP==7500 && stats.buildTimeBP==7500);
+    CHECK(allowed.session.query(0,Category::Vehicle,"MEGA").priceBP==10000);
+    auto vehicle=section("HX_FH_V1C_02");
+    if(auto pos=vehicle.find("Deferred=1");pos!=Id::npos) vehicle.erase(pos,10);
+    Game together(m,parse(vehicle));
+    together.facts[0].buildable={"JACKAL"};
+    together.step();together.open();
+    CHECK(!together.has("HX_FH_V1C_02"));
+    Game mixed(m,parse(vehicle));
+    mixed.facts[0].fielded={"JACKAL"};
+    mixed.facts[0].buildable={"RAIL"};
+    initPick(mixed,"HX_FH_V1C_02");
+    Game stale(m,defs);
+    stale.facts[0].fielded.insert("CYCL");
+    stale.step();stale.open();
+    CHECK(stale.has(cyclops));
+    stale.facts[0].fielded.clear();
+    stale.act(Operation::Pick,0,Result::Stale);
+    CHECK(stale.state().grants.empty() && !stale.has(cyclops));
+    for(auto country:{"Guild2","Guild3"}) {
+        m.subfactions={country};
+        Game denied(m,defs);
+        denied.facts[0].fielded.insert("CYCL");
+        denied.step();denied.open();
+        CHECK(!denied.has(cyclops));
+    }
+}
 void sovietSuite() {
     using namespace hex::soviet;
     const std::vector<Id> nations={"USSR","Chinese","Latin"};
@@ -1801,13 +1917,21 @@ void standaloneSuite() {
         Match m; m.houses=1; m.seed=1;
         if(c.pool.rfind("Faction:",0)==0) m.factions={c.pool.substr(8)};
         if(c.pool.rfind("SubFaction:",0)==0) m.subfactions={c.pool.substr(11)};
+        if(!c.foehnNeeds.empty()) m.factions={"Foehn"};
         Game g(m,isolated);
+        for(const auto& options:c.foehnNeeds) g.facts[0].fielded.insert(options.front());
         g.step(); g.open();
         const auto& first=g.state().offer.choices;
         auto tactic=std::find_if(first.begin(),first.end(),isTactic);
         CHECK(tactic!=first.end());
         g.act(Operation::Pick,unsigned(tactic-first.begin()));
-        buyTier(g,3);
+        if(c.id=="HX_F_V1C_25") {
+            // Buying tier 2 would permanently close the early mining window.
+            for(int i=1;i<=3;++i) {
+                g.until(TimeBeatFrames[i]);
+                if(i<3) consumeTactic(g);
+            }
+        } else buyTier(g,3);
         g.facts[0].copyable={c.id};
         g.open();
         CHECK(g.has("HX_U_STR_25"));
@@ -1824,7 +1948,9 @@ void standaloneSuite() {
         g.step();
         ++checked;
     }
-    CHECK(checked==292);
+    int extra=0;
+    for(auto& [id,c]:catalog.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++extra;
+    CHECK(checked==292+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
@@ -2002,6 +2128,12 @@ void alliedSuite() {
     CHECK(reverseAdmission(-1,0,false,INT_MAX,0)==1);
     CHECK(reverseAdmission(-1,80,false,INT_MAX,0)==1);
     CHECK(reverseAdmission(-1,0,false,1,1)==-1);
+    CHECK(houndManifest(5,2,3) && !houndManifest(5,3,2) && !houndManifest(7,2,3));
+    CHECK(hex::soviet::radiationDuration(30,1,90,90)==91);
+    CHECK(hex::soviet::radiationDuration(75,1,90,90)==91);
+    CHECK(hex::soviet::radiationDuration(90,1,90,90)==91);
+    CHECK(hex::soviet::radiationDuration(100,2,90,120)==200);
+    CHECK(hex::soviet::radiationDuration(30,1,90,0)==0);
     CHECK(americanManifest(10,6,4) && !americanManifest(10,7,3));
     CHECK(!americanManifest(14,6,4) && !americanManifest(9,5,4));
     CHECK(airbornePairsFor(false,false)==0 && airbornePairsFor(true,false)==2);
@@ -2761,7 +2893,7 @@ void replay() {
                     f.losses.push_back({false,600,500,3,4,false,false,false,false,"TANY",false,true});
                     trace<<" 1 0 600 500 3 4 0 0 0 0 TANY 0 1";
                 } else trace<<" 0";
-                trace<<" 0 0 0 0 0 0";
+                trace<<" 0 0 0 0 0 0 0 0";
             }
             g.step(commands);
             trace<<"\nD "<<std::hex<<stateDigest(g.session.save())<<std::dec<<" "<<n<<"\n";
@@ -2833,7 +2965,7 @@ int main(int argc,char** argv) {
         { std::istringstream in(rawConfig); catalog = hex::Catalog::parse(in); }
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
-            {"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
+            {"foehn",foehnSuite},{"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
             {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"capabilities",capabilitiesSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
             {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;

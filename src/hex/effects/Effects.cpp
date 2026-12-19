@@ -599,6 +599,11 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
         // Multiply independent mining bonuses before rounding the unloading payment.
         const auto oreBP=int64_t(generic.orePriceBP)*generic.genericOrePriceBP/10000;
         out.cashDelta[h]+=int64_t(u.baseValue)*(oreBP-10000)/10000;
+        if(u.mite && u.full && p.miteDeliveries<5 &&
+           std::any_of(p.grants.begin(),p.grants.end(),[](const Grant& g){return g.card=="HX_F_V1C_25";})) {
+            ++p.miteDeliveries;
+            out.cashDelta[h]+=200;
+        }
         if(!dv || !u.full) continue;
         const auto& pr=paramsOf(p,*dv);
         auto& n=u.miner?p.fullLoads[u.miner]:p.veinCount;

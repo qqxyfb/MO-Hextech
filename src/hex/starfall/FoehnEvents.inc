@@ -1,0 +1,254 @@
+// The effect of EMP and psychedelic warheads is applied after detonation.
+// Confirm the native transition on a later tick before awarding a proc.
+static void foehnImpact(BulletClass* b,const CoordStruct& pos) {
+    auto* u=b->Owner;
+    if(!u || !u->Owner || !u->GetTechnoType() || !b->WH || erasedSource(u)) return;
+    int h=seatOf(u->Owner);
+    if(h<0 || !u->Owner->Type || u->Owner->Type->SideIndex!=3) return;
+    const auto& a=alliedSeats[h];
+    const std::string_view id=u->GetTechnoType()->ID,wh=b->WH->ID;
+    auto now=gDriver->current().frame();
+    auto center=CellClass::Coord2Cell(pos);
+    if(a.has("HX_F_V1C_26") && (wh=="BondBreakerWH" || wh=="BondEruptionWH")) {
+        for(auto* t:BuildingClass::Array) if(usable(t) && opponents(u->Owner,t->Owner) &&
+           (b->Target==t || (wh=="BondEruptionWH" && around(center,t->GetMapCoords(),4))) &&
+           MapClass::GetTotalDamage(10000,b->WH,t->Type->Armor,0)>0)
+            gUnitMods[t->UniqueID].foehn.blockRepair=now+180;
+    }
+    if(id=="SICALI" && a.has("HX_FH_V1P_06") && b->WeaponType && std::string_view(b->WeaponType->ID)=="HXFAlize") {
+        SecondaryBatch wave{h,u->UniqueID,b->WH->ID,{}};
+        for(auto* t:InfantryClass::Array) if(usable(t) && t!=b->Target && opponents(u->Owner,t->Owner) &&
+            around(t->GetMapCoords(),center,2)) wave.hits.push_back({t->UniqueID,b->Health,false});
+        if(!wave.hits.empty()) secondaryHits.push_back(std::move(wave));
+    }
+    if(a.has("HX_F_V1C_23") && ((id=="FAFILD" && wh=="StunGridWH") ||
+       (id=="FACONF" && wh=="ConfusionWH"))) {
+        for(auto* t:TechnoClass::Array)
+            if(usable(t) && t->Owner==u->Owner && !t->IsInAir() && t->WhatAmI()!=AbstractType::Building &&
+               around(t->GetMapCoords(),u->GetMapCoords(),6)) addStatus(t,h,"firepower",12000,120);
+    }
+    if(wh=="SpinGeneratorWH" && a.has("HX_F_V1C_13") && id=="FASPIN") {
+        for(auto* t:UnitClass::Array) if(usable(t) && t->Owner==u->Owner && !t->Transporter &&
+           t->DistanceFrom(u)<=1152 && MapClass::GetTotalDamage(10000,b->WH,t->Type->Armor,0)>0)
+            gUnitMods[t->UniqueID].foehn.spin=now+600;
+    }
+    const bool emp=wh=="BlackoutMissileWH" && a.has("HX_FH_V1P_07");
+    const bool confuse=id=="CONF" && wh=="ConfuseWH" && a.has("HX_FH_V1R_10");
+    const bool jam=(id=="RACC" || id=="COON") && (wh=="RaccoonWH" || wh=="RaccoonTankWH") && a.has("HX_F_V1R_08");
+    if(!emp && !confuse && !jam) return;
+    for(auto* t:TechnoClass::Array) {
+        if(!usable(t) || !opponents(u->Owner,t->Owner) || !around(center,t->GetMapCoords(),emp?4:1) ||
+           t->IsIronCurtained() || MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)<=0) continue;
+        if(emp && (t->WhatAmI()!=AbstractType::Building || t->IsUnderEMP())) continue;
+        if(confuse && (t->Berzerk || t->WhatAmI()==AbstractType::Building)) continue;
+        if(jam && (t->IsUnderEMP() || t->FirepowerMultiplier==0)) continue;
+        foehnHouses[h].checks.push_back({t->UniqueID,u->UniqueID,now+2,emp?1:confuse?2:3});
+    }
+}
+static void foehnRelay(TechnoClass* v) {
+    auto it=gUnitMods.find(v->UniqueID);
+    if(it==gUnitMods.end()) return;
+    int h=it->second.foehn.confusedBy;
+    if(h<0 || !alliedSeats[h].has("HX_FH_V1R_10") || !opponents(gHouses[h],v->Owner)) return;
+    auto* wh=WarheadTypeClass::Find("ConfuseWH");
+    if(!wh) return;
+    std::vector<TechnoClass*> valid;
+    for(auto* t:TechnoClass::Array) {
+        if(!usable(t) || t==v || t->Berzerk || t->WhatAmI()==AbstractType::Building ||
+           !opponents(gHouses[h],t->Owner) || !around(v->GetMapCoords(),t->GetMapCoords(),5) ||
+           t->IsIronCurtained() || t->GetTechnoType()->ImmuneToPsionics ||
+           MapClass::GetTotalDamage(10000,wh,t->GetTechnoType()->Armor,0)<=0) continue;
+        valid.push_back(t);
+    }
+    auto rank=[v](auto* t){return std::tuple{t->DistanceFrom(v),t->UniqueID};};
+    std::sort(valid.begin(),valid.end(),[&](auto* x,auto* y){return rank(x)<rank(y);});
+    for(size_t i=0;i<valid.size() && i<3;++i) {
+        auto* t=static_cast<FootClass*>(valid[i]);
+        gUnitMods[t->UniqueID].foehn.confusedBy=-1;
+        t->GoBerzerk();
+        t->BerzerkDurationLeft=180;
+    }
+}
+static void foehnBoid(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
+    auto* owner=gHouses[h];
+    bool retain=a.has("HX_FL_V1C_08"),bank=a.has("HX_FL_V1P_06");
+    if(!retain && !bank) {
+        if(st.boid) {st.boid=0;st.deployed=false;for(auto& s:st.stock) s={};}
+        return;
+    }
+    TechnoClass* form=nullptr;
+    for(auto* u:TechnoClass::Array) if(usable(u) && u->Owner==owner) {
+        const std::string_view id=u->GetTechnoType()->ID;
+        if(id=="BOID" || id=="FABOID") {form=u;break;}
+    }
+    if(!form) {
+        if(now-st.seen>10) {st.boid=0;st.deployed=false;for(auto& s:st.stock) s={};}
+        return;
+    }
+    bool deployed=form->WhatAmI()==AbstractType::Building;
+    if(st.boid!=form->UniqueID && (deployed==st.deployed || !around(st.boidCell,form->GetMapCoords(),2)))
+        for(auto& s:st.stock) s={};
+    st.boid=form->UniqueID;st.boidCell=form->GetMapCoords();st.seen=now;
+    bool restore=!st.deployed && deployed;
+    if(!deployed) {
+        st.deployed=false;
+        if(!retain) for(auto& s:st.stock) s.left=-1;
+        return;
+    }
+    if(!operational(static_cast<BuildingClass*>(form))) return;
+    for(auto* sw:owner->Supers) {
+        if(!sw || !sw->Type || !sw->IsPresent) continue;
+        std::string_view id=sw->Type->ID;
+        if(id!="BoidBlitzSpecial" && id!="MADMineSpecial") continue;
+        auto& s=st.stock[id=="MADMineSpecial"];
+        int period=mercuryPeriod(sw,h);
+        int full=std::max(1,sw->Type->RechargeTime);
+        auto set=[&](int left) {
+            sw->RechargeTimer.Start(left);
+            if(!left) sw->SetCharge(100);
+            sw->SetReadiness(left==0);
+            if(owner->IsCurrentPlayer()) SidebarClass::Instance.RepaintSidebar(1);
+        };
+        if(restore && retain && s.left>=0) set(s.left);
+        if(!restore && bank && s.ready && !sw->IsReady && !sw->IsSuspended &&
+           sw->RechargeTimer.GetTimeLeft()>=full-3) {
+            s.cooldown=now+150;
+            if(s.extra>=period) {s.extra-=period;set(150);}
+            else if(s.extra>0) {
+                set(std::max(150,int(std::int64_t(full)*(period-s.extra)/period)));
+                s.extra=0;
+            }
+        }
+        if(bank && sw->IsReady && now<s.cooldown) set(int(s.cooldown-now));
+        if(bank && sw->IsReady && !sw->IsSuspended && !owner->HasLowPower() && s.extra<period*2) ++s.extra;
+        s.ready=sw->IsReady;
+        s.left=sw->IsReady?0:std::max(0,sw->RechargeTimer.GetTimeLeft());
+    }
+    st.deployed=true;
+}
+static void foehnEvents(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
+    foehnBoid(h,st,a,now);
+    std::erase_if(st.checks,[&](auto& c) {
+        auto* target=findLive(c.target);
+        if(!target || !opponents(gHouses[h],target->Owner)) return true;
+        auto& victim=gUnitMods[c.target].foehn;
+        if(c.kind==1 && target->WhatAmI()==AbstractType::Building && target->IsUnderEMP()) {
+            victim.noRepair=true;
+            static_cast<BuildingClass*>(target)->IsBeingRepaired=false;
+            return true;
+        }
+        if(c.kind==2 && target->Berzerk) {victim.confusedBy=h;return true;}
+        if(c.kind==3 && (target->IsUnderEMP() || target->FirepowerMultiplier==0)) {
+            auto* emitter=findLive(c.source);
+            if(!emitter || emitter->Owner!=gHouses[h]) return true;
+            auto& m=gUnitMods[c.source].foehn;
+            if(now>=m.retreat+90 || !m.retreat) m.retreat=now+90;
+            if(m.pulse>now) return true;
+            auto* wh=WarheadTypeClass::Find("RaccoonTankWH");
+            if(!wh) return true;
+            TechnoClass* best=nullptr;
+            auto rank=[&](auto* t){return std::tuple{t->DistanceFrom(target),t->UniqueID};};
+            for(auto* t:UnitClass::Array) {
+                if(!usable(t) || t==target || !opponents(gHouses[h],t->Owner) || t->IsInAir() ||
+                   t->IsIronCurtained() || !around(target->GetMapCoords(),t->GetMapCoords(),3) ||
+                   MapClass::GetTotalDamage(10000,wh,t->Type->Armor,0)<=0 ||
+                   gUnitMods[t->UniqueID].foehn.pulseImmune>now) continue;
+                if(!best || rank(t)<rank(best)) best=t;
+            }
+            if(best) {
+                m.pulse=now+150;
+                auto& other=gUnitMods[best->UniqueID].foehn;
+                other.silenced=now+45;other.pulseImmune=now+225;
+            }
+            return true;
+        }
+        return now>=c.end;
+    });
+}
+// Observe the actual gas damage cadence. Never synthesize a second particle
+// emitter for synchronized infantry, or heal through a dead source.
+static void repairCloud(HouseClass* owner,hex::Frame now) {
+    for(auto* sys:ParticleSystemClass::Array) {
+        if(!sys || !sys->Type || std::string_view(sys->Type->ID)!="FoehnRepairSys" ||
+           !sys->Owner || sys->Owner->WhatAmI()!=AbstractType::Unit) continue;
+        auto* source=static_cast<UnitClass*>(sys->Owner);
+        if(!usable(source) || source->Owner!=owner) continue;
+        const std::string_view model=source->Type->ID;
+        if(model!="PROME" && model!="ROACH") continue;
+        for(auto* part:sys->Particles) {
+            if(!part || !part->Type || part->RemainingDC!=1 || std::string_view(part->Type->ID)!="FoehnRepairPart") continue;
+            for(auto* t:InfantryClass::Array) {
+                if(!usable(t) || t->Owner!=owner || t->Transporter || !around(part->GetMapCoords(),t->GetMapCoords(),2)) continue;
+                const std::string_view id=t->Type->ID;
+                if(id!="KINGS" && id!="RAIL" && id!="DEVI" && id!="SYNC_N" && id!="DUPL" &&
+                   id!="ZORB_N" && id!="BANE_N") continue;
+                auto& m=gUnitMods[t->UniqueID].foehn;
+                if(m.repairStep==now) continue;
+                m.repairStep=now;
+                healBy(t,part->Type->Damage);
+            }
+        }
+    }
+}
+static void foehnMaintenance(TechnoClass* u,FoehnUnit& m,hex::Frame now) {
+    if(!m.maintenance) return;
+    if((m.pack && now>=m.pack) || !alliedFor(u->Owner).has("HX_F_V1R_16")) {
+        m.maintenance=false;m.pack=0;
+        u->QueueMission(Mission::Harvest,false);
+        return;
+    }
+    if(u->CurrentMission!=Mission::Sleep) {
+        static_cast<FootClass*>(u)->StopMoving();
+        u->SetTarget(nullptr);
+        u->QueueMission(Mission::Sleep,false);
+    }
+    if(m.pack || m.repairStep>now || u->Deactivated || u->IsUnderEMP()) return;
+    m.repairStep=now+15;
+    std::vector<TechnoClass*> targets;
+    for(auto* t:UnitClass::Array) if(usable(t) && t!=u && t->Owner==u->Owner &&
+       !t->IsInAir() && !t->Type->Organic && !t->Type->Harvester && foehnCombat(t) &&
+       around(u->GetMapCoords(),t->GetMapCoords(),6)) {
+        auto hp=UnitHealth::read(t);
+        if(hp.current<hp.maximum) targets.push_back(t);
+    }
+    std::sort(targets.begin(),targets.end(),[&](auto* x,auto* y) {
+        auto left=UnitHealth::read(x),right=UnitHealth::read(y);
+        const auto diff=std::int64_t(left.current)*right.maximum-std::int64_t(right.current)*left.maximum;
+        if(diff) return diff<0;
+        return std::tuple{x->DistanceFrom(u),x->UniqueID}<std::tuple{y->DistanceFrom(u),y->UniqueID};
+    });
+    for(size_t i=0;i<targets.size() && i<4;++i) {
+        auto* t=targets[i];
+        auto& state=gUnitMods[t->UniqueID].foehn;
+        if(state.repairStep==now) continue;
+        state.repairStep=now;
+        healBy(t,std::max(1,UnitHealth::read(t).maximum/20));
+    }
+}
+static void foehnFields(TechnoClass* u,int h,std::string_view id,FoehnUnit& m,hex::Stats& stats,hex::Frame now) {
+    const auto& a=alliedSeats[h];
+    if(id=="NMIN") foehnMaintenance(u,m,now);
+    if(m.retreat>now && a.has("HX_F_V1R_08")) stats.speedBP+=4000;
+    if(u->Transporter) m.spin=0;
+    if(m.spin && m.spin<=now && now<m.spin+120 && a.has("HX_F_V1C_13")) stats.speedBP+=7500;
+    if(u->WhatAmI()!=AbstractType::Building && a.has("HX_F_V1R_17")) {
+        bool inside=false;
+        if(u->Owner->FirestormActive)
+            for(auto* b:u->Owner->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="FABTRC" &&
+               b->GetMapCoords()==u->GetMapCoords()) {inside=true;break;}
+        if(inside && !m.wall) m.shields.grant(hex::foehn::Gate,UnitHealth::read(u).maximum,35,now+300);
+        m.wall=inside;
+    }
+    if(id=="MEGA" && a.has("HX_FH_V1P_01")) {
+        bool covered=false;
+        for(auto* b:u->Owner->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="FAAREN" &&
+           around(b->GetMapCoords(),u->GetMapCoords(),18)) {
+            if(m.arena==b->UniqueID) covered=true;
+            if(m.arenas.insert(b->UniqueID).second && !m.arena) {
+                m.arena=b->UniqueID;covered=true;
+                m.shields.grant(hex::foehn::Arena,UnitHealth::read(u).maximum,100);
+            }
+        }
+        if(!covered) {m.arena=0;m.shields.layers[hex::foehn::Arena]={};}
+    }
+}

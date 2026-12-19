@@ -1,10 +1,11 @@
 static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
     auto* u=b->Owner;
-    if(!u || !u->Owner || !u->GetTechnoType() || !b->WH || !b->WeaponType || erasedSource(u)) return;
+    if(!u || !u->Owner || !u->GetTechnoType() || !b->WH || erasedSource(u)) return;
     int h=seatOf(u->Owner);
     if(h<0) return;
     const auto& a=alliedSeats[h];
-    const std::string_view id=u->GetTechnoType()->ID,w=b->WeaponType->ID;
+    const std::string_view id=u->GetTechnoType()->ID;
+    const std::string_view w=b->WeaponType?std::string_view(b->WeaponType->ID):std::string_view{};
     auto* cell=MapClass::Instance.TryGetCellAt(pos);
     if(!cell) return;
     auto center=cell->MapCoords;
@@ -17,15 +18,24 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
     if(target && m.overload>gDriver->current().frame() && m.magneticSeat>=0 &&
        alliedSeats[m.magneticSeat].has("HX_USR_MAG_01")) sovietEMP(target,15);
     if(a.cards.empty()) return;
-    if(w=="NuclearPathWeapon" && a.has("HX_CN_EMP_01")) {
+    if(!target && id=="TTNK") {
+        int best=5;
+        for(auto* t:TechnoClass::Array) if(usable(t) && opponents(u->Owner,t->Owner) && !t->IsInAir()) {
+            const auto p=t->GetMapCoords();
+            const int dx=p.X-center.X,dy=p.Y-center.Y,d=dx*dx+dy*dy;
+            if(d<=4 && d<best) {best=d;target=t;}
+        }
+    }
+    if((w=="NuclearPathWeapon" || std::string_view(b->WH->ID)=="NuclearPathWH") && a.has("HX_CN_EMP_01")) {
         for(auto* t:UnitClass::Array) if(usable(t) && t->Owner==u->Owner && !t->IsInAir() &&
-            around(center,t->GetMapCoords(),2) && MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)>0) {
+            std::abs(t->GetMapCoords().X-center.X)<=1 && std::abs(t->GetMapCoords().Y-center.Y)<=1 && MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)>0) {
             auto& p=gUnitMods[t->UniqueID].soviet;
             p.path=true;p.pathEnd=gDriver->current().frame()+2700;
+            if(gStatLogCount<40) {++gStatLogCount;log("nuclear path unit="+std::to_string(t->UniqueID)+" until="+std::to_string(p.pathEnd));}
         }
     }
     if(m.path && a.has("HX_CN_NUKE_03") && b->Health>0)
-        BulletClass::ApplyRadiationToCell(center,1,90);
+        applyRadiation(center,1,90);
     if(id=="TU16" && w=="Smokebombs" && a.has("HX_LC_SMOKE_01"))
         sovietZone(h,center,SovietZone::Smoke,5,180,0,"SmokebombsWH",u->UniqueID);
     if(w.starts_with("VultureBombs") && a.has("HX_LC_HIJACK_01") && !a.has("HX_LC_PHOS_01"))
@@ -47,7 +57,7 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
         sovietZone(h,center,SovietZone::Nuwa,2,120,0,b->WH->ID,u->UniqueID);
     if(id=="YUNRU" && w=="YunruEMP" && target) {
         const bool quake=a.has("HX_CN_YUN_03");
-        const int duration=(360+45*a.has("HX_CN_YUN_01"))/(quake?2:1);
+        const int duration=(360+45*int(a.has("HX_CN_YUN_01")))/(quake?2:1);
         if(quake) {
             auto* wave=WeaponTypeClass::Find(u->Veterancy.IsElite()?"EarthBreakerE":"EarthBreaker");
             if(wave && wave->Warhead) {
@@ -57,36 +67,38 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
             }
         }
         if(quake || a.has("HX_CN_YUN_01") || a.has("HX_CN_YUN_02") || a.has("HX_CN_YUN_04")) {
+            // Only targets that are actually paralyzed may receive the defense penalty.
             auto affect=[&](TechnoClass* t,int frames) {
-                sovietEMP(t,frames);
+                if(!sovietEMP(t,frames)) return;
                 if(a.has("HX_CN_YUN_02")) addStatus(t,h,"vulnerable",11500,frames);
                 if(a.has("HX_CN_YUN_04")) gUnitMods[t->UniqueID].soviet.slowAfter=gDriver->current().frame()+frames;
             };
-            if(quake && target->EMPLockRemaining<unsigned(duration)) {
-                auto& hit=gUnitMods[target->UniqueID].soviet;
-                hit.yunCap=duration;hit.yunImpact=gDriver->current().frame()+1;
-            }
-            affect(target,duration);
             if(a.has("HX_CN_YUN_04")) for(auto* other:TechnoClass::Array)
                 if(other!=target && usable(other) && opponents(u->Owner,other->Owner) && !other->IsInAir() &&
                    !around(center,other->GetMapCoords(),2) && u->IsCloseEnough(other,0)) {
                     affect(other,duration/2);cardFlash(other->GetMapCoords(),"MATRIX");break;
                 }
+            // The native EMP warhead stuns every enemy in its CellSpread. Apply
+            // the card's duration and defense penalty to all of them next frame,
+            // once the engine has marked the actually paralyzed targets.
+            yunBursts.push_back({h,center,std::max(1,int(b->WH->CellSpread+0.5f)),duration});
         }
     }
     if(id=="CTNK" && target && w.starts_with("120mmTiger") && a.has("HX_CN_QILIN_03"))
         sovietEMP(target,hex::soviet::thirdHit(m.shots));
-    if(!target || !b->WeaponType->IsElectricBolt || w.find("Fragment")!=w.npos) return;
     int forks=0,emp=0;
-    if(hex::soviet::tesla(id)) {
-        forks=int(a.has("HX_S_TES_01"))+a.has("HX_S_TES_02")+a.has("HX_S_TES_03");
-        emp=a.has("HX_S_TES_03")?45:a.has("HX_S_TES_02")?15:0;
+    if(id=="TTNK" && (w.empty() || w=="TankEMP" || w.starts_with("TankBolt"))) {
+        forks=int(a.has("HX_USR_TNK_02"))+int(a.has("HX_USR_TNK_03"));
+        if(a.has("HX_USR_TNK_02") && target && target->WhatAmI()==AbstractType::Unit) emp=15;
+    } else {
+        if(!target || !b->WeaponType || !b->WeaponType->IsElectricBolt || w.find("Fragment")!=w.npos) return;
+        if(hex::soviet::tesla(id)) {
+            forks=int(a.has("HX_S_TES_01"))+a.has("HX_S_TES_02")+a.has("HX_S_TES_03");
+            emp=a.has("HX_S_TES_03")?45:a.has("HX_S_TES_02")?15:0;
+        }
+        if(id=="TESLA" && a.has("HX_S_TES_06")) forks=2;
     }
-    if(id=="TESLA" && a.has("HX_S_TES_06")) forks=2;
-    if(id=="TTNK") {
-        forks=int(a.has("HX_USR_TNK_02"))+a.has("HX_USR_TNK_03");
-        if(a.has("HX_USR_TNK_02") && target->WhatAmI()==AbstractType::Unit) emp=15;
-    }
+    if(!target) return;
     if(emp) sovietEMP(target,emp);
     if(!forks) return;
     auto* fragment=WeaponTypeClass::Find("TeslaLittleFragment");
@@ -101,11 +113,18 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
     });
     SecondaryBatch batch{h,u->UniqueID,fragment->Warhead->ID,{}};
     for(auto* t:nearby) {
-        if(!forks--) break;
+        if(forks<=0) break;
+        --forks;
         if(auto* bolt=GameCreate<EBolt>()) bolt->Fire(pos,t->GetCenterCoords(),0);
         batch.hits.push_back({t->UniqueID,id=="TESLA"?b->Health/2:fragment->Damage,false});
         if(emp) sovietEMP(t,emp);
         if(a.has("HX_S_TES_03")) m.forks.insert(t->UniqueID);
+    }
+    if(id=="TTNK" && a.has("HX_USR_TNK_03")) {
+        static int logs=0;
+        if(logs<20) {++logs;log("ttnk fork seat="+std::to_string(h)+" weapon="+std::string(w)+
+            " target="+std::to_string(target->UniqueID)+" nearby="+std::to_string(nearby.size())+
+            " forks="+std::to_string(forks+int(batch.hits.size())));}
     }
     if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
 }
@@ -119,7 +138,7 @@ static void sovietKill(TechnoClass* k,TechnoClass* v) {
     if(id=="NATEK" && a.has("HX_CN_BUNK_02") && v->WhatAmI()==AbstractType::Building) {
         const auto& hit=gUnitMods[v->UniqueID].soviet;
         if(hit.wallSeat==seatOf(k->Owner) && hit.wallHit==gDriver->current().frame())
-            BulletClass::ApplyRadiationToCell(v->GetMapCoords(),1,75);
+            applyRadiation(v->GetMapCoords(),1,75);
     }
     if(id=="CNTR" && a.has("HX_CN_CENT_04") && v->WhatAmI()==AbstractType::Building)
         addStatus(k,seatOf(k->Owner),"slow",15000,150);
@@ -131,7 +150,7 @@ static void sovietKill(TechnoClass* k,TechnoClass* v) {
         for(int dx=-1;dx<=1;++dx) for(int dy=-1;dy<=1;++dy) if(!dx || !dy) {
             CellStruct center{short(p.X+dx),short(p.Y+dy)};
             if(inBounds(center.X,center.Y) && MapClass::Instance.TryGetCellAt(center))
-                BulletClass::ApplyRadiationToCell(center,1,90);
+                applyRadiation(center,1,90);
         }
         sovietZone(seatOf(k->Owner),p,SovietZone::Rad,2,90,0,"RadSite",k->UniqueID);
     }

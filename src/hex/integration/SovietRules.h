@@ -3,6 +3,14 @@
 #include <string_view>
 namespace hex::soviet {
 using std::string_view;
+inline int radiationDuration(int level,int multiple,int levelDelay,int lightDelay) {
+    if(level<=0 || multiple<=0 || levelDelay<=0 || lightDelay<=0 || level>2147483647/multiple) return 0;
+    // On the exact first decay frame the engine removes the site before
+    // subtracting its contribution from the cell. Allow that tick to finish.
+    const int first=std::max(levelDelay,lightDelay);
+    if(first==2147483647) return 0;
+    return std::max(level*multiple,first+1);
+}
 inline bool apc(string_view id) {return id=="HTK" || id=="SCAR";}
 inline bool tesla(string_view id) {return id=="SHK" || id=="SHOCK";}
 inline bool magnetic(string_view id) {

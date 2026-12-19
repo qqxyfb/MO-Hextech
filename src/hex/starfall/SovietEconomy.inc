@@ -1,3 +1,30 @@
+// HX_S_INF_03 leaves only conscripts trainable. The native tech tree still
+// lists every infantry cameo (greyed out), so prune the local player's
+// infantry tab down to the conscript entry. Queued orders keep their cameo
+// until the active factory finishes it.
+static void pruneFloodCameos() {
+    auto* e2=InfantryTypeClass::Find("E2");
+    if(!e2) return;
+    const int e2Index=InfantryTypeClass::Array.FindItemIndex(e2);
+    const int tabIndex=SidebarClass::GetObjectTabIdx(AbstractType::InfantryType,e2Index,0);
+    if(tabIndex<0 || tabIndex>=4) return;
+    auto& strip=SidebarClass::Instance.Tabs[tabIndex];
+    int out=0;bool changed=false;
+    for(int i=0;i<strip.CameoCount;++i) {
+        const auto& cameo=strip.Cameos[i];
+        if(cameo.ItemType==AbstractType::InfantryType && cameo.ItemIndex!=e2Index && !cameo.CurrentFactory) {
+            changed=true;continue;
+        }
+        if(out!=i) strip.Cameos[out]=cameo;
+        ++out;
+    }
+    if(!changed) return;
+    for(int i=out;i<strip.CameoCount;++i) strip.Cameos[i]=BuildType{};
+    strip.CameoCount=out;
+    strip.NeedsRedraw=true;
+    SidebarClass::Instance.SidebarNeedsRedraw=true;
+    SidebarClass::Instance.RepaintSidebar(tabIndex);
+}
 // Production licenses are rechecked when a factory is lost, captured or rebuilt.
 static void updateSovietHouses() {
     for(int h=0;h<int(gHouses.size());++h) {
@@ -6,6 +33,22 @@ static void updateSovietHouses() {
         auto& state=sovietHouses[h];
         const auto& a=alliedSeats[h];
         const bool flood=a.has("HX_S_INF_03"), converter=a.has("HX_S_NUK_02"), guard=a.has("HX_S_DEF_02");
+        // Do this before walking TechnoClass::Array. KickOutUnit can grow the array.
+        if(flood && state.pendingConscripts && gDriver->current().frame()%10==0) {
+            for(auto* b:owner->Buildings) {
+                if(!operational(b) || b->Deactivated || b->Type->Factory!=AbstractType::InfantryType) continue;
+                auto* type=InfantryTypeClass::Find("E2");
+                auto* recruit=type?static_cast<TechnoClass*>(type->CreateObject(owner)):nullptr;
+                if(!recruit) break;
+                recruit->Veterancy.SetElite();
+                if(b->KickOutUnit(recruit,CellStruct::Empty)==KickOutResult::Succeeded) {
+                    recruit->Veterancy.SetElite();
+                    gUnitMods[recruit->UniqueID].soviet.conscriptGift=true;
+                    --state.pendingConscripts;
+                } else recruit->UnInit();
+                break;
+            }
+        }
         int licenses=0,bit=1;
         for(const char* id:{"NANRCT","CYBO","REZNOV","KRUKOV","GOTTER"}) {
             const std::string_view model=id;
@@ -36,6 +79,7 @@ static void updateSovietHouses() {
             owner->RecheckTechTree=owner->RecheckPower=true;
             Research::Detail::installBuildLimitChecks();
         }
+        if(flood && owner->IsCurrentPlayer()) pruneFloodCameos();
         if(converter && owner->HasLowPower()) for(auto* sw:owner->Supers) {
             if(!sw || !sw->Type || !sw->IsPresent || !sw->IsSuspended) continue;
             const auto& ids=gCatalog->at("HX_S_NUK_02").powerIds;

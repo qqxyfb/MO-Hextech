@@ -13,7 +13,7 @@ if (!(Test-Path -LiteralPath "$Game\gamemd.exe" -PathType Leaf)) { throw 'Expect
 $client='Resources\ClientDefinitions.ini'
 $names=@('HEXCore.dll','HEXCore.ini','HEXCore.mix','MOExperience.dll','MOExperience.ini',
     'MOExperienceResources\zh-CN.ini','MOExperienceResources\en-US.ini',
-    $client,'select_common.wav','select_rare.wav','select_epic.wav','select_prismatic.wav','appear_all.wav','appear_notify.wav')
+    $client,'MO-Hextech\Audio\select_common.wav','MO-Hextech\Audio\select_rare.wav','MO-Hextech\Audio\select_epic.wav','MO-Hextech\Audio\select_prismatic.wav','MO-Hextech\Audio\appear_all.wav','MO-Hextech\Audio\appear_notify.wav')
 function Get-BundleHash($path) {
     if (Test-Path -LiteralPath $path -PathType Leaf) { return (Get-FileHash -LiteralPath $path).Hash }
     return '-'
@@ -34,7 +34,7 @@ function Set-BundleFile($path,$source,$before,$after) {
         }
     }
 }
-foreach ($item in $names+@('Resources','MOExperienceResources')) {
+foreach ($item in $names+@('Resources','MOExperienceResources','MO-Hextech','MO-Hextech\Audio')) {
     if ((Test-Path -LiteralPath "$Game\$item") -and
         ((Get-Item -LiteralPath "$Game\$item").Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Check linked path: $item"

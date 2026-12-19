@@ -1,0 +1,66 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <string_view>
+
+namespace hex::foehn {
+using Tick=std::int64_t;
+inline bool aircraft(std::string_view id) {
+    return id=="BUZZ" || id=="COND" || id=="VIPER" || id=="HURR" || id=="DIVER" || id=="DRACOD";
+}
+inline bool turret(std::string_view id) {return id=="FASONI" || id=="FAGUAR" || id=="FARAIL";}
+enum Source { Knight,Tower,Cyclops,Gharial,Jackal,Jammer,Gate,Landing,Mega,Hunter,Arena,Count };
+struct Shields {
+    struct Layer {int hp=0; Tick end=0;};
+    std::array<Layer,Count> layers{};
+    int total() const {int n=0; for(auto x:layers) n+=x.hp; return n;}
+    void expire(Tick now) {for(auto& x:layers) if(x.end && x.end<=now) x={};}
+    void grant(Source s,int maxHP,int percent,Tick end=0) {
+        auto& x=layers[s];
+        int cap=maxHP*(s>=Mega?100:50)/100;
+        int amount=maxHP*percent/100;
+        if(s==Knight || s==Mega || s==Jammer || s==Hunter) amount+=x.hp;
+        if(s==Knight) amount=std::min(amount,maxHP*30/100);
+        int space=std::max(0,cap-total());
+        x={std::max(x.hp,std::min(x.hp+space,amount)),end};
+    }
+    int absorb(int damage) {
+        while(damage>0) {
+            Layer* first=nullptr;
+            for(auto& x:layers) if(x.hp && (!first || (x.end && (!first->end || x.end<first->end)))) first=&x;
+            if(!first) break;
+            int used=std::min(first->hp,damage);
+            first->hp-=used;
+            damage-=used;
+        }
+        return damage;
+    }
+};
+// The corridor ends at the perpendiculars through its two endpoints.
+inline bool corridor(int x,int y,int ax,int ay,int bx,int by) {
+    std::int64_t dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;
+    std::int64_t u=(x-ax)*dx+(y-ay)*dy,v=(x-ax)*dy-(y-ay)*dx;
+    return l2>0 && u>=0 && u<=l2 && v*v<=9*l2;
+}
+struct Flight {
+    int dx=0,dy=0,frames=0;
+    bool sample(int x,int y) {
+        const double dot=double(dx)*x+double(dy)*y;
+        const double cross=double(dx)*y-double(dy)*x;
+        frames=dot>0 && dot>=std::abs(cross)?std::min(15,frames+1):0;
+        dx=x;dy=y;
+        return frames>=15;
+    }
+};
+struct Slash {
+    Tick last=-1;
+    int next=0,bonus=0;
+    bool hit(Tick now) {
+        if(last==now) return false;
+        last=now;bonus=next;next=std::min(90,next+33);
+        return true;
+    }
+};
+}

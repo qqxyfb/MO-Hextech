@@ -21,6 +21,8 @@ static std::vector<SovietDrop> sovietDrops;
 struct PilotRescue {int seat;CellStruct pos;};
 static std::vector<PilotRescue> pilotRescues;
 static void sovietZone(int,CellStruct,SovietZone::Kind,int,int,int,const char*,hex::Key,int delay=0);
+struct YunBurst {int seat; CellStruct center; int radius,duration;};
+static std::vector<YunBurst> yunBursts;
 static void scudImpact(TechnoClass* rocket,CellStruct cell,bool intercepted,bool elite) {
     const auto& a=alliedFor(rocket->Owner);
     if(!a.has("HX_USR_SCUD_01") && !a.has("HX_USR_SCUD_02")) return;
@@ -39,10 +41,48 @@ static void scudImpact(TechnoClass* rocket,CellStruct cell,bool intercepted,bool
     if(a.has("HX_USR_SCUD_02")) for(int x:{-1,0,1})
         sovietZone(h,{short(cell.X+x),cell.Y},SovietZone::Fragments,1,1,damage,wh->ID,rocket->UniqueID);
 }
+// Only retire ERAD instances created by this card. The original irradiation
+// support and DESOR own their animations independently.
+static std::map<hex::Key,hex::Key> nuwaRings;
+static void syncNuwaRings() {
+    std::map<hex::Key,TechnoClass*> wanted;
+    for(auto* u:UnitClass::Array)
+        if(usable(u) && std::string_view(u->Type->ID)=="EMPR" && !u->Transporter &&
+           alliedFor(u->Owner).has("HX_CN_NUWA_04")) wanted.emplace(u->UniqueID,u);
+    if(wanted.empty() && nuwaRings.empty()) return;
+    auto* type=AnimTypeClass::Find("ERAD");
+    if(!type) return;
+    std::map<hex::Key,hex::Key> live;
+    std::vector<AnimClass*> expired;
+    for(auto* anim:AnimClass::Array) {
+        if(!anim || anim->Type!=type) continue;
+        auto own=nuwaRings.find(anim->UniqueID);
+        if(own==nuwaRings.end()) continue;
+        auto it=wanted.find(own->second);
+        if(it==wanted.end() || anim->OwnerObject!=it->second || anim->Owner!=it->second->Owner)
+            expired.push_back(anim);
+        else {
+            live.emplace(*own);
+            wanted.erase(it);
+        }
+    }
+    for(auto* anim:expired) anim->UnInit();
+    for(const auto& [id,u]:wanted) {
+        auto* ring=GameCreate<AnimClass>(type,u->GetCenterCoords(),0,255);
+        if(!ring) continue;
+        ring->Owner=u->Owner;
+        ring->SetOwnerObject(u);
+        live.emplace(ring->UniqueID,id);
+        if(traceEnabled) log("ERAD attached unit="+std::to_string(id)+" anim="+std::to_string(ring->UniqueID));
+    }
+    nuwaRings.swap(live);
+}
 static void clearSoviet() {
+    nuwaRings.clear();
     sovietZones.clear();
     sovietDrops.clear();
     pilotRescues.clear();
+    yunBursts.clear();
 }
 static void sovietZone(int h,CellStruct pos,SovietZone::Kind kind,int radius,int frames,int damage,
                        const char* wh,hex::Key source,int delay) {
@@ -50,15 +90,16 @@ static void sovietZone(int h,CellStruct pos,SovietZone::Kind kind,int radius,int
     auto begin=gDriver->current().frame()+delay;
     sovietZones.push_back({h,pos,begin,begin+frames,kind,radius,damage,wh,source});
 }
-static void sovietEMP(TechnoClass* t,int duration) {
-    if(!usable(t) || t->IsIronCurtained() || t->IsInAir() || duration<=0) return;
+static bool sovietEMP(TechnoClass* t,int duration) {
+    if(!usable(t) || t->IsIronCurtained() || t->IsInAir() || duration<=0) return false;
     const auto& a=alliedFor(t->Owner);
-    if(std::string_view(t->GetTechnoType()->ID)=="CTNK" && a.has("HX_CN_QILIN_01")) return;
+    if(std::string_view(t->GetTechnoType()->ID)=="CTNK" && a.has("HX_CN_QILIN_01")) return false;
     auto& m=gUnitMods[t->UniqueID].soviet;
-    if(!t->Deactivated) {t->Deactivate();m.disabled=true;}
-    if(!m.disabled) return;
+    if(!t->Deactivated) t->Deactivate();
+    if(!m.disabled) {m.disabled=true;m.forcedEMP=0;}
     if(!m.forcedEMP) cardFlash(t->GetMapCoords(),"EMP_FX01",duration);
     m.forcedEMP=std::max(m.forcedEMP,gDriver->current().frame()+duration);
+    return true;
 }
 static bool sameTarget(TechnoClass* u,const char* partner,TechnoClass* target) {
     for(auto* t:InfantryClass::Array) if(usable(t) && t->Owner==u->Owner &&
@@ -226,6 +267,29 @@ static void sovietDeliver(SovietDrop& drop) {
     }
 }
 static void sovietTick(hex::Frame now) {
+    syncNuwaRings();
+    if(!yunBursts.empty()) {
+        auto bursts=std::move(yunBursts);yunBursts.clear();
+        for(auto& b:bursts) {
+            if(b.seat<0 || b.seat>=int(gHouses.size())) continue;
+            auto* owner=gHouses[b.seat];if(!owner) continue;
+            const auto& a=alliedSeats[b.seat];
+            for(auto* t:TechnoClass::Array) {
+                if(!usable(t) || !opponents(owner,t->Owner) || t->IsInAir() ||
+                   !around(b.center,t->GetMapCoords(),b.radius) || !t->IsUnderEMP() || t->EMPLockRemaining<358 || t->EMPLockRemaining>360) continue;
+                // Every enemy actually paralyzed by Yunru's ray shares the same
+                // duration and the YUN_02 defense penalty, not only the primary target.
+                if(b.duration>0 && t->EMPLockRemaining>unsigned(b.duration) && t->EMPLockRemaining<=360)
+                    t->EMPLockRemaining=unsigned(b.duration);
+                if(b.duration>360) sovietEMP(t,b.duration-1);
+                if(a.has("HX_CN_YUN_02")) addStatus(t,b.seat,"vulnerable",11500,b.duration);
+                if(a.has("HX_CN_YUN_04")) {
+                    auto& sm=gUnitMods[t->UniqueID].soviet;
+                    if(!sm.slowAfter) sm.slowAfter=now+b.duration;
+                }
+            }
+        }
+    }
     if(!pilotRescues.empty()) {
         // Survivor.Side already rolls 75/85/100%. Match newly ejected pilots one-to-one.
         auto pending=std::move(pilotRescues);
@@ -266,8 +330,10 @@ static void sovietTick(hex::Frame now) {
         }
         auto* wh=WarheadTypeClass::Find(z.wh.c_str());
         if(!wh) continue;
-        if(z.kind==SovietZone::Fire)
-            cardFlash(z.cell,alliedSeats[z.seat].has("HX_LC_PHOS_01")?"BURNEXPW":"NAPALMF",15);
+        if(z.kind==SovietZone::Fire) {
+            const bool phos=alliedSeats[z.seat].has("HX_LC_PHOS_01");
+            cardFlash(z.cell,phos?(((now/15)&1)?"BURNEXPW2":"BURNEXPW"):"NAPALMF",15);
+        }
         if(z.kind==SovietZone::Fragments || z.kind==SovietZone::SmallBomb || z.kind==SovietZone::Blast)
             cardFlash(z.cell,z.kind==SovietZone::Fragments?(z.wh=="V3WH"?"TWLT070B":z.wh=="V3EWH"?"TWLT100B":"MISSANIM"):"BLIMPEXP",22);
         SecondaryBatch batch{z.seat,z.source,z.wh,{}};
@@ -316,6 +382,19 @@ static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stat
         m.disabled=false;m.forcedEMP=0;
     }
     if(!usable(u)) return;
+    // The attacker is in limbo while attached. Sample the live victim instead.
+    if(u->WhatAmI()==AbstractType::Unit) {
+        auto* dog=static_cast<FootClass*>(u)->ParasiteEatingMe;
+        if(dog && dog->IsAlive && dog->Owner && dog->GetTechnoType() &&
+           std::string_view(dog->GetTechnoType()->ID)=="CHITZ" && opponents(dog->Owner,u->Owner)) {
+            const auto& cards=alliedFor(dog->Owner);
+            auto* parasite=dog->ParasiteImUsing;
+            const int tick=parasite && parasite->Victim==u ? parasite->DamageDeliveryTimer.StartTime : -1;
+            if(tick>=0 && (cards.has("HX_USR_DOG_01") || cards.has("HX_USR_DOG_02")) &&
+               (tick!=m.parasiteTick || m.parasiteAttacker!=dog->UniqueID)) sovietEMP(u,15);
+            m.parasiteAttacker=dog->UniqueID;m.parasiteTick=tick;
+        } else {m.parasiteAttacker=0;m.parasiteTick=-1;}
+    }
     if(m.drop && !u->HasParachute && !u->Transporter) {
         if(m.drop&1) m.cloakEnd=now+75;
         if(m.drop&2) addStatus(u,h,"vulnerable",8000,120);
@@ -344,8 +423,11 @@ static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stat
     }
     if(m.cloak && m.cloakEnd<=now) {u->Cloakable=false;m.cloak=false;u->Uncloak(false);}
     if(m.path && now>=m.pathEnd) {
+        // NuclearPathWH: SpeedMultiplier=1.25, FirepowerMultiplier=1.25,
+        // ArmorMultiplier=0.75. Preserve the drawback after the native 2700
+        // frames expire instead of turning the permanent card into pure buff.
         stats.speedBP+=2500;stats.firepowerBP+=2500;
-        state.arrows.fireUp=state.arrows.speedUp=true;
+        state.arrows.fireUp=state.arrows.speedUp=state.arrows.armorDown=true;
     }
     if(m.hasteEnd>now) {state.haste+=30;state.arrows.fireUp=true;}
     if(m.ironSpeed>now && u->IsIronCurtained()) {stats.speedBP+=2500;state.arrows.speedUp=true;}
@@ -416,17 +498,12 @@ static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stat
         for(auto* b:BuildingClass::Array) if(operational(b) && (b->Owner==u->Owner || b->Owner->IsAlliedWith(u->Owner)) &&
             around(u->GetMapCoords(),b->GetMapCoords(),5) && b->Health<b->Type->Strength) {
             healBy(b,25);
-            if(auto* type=AnimTypeClass::Find("DRAKRING")) {
-                auto* ring=GameCreate<AnimClass>(type,b->GetCenterCoords());
-                ring->Owner=u->Owner;ring->SetOwnerObject(b);
+            if(auto* type=AnimTypeClass::Find("REPBUL")) {
+                if(auto* anim=GameCreate<AnimClass>(type,b->GetCenterCoords())) anim->Owner=u->Owner;
             }
-            cardFlash(b->GetMapCoords(),"AE-D-X");m.pulse=now+80;break;
+            m.pulse=now+80;break;
         }
     }
-    if(id=="BURA" && a.has("HX_LC_BURA_03") && m.buraInitialized &&
-       !m.buraExtraClip && !m.buraSecondClip && u->GetTechnoType()->Ammo>0 &&
-       u->Ammo>=u->GetTechnoType()->Ammo && u->ReloadTimer.GetTimeLeft()<=0)
-        m.buraExtraClip=true;
     if(u->WhatAmI()==AbstractType::Building && sovietHouses[h].maintenance>now &&
         (id=="NAINDP" || id=="NAWEAP" || id=="NAWEAPB") && u->EMPLockRemaining>=90 && u->EMPLockRemaining<=95)
         u->EMPLockRemaining=24;
@@ -439,10 +516,6 @@ static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stat
             if(usable(t) && t->Owner==u->Owner && commander(t) && around(u->GetMapCoords(),t->GetMapCoords(),6)) {
                 state.haste+=20;stats.speedBP+=1500;state.arrows.speedUp=state.arrows.fireUp=true;break;
             }
-    }
-    if(id=="EMPR" && a.has("HX_CN_NUWA_04") && now>=m.pulse) {
-        m.pulse=now+15;
-        BulletClass::ApplyRadiationToCell(u->GetMapCoords(),2,30);
     }
 }
 static bool flameWeapon(std::string_view w) {
