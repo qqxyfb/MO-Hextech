@@ -159,6 +159,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         if(p.used & TestUsed) return Result::Used;
         p.used|=TestUsed;
         for(unsigned i=0;i<30;++i) p.queue.push_back({nextToken_++,Source::Test,Rarity(i%3),c.house});
+        p.rerolls += 60; // 测试 +30 同时追加 60 次重抽机会（含初始 2 次共 62 次）
         return Result::Ok;
     }
     if (c.op == Operation::Buy) {

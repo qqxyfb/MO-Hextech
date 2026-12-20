@@ -2058,6 +2058,7 @@ void alliedSuite() {
         g.step();
         g.act(Operation::Test);
         CHECK(g.state().queue.size()==31);
+        CHECK(g.state().rerolls==62); // 初始 2 次 + 测试追加 60 次
         for(unsigned i=0;i<30;++i) CHECK(g.state().queue[i+1].rarity==Rarity(i%3));
         g.act(Operation::Test,0,Result::Used);
         CHECK(g.state().queue.size()==31 && net::encode({0,1,Operation::Test,0,0,0}));

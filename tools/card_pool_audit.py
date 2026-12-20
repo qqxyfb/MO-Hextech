@@ -195,6 +195,26 @@ for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
 require('HX_EU_ARM_24' not in cards and 'EU_Prism' not in groups
         and parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'merged prism route')
 
+# Epsilon v1.0 retains all four pools and the seven v0.4 branch choices.
+epsilon_tiers = {'E': (19, 17, 12), 'EP': (8, 8, 8), 'ES': (8, 8, 8), 'EH': (8, 8, 8)}
+for prefix in FACTIONS[2].split():
+    subset = [k for k in cards if k.split('_')[1] == prefix]
+    counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
+    require(counts == epsilon_tiers[prefix], (prefix, counts))
+    for k in subset:
+        require(cards[k][0] == 14 and legal(k, set()), ('epsilon pool', k))
+        for source in hints[k]:
+            require(source.split('_')[1] in ('E', prefix) and legal(k, {source}), ('route', k))
+            require(TIERS.index(cards[source][-1]) < TIERS.index(cards[k][-1]), ('tier', source, k))
+for group, stem, first in (
+        ('E_Mind', 'E_MIND', 5), ('EP_Whipper', 'EP_TNK', 3), ('EP_Control', 'EP_CTRL', 3),
+        ('SC_Mantis', 'ES_TNK', 3), ('SC_Havoc', 'ES_HAVOC', 2),
+        ('EH_Opus', 'EH_TNK', 3), ('EH_Mirage', 'EH_MIRAGE', 3)):
+    a, b = (f'HX_{stem}_{n:02d}' for n in (first, first + 1))
+    require(set(groups[group]) == {a, b} and not legal(a, {b}) and not legal(b, {a}), group)
+    require(cards[a][-1] == ('稀有' if group == 'SC_Havoc' else '炫彩')
+            and cards[b][-1] == '炫彩', group)
+
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
 foehn_tiers = {'F': (16, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():

@@ -153,7 +153,7 @@ bool CardSession::validState() const {
     std::set<std::pair<House,Source>> slots;
     unsigned sent = 0, received = 0;
     for (const auto& p : players_) {
-        if ((p.used & ~(2047u|TestUsed)) || p.rerolls > 8 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        if ((p.used & ~(2047u|TestUsed)) || p.rerolls > 64 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
         sent += p.sent;
         received += p.received;
