@@ -55,7 +55,51 @@ static int32_t __cdecl displayTypedDrain(void* ptr,int32_t base) noexcept {
         return hex::runtime::powerDrain(base,gSuperDrain[gLocal]);
     return displayDrain(base);
 }
+// The preview reads raw type data, not the targeting getter. Resolve both
+// circles independently of the current target, including the native AA bonus.
+static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexcept {
+    if(!ptr || !ground || !air || gState!=State::Active || !gDriver) return;
+    auto* u=static_cast<TechnoClass*>(ptr);
+    auto* type=u->GetTechnoType();
+    if(!type || !u->Owner) return;
+    const std::string_view id=type->ID;
+    const auto& cards=alliedFor(u->Owner);
+    if(id=="KNIGHT") {
+        if(!cards.has("HX_F_V1C_02")) return;
+    } else if(id=="BANE" || id=="BANE_N") {
+        if(!cards.has("HX_FL_V1C_03") && !cards.has("HX_FL_V1R_03") && !cards.has("HX_F_V1C_15")) return;
+    } else return;
+    auto read=[&](int slot,int targetAir,int32_t& result) {
+        auto* gun=type->GetWeapon(slot,u->Veterancy.IsElite()).WeaponType;
+        if(!gun || gun->Range<=0) return;
+        result=gun->Range+foehnRange(u,id,gun->Range,cards,gun,targetAir)+(targetAir?type->AirRangeBonus:0);
+    };
+    read(0,0,*ground);
+    if(id!="BANE_N") read(id=="KNIGHT"?1:0,1,*air);
+}
+static int32_t __cdecl displayShield(void* object,int32_t* protection) noexcept {
+    if(protection) *protection=0;
+    if(!object || gState!=State::Active || !gDriver) return 0;
+    auto* unit=static_cast<TechnoClass*>(object);
+    if(!unit->IsAlive || unit->Health<=0) return 0;
+    if(protection) *protection=std::max(0,unit->IronCurtainTimer.GetTimeLeft());
+    auto it=gUnitMods.find(unit->UniqueID);
+    if(it==gUnitMods.end()) return 0;
+    const auto& m=it->second;
+    return m.shield+m.foehn.shields.total();
+}
+static int32_t __cdecl displaySupport(void* ptr,int32_t amount,int32_t* left) noexcept {
+    auto* type=static_cast<SuperWeaponTypeClass*>(ptr);
+    if(!type || !gDriver || gState!=State::Active || gLocal>=gHouses.size()) return amount;
+    if(left && std::string_view(type->ID)=="HXReverseSync" && alliedSeats[gLocal].has("HX_F_V1P_02")) {
+        const auto& cd=gDriver->current().view(gLocal).skillReady;
+        const auto it=cd.find("HX_F_V1P_02");
+        *left=it==cd.end()?0:std::max(0,int(it->second-gDriver->current().frame()));
+        return 0;
+    }
+    return supportAmount(type,HouseClass::CurrentPlayer,amount);
+}
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport};
     return &api;
 }

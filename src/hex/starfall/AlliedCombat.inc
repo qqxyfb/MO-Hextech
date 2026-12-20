@@ -322,6 +322,10 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if(id=="CLEG" && u->TemporalImUsing && u->TemporalImUsing->Target) {
         auto* beam=u->TemporalImUsing;
         const auto target=beam->Target->UniqueID;
+        if(state.secondaryTarget==target && a.has("HX_A_CHR_22") && beam->WarpRemaining>0) {
+            beam->WarpRemaining=std::max(1,beam->WarpRemaining-state.secondaryProgress/2);
+            state.secondaryProgress=0;state.secondaryTarget=0;
+        }
         if(state.erasing!=target || state.warp<beam->WarpRemaining) {
             state.erasing=target;
             state.warp=beam->WarpRemaining;

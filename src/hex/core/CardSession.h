@@ -85,6 +85,7 @@ struct HouseState {
     std::map<Key,int> fullLoads;
     bool extensionBuilt=false;
     int miteDeliveries=0;
+    bool miteGiftGranted=false;
     int veinCount = 0;                // 双倍矿脉满载卸载计数
     std::vector<PendingBlast> blasts; // 死亡行军延时自爆
     int streak = 0;                   // 当前订单的连续生产序号

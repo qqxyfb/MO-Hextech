@@ -134,19 +134,21 @@ static void secondBeam(TechnoClass* u,TemporalClass* primary) {
            !t->GetTechnoType()->LegalTarget || !t->GetTechnoType()->Warpable ||
            t->TemporalTargetingMe || t->IsIronCurtained() || t->IsInAir() || t->Transporter ||
            t->WarpingOut || std::string_view(t->GetTechnoType()->ID)=="CLEG" ||
-           !u->IsCloseEnough(t,0) || !t->IsClearlyVisibleTo(u->Owner) || !primary->CanWarpTarget(t)) continue;
+           !u->IsCloseEnough(t,0) || !t->IsClearlyVisibleTo(u->Owner)) continue;
         if(!best || u->DistanceFrom(t)<u->DistanceFrom(best)) best=t;
     }
-    if(!best) return;
-    // Same native constructor as Starfall's chronoInfantryPair conversion.
-    using Construct=TemporalClass*(__thiscall*)(void*,TechnoClass*);
-    auto* beam=reinterpret_cast<Construct>(0x71A4E0)(YRMemory::AllocateChecked(sizeof(TemporalClass)),u);
-    beam->WarpPerStep=primary->WarpPerStep;
-    u->TemporalImUsing=beam;
-    beam->Fire(best);
-    u->TemporalImUsing=primary;
-    if(beam->Target==best) secondErases.emplace(u->UniqueID,AuxiliaryErase{beam,u});
-    else retireBeam(beam);
+    if(!best) {
+        auto& state=gUnitMods[u->UniqueID];
+        state.secondaryTarget=0;state.secondaryProgress=0;
+        return;
+    }
+    // One engine-owned Temporal per infantry. Track work on the second
+    // target by ID and consume it only on a real native target transition.
+    auto& state=gUnitMods[u->UniqueID];
+    if(state.secondaryTarget!=best->UniqueID) {
+        state.secondaryTarget=best->UniqueID;state.secondaryProgress=0;
+    }
+    state.secondaryProgress=std::min(1000000,state.secondaryProgress+std::max(0,primary->WarpPerStep));
 }
 static void alliedOrders() {
     for(auto it=secondErases.begin();it!=secondErases.end();) {
@@ -171,6 +173,16 @@ static void alliedOrders() {
             secondBeam(u,u->TemporalImUsing);
         if(u->WhatAmI()==AbstractType::Infantry) {
             auto* inf=static_cast<InfantryClass*>(u);
+            if(inf->Type->Engineer) for(auto* dest:{inf->Destination,inf->Target,inf->ArchiveTarget}) {
+                if(!dest || dest->WhatAmI()!=AbstractType::Building) continue;
+                auto* building=static_cast<BuildingClass*>(dest);
+                auto it=gUnitMods.find(building->UniqueID);
+                if(it==gUnitMods.end() || !building->Owner || !inf->Owner->IsAlliedWith(building->Owner) ||
+                   (!it->second.foehn.noRepair && it->second.foehn.blockRepair<=gDriver->current().frame())) continue;
+                inf->StopMoving();inf->SetTarget(nullptr);inf->SetArchiveTarget(nullptr);
+                inf->SetDestination(nullptr,false);inf->QueueUpToEnter=nullptr;
+                inf->QueueMission(Mission::Guard,true);break;
+            }
             if(inf->Type->Infiltrate) for(auto* dest:{inf->Destination,inf->Target,inf->ArchiveTarget}) {
                 if(!dest || dest->WhatAmI()!=AbstractType::Building || !spyInfiltrationBlocked(inf,dest)) continue;
                 inf->SetTarget(nullptr);inf->SetArchiveTarget(nullptr);inf->SetDestination(nullptr,false);

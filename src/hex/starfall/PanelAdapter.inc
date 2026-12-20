@@ -27,6 +27,38 @@ static hex::ui::Rect freezeButton(const hex::ui::Layout& l) {
 static bool testAvailable() {
     return !gPanel.visible && !(gDriver->current().view(gLocal).used & hex::TestUsed) && !gNotice.bright(GetTickCount64());
 }
+// NADRON and CAEXPS share AlphaImage=REPRING. This is a single raw
+// brightness mask (127 is neutral), not an animation using ANIM.PAL.
+static void drawCraneRing(DSurface* surface,RectangleStruct bounds,Point2D at) {
+    auto* crane=BuildingTypeClass::Find("NADRON");
+    if(!crane || !crane->AlphaImage) crane=BuildingTypeClass::Find("CAEXPS");
+    auto* image=crane && crane->AlphaImage?crane->AlphaImage->GetData():nullptr;
+    if(!image || !image->Frames || surface->GetBytesPerPixel()!=2) return;
+    const auto& frame=image->GetFrameHeader(0);
+    if((frame.Flags&3)>1 || frame.Width<=0 || frame.Height<=0) return;
+    auto* mask=image->GetPixels(0);
+    if(!mask) return;
+    const int ox=at.X-image->Width/2+frame.Left,oy=at.Y-image->Height/2+frame.Top;
+    const int x0=std::max(ox,bounds.X),y0=std::max(oy,bounds.Y);
+    const int x1=std::min(ox+frame.Width,bounds.X+bounds.Width);
+    const int y1=std::min(oy+frame.Height,bounds.Y+bounds.Height);
+    if(x0>=x1 || y0>=y1) return;
+    TacticalClass::Instance->RegisterDirtyArea({x0,y0,x1-x0,y1-y0},false);
+    auto* pixels=static_cast<BYTE*>(surface->Lock(0,0));
+    if(!pixels) return;
+    const auto pitch=surface->GetPitch();
+    for(int y=y0;y<y1;++y) {
+        auto* row=reinterpret_cast<WORD*>(pixels+y*pitch);
+        for(int x=x0;x<x1;++x) {
+            const int alpha=mask[(y-oy)*frame.Width+x-ox];
+            if(alpha==127 || !alpha) continue;
+            const auto rgb=Drawing::Int_To_RGB(row[x]);
+            auto light=[alpha](int c){return std::min(255,c*alpha/127);};
+            row[x]=WORD(Drawing::RGB_To_Int(light(rgb.R),light(rgb.G),light(rgb.B)));
+        }
+    }
+    surface->Unlock();
+}
 // Same bracket projection and fog, cloak, disguise and transport tests as
 // Starfall's native unit labels. Only local drawing, never attach a warhead.
 static void drawUnitFeedback(hex::Frame now) {
@@ -49,6 +81,8 @@ static void drawUnitFeedback(hex::Frame now) {
         if(it==gUnitMods.end()) continue;
         const auto& m=it->second;
         auto a=m.arrows;
+        const bool tagged=gLocal<8 && m.foehn.marks[gLocal]>now;
+        if(m.foehn.silenced>now) a.fireDown=true;
         a.armorUp|=m.immune>now || m.domeUntil>now || m.glacialEnd>now;
         a.speedUp|=m.boostEnd>now;
         a.fireUp|=m.haste>0;
@@ -57,9 +91,16 @@ static void drawUnitFeedback(hex::Frame now) {
         a.speedDown|=m.rootedUntil>now || m.frozenUntil>now || m.glacialEnd>now || m.domeUntil>now;
         const std::string_view id=u->GetTechnoType()->ID;
         if((id=="AERO" || id=="AERO2") && alliedFor(u->Owner).skyUntil>now) a.fireUp=true;
-        const int timed=u->IronCurtainTimer.GetTimeLeft();
-        const int layers=m.foehn.shields.total();
-        if(!layers && !m.shield && !timed && !a.positive() && !a.negative()) continue;
+        // Follow the native health bar. Status arrows remain independent.
+        const bool showBars=u->IsSelected || u->IsMouseHovering;
+        const int timed=showBars?u->IronCurtainTimer.GetTimeLeft():0;
+        const int layers=showBars?m.foehn.shields.total():0;
+        const int points=showBars?m.shield+layers:0;
+        const bool nuclear=m.soviet.path && now>=m.soviet.pathEnd;
+        if(nuclear) a.speedUp=a.fireUp=a.armorDown=false;
+        const bool station=m.foehn.maintenance && !m.foehn.pack && !u->Deactivated && !u->IsUnderEMP();
+        const bool repairing=m.foehn.craneGlow>now;
+        if(!station && !repairing && !tagged && !nuclear && m.foehn.silenced<=now && !points && timed<=0 && !a.positive() && !a.negative()) continue;
         Point2D anchor{};
         if(!ArtSp::TipsLabel::project(u,viewer,anchor)) continue;
         const bool inf=u->WhatAmI()==AbstractType::Infantry;
@@ -76,10 +117,27 @@ static void drawUnitFeedback(hex::Frame now) {
             TacticalClass::Instance->RegisterDirtyArea(back,false);
             y-=5;
         };
-        shield(m.shield+layers,m.shieldMax+(layers?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
-        shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
+        if(points>0) shield(points,m.shieldMax+(layers?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
+        if(timed>0) shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
         auto [at,visible]=TacticalClass::Instance->CoordsToClient(u->GetCenterCoords());
         if(!visible) continue;
+        if(tagged) {
+            const int tint=Drawing::RGB_To_Int(255,94,45);
+            RectangleStruct area{anchor.X-6,anchor.Y-20,13,11};
+            if(area.X>=bounds.X && area.Y>=bounds.Y && area.X+13<=bounds.X+bounds.Width && area.Y+11<=bounds.Y+bounds.Height) {
+                TacticalClass::Instance->RegisterDirtyArea(area,false);
+                for(int i=0;i<5;++i) for(int side:{-1,1}) {
+                    RectangleStruct tick{anchor.X+side*(5-i)-1,area.Y+i,3,2};
+                    surface->FillRect(&tick,tint);
+                }
+            }
+        }
+        // Draw the frames only. Creating the native anim would run a second
+        // healing warhead and bypass our four-target limit.
+        if(station) drawCraneRing(surface,bounds,at);
+        if(station || repairing) arrow("CMAINT",at);
+        if(nuclear) arrow("NUKEPATH",at);
+        if(m.foehn.silenced>now) arrow("NOWEAP",at);
         const auto up=a.positive(),down=a.negative();
         if(up) arrow(up,{at.X-(down?9:0),at.Y});
         if(down) arrow(down,{at.X+(up?9:0),at.Y});
@@ -262,14 +320,6 @@ void drawPanel() {
     if(!gPanel.visible) {
         int y=l.tab.y+l.tab.h+6;
         const int right=l.tab.x+l.tab.w;
-        if(alliedSeats[gLocal].has("HX_F_V1C_27")) {
-            const auto& cd=session.view(gLocal).skillReady;
-            auto it=cd.find("HX_F_V1C_27");
-            auto left=it==cd.end()?0:std::max<hex::Frame>(0,it->second-now);
-            button(freezeButton(l),reverseAiming?"点击目标区域  右键取消":"反向同步  "+(left?hex::ui::countdown(left):std::string("就绪")),
-                   !left && !gPanel.pending,cyan);
-            y+=27;
-        }
         if(alliedSeats[gLocal].has("HX_A_CHR_23")) {
             const auto left=freezeRemaining(gLocal);
             button(freezeButton(l),"时空冻结  "+(left?hex::ui::countdown(left):std::string("就绪")),
@@ -506,7 +556,7 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     }
     if(!panelReady() || !WWMouseClass::Instance || Unsorted::UserInputLocked ||
        !ScenarioClass::Instance || ScenarioClass::Instance->UserInputLocked) return false;
-    if(msg==WM_KEYDOWN && key=='R' && !gPaused && !gPanel.visible &&
+    if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='R' && !gPaused && !gPanel.visible &&
        (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
        !MessageListClass::Instance.IsEdit && alliedSeats[gLocal].has("HX_F_V1P_04")) {
         if(!(coordinates&(1L<<30))) for(auto* b:HouseClass::CurrentPlayer->Buildings)
@@ -517,16 +567,31 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
             }
         return true;
     }
+    if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='M' && !gPaused && !gPanel.visible &&
+       (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
+       !MessageListClass::Instance.IsEdit && alliedSeats[gLocal].has("HX_F_V1R_16")) {
+        if(!(coordinates&(1L<<30))) for(auto* t:UnitClass::Array)
+            if(t && t->IsSelected && t->Owner==HouseClass::CurrentPlayer && t->Type &&
+               std::string_view(t->Type->ID)=="NMIN" && sovietDeploy(t,false)) {
+                EventClass order(t->Owner->ArrayIndex,EventType::Deploy);
+                order.Deploy.Whom=TargetClass(t);
+                EventClass::OutList.Add(order);
+            }
+        return true;
+    }
     // Non-deployable infantry may never reach the engine's deploy hook.
     // Keep native handling for mixed selections. Only enqueue synchronized orders.
     if(msg==WM_KEYDOWN && !gPaused && !gPanel.visible && !MessageListClass::Instance.IsEdit &&
        !(GetKeyState(VK_CONTROL)&0x8000) && !(GetKeyState(VK_SHIFT)&0x8000) &&
-       CommandClass::Hotkeys.IsPresent((unsigned short)key)) {
-        auto* cmd=CommandClass::Hotkeys.FetchIndex((unsigned short)key);
-        if(cmd && std::string_view(cmd->GetName())=="DeployObject") {
+       (key=='D' || CommandClass::Hotkeys.IsPresent((unsigned short)key))) {
+        auto* cmd=CommandClass::Hotkeys.IsPresent((unsigned short)key)?CommandClass::Hotkeys.FetchIndex((unsigned short)key):nullptr;
+        if((cmd && std::string_view(cmd->GetName())=="DeployObject") ||
+           (key=='D' && alliedSeats[gLocal].has("HX_F_V1R_16"))) {
             std::vector<TechnoClass*> selected;
             for(auto* t:TechnoClass::Array) if(t && t->IsSelected && t->Owner==HouseClass::CurrentPlayer) {
-                if(t->WhatAmI()==AbstractType::Building || !sovietDeploy(t,false)) return false;
+                if(t->WhatAmI()==AbstractType::Building &&
+                   (!t->GetTechnoType() || std::string_view(t->GetTechnoType()->ID)!="FASPIN")) return false;
+                if(!sovietDeploy(t,false)) return false;
                 selected.push_back(t);
             }
             if(!(coordinates&(1L<<30))) for(auto* t:selected) {
@@ -556,26 +621,32 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
     const auto l=panelLayout();
     const auto p=WWMouseClass::Instance->XY1;
-    if(!gPanel.visible && alliedSeats[gLocal].has("HX_F_V1C_27")) {
-        if(freezeButton(l).contains(p.X,p.Y)) {
-            if(msg==WM_LBUTTONDOWN && !gPaused && !gPanel.pending) {
-                const auto& cd=gDriver->current().view(gLocal).skillReady;
-                auto it=cd.find("HX_F_V1C_27");
-                if(it==cd.end() || it->second<=gDriver->current().frame()) reverseAiming=!reverseAiming;
-                gCaptured=true;
+    if(!gPanel.visible && Unsorted::CurrentSWType>=0 && (msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN)) {
+        auto* type=SuperWeaponTypeClass::Find("HXReverseSync");
+        if(type && type->ArrayIndex==Unsorted::CurrentSWType) {
+            if(msg==WM_RBUTTONDOWN) {Unsorted::CurrentSWType=-1;return true;}
+            const auto& view=DSurface::ViewBounds;
+            Point2D point{p.X-view.X,p.Y-view.Y};
+            if(point.X<0 || point.Y<0 || point.X>=view.Width || point.Y>=view.Height) return false;
+            if(gPaused || !TacticalClass::Instance || gPanel.pending) return true;
+            // Same final hit test as the engine. ClientToCoords alone misses
+            // elevated tiles, bridges and the cell under an infantry sprite.
+            auto pos=TacticalClass::Instance->ClientToCoords(p);
+            CellStruct cell{-1,-1};
+            ObjectClass* object=nullptr;
+            BYTE a=0,b=0;
+            DisplayClass::Instance.ProcessClickCoords(&point,&cell,&pos,&object,&a,&b);
+            if(object && object->WhatAmI()==AbstractType::Infantry) {
+                auto* unit=static_cast<InfantryClass*>(object);
+                if(reverseInfantry(unit,gHouses[gLocal])) cell=CellClass::Coord2Cell(unit->GetCoords());
             }
+            auto* ground=MapClass::Instance.TryGetCellAt(cell);
+            if(ground && !ground->IsShrouded()) {
+                requestReverse(cell);
+                Unsorted::CurrentSWType=-1;
+            }
+            gCaptured=true;
             return true;
-        }
-        if(reverseAiming && msg==WM_RBUTTONDOWN) {reverseAiming=false;return true;}
-        if(reverseAiming && msg==WM_LBUTTONDOWN && TacticalClass::Instance && !gPanel.pending && !gPaused) {
-            auto xy=CellClass::Coord2Cell(TacticalClass::Instance->ClientToCoords(p));
-            if(inBounds(xy.X,xy.Y)) {
-                hex::Intent activate{gLocal,gView.sequence,hex::Operation::Activate,0,0,1};
-                activate.targetX=xy.X;activate.targetY=xy.Y;
-                gPanel.pending=activate;
-                reverseAiming=false;
-            }
-            gCaptured=true;return true;
         }
     }
     if(!gPanel.visible && alliedSeats[gLocal].has("HX_A_CHR_23") && freezeButton(l).contains(p.X,p.Y)) {

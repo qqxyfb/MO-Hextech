@@ -76,7 +76,15 @@ static void processAllied(hex::Frame now) {
         auto* u=static_cast<TechnoClass*>(type->CreateObject(gHouses[drop.seat]));
         if(!u) continue;
         auto point=cell->GetCoordsWithBridge();
-        if(drop.model=="GAPILL") {
+        if(drop.model=="DESOR") {
+            // Same ground placement as surviving passengers, never a parachute.
+            if(!nearby(drop.cell,8,[&](CellStruct pos) {
+                if(pos==drop.cell || !freeCell(pos,type->SpeedType,type->MovementZone)) return false;
+                return u->Unlimbo(MapClass::Instance.TryGetCellAt(pos)->GetCoordsWithBridge(),DirType::North);
+            })) {u->UnInit();continue;}
+            u->QueueMission(Mission::Guard,false);
+            u->Scatter(point,true,true);
+        } else if(drop.model=="GAPILL") {
             if(!u->Unlimbo(point,DirType::North)) {u->UnInit();continue;}
         } else {
             point.Z+=512;

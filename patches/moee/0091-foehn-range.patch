@@ -1,0 +1,18 @@
+--- a/src/preview/WeaponRange.cpp
++++ b/src/preview/WeaponRange.cpp
+@@ -11,4 +11,5 @@
+ #include "ScaleBar.h"
+ #include "WeaponRange.h"
++#include "HexDisplay.h"
+ 
+ #define WR_SECTION "Features"
+@@ -510,4 +511,9 @@
+     /* 空中圈 = 对空武器射程 + 本类型 AirRangeBonus (地面圈不加)。 */
+     if (r.aaRange >= 256) r.aaRange += WR_AirBonus(type);
++    if (const auto* api = HexDisplay())
++    {
++        if (hxdisplay::compatible(api) && api->size >= offsetof(hxdisplay::Api, shield) && api->ranges)
++            api->ranges(u, &r.range, &r.aaRange);
++    }
+     /* 部署圈: 仅 DeployFire 单位 (门控 +0x6AC; 单字节读无对齐要求,
+      * 不得用 IsPlausiblePtr guard)。

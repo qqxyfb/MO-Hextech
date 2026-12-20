@@ -4,13 +4,17 @@ static bool requiresFoehnNative(std::string_view id) {
     return id=="HX_F_V1C_12" || id=="HX_F_V1R_15" || id=="HX_F_V1P_04" ||
            id=="HX_F_V1P_10" || id=="HX_FH_V1P_01" || id=="HX_FH_V1P_05";
 }
+static int supportAmount(const SuperWeaponTypeClass* type,HouseClass* owner,int amount) {
+    if(!type || !owner || gState!=State::Active || amount>=0) return amount;
+    const int h=seatOf(owner);
+    if(h<0 || h>=8) return amount;
+    return hex::foehn::powerAmount(type->ID,amount,alliedSeats[h],foehnHouses[h].freeSpin && !foehnHouses[h].spinSpent);
+}
 static int __fastcall nativePowerAmount(const BYTE* ext,HouseClass* owner) {
     const int amount=*reinterpret_cast<const int*>(ext+0x1a0);
     if(gState!=State::Active || amount>=0) return amount;
     const auto* type=*reinterpret_cast<SuperWeaponTypeClass* const*>(ext);
-    const int h=seatOf(owner);
-    if(!type || h<0 || h>=8) return amount;
-    return hex::foehn::powerAmount(type->ID,amount,alliedSeats[h],foehnHouses[h].freeSpin && !foehnHouses[h].spinSpent);
+    return supportAmount(type,owner,amount);
 }
 // Only the successful Ares activation reaches this call. A cancelled cursor,
 // a rejected cell or an AI affordability query cannot consume the gift.

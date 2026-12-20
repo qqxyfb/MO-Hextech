@@ -22,6 +22,11 @@ struct Api {
     // Optional extension. V1 clients and cores with the original prefix still work.
     int32_t (HX_DISPLAY_CALL *drain)(int32_t)=nullptr;
     int32_t (HX_DISPLAY_CALL *typedDrain)(void*,int32_t)=nullptr;
+    void (HX_DISPLAY_CALL *ranges)(void*,int32_t*,int32_t*)=nullptr;
+    // Absorbable points and remaining protection frames use different units.
+    int32_t (HX_DISPLAY_CALL *shield)(void*,int32_t*)=nullptr;
+    // Signed Ares amount. A nonnegative remaining time denotes local reverse targeting.
+    int32_t (HX_DISPLAY_CALL *support)(void*,int32_t,int32_t*)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -37,7 +42,7 @@ inline bool read(const Api* api, void* unit, Health& out) {
 }
 inline int drain(const Api* api,int native,void* type=nullptr) {
     if(native<=0 || !compatible(api) || api->size<offsetof(Api,typedDrain) || !api->drain) return native;
-    const auto adjusted=type && api->size>=sizeof(Api) && api->typedDrain ? api->typedDrain(type,native) : api->drain(native);
+    const auto adjusted=type && api->size>=offsetof(Api,ranges) && api->typedDrain ? api->typedDrain(type,native) : api->drain(native);
     return adjusted>=0 && adjusted<=native ? adjusted : native;
 }
 inline int estimate(int frames,int bp) {

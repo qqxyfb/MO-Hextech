@@ -146,20 +146,19 @@ static void foehnEvents(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now)
             if(m.pulse>now) return true;
             auto* wh=WarheadTypeClass::Find("RaccoonTankWH");
             if(!wh) return true;
-            TechnoClass* best=nullptr;
-            auto rank=[&](auto* t){return std::tuple{t->DistanceFrom(target),t->UniqueID};};
+            SecondaryBatch pulse{h,c.source,wh->ID,{}};
             for(auto* t:UnitClass::Array) {
-                if(!usable(t) || t==target || !opponents(gHouses[h],t->Owner) || t->IsInAir() ||
+                if(!usable(t) || !opponents(gHouses[h],t->Owner) || t->IsInAir() ||
+                   (std::string_view(t->Type->ID)=="PROME" && alliedFor(t->Owner).has("HX_FL_V1P_09")) ||
                    t->IsIronCurtained() || !around(target->GetMapCoords(),t->GetMapCoords(),3) ||
                    MapClass::GetTotalDamage(10000,wh,t->Type->Armor,0)<=0 ||
                    gUnitMods[t->UniqueID].foehn.pulseImmune>now) continue;
-                if(!best || rank(t)<rank(best)) best=t;
-            }
-            if(best) {
                 m.pulse=now+150;
-                auto& other=gUnitMods[best->UniqueID].foehn;
+                auto& other=gUnitMods[t->UniqueID].foehn;
                 other.silenced=now+45;other.pulseImmune=now+225;
+                if(t!=target) pulse.hits.push_back({t->UniqueID,1,false});
             }
+            if(!pulse.hits.empty()) secondaryHits.push_back(std::move(pulse));
             return true;
         }
         return now>=c.end;
@@ -222,6 +221,7 @@ static void foehnMaintenance(TechnoClass* u,FoehnUnit& m,hex::Frame now) {
         auto& state=gUnitMods[t->UniqueID].foehn;
         if(state.repairStep==now) continue;
         state.repairStep=now;
+        state.craneGlow=now+15;
         healBy(t,std::max(1,UnitHealth::read(t).maximum/20));
     }
 }

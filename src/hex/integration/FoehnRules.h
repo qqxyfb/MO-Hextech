@@ -67,11 +67,17 @@ struct Flight {
     bool sample(int x,int y) {
         const double dot=double(dx)*x+double(dy)*y;
         const double cross=double(dx)*y-double(dy)*x;
-        frames=dot>0 && dot>=std::abs(cross)?std::min(15,frames+1):0;
-        dx=x;dy=y;
-        return frames>=15;
+        if(!x && !y) { dx=dy=frames=0; return false; }
+        if(!frames || dot<=0 || dot<2*std::abs(cross)) {
+            dx=x;dy=y;frames=0;
+        }
+        frames=std::min(120,frames+1);
+        return frames>=120;
     }
 };
+inline bool syncRadius(int dx,int dy) {
+    return 4*(dx*dx+dy*dy)<=25;
+}
 struct Slash {
     Tick last=-1;
     int next=0,bonus=0;

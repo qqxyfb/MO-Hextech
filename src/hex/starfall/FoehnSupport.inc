@@ -111,11 +111,32 @@ static void foehnProjection(int h,FoehnHouse& st,hex::Frame now) {
 static void foehnTracker(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
     sweepers(h,st,a,now);
     if(a.has("HX_F_V1C_19")) foehnProjection(h,st,now);
-    if(st.beaconUntil && now<=st.beaconUntil) for(auto* b:BuildingClass::Array) {
-        if(!usable(b) || std::string_view(b->Type->ID)!="ZTARGET" || b->GetMapCoords()!=st.beaconCell ||
-           st.oldBeacons.count(b->UniqueID)) continue;
-        st.beacons.insert(b->UniqueID);
-        st.beaconUntil=0;break;
+    if(st.beaconUntil && now<=st.beaconUntil) {
+        BuildingClass* best=nullptr;
+        int nearest=10;
+        for(auto* b:BuildingClass::Array) {
+            if(!usable(b) || std::string_view(b->Type->ID)!="ZTARGET" || st.oldBeacons.count(b->UniqueID)) continue;
+            auto pos=b->GetMapCoords();
+            int dx=pos.X-st.beaconCell.X,dy=pos.Y-st.beaconCell.Y;
+            const int distance=dx*dx+dy*dy;
+            if(distance>=nearest) continue;
+            // A blocked drop may be displaced. Prefer the closest issuer
+            // when two neutral deliveries appear in the same simulation tick.
+            bool claimed=false;
+            for(int j=0;j<int(gHouses.size());++j) {
+                const auto& other=foehnHouses[j];
+                if(other.beacons.count(b->UniqueID)) {claimed=true;break;}
+                if(j==h || !other.beaconUntil || other.beaconUntil<now || other.oldBeacons.count(b->UniqueID)) continue;
+                int x=pos.X-other.beaconCell.X,y=pos.Y-other.beaconCell.Y;
+                if(x*x+y*y<distance) {claimed=true;break;}
+            }
+            if(!claimed) {best=b;nearest=distance;}
+        }
+        if(best) {
+            st.beacons.insert(best->UniqueID);
+            st.beaconUntil=0;
+            log("Zephyr seat="+std::to_string(h)+" robot="+std::to_string(best->UniqueID));
+        }
     }
     if(st.detonations.empty()) return;
     auto blasts=std::move(st.detonations);st.detonations.clear();

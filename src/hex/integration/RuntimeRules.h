@@ -358,6 +358,8 @@ inline bool supportedBatch(const Report& report, size_t seats) {
             vehicle=true;
         } else if(e.kind=="Crate") {
             if(e.value<=0 || e.count<1 || e.count>3) return false;
+        } else if(e.kind=="MiteDelivery") {
+            if(e.count!=3 || e.subject!="NMIN") return false;
         } else if(e.kind=="UnitCrate") {
             if(e.count!=1) return false;
         } else if(e.kind=="CooldownScale") {

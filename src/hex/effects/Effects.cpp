@@ -395,6 +395,10 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         return;
     }
     p.grants.push_back({nextGrant_++, id, frame_});
+    if(id=="HX_F_V1C_25" && !p.miteGiftGranted) {
+        p.miteGiftGranted=true;
+        out.events.push_back({h,"MiteDelivery",0,0,0,3,0,frame_,"NMIN"});
+    }
     const Params& pr = c.base;
     switch (c.effect) {
     case Effect::Bonds:

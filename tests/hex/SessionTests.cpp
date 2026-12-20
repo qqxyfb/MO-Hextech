@@ -1113,7 +1113,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++foehn;
-    CHECK(active==304+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==305+foehn);
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1646,6 +1646,10 @@ void universalRuntime() {
     delayed.observe(0,4); delayed.observe(800,5); delayed.observe(0,10);
     CHECK(delayed.price==800 && delayed.started==4 && !delayed.deploy(10,false,0));
     CHECK(delayed.deploy(11,true,0) && !delayed.deploy(12,true,0));
+    runtime::Order recruit;
+    recruit.observe(0,58);
+    CHECK(recruit.deploy(58,true,450) && recruit.until==508 && recruit.refundBasis()==0);
+    CHECK(!recruit.deploy(59,true,450) && !recruit.queued);
     runtime::Order order;
     CHECK(!order.deploy(0,true,450));
     order.observe(850);
@@ -1784,6 +1788,8 @@ void foehnSuite() {
     CHECK(s.total()==300);
     for(int i=0;i<5;++i) s.grant(Mega,1000,25);
     CHECK(s.total()==1000 && s.absorb(1100)==100 && !s.total());
+    CHECK(syncRadius(0,0) && syncRadius(-2,1) && syncRadius(1,2));
+    CHECK(!syncRadius(2,2) && !syncRadius(0,-3));
     Slash slash;
     for(int i=1;i<=5;++i) {
         CHECK(slash.hit(i) && !slash.hit(i));
@@ -1792,7 +1798,7 @@ void foehnSuite() {
     CHECK(corridor(5,3,0,0,10,0) && !corridor(5,4,0,0,10,0));
     CHECK(!corridor(11,0,0,0,10,0) && !corridor(0,0,0,0,0,0));
     Flight flight;
-    for(int i=0;i<15;++i) CHECK(!flight.sample(10,1));
+    for(int i=0;i<119;++i) CHECK(!flight.sample(10,1));
     CHECK(flight.sample(10,-1) && !flight.sample(-10,0) && !flight.sample(0,0));
     std::map<Id,int> pools;
     for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
@@ -1832,18 +1838,20 @@ void foehnSuite() {
     late.facts[0].nodes[1]=false;
     late.open();
     CHECK(!late.has("HX_F_V1C_25"));
-    auto reverse=section("HX_F_V1C_27");
+    auto reverse=section("HX_F_V1P_02");
     if(auto pos=reverse.find("Deferred=1");pos!=Id::npos) reverse.erase(pos,10);
+    // The opening offer is common. Exercise the merged skill in this isolated pool.
+    reverse.replace(reverse.find("Rarity=Prismatic"),sizeof("Rarity=Prismatic")-1,"Rarity=Common");
     Game uniforms(m,parse(reverse));
-    uniforms.facts[0].fielded={"KINGS"};
-    initPick(uniforms,"HX_F_V1C_27");
+    uniforms.facts[0].fielded={"FABARR","KNIGHT","KINGS"};
+    initPick(uniforms,"HX_F_V1P_02");
     Intent cast{0,uniforms.state().lastSequence+1,Operation::Activate,0,0,1};
     cast.targetX=32;cast.targetY=45;
     CHECK(uniforms.step({cast}).results.at(0).second==Result::Invalid && uniforms.state().skillReady.empty());
     cast.sequence=uniforms.state().lastSequence+1;
     uniforms.facts[0].fielded.insert("!reverse.32.45");
     CHECK(uniforms.step({cast}).results.at(0).second==Result::Ok);
-    CHECK(uniforms.state().skillReady.at("HX_F_V1C_27")==uniforms.session.frame()+900);
+    CHECK(uniforms.state().skillReady.at("HX_F_V1P_02")==uniforms.session.frame()+900);
     Game allowed(m,defs);
     allowed.facts[0].buildable.insert("CYCL");
     initPick(allowed,cyclops);
@@ -1980,7 +1988,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++extra;
-    CHECK(checked==292+extra);
+    CHECK(checked==293+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

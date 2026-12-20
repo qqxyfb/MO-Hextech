@@ -42,7 +42,7 @@ template<class Accept> static bool nearby(CellStruct around,int range,Accept acc
     }
     return false;
 }
-static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed) {
+static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed,Mission mission) {
     if(!t || !owner) return false;
     const bool aircraft=t->WhatAmI()==AbstractType::AircraftType;
     return nearby(nearCell,t->Naval?48:12,[&](CellStruct pos) {
@@ -54,7 +54,7 @@ static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,Ce
             unit->UnInit();return false;
         }
         if(placed) *placed=pos;
-        unit->QueueMission(aircraft?Mission::Enter:Mission::Guard,false);
+        unit->QueueMission(aircraft?Mission::Enter:mission,false);
         owner->RecheckTechTree=true;
         log("gift type="+std::string(t->ID)+" house="+std::to_string(owner->ArrayIndex));
         return true;
@@ -189,7 +189,18 @@ static void dispatchEvents(hex::Frame now) {
         if(!owner) {it=state.pending.erase(it);continue;}
         bool done=true;
         if(e.kind=="Explode") blast(e);
-        else if(e.kind=="Crate" || e.kind=="UnitCrate") {
+        else if(e.kind=="MiteDelivery") {
+            auto* mite=UnitTypeClass::Find("NMIN");
+            auto deliver=[&](CellStruct cell) {
+                while(e.count>0 && giftUnit(owner,mite,cell,nullptr,Mission::Harvest)) --e.count;
+            };
+            for(auto* b:owner->Buildings) {
+                if(!e.count) break;
+                if(operational(b) && std::string_view(b->Type->ID)=="FAREFN") deliver(b->GetMapCoords());
+            }
+            if(e.count) deliver(ownerStartCell(owner));
+            done=e.count==0;
+        } else if(e.kind=="Crate" || e.kind=="UnitCrate") {
             while(e.count>0 && placeBox(e)) --e.count;
             done=e.count==0;
         } else if(e.kind=="RespawnFighter") {

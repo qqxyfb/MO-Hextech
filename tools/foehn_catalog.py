@@ -113,7 +113,7 @@ F C12 - PowerIds=SpinbladeSpecial PowerCooldownBP=6500
 F C20 BUZZ,COND HealthBP=12500
 F C22 FASONI,FAGUAR,FARAIL RangeAdd=1
 F C23 FAFILDS,FACONFS PriceBP=6000
-F C27 - ActiveSkill=ReverseSync ActiveCooldown=900
+F P02 - ActiveSkill=ReverseSync ActiveCooldown=900
 F C26 SYNC,SYNC_N SpeedBP=13000 PowerIds=ReconSortieSpecial PowerCooldownBP=6000
 FH C01 CYCL PriceBP=7500 BuildTimeBP=7500
 FH C04 SIBFIN,SICALI RangeAdd=1
@@ -162,9 +162,9 @@ def render(test=False):
         rarity={'C':'Common','R':'Rare','P':'Prismatic'}[tier[-1]]
         faction={'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool]
         if id=='HX_F_V1P_04':
-            text=text.replace('分别开启两座己方旋塔','选中己方旋塔按 Ctrl+Alt+R 开关，开启两座')
+            text=text.replace('分别开启两座己方旋塔','选中旋塔按部署键（默认 D）开关，开启两座')
         ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data','FoehnNeeds='+gates[id]]
-        if not test or id not in qa: ls.append('Deferred=1')
+        if not test or id not in qa or id=='HX_F_V1C_27': ls.append('Deferred=1')
         if '推荐←' in relation: ls.append('BranchOf='+names[relation.split('←')[1].split('（')[0].strip()])
         if '互斥组' in relation: ls.append('ExcludeGroup='+re.search(r'互斥组\s*(\w+)',relation)[1])
         ls.extend(data.get(id,[]))
@@ -184,4 +184,4 @@ if __name__=='__main__':
         ap.error("Unexpected non-Foehn sections after the generated catalog")
     base=prefix.rstrip()
     (target or config).write_text(base+'\n\n'+render(bool(target)),'utf8')
-    print('Foehn:',len(gates),'QA:',len(qa))
+    print('Foehn:',len(gates),'QA:',len(qa-{'HX_F_V1C_27'}))

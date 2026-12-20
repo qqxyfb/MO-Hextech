@@ -271,9 +271,6 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     if(id=="SpinbladeSpecial") {
         state.spinCast=state.freeSpin?-1:now;
     }
-    if(id=="ZephyrBeaconSpecial" && a.has("HX_FC_V1P_11")) {
-        state.beaconCell=cast.cell;state.beaconUntil=now+30;
-    }
     if(id=="SweeperDropSpecial" && a.has("HX_FL_V1R_06")) {
         state.sweepUntil=now+600;state.planes=cast.existing;
     }

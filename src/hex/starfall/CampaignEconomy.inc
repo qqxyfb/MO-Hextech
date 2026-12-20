@@ -125,6 +125,7 @@ static void syncResearch() {
             // The one-use spin is a separate ready charge. Preserve the
             // original cycle's factor so restoration cannot scale it twice.
             if(foehnHouses[h].freeSpin && std::string_view(power->Type->ID)=="SpinbladeSpecial") continue;
+            if(std::string_view(power->Type->ID)=="HXReverseSync") continue;
             auto& timer=power->RechargeTimer;
             const int left=timer.GetTimeLeft();
             auto& cycle=state.cycles[(std::uint64_t(h)<<32)|unsigned(idx)];

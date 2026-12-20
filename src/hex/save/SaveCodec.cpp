@@ -66,6 +66,7 @@ std::string CardSession::save() const {
         s<<"M "<<i<<' '<<id<<' '<<n<<'\n';
     for(size_t i=0;i<players_.size();++i) {
         const auto& p=players_[i];
+        if(p.miteGiftGranted) s<<"MG "<<i<<'\n';
         if(p.extensionBuilt || p.miteDeliveries) s<<"F "<<i<<' '<<p.extensionBuilt<<' '<<p.miteDeliveries<<'\n';
     }
     const auto body = s.str();
@@ -132,6 +133,11 @@ bool CardSession::restore(const std::string& bytes) {
     std::string marker;
     while(s>>marker) {
         unsigned seat=0,id=0; int n=0;
+        if(marker=="MG") {
+            if(!(s>>seat) || seat>=houses || tmp.players_[seat].miteGiftGranted) return false;
+            tmp.players_[seat].miteGiftGranted=true;
+            continue;
+        }
         if(marker=="F") {
             bool built=false;
             if(!(s>>seat>>built>>n) || seat>=houses || n<0 || n>5) return false;
