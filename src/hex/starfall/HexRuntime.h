@@ -1,6 +1,6 @@
 #pragma once
 
-// R03-R06 adapter hooks. Called from Starfall entry hooks (see patches/0007, 0008).
+// R03-R06 adapter hooks. Called from entry hooks in third_party/starfall (src/Starfall.cpp and runtime scripts).
 // Engine headers stay out of this header so it can be included from Starfall.cpp.
 
 namespace HexRuntime {
