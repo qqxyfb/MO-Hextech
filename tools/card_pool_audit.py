@@ -23,20 +23,16 @@ def read_tables():
         path, = DOCS.glob(f'{i}_*.md')
         tier = None
         for line_no, line in enumerate(path.read_text('utf-8-sig').splitlines(), 1):
-            header = re.match(r'^#{2,3} [\d.]+ (?:(?:大阵营|焚风共用) · )?(普通|稀有|炫彩)', line)
+            header = re.match(r'^#{2,4}\s*(?:\d+(?:\.\d+)*\.?\s*)?(?:(?:大阵营|焚风共用|共用)\s*·\s*)?(普通|稀有|炫彩)', line)
             if header:
                 tier = header[1]
             if not re.match(r'^\|\s*`?HX_', line):
                 continue
             row = [re.sub(r'[*` ]', '', col) for col in line.strip('|').split('|')]
-            key, name, relation, effect, *tail = row
-            if i == 13:  # Soviet tables include development notes before the implementation flag.
-                require(tier and len(row) == 6, (path, line_no))
-                tail = tail[1:]
-            else:
-                require(tier and len(row) == (6 if tier == '炫彩' else 5), (path, line_no))
+            key, name, relation, effect = row[:4]
+            require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
-            cards[key] = (i, line_no, name, relation, effect, tail[0] if len(tail) == 1 else '主表未列', tier)
+            cards[key] = (i, line_no, name, relation, effect, tier)
     require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (187, 173, 176))), 'tier counts')
     return cards
 
@@ -88,8 +84,8 @@ def legal(key, held):
 def index_text():
     stream = io.StringIO()
     writer = csv.writer(stream, lineterminator='\n')
-    writer.writerow('卡片ID 工作名（去空格） 品质 文档号 现稿行号 关系 全部直接前置 任选其一 推荐来源 直接互斥 替换效果来源 最少总张数 含普通 含稀有 含炫彩 直接后继（含任选） 推荐后继 实现标记 核查提示（关键词）'.split())
-    for key, (i, line, name, rel, effect, impl, tier) in cards.items():
+    writer.writerow('卡片ID 卡名 品质 文档号 现稿行号 关系 全部直接前置 任选其一 推荐来源 直接互斥 替换效果来源 最少总张数 含普通 含稀有 含炫彩 直接后继（含任选） 推荐后继 核查提示（关键词）'.split())
+    for key, (i, line, name, rel, effect, tier) in cards.items():
         path = chain(key)
         flags = []
         if '焚风池排除' in rel:
@@ -108,7 +104,7 @@ def index_text():
                          '/'.join(sorted(excluded[key])), '/'.join(parents[key]) if 'Evolve' in rel else '',
                          len(path), *(sum(cards[p][-1] == t for p in path) for t in TIERS),
                          '/'.join(k for k in cards if key in parents[k] + either[k]),
-                         '/'.join(k for k in cards if key in hints[k]), impl, '、'.join(flags)])
+                         '/'.join(k for k in cards if key in hints[k]), '、'.join(flags)])
     return stream.getvalue()
 
 
