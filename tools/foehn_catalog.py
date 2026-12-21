@@ -155,7 +155,12 @@ def render():
         rarity={'C':'Common','R':'Rare','P':'Prismatic'}[tier[-1]]
         faction={'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool]
         ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data','FoehnNeeds='+gates[id]]
-        if '推荐←' in relation: ls.append('BranchOf='+names[relation.split('←')[1].split('（')[0].strip()])
+        if relation.startswith('前置（任选）←'):
+            rhs=re.split('[（；]',relation.split('←',1)[1])[0].strip()
+            ls.append('PrereqAny='+','.join(names[n.strip()] for n in rhs.split('+') if n.strip()))
+        elif relation.startswith('前置←'):
+            rhs=re.split('[（；]',relation.split('←',1)[1])[0].strip()
+            ls.append('Prereq='+','.join(names[n.strip()] for n in rhs.split('+') if n.strip()))
         if '互斥组' in relation: ls.append('ExcludeGroup='+re.search(r'互斥组\s*(\w+)',relation)[1])
         ls.extend(data.get(id,[]))
         sections.append('\n'.join(ls))

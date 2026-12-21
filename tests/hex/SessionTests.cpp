@@ -69,6 +69,11 @@ struct Game {
     Report pickTargets(const Id& id, std::vector<Id> targets) {
         const auto& cards = state().offer.choices;
         auto it = std::find(cards.begin(),cards.end(),id);
+        if (it == cards.end()) {
+            std::cerr << "pickTargets missing " << id << " choices:";
+            for (const auto& c : cards) std::cerr << ' ' << c;
+            std::cerr << " frame=" << session.frame() << " queue=" << state().queue.size() << '\n';
+        }
         CHECK(it != cards.end());
         const auto& p = state();
         Intent cmd{0, p.lastSequence+1, Operation::Pick, p.queue.front().id, p.offer.version,
@@ -104,11 +109,27 @@ Catalog subset(std::initializer_list<Id> ids) {
     std::string text;
     for (const auto& id : ids) {
         auto s = section(id);
-        auto pos = s.find("BranchOf=");
-        if (pos != std::string::npos) {
-            auto eol = s.find('\n', pos);
-            auto val = s.substr(pos + 9, eol - pos - 9);
-            if (!have.count(val)) s.erase(pos, eol - pos + 1);
+        for (const char* key : {"Prereq=", "PrereqAny=", "EvolveFrom=", "BranchOf="}) {
+            size_t pos = 0;
+            while ((pos = s.find(key, pos)) != std::string::npos) {
+                if (pos != 0 && s[pos - 1] != '\n') { pos += 1; continue; }
+                auto eol = s.find('\n', pos);
+                auto val = s.substr(pos + std::char_traits<char>::length(key),
+                                    eol == std::string::npos ? std::string::npos : eol - pos - std::char_traits<char>::length(key));
+                bool missing = false;
+                size_t start = 0;
+                while (start <= val.size()) {
+                    auto comma = val.find(',', start);
+                    auto item = val.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                    while (!item.empty() && (item.back()=='\r' || item.back()==' ' || item.back()=='\t')) item.pop_back();
+                    while (!item.empty() && (item.front()==' ' || item.front()=='\t')) item.erase(item.begin());
+                    if (!item.empty() && !have.count(item)) missing = true;
+                    if (comma == std::string::npos) break;
+                    start = comma + 1;
+                }
+                if (missing) s.erase(pos, eol == std::string::npos ? std::string::npos : eol - pos + 1);
+                else pos += std::char_traits<char>::length(key);
+            }
         }
         text += s;
     }
@@ -534,15 +555,15 @@ void general() {
         CHECK(g.session.query(0,Category::Harvester).speedFlat==1);
         CHECK(g.session.query(0,Category::Amphibious).speedBP==12500);
     }
-    { // 工事速成 + 要塞化
+    { // 工事速成 + 要塞化（要塞化需先持有工事速成）
         Game g({},subset({"HX_U_PRO_02","HX_U_UNI_04"}));
-        initPick(g,"HX_U_UNI_04");
-        auto d=g.session.query(0,Category::Defense);
-        CHECK(d.firepowerBP==12000 && d.healthBP==12000);
+        initPick(g,"HX_U_PRO_02");
+        CHECK(g.session.query(0,Category::Defense).buildTimeBP==8000);
         g.act(Operation::Buy,1);
         g.open();
-        g.pick("HX_U_PRO_02");
-        CHECK(g.session.query(0,Category::Defense).buildTimeBP==8000);
+        g.pick("HX_U_UNI_04");
+        auto d=g.session.query(0,Category::Defense);
+        CHECK(d.firepowerBP==12000 && d.healthBP==12000);
     }
     { // 节能改造
         Game g({},subset({"HX_U_UNI_09"}));
@@ -980,10 +1001,10 @@ void draftOps() {
         CHECK(hasCard("HX_U_UNI_06") && hasCard("HX_U_ECO_03"));
     }
     { // 自由选择：命运升格忽略前置，但抽取仍保留前置
-        Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ARM_10","HX_U_ARM_11","HX_U_DRF_10","HX_U_STR_16","HX_U_STR_03"}));
+        Game g({},subset({"HX_U_ECO_04","HX_U_ECO_03","HX_U_UNI_06","HX_U_ARM_10","HX_U_ARM_11","HX_U_DRF_10","HX_U_STR_16","HX_U_STR_03"}));
         initPick(g,"HX_U_ECO_04");
-        reliefToken(g); g.open(); g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
-        g.act(Operation::Buy,1); consumeTactic(g);
+        g.act(Operation::Buy,1); g.open(); g.pick("HX_U_UNI_06");
+        reliefToken(g); g.open(); g.pickTargets("HX_U_DRF_10",{"HX_U_UNI_06"});
         g.until(g.state().buyAfter); g.act(Operation::Buy,2); g.open(); g.pick("HX_U_ARM_10");
         g.until(g.state().buyAfter); g.act(Operation::Buy,3); g.open();
         CHECK(g.has("HX_U_STR_16") && !g.has("HX_U_STR_03"));
@@ -1042,16 +1063,16 @@ void draftOps() {
         CHECK(g.state().queue.empty());
     }
     { // 命运升格：消耗机动炫彩名额替换稀有
-        Game g({},subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ARM_10","HX_U_DRF_10","HX_U_STR_16","HX_U_STR_05"}));
+        Game g({},subset({"HX_U_ECO_04","HX_U_ECO_03","HX_U_UNI_06","HX_U_ARM_10","HX_U_DRF_10","HX_U_STR_16","HX_U_STR_05"}));
         initPick(g,"HX_U_ECO_04");
         reliefToken(g);
         g.open();
         g.pick("HX_U_ARM_10");
         g.until(TimeBeatFrames[1]);
-        consumeTactic(g); // Time1 普通令牌：吃补位战术
+        g.open(); g.pick("HX_U_UNI_06"); // Time1 普通令牌：保留 ECO_04 作为 ARM_10 前置
         g.until(TimeBeatFrames[2]);
         g.open();
-        g.pickTargets("HX_U_DRF_10",{"HX_U_ECO_04"});
+        g.pickTargets("HX_U_DRF_10",{"HX_U_UNI_06"});
         buyTier(g,3);
         g.open();
         CHECK(g.has("HX_U_STR_16"));
@@ -1803,7 +1824,7 @@ void foehnSuite() {
     std::map<Id,int> pools;
     for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
         ++pools[c.pool];
-        CHECK(c.all.empty() && c.any.empty());
+        CHECK(c.branch.empty());
     }
     CHECK(pools["Faction:Foehn"]==29 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==23);
@@ -1916,7 +1937,7 @@ void sovietSuite() {
     CHECK(catalog.at("HX_USR_ABN_04").all==std::vector<Id>{"HX_USR_ABN_02"});
     CHECK(!catalog.at("HX_USR_ABN_04").groups.empty());
     CHECK(catalog.at("HX_USR_ABN_03").groups==catalog.at("HX_USR_ABN_04").groups);
-    CHECK(catalog.at("HX_S_IRON_02").all.empty());
+    CHECK(catalog.at("HX_S_IRON_02").all==std::vector<Id>{"HX_S_IRON_01"});
     int count=0;
     CHECK(!conscript(count,false,false) && !count);
     CHECK(!conscript(count,true,false) && count==1);
