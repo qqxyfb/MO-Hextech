@@ -1,5 +1,4 @@
 * text=auto
-*.patch text eol=lf whitespace=-blank-at-eol
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ini text eol=crlf
@@ -7,3 +6,4 @@
 *.py text eol=lf
 *.c text eol=lf
 *.h text eol=lf
+tools/core-sources.txt text eol=lf

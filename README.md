@@ -128,7 +128,7 @@ build/release/              固定出包目录（构建产物，不入库，每�
 | 测试 | 自备正版 YR + MO 3.3.6 的一份游戏目录 |
 
 > 上游 Starfall（含 YRpp）与 MOEE 源码已随仓库放在 `third_party/`，干净 clone 后无需再克隆或检出上游仓库。
-> Starfall 自带的 `build.cmd` 会用 `vswhere` 找 MSVC；正式构建统一使用 `tools/make_release.cmd`。
+> 正式构建统一使用 `tools/make_release.cmd`，MSVC x86 由 `HEX_VS_ROOT` 或 vswhere 定位。
 
 ### 5.2 构建卡片核心
 

@@ -45,8 +45,14 @@ if exist "%VENDOR%\build" rmdir /s /q "%VENDOR%\build" || goto fail
 
 echo [4/6] building HEXCore.dll and HEXCore.mix
 cl 2>&1 | findstr /i "Version" > "%LOGS%\toolset.txt"
+if not exist "%ROOT%\tools\core-sources.txt" (
+    echo [deps] tools\core-sources.txt missing
+    goto fail
+)
 set "HEX_INC=/Isrc /I. /I..\..\src"
-set "HEX_SRC=..\..\src\hex\core\CardSession.cpp ..\..\src\hex\catalog\Catalog.cpp ..\..\src\hex\acquisition\Acquisition.cpp ..\..\src\hex\draft\Draft.cpp ..\..\src\hex\effects\Effects.cpp ..\..\src\hex\save\SaveCodec.cpp ..\..\src\hex\world\FactsTracker.cpp ..\..\src\hex\starfall\HexRuntime.cpp"
+set "HEX_SRC="
+for /f "usebackq delims=" %%f in ("%ROOT%\tools\core-sources.txt") do call set "HEX_SRC=%%HEX_SRC%% ..\..\%%f"
+set "HEX_SRC=%HEX_SRC% ..\..\src\hex\starfall\HexRuntime.cpp"
 pushd "%VENDOR%" || goto fail
 call tools\module-sources.cmd || (popd & goto fail)
 if not exist build\obj mkdir build\obj || (popd & goto fail)

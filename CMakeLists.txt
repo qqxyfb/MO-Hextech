@@ -1,14 +1,8 @@
 cmake_minimum_required(VERSION 3.15)
 project(MOHextech LANGUAGES CXX)
 
-add_library(hex_core STATIC
-    src/hex/catalog/Catalog.cpp
-    src/hex/core/CardSession.cpp
-    src/hex/acquisition/Acquisition.cpp
-    src/hex/draft/Draft.cpp
-    src/hex/effects/Effects.cpp
-    src/hex/save/SaveCodec.cpp
-    src/hex/world/FactsTracker.cpp)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tools/core-sources.txt" HEX_CORE_SOURCES)
+add_library(hex_core STATIC ${HEX_CORE_SOURCES})
 target_include_directories(hex_core PUBLIC src)
 target_compile_features(hex_core PUBLIC cxx_std_17)
 set_target_properties(hex_core PROPERTIES CXX_EXTENSIONS OFF)
