@@ -86,8 +86,8 @@ bool appendTooltipNumber(std::wstring& line,double value,int decimals) {
     return true;
 }
 void configLog(const string& message) {
-    const string line="Starfall: "+message+"\n";
+    const string line="HEXCore: "+message+"\n";
     OutputDebugStringA(line.c_str());
-    std::ofstream("Starfall.log",std::ios::app)<<line;
+    std::ofstream("HEXCore.log",std::ios::app)<<line;
 }
 }

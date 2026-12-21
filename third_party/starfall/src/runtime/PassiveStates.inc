@@ -46,14 +46,14 @@ void readPercentLimits() {
         const auto defaults=defaultPercentLimits[k];
         int limit=number(read(section,keys[k],std::to_string(defaults.max).c_str()),true);
         if(limit<1) {
-            std::ofstream("Starfall.log",std::ios::app)<<"Starfall: ["<<section<<"] invalid "<<keys[k]<<", using "<<defaults.max<<"%\n";
+            std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: ["<<section<<"] invalid "<<keys[k]<<", using "<<defaults.max<<"%\n";
             limit=defaults.max;
         }
         const string minKey=string(keys[k])+".Min";
         const int defaultMin=std::min(defaults.min,limit);
         int minimum=number(read(section,minKey.c_str(),std::to_string(defaults.min).c_str()),true);
         if(minimum<1 || minimum>limit) {
-            std::ofstream("Starfall.log",std::ios::app)<<"Starfall: ["<<section<<"] invalid "<<minKey<<", using "<<defaultMin<<"%\n";
+            std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: ["<<section<<"] invalid "<<minKey<<", using "<<defaultMin<<"%\n";
             minimum=defaultMin;
         }
         percentLimits[k]={minimum,limit};

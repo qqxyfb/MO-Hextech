@@ -24,7 +24,7 @@
 #include "BuildingSpawn.h"
 #include "hex/integration/DisplayApi.h"
 #include "ResearchText.h"
-#include "../../../modules/ArtSp/TipsLabel.h"
+#include "modules/ArtSp/TipsLabel.h"
 #include "ConfigText.h"
 
 #include <Windows.h>

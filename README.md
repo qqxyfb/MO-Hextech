@@ -37,7 +37,7 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改游戏主程序和原�
 ## 二、兼容性与安装方式
 
 1. **不修改 `gamemd.exe`**，不改 MO 的任何 MIX / `rulesmo.ini`。所有配置走独立 `HEXCore.ini`。
-2. **同包安装**。MOEE 从固定的授权源码构建，补丁与玩法逻辑独立维护。直接覆盖会替换 `Resources/ClientDefinitions.ini` 和两份插件 INI，保留个人设置请先备份。
+2. **同包安装**。Starfall（含 YRpp）与 MOEE 源码已纳入本仓库 `third_party/` 直接维护，玩法逻辑独立在 `src/hex/`。直接覆盖会替换 `Resources/ClientDefinitions.ini` 和两份插件 INI，保留个人设置请先备份。
 3. **可单独游玩**：不装 MOEE 也能完整运行；反之卸载本插件也不影响 MOEE。
 
 | 环境 | 说明 |
@@ -105,11 +105,16 @@ src/hex/                    独立 C++17 核心与 FrameDriver 适配接口
 config/HEXCore.ini          62 张通用卡 + 129 张盟军卡定义（盟军暂以 Deferred 占位）
 tests/hex/                  模拟战局与回放测试
 tools/build_core.cmd        MSVC x86 一键构建和测试
-tools/hook_audit.py         hook 审计：提取 → 落点校验 → 冲突矩阵（构建门禁）
+tools/build_runtime.cmd     从 third_party/starfall 直接构建 HEXCore，固定输出 build/release
+tools/build_moee.py         从 third_party/moee 直接构建 MOEE，并负责双包打包与校验
+tools/make_release.cmd      一键出包：核心测试 → 编译 HEXCore/MOEE → 正式/QA 双包 → 校验清单
+tools/hook_audit.py         hook 落点诊断（可选参考，不再是发版门禁）
 reports/hooks.csv           实测明细（Starfall 322 + MOEE 70 条）
-patches/                    对上游 Starfall 的集成补丁，详见 patches/README.md
+third_party/starfall/       上游 Starfall 源码与固定版本 YRpp，直接在本仓库修改
+third_party/moee/           上游 MOEE 源码，直接在本仓库修改，保留作者署名
 bridge/                     HEXBridge 共存设计（待实现）
-third_party/                上游依赖版本固定与许可说明（源码不入库）
+config/                     正式 HEXCore.ini 与启动配置
+build/release/              固定出包目录（构建产物，不入库，每次清理重建）
 ```
 
 ---
@@ -121,19 +126,12 @@ third_party/                上游依赖版本固定与许可说明（源码不�
 | 用途 | 要求 |
 |---|---|
 | 编译 | Visual Studio **生成工具**（2022 或 2026）+ "使用 C++ 的桌面开发" + **MSVC x86** 工具集 + Windows SDK |
-| 上游源码 | Git（Starfall 需要 `references/Phobos/YRpp` 子模块） |
-| 审计工具 | Python 3.9+ 与 `capstone` |
+| MOEE 界面 | 32 位 MinGW i686（`MOE_MINGW` 指向其 `bin` 目录） |
+| 打包工具 | Python 3.9+ |
 | 测试 | 自备正版 YR + MO 3.3.6 的一份游戏目录 |
 
-```bash
-git clone https://github.com/MagicShiba/MO_ExperienceEnhancements.git repos/MOEE
-git clone https://github.com/windswhisper/starfall.git repos/starfall
-cd repos/starfall && git checkout 661d1847a101a5b42f8a65a8e11c774df09e6afd
-git submodule update --init -- references/Phobos/YRpp
-```
-
-> 上游 Starfall 自带的 `build.cmd` 会用 `vswhere` 找 MSVC。若你只有"生成工具"而无完整 IDE，
-> 需要确认 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 组件已装。
+> 上游 Starfall（含 YRpp）与 MOEE 源码已随仓库放在 `third_party/`，干净 clone 后无需再克隆或检出上游仓库。
+> Starfall 自带的 `build.cmd` 会用 `vswhere` 找 MSVC；正式构建统一使用 `tools/make_release.cmd`。
 
 ### 5.2 构建卡片核心
 
@@ -143,7 +141,7 @@ git submodule update --init -- references/Phobos/YRpp
 .\tools\build_core.cmd
 ```
 
-脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部 13 组测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
+脚本优先使用当前 x86 开发者环境，其次使用 `HEX_VS_ROOT` 或 vswhere。生成 `build/hex/hex_core.lib` 与 `build/hex/hex_tests.exe`。通过全部核心测试后返回 0。也可在 x86 开发者命令行使用 CMake 和 Ninja。
 
 ```powershell
 cmake -S . -B build/cmake-x86 -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -153,31 +151,35 @@ ctest --test-dir build/cmake-x86 --output-on-failure
 
 [核心接口说明](src/hex/README.md) 列出了已实现规则和集成约束。核心构建不会部署或启动游戏。
 
-### 5.3 单机隔离测试
+### 5.3 一键出包与单机隔离测试
 
-先按[实机验收说明](docs/25_运行时重构与实机验收.md)准备独立测试副本。以下命令使用 PowerShell 7。构建目录必须是新名称，构建整合版需要 MinGW i686，环境变量 `MOE_MINGW` 指向其 bin 目录。已有完整构建时直接执行最后一行。
+先按[实机验收说明](docs/25_运行时重构与实机验收.md)准备独立测试副本。以下命令使用 PowerShell 7。仓库已内置 `third_party/starfall` 与 `third_party/moee`，无需额外克隆上游；重编 MOEE 需要 32 位 MinGW，环境变量 `MOE_MINGW` 指向其 `bin` 目录。
 
 ```powershell
-.\tools\build_runtime.cmd hx3n integrated
-python tools/build_moee.py hx3n
+$env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
+.\tools\make_release.cmd
 .\tools\playtest.cmd -Mode Both -Pool Focus
 ```
 
+`make_release.cmd` 一次完成核心测试、正式/QA 卡表生成、HEXCore 与 MOEE 编译、双包打包和 22 项/SHA-256 校验，输出固定到 `build/release`：
+
+- 正式包 `build/release/MO-Hextech-release.zip`（内嵌 `config/HEXCore.ini`）
+- QA 包 `build/release/MO-Hextech-release-qa.zip`（内嵌 `build/release/HEXCore-qa.ini`）
+
+脚本每次清理重建 `build/release`，只出包、不自动覆盖游戏目录；`playtest.cmd` 默认读取 `build/release/artifacts/integrated`。如需分步构建可执行 `.\tools\build_runtime.cmd integrated`、`python tools/build_moee.py`，再按 `docs/27` 的显式 INI 打包命令生成指定包。
+
 按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。`-Pool Health` 验证步兵体格、载具体格和工事速成。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。隔离测试仅用于单人遭遇战。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
 
-### 5.4 审计（每次改动 / 换机器 / 升级 MOEE 必跑）
+### 5.4 兼容性参考（可选，不再是发版门禁）
 
 ```bash
 python -m pip install capstone
 python tools/hook_audit.py \
   --gamemd "F:/program Flie/Mental Omega/gamemd.exe" \
-  --sf <starfall 仓库路径> --moe <MOEE 仓库路径> --csv reports/hooks.csv
+  --sf third_party/starfall --moe third_party/moee --csv reports/hooks.csv
 ```
 
-输出三件事：① 每条 hook 是否落在**完整指令边界**（换壳/换机器最典型的坑）；② 两扩展的**同址/区间冲突**；③ 明细 CSV。
-**冲突数不为 0 不发版。**
-
-当前基线（2026-12-14 实测）：Starfall **322/322**、MOEE **70/70** 落点合法；同址冲突 **1 处**（`0x6DD8B0`）。
+输出每条 hook 是否落在完整指令边界、两扩展的同址/区间冲突与明细 CSV，仅用于排查兼容问题；上游源码已直接纳入本仓库，发版以核心测试、22 项打包校验和实机回归为准。历史基线（2026-12-14 实测）：Starfall 322/322、MOEE 70/70 落点合法，同址冲突 1 处（`0x6DD8B0`）。
 
 ---
 
@@ -206,7 +208,7 @@ python tools/hook_audit.py \
 
 - **文档先行**：任何机制变更先改文档（系统 → 效果），再谈实现。
 - **配置优先**：能写成 INI 的不写代码；写代码的要在文档标 `X` 并说明为什么。
-- **补丁最小化**：对上游的每个补丁只做一件事，便于 rebase（见 `patches/README.md`）。
+- **上游源码直接维护**：Starfall（含 YRpp）与 MOEE 源码已纳入 `third_party/`，接入改动直接修改源码；不再维护 `patches/`，保留上游许可证与作者署名。
 - **不改游戏文件**：不修改 `gamemd.exe` 与任何 MIX；不放宽到"改规则才能实现"的方案。
 - **数值口径唯一**：造价 / 建造时间 / 冷却 / 现金四类互不影响，一律引用 [10 号文档 §14](docs/10_海克斯卡片玩法设计.md)。
 - **联机安全**：任何效果不得读客户端时间、帧率、屏幕坐标或未同步随机。
@@ -244,7 +246,7 @@ python tools/hook_audit.py \
 | 现象 | 原因 / 处理 |
 |---|---|
 | DLL 放进去没反应 | ① 文件名/路径不对；② DLL 未含 `.syhks00` 段（Syringe 靠扫描该段挂钩）；③ 看 `HEXCore.log` |
-| 加载即退出，日志 `E_FAIL` | 检查 0001 支持的两个版本以及加载日志，保留原始游戏文件 |
+| 加载即退出，日志 `E_FAIL` | 检查内置白名单支持的两个已知游戏版本以及加载日志，保留原始游戏文件 |
 | 侧栏皮肤/MOEE 某项设置突然失效 | 检查是否重复加载了不同版本，核对 MOExperience.ini 和 HEXCore.log 中的 displayV1 标志 |
 | 中文乱码（脚本输出） | `.bat` 需 CRLF + 纯 ASCII；源码 UTF-8 无 BOM |
 | 联机不同步 | 双方 DLL / 配置 / 资源必须完全一致；本插件不支持"单边安装" |
@@ -261,12 +263,12 @@ python tools/hook_audit.py \
 
 ## 十、许可与致谢
 
-- 自有代码与补丁：**LGPL-3.0-only**（[LICENSE](LICENSE) / [COPYING](COPYING)），与上游保持一致。
-- 上游：[Starfall Lab](https://github.com/windswhisper/starfall)（windswhisper）、
-  [YRpp](https://github.com/Phobos-developers/YRpp)（Phobos Developers）、
-  [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements)（MagicShiba，按作者授权整合，适配补丁位于 `patches/moee/`）。
+- 自有代码：**LGPL-3.0-only**（[LICENSE](LICENSE) / [COPYING](COPYING)），与上游保持一致。
+- 上游：[Starfall Lab](https://github.com/windswhisper/starfall)（windswhisper，源码位于 `third_party/starfall/`，保留 LICENSE/COPYING）、
+  [YRpp](https://github.com/Phobos-developers/YRpp)（Phobos Developers，位于 `third_party/starfall/references/Phobos/YRpp/`）、
+  [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements)（MagicShiba，按作者授权整合，源码位于 `third_party/moee/` 并保留原作者署名）。
 - 《心灵终结》版权归 Mentalmeisters 所有；本项目与官方无关。
 
 ### 测试包交付约定
 
-每次发布均使用上面的 integrated 构建和 build_moee.py 生成完整覆盖 ZIP，包含 HEXCore 三件套、六个 WAV、配套 MOExperience 及中英文资源、SyringeEx.exe、Resources/ClientDefinitions.ini 和校验清单。解压根目录对应 MentalOmegaClient.exe 所在目录。每轮修改后备份并同步到本机游戏目录，按包内 MO-Hextech/SHA256SUMS 核对。禁止用仅含 HEXCore 的增量包替代完整测试包。
+每次发布统一运行 `tools/make_release.cmd`，固定输出到 `build/release`，包含正式包 `MO-Hextech-release.zip` 与 QA 包 `MO-Hextech-release-qa.zip`。每包 22 项：HEXCore 三件套、六个 WAV、配套 MOExperience 及中英文资源、SyringeEx.exe、`Resources/ClientDefinitions.ini`、许可说明与 `MO-Hextech/SHA256SUMS`。脚本只出包，不自动覆盖游戏目录；安装时由用户关闭游戏后解压到 `MentalOmegaClient.exe` 所在目录，并按包内 `MO-Hextech/SHA256SUMS` 核对。禁止用仅含 HEXCore 的增量包替代完整测试包。

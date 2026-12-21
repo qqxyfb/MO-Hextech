@@ -1,3 +1,4 @@
+#include "hex/starfall/HexRuntime.h"
 #include "ResearchInternal.h"
 #include "../modules/ActSp/PlacementRotations.h"
 #include "RegisteredTypes.h"
@@ -162,7 +163,9 @@ bool grantProductionLicense(int house,TechnoTypeClass* type) {
     return true;
 }
 bool useLicensedProduction(const HouseClass* house,TechnoTypeClass* type) {
-    return hasProductionLicense(house,type) && type->FindFactory(true,false,false,house);
+    const bool card=HexRuntime::licensed(house,type);
+    if(card && (!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT"))) return true; // cardLicense already requires a live GAWEAP
+    return (card || hasProductionLicense(house,type)) && type->FindFactory(true,false,false,house);
 }
 bool sidebarTech(int player,const std::string& id,int source) {
     auto house=HouseClass::Array.GetItemOrDefault(player);
@@ -231,6 +234,10 @@ CanBuildResult checkWithLimit(const HouseClass* house,TechnoTypeClass* type,bool
     return applyParentLimit(result,house,type,queued);
 }
 CanBuildResult __fastcall checkLicensedProduction(const HouseClass* house,void*,TechnoTypeClass* type,bool limitsOnly,bool queued) {
+    if(const int reverse=HexRuntime::reverseLicense(house,type,queued))
+        return reverse>0?CanBuildResult::Buildable:CanBuildResult::TemporarilyUnbuildable;
+    if(type && (!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT")) && HexRuntime::licensed(house,type))
+        return CanBuildResult::Buildable;
     PlacementRotations::CountScope counts(house);
     const auto& replace=replacements(house);
     if(replace.from.contains(type)) return CanBuildResult::Unbuildable;
@@ -252,6 +259,8 @@ bool __fastcall checkResearchCameo(const HouseClass* house,void*,TechnoTypeClass
     using Check=bool(__thiscall*)(const HouseClass*,TechnoTypeClass*);
     auto check=reinterpret_cast<Check>(0x50B370);
     if(!type) return check(house,type);
+    if(const int reverse=HexRuntime::reverseLicense(house,type,false)) return reverse<0;
+    if((!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT")) && HexRuntime::licensed(house,type)) return false;
     PlacementRotations::CountScope counts(house);
     if(parentLimitReached(house,type,false)) return true;
     int adjusted=adjustedBuildLimit(house,type,ScopedLimit::original(type));
@@ -301,6 +310,9 @@ DEFINE_HOOK(0x50AF10,SF_ResearchTechTreeChanged,5) {
 // Vanilla has loaded buildLimitOnly into AL before pushing EDI.
 DEFINE_HOOK(0x4F787C,SF_NativeProductionLicense,7) {
     auto house=R->EBP<HouseClass*>();auto type=R->Stack<TechnoTypeClass*>(0x4C);
+    if(const int reverse=HexRuntime::reverseLicense(house,type,R->Stack<bool>(0x54)))
+        return reverse>0?0x4F7BE3:0x4F833C;
+    if((!strcmp(type->ID,"PANTHER") || !strcmp(type->ID,"AHVYBOT")) && HexRuntime::licensed(house,type)) return 0x4F7BE3;
     int adjusted=adjustedBuildLimit(house,type,ScopedLimit::original(type));
     const bool checkVariant=(!ScopedLimit::active || ScopedLimit::active->type!=type) &&
         !PlacementRotations::parentsOf(type).empty();
@@ -667,6 +679,7 @@ CostAdjustment costAdjustment(const HouseClass* house,TechnoTypeClass* type) {
 }
 int adjustedBuildLimit(const HouseClass* house,TechnoTypeClass* type,int base) {
     if(SidebarQuery::active && SidebarQuery::active->owner==house) return INT_MAX;
+    base=HexRuntime::buildLimit(house,type,base);
     if(base==INT_MAX || !house || Research::unlocked.empty()) return base;
     const double delta=costAdjustment(house,type).limit;
     if(!delta) return base;

@@ -65,6 +65,5 @@ rem call set = double expansion, so this works without EnableDelayedExpansion.
 set "OBJS="
 for /f "usebackq delims=" %%F in ("obj\sources.txt") do call set "OBJS=%%OBJS%% obj\%%~nF.o"
 
-rem Language files live in dist\MOExperienceResources: a key that is missing in
-rem the game dir renders as an EMPTY menu line, so deploy them every build.
-xcopy /Y /D /Q /I "%~dp0dist\MOExperienceResources\*.ini" "%~dp0..\MOExperienceResources\" >nul
+rem Language files stay in dist\MOExperienceResources; tools\build_moee.py copies
+rem them into build\release\artifacts\integrated. Do not deploy outside the repo.

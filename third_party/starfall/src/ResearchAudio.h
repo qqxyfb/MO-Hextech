@@ -85,7 +85,7 @@ inline auto& sampleCache() {
 inline std::shared_ptr<const Sample> sampleFor(const std::string& path) {
     return sampleCache().get(Resources::pathKey(path),[&] {
         auto sample=load(path);
-        if(sample.data.empty() && _strnicmp(path.c_str(),"builtin:",8)) std::ofstream("Starfall.log",std::ios::app)<<"Starfall: invalid or missing PCM WAV: "<<path<<"\n";
+        if(sample.data.empty() && _strnicmp(path.c_str(),"builtin:",8)) std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: invalid or missing PCM WAV: "<<path<<"\n";
         return sample;
     },[](const std::string& key,const Sample& sample) {
         return sample.data.capacity()+2*(key.size()+1)+sizeof(Sample);

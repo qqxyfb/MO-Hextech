@@ -18,6 +18,7 @@
 #include <Drawing.h>
 #include <PCX.h>
 #include "ResearchText.h"
+#include "hex/starfall/HexRuntime.h"
 #include "../modules/ArtSp/StatusUI.h"
 #include "ResearchImages.h"
 #include "UISkin.h"
@@ -1228,8 +1229,10 @@ DEFINE_HOOK(0x4F4583, SF_ResearchDraw, 6) {
     if(visible() && WWMouseClass::Instance) draw();
     else cardAnimation=CardAnimation{};
     ActiveHUD::draw();
+    HexRuntime::drawPanel();
     return 0;
 }
+#include "hex/starfall/CardSkin.inc"
 namespace {
 void cancelOrderAim() {
     ActiveHUD::Bar::cancel();
@@ -1388,6 +1391,7 @@ struct HUDMouseCapture {
 #include "ResearchLabUI.inc"
 
 bool windowMouse(HWND window,UINT msg,WPARAM key,LPARAM coordinates) {
+    if(HexRuntime::panelMouse(window,msg,key,coordinates)) return true;
     if(!window || window!=Game::hWnd) return false;
     if(LabUI::handle(window,msg,key,coordinates)) return true;
     if(msg==WM_MOUSEWHEEL && Unsorted::TacticalActive && Game::IsActive && !Unsorted::UserInputLocked &&
@@ -1495,6 +1499,7 @@ DEFINE_HOOK(0x777627, SF_HUDWindowMouse, 8) {
 // All peers grant the upgrade only when the queued command is executed.
 DEFINE_HOOK(0x4C6CC8, SF_ResearchCommand, 5) {
     auto event=R->ESI<EventClass*>();
+    if(HexRuntime::receiveDraft(event)) return 0x4C8109;
     if(PlacementRotations::command(event)) return 0x4C8109;
     if(event->Type==EventType::Place && (unsigned(event->Place.RTTIType)&0xffff0000u)==DirectControl::tag) {
         DirectControl::receive(event->HouseIndex,{DWORD(event->Place.HeapID),DWORD(event->Place.IsNaval),

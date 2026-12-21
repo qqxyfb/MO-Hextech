@@ -21,21 +21,15 @@
 
 ### R01　复现依赖
 
-从仓库根目录检查依赖。上游未检出时按 [third_party](../third_party/README.md) 获取。本次检查中 Starfall 版本符合要求，YRpp 子模块状态前有 `-`，尚未初始化。
+从仓库根目录检查依赖。上游源码已纳入 [third_party](../third_party/README.md)（Starfall `661d1847a101a5b42f8a65a8e11c774df09e6afd`，YRpp `8d7e43ef26add6bdf593a2469b64cf75e4a841f8`），无需再检出 `repos/`。
 
-```powershell
-git -C repos/starfall rev-parse HEAD
-git -C repos/starfall submodule status -- references/Phobos/YRpp
-git -C repos/starfall status --short
-```
-
-1. 新增 `tools/build_runtime.cmd`，只在 `build/runtime/` 准备固定版本的构建副本、初始化该副本的 YRpp 和应用补丁。Starfall 应为 `661d1847a101a5b42f8a65a8e11c774df09e6afd`，YRpp 应为 `8d7e43ef26add6bdf593a2469b64cf75e4a841f8`。缺源码、版本不符或编译失败时返回非零并标明阶段，禁止拿旧产物充当本次结果。
+1. `tools/build_runtime.cmd` 直接从 `third_party/starfall` 编译到固定目录 `build/release/artifacts/integrated`，不再解包临时副本或应用补丁；缺源码或编译失败时返回非零并标明阶段，禁止拿旧产物充当本次结果。
 2. 先编未改动的上游基线，再单独编译接入版本。使用 MSVC x86，核对运行库、结构体对齐和异常设置。核心与适配层采用一致的运行库选项。运行时目录保留编译日志、依赖提交、工具集版本、补丁清单与产物摘要。
 3. 换一个空输出目录重复构建，比较架构、模块和导出清单。核对原检出状态前后一致。开发脚本不向游戏目录复制文件。
 
 ### R02　隔离加载
 
-逐项验证[补丁计划](../patches/README.md)。每项先检查能否应用，再构建、记录差异。裁剪前检查存档与模块依赖，例如上游存档入口仍调用 Logistics 和 ActSp。保留所需依赖或同步调整调用与读档版本，避免只有编译结果却无法恢复场景。启动时关闭上游示例奖励和原科研入口，保留卡片需要的基础能力。
+逐项验证[上游源码接入点](../third_party/README.md)。每项按已落入源码的调用点构建并记录差异。裁剪前检查存档与模块依赖，例如上游存档入口仍调用 Logistics 和 ActSp。保留所需依赖或同步调整调用与读档版本，避免只有编译结果却无法恢复场景。启动时关闭上游示例奖励和原科研入口，保留卡片需要的基础能力。
 
 仅在测试副本单装。确认加载日志、版本、配置路径和资源名称，记录开始、退出、重开三次状态变化。先测无 MOEE、无桥。C01 另测共存，首版卡片不依赖地图脚本。测试结束按本次文件清单移除新增产物，核对原文件清单和摘要。未知组合保持关闭并报告原因。
 

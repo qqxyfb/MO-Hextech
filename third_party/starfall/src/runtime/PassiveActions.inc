@@ -320,7 +320,7 @@ PhobosConvertFn publicPhobosConverter() {
         if(auto entry=GetProcAddress(module,name)) return reinterpret_cast<PhobosConvertFn>(entry);
     static bool reported=false;
     if(!reported) {
-        std::ofstream("Starfall.log",std::ios::app)<<"Starfall: ConvertToType_Phobos unavailable, using built-in unit conversion\n";
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: ConvertToType_Phobos unavailable, using built-in unit conversion\n";
         reported=true;
     }
     return nullptr;
@@ -341,7 +341,7 @@ void installAresMindGuards() {
     static bool installed=false,reported=false;
     if(installed) return;
     auto failure=[&] {
-        if(!reported) {std::ofstream("Starfall.log",std::ios::app)<<"Starfall: unsupported Ares permanent mind-control guard\n";reported=true;}
+        if(!reported) {std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: unsupported Ares permanent mind-control guard\n";reported=true;}
     };
     auto base=reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ares.dll"));
     if(!base) return;

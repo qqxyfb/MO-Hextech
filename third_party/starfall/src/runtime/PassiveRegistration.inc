@@ -634,6 +634,13 @@ void readSkills() {
     GetFullPathNameA("Starfall.ini",MAX_PATH,configPath,nullptr);
     Research::readConfiguration(configPath,loadPassiveDefinitions);
     ActionSequence::load();
+    // HEXCore: keep upstream example rewards and the original research entry off.
+    Research::enabled=false;
+    Research::options.clear();
+    grantPresets.clear();
+    ActionSequence::mapScripts.clear();
+    ResearchLab::setGlobalEnabled(false);
+    configLog("loaded version=" STARFALL_VERSION " config=" + string(configPath) + " assets=HEXCore.mix");
     ActSp::Decoys::readRules();
     EquipmentRecipes::rebind();
     TypeRecipes::bindTurretTypes();

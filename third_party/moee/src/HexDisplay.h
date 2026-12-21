@@ -1,6 +1,6 @@
 #pragma once
 #include <windows.h>
-#include "DisplayApi.h"
+#include "../../../src/hex/integration/DisplayApi.h"
 
 // Both plugins are loaded before the first game UI callback and remain
 // resident. Cache absence too, so standalone MOEE never probes per frame.

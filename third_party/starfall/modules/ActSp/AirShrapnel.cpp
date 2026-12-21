@@ -1,4 +1,5 @@
 #include "ActSp.h"
+#include "../../src/hex/starfall/HexRuntime.h"
 #include <AircraftTrackerClass.h>
 #include <BulletClass.h>
 #include <BulletTypeClass.h>
@@ -87,6 +88,7 @@ DEFINE_HOOK(0x469A51, ActSp_AirShrapnel_Detonate, 5) {
 // Keep the original distance-dependent count for negative ShrapnelCount.
 // Bypass the ground-cell occupancy gate only for a confirmed air burst.
 DEFINE_HOOK(0x46A32E, ActSp_AirShrapnel_Count, 8) {
+    R->ESI(HexRuntime::cometShards(R->EDI<BulletClass*>(),R->ESI<int>()));
     if(!current || current->parent != R->EDI<BulletClass*>()) return 0;
     int count = R->ESI<int>();
     if(count < 0) return 0;

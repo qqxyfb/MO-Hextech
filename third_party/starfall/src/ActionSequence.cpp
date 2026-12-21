@@ -1,4 +1,5 @@
 #include "ActionSequence.h"
+#include "hex/starfall/HexRuntime.h"
 #include "ActiveSkills.h"
 #include "ConfigText.h"
 #include "PassiveRules.h"
@@ -294,6 +295,7 @@ DEFINE_HOOK(0x6CBAF9,SF_ActionSequenceClick,8) {
 DEFINE_HOOK(0x6CC390,SF_ActionSequenceLaunch,6) {
     auto sw=R->ECX<SuperClass*>();
     if(sw->Type->Type!=ActionSequence::type) {
+        HexRuntime::alliedPower(sw,R->Stack<CellStruct*>(4));
         ActionSequence::SuperMessages::show(sw);
         return 0;
     }

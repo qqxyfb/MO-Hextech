@@ -34,6 +34,7 @@
 #include "PcxImage.h"
 #include "SidebarSkin.h"
 #include "SWSBar.h"
+#include "HexDisplay.h"
 #include "SWSTest.h"
 
 #define SWS_SECTION "SWSidebar"
@@ -1432,6 +1433,19 @@ static void SwsScan(void)
          * 绘制帧里不再碰引擎面 (见 SwsSnapPcxCap 上方说明)。 */
         {
             unsigned short* eng = SwsCaptured(type);
+            if (SwsStrEq(id, "HXReverseSync"))
+            {
+                // Use the real Nanofiber cameo. A late-added SW may capture a
+                // placeholder, or be granted before the original loom exists.
+                eng = NULL;
+                for (int j = 0; j < s_TCN; ++j)
+                    if (SwsStrEq((const char*)s_TC[j].type + OFF_SWT_ID, "NanofiberSyncSpecial"))
+                    {
+                        eng = SwsCaptured(s_TC[j].type);
+                        break;
+                    }
+                AppendCStr(tc->pcxName, 0, "fsncicon.pcx", sizeof(tc->pcxName));
+            }
             if (eng)
             {
                 /* 引擎抓到的覆盖临时图, 并释放我们那份 (capOwn 才敢 Free)。 */
@@ -1520,6 +1534,21 @@ s_Items[n].remain = remain;
     s_Items[n].total = total;
     s_Items[n].instant = tc->instant;
     s_Items[n].money = tc->money;
+    // Keep only the native price in the type cache. Cards and one-shot gifts change per cast.
+    const auto* hx = HexDisplay();
+    if (hxdisplay::compatible(hx) && hx->size >= sizeof(hxdisplay::Api) && hx->support)
+    {
+        int left = -1;
+        s_Items[n].money = hx->support(type, tc->money, &left);
+        if (left >= 0)
+        {
+            s_Items[n].instant = 0;
+            s_Items[n].ready = left == 0;
+            s_Items[n].susp = 0;
+            s_Items[n].remain = left;
+            s_Items[n].total = 900;
+        }
+    }
     s_Items[n].capPix = tc->capPix;
     s_Items[n].rech = *(int*)((char*)type + OFF_SWT_RECH);
     n++;

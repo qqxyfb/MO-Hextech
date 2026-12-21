@@ -22,6 +22,7 @@
 #include "SidebarSkin.h"
 #include "SingleUnload.h"
 #include "UnitPanel.h"
+#include "HexDisplay.h"
 #include "VecText.h"
 
 #define UP_SECTION "UnitPanel"
@@ -97,7 +98,7 @@
 #define UP_TIP_VPAD    4         /* 上下内边距 (边框内缘 ↔ 墨迹), 上下相等 */
 #define UP_TIP_GAP     4         /* 与面板之间的空隙 */
 #define UP_TIP_LINE_CAP 40
-#define UP_TIP_LINES   7         /* 数值行上限 (矿石/火力/生命/速度/护甲/自愈 占 6 条) */
+#define UP_TIP_LINES   8         /* 数值行上限 (矿石/火力/生命/速度/护甲/自愈 占 6 条) */
 #define UP_TIP_LINE_GAP 3        /* 行间空隙 (墨迹之外) */
 #define UP_TIP_COL_GAP 6         /* 标签 / 原值 / 加成 三列之间的空隙 */
 #define UP_TIP_NAME_GAP 3        /* 名字下那条分隔线占的高度 */
@@ -137,7 +138,8 @@ typedef struct {
     int basic;                      /* 1 = 基础档: 只给名称/血量/护甲/速度, 不给加成 */
     unsigned char own[UP_DET_N];    /* 每个图标是否已拥有 (1=彩色 / 0=灰) */
     int pctFire, pctHp, pctSpeed;   /* 加成百分比, 正 = 加成, 负 = 削弱, 0 = 没有 */
-    int hpCur, hpMax;               /* 当前血量 / 本型满血 (都是原值) */
+    int shield, protection;
+    int hpCur, hpMax, hpDelta;      /* 当前生命、实际上限、额外生命点数 */
     int hpBoost;                    /* 折算满血: 满血 × 老兵护甲 × 箱子护甲 */
     int spdBase;                    /* 原速度: rules Speed (毫) */
     int spdMilli;                   /* 加成后速度: 原速度 × 倍率 (毫) */
@@ -1309,6 +1311,31 @@ static int Up_TipBasic(void* o)
     return (own && IsPlausiblePtr(own) && OU_HouseNeutral(own)) ? 1 : 0;
 }
 
+/* Read actual scaled HP for any unit already visible in the panel. */
+static int Up_Shield(void* obj, int* seconds)
+{
+    *seconds = 0;
+    const auto* api = HexDisplay();
+    if (!hxdisplay::compatible(api) || api->size < offsetof(hxdisplay::Api,support) || !api->shield) return 0;
+    int32_t frames = 0;
+    const int points = api->shield(obj, &frames);
+    if (frames > 0) *seconds = 1 + (frames - 1) / 15;
+    return points > 0 ? points : 0;
+}
+
+static int Up_Health(void* o, void* type, int* current, int* maximum)
+{
+    hxdisplay::Health hp{};
+    if (hxdisplay::read(HexDisplay(), o, hp)) {
+        *current = hp.current;
+        *maximum = hp.maximum;
+        return hp.maximum - hp.base;
+    }
+    *current = Up_Hp(o);
+    *maximum = Up_HpMax(type);
+    return 0;
+}
+
 /* 详情行的前提: 单选, 且这个单位的小信息能全列 (加成图标不给敌方 / 中立看)。
  * 排版 (要不要给详情行留高) 与取值 (要算哪 8 个图标) 都只认这一处。 */
 static int Up_DetailTarget(void)
@@ -2155,10 +2182,9 @@ static int Up_StatBuild(void* o, void* type, UpStat* st)
     else st->pctHp = Up_MultPct(hasStrong ? s_Rules.vetArmor : 1000, amm);
     st->pctSpeed = notBld
                    ? Up_MultPct(hasFast ? s_Rules.vetSpeed : 1000, sm) : 0;
-    /* 生命: 当前 / 本型满血 (都是原值; 加成后的一行由提示框并排给出) */
-    st->hpCur = Up_Hp(o);
+    st->shield = Up_Shield(o, &st->protection);
+    st->hpDelta = Up_Health(o, type, &st->hpCur, &st->hpMax);
     if (st->hpCur < 0) st->hpCur = 0;
-    st->hpMax = *(int*)((char*)type + OFF_TYPE_STRENGTH);
     if (st->hpMax <= 0) st->hpMax = st->hpCur;
     /* 折算满血 = 满血 × 老兵护甲 × 护甲倍率; 两个 ∞ 哨兵都不写括号里的数。 */
     st->hpBoost = 0;
@@ -2384,6 +2410,8 @@ static void Up_DrawTip(unsigned char* base, int pitch, int W, int H)
     static const wchar_t k_spd[]   = { 0x901F, 0x5EA6, 0 };   /* 速度 */
     static const wchar_t k_armor[] = { 0x62A4, 0x7532, 0 };   /* 护甲 */
     static const wchar_t k_heal[]  = { 0x81EA, 0x6108, 0 };   /* 自愈 */
+    static const wchar_t k_shield[] = { 0x62A4, 0x76FE, 0 };
+    static const wchar_t k_curtain[] = { 0x94C1, 0x5E55, 0 };
     const UpStat* st = &s_Tip;
     const int basic = st->basic;
     const wchar_t* lab[UP_TIP_LINES];
@@ -2421,7 +2449,7 @@ static void Up_DrawTip(unsigned char* base, int pitch, int W, int H)
      * (多武器, 伤害还随弹头与目标护甲变), 所以只给右列的百分比。
      * 建筑同样吃 AE 的火力倍率 (老兵/精英也能给建筑 ABIL_FIREPOWER),
      * 所以建筑照画, 不像速度那样整行掐掉。基础档整行不画。 */
-    if (!basic && st->pctFire)
+    if (st->pctFire)
     {
         lab[nl] = k_fire;
         left[nl][0] = 0;
@@ -2429,23 +2457,48 @@ static void Up_DrawTip(unsigned char* base, int pitch, int W, int H)
         rightN[nl] = Up_Pct(right[nl], UP_TIP_LINE_CAP, st->pctFire);
         nl++;
     }
-    /* 生命: 左列是原值 (当前/本型满血, 满血时不写 "/满血"), 右列是护甲加成 */
+    /* 生命: 左列是实际生命和额外点数, 右列是护甲加成 */
     if (st->hpMax > 0)
     {
         lab[nl] = k_life;
         leftN[nl] = (st->hpCur < st->hpMax)
                     ? Up_NumPair(left[nl], UP_TIP_LINE_CAP, st->hpCur, st->hpMax)
                     : Up_Num(left[nl], UP_TIP_LINE_CAP, st->hpMax);
-        rightN[nl] = basic ? 0 : Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
+        if (st->hpDelta && leftN[nl] <= UP_TIP_LINE_CAP - 16) {
+            int n = leftN[nl];
+            left[nl][n++] = L' ';
+            left[nl][n++] = L'(';
+            if (st->hpDelta > 0) left[nl][n++] = L'+';
+            n += Up_Num(left[nl] + n, UP_TIP_LINE_CAP - n - 1, st->hpDelta);
+            left[nl][n++] = L')';
+            left[nl][n] = 0;
+            leftN[nl] = n;
+        }
+        rightN[nl] = Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
                                              st->pctHp, st->hpBoost, 0);
         nl++;
+    }
+    if (st->shield > 0)
+    {
+        lab[nl] = k_shield;
+        leftN[nl] = Up_Num(left[nl], UP_TIP_LINE_CAP, st->shield);
+        rightN[nl++] = 0;
+    }
+    if (st->protection > 0)
+    {
+        lab[nl] = k_curtain;
+        int count = Up_Num(left[nl], UP_TIP_LINE_CAP - 1, st->protection);
+        left[nl][count++] = L's';
+        left[nl][count] = 0;
+        leftN[nl] = count;
+        rightN[nl++] = 0;
     }
     /* 速度: 左列是 rules 的 Speed, 右列是乘过倍率的实际速度 (建筑没有这一行) */
     if (st->spdBase > 0)
     {
         lab[nl] = k_spd;
         leftN[nl] = Up_AppMilli(left[nl], UP_TIP_LINE_CAP, st->spdBase);
-        rightN[nl] = basic ? 0 : Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
+        rightN[nl] = Up_PctBoost(right[nl], UP_TIP_LINE_CAP,
                                              st->pctSpeed, st->spdMilli, 1);
         nl++;
     }
@@ -3101,12 +3154,13 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
     Up_DrawCellBg(base, pitch, W, H, x, y);
     if (!e || !e->obj || !e->type) return;
     adv = g_G->adv;
-    hp = Up_Hp(e->obj);
-    mx = Up_HpMax(e->type);
+    int seconds = 0;
+    const int shield = Up_Shield(e->obj, &seconds);
+    Up_Health(e->obj, e->type, &hp, &mx);
     if (mx <= 0) mx = 1;
     if (hp < 0) hp = 0;
     if (hp > mx) hp = mx;
-    pc = hp * 100 / mx;
+    pc = (int)((int64_t)hp * 100 / mx);
     full = Up_InfoFull(e->obj);
     level = Up_Level(e->obj);
     vet = *(float*)((char*)e->obj + OFF_TECH_VETERANCY);
@@ -3125,7 +3179,7 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
      * 再不行就由下面的守卫丢掉经验文本, 条照画, 绝不越出格子。 */
     if (bar1 + adv + bar2 + adv > UP_CELL_H) { bar1 = 4; bar2 = 3; }
 
-    if (full)
+    if (full || shield || seconds)
         by = y + (UP_CELL_H - (bar1 + adv + bar2 + adv)) / 2;
     else
         by = y + (UP_CELL_H - (bar1 + adv)) / 2;      /* 敌方(非观战): 只有条 + 血量, 竖向居中 */
@@ -3140,7 +3194,46 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
     n = Up_NumPair(t, 24, hp, mx);
     /* 4 位以上的血量 "2000/2000" 会超格宽: 放不下就只留当前值 (比例看条) */
     if (RenderLine(t, n) > UP_CELL_W - 4) n = Up_Num(t, 24, hp);
-    Up_Text(base, pitch, W, H, 0, ty, t, n, 235, 235, 235, 1, x + 2, UP_CELL_W - 4);
+    // Keep the existing HP and experience bars. Prefer a cyan suffix on
+    // the HP line. Long values use a separate line with the same font.
+    wchar_t extra[20];
+    int extraN = 0;
+    if (shield) {
+        extra[0] = L'+';
+        extraN = 1 + Up_Num(extra + 1, 19, shield);
+    } else if (seconds) {
+        extraN = Up_Num(extra, 19, seconds);
+        extra[extraN++] = L's';
+        extra[extraN] = 0;
+    }
+    if (extraN) {
+        int ew = RenderLine(extra, extraN);
+        int tw = RenderLine(t, n);
+        if (tw + 2 + ew > UP_CELL_W - 4) {
+            n = Up_Num(t, 24, hp);
+            tw = RenderLine(t, n);
+        }
+        const int cr = shield ? 38 : 193, cg = shield ? 228 : 158;
+        if (tw + 2 + ew <= UP_CELL_W - 4) {
+            int start = x + (UP_CELL_W - tw - ew - 2) / 2;
+            Up_Text(base, pitch, W, H, start, ty, t, n, 235, 235, 235, 0, 0, 0);
+            Up_Text(base, pitch, W, H, start + tw + 2, ty, extra, extraN, cr, cg, 255, 0, 0, 0);
+        } else {
+            // Two numeric rows, with the experience progress bar below.
+            const int room = UP_CELL_H - 2 - bar1 - (full ? bar2 : 0);
+            ty = by + bar1;
+            int sy = ty + (adv < room / 2 ? adv : room / 2);
+            if (sy + adv > y + UP_CELL_H - (full ? bar2 : 0))
+                sy = y + UP_CELL_H - (full ? bar2 : 0) - adv;
+            Up_Text(base, pitch, W, H, 0, ty, t, n, 235, 235, 235, 1, x + 2, UP_CELL_W - 4);
+            if (ew <= UP_CELL_W - 4)
+                Up_Text(base, pitch, W, H, 0, sy, extra, extraN, cr, cg, 255, 1, x + 2, UP_CELL_W - 4);
+            ey = y + UP_CELL_H - bar2;
+            ec = y + UP_CELL_H;
+        }
+    } else {
+        Up_Text(base, pitch, W, H, 0, ty, t, n, 235, 235, 235, 1, x + 2, UP_CELL_W - 4);
+    }
     if (!full) return;   /* 敌方(非观战): 只显示图标 + 血量 */
 
     /* 经验: 当前等级内的进度 (精英 = MAX) */

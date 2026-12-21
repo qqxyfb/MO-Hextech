@@ -540,7 +540,7 @@ static void PowerDrawBoth(void)
     /* 没有 AI 的对局: 每 30s 用引擎的聊天广播声明"非纯净版本"。放最后 —— 它内部
      * 会重入本函数 (被上面的闸挡掉), 不能让别的模块半截被打断。 */
     tSeg = Perf_Now();
-    PvpNotice_Poll();
+    // No periodic chat broadcasts in the integrated build.
     Perf_Add(PF_B_PVP, tSeg);
     }
     g_InPrepare = 0;

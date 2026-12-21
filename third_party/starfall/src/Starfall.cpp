@@ -6,6 +6,7 @@
 #include "UnitHealth.h"
 #include "Research.h"
 #include "StarfallVersion.h"
+#include "hex/starfall/HexRuntime.h"
 #include "ResearchInternal.h"
 #include "RegisteredTypes.h"
 #include <charconv>
@@ -169,22 +170,26 @@ double unitFactor(DWORD id,const std::map<DWORD,double>& bases,const std::map<DW
 }
 
 int adjustedRearmDelay(const TechnoClass* unit,int frames) {
-    if(frames<=0 || (fireRateBase.empty() && fireRateState.empty())) return frames;
-    const double rate=unitFactor(unit->UniqueID,fireRateBase,fireRateState);
-    if(rate==1.0) return frames;
-    return static_cast<int>(std::lround(std::clamp(frames/rate,1.0,static_cast<double>(INT_MAX))));
+    if(frames<=0) return frames;
+    if(!(fireRateBase.empty() && fireRateState.empty())) {
+        const double rate=unitFactor(unit->UniqueID,fireRateBase,fireRateState);
+        if(rate!=1.0) frames=static_cast<int>(std::lround(std::clamp(frames/rate,1.0,static_cast<double>(INT_MAX))));
+    }
+    return HexRuntime::adjustWeaponReload(unit,frames);
 }
 
 const InfantryClass* nativeSupportedGarrisonShooter(const TechnoClass* unit);
 
-int adjustedWeaponRange(const TechnoClass* unit,int range) {
-    if(range<=0 || (rangeBase.empty() && rangeState.empty())) return range;
-    double factor=unitFactor(unit->UniqueID,rangeBase,rangeState);
-    if(const auto occupant=nativeSupportedGarrisonShooter(unit))
-        factor*=unitFactor(occupant->UniqueID,rangeBase,rangeState);
-    if(factor==1.0) return range;
-    // Guard scans double this result using signed int arithmetic.
-    return static_cast<int>(std::lround(std::clamp(range*factor,1.0,static_cast<double>(INT_MAX/2))));
+int adjustedWeaponRange(const TechnoClass* unit,int range,const WeaponTypeClass* weapon=nullptr,int air=-1) {
+    if(range<=0) return range;
+    if(!(rangeBase.empty() && rangeState.empty())) {
+        double factor=unitFactor(unit->UniqueID,rangeBase,rangeState);
+        if(const auto occupant=nativeSupportedGarrisonShooter(unit))
+            factor*=unitFactor(occupant->UniqueID,rangeBase,rangeState);
+        if(factor!=1.0)
+            range=static_cast<int>(std::lround(std::clamp(range*factor,1.0,static_cast<double>(INT_MAX/2))));
+    }
+    return HexRuntime::adjustWeaponRange(unit,range,weapon,air);
 }
 
 // The virtual getter supplies targeting and pursuit distances. Chain the
@@ -1725,30 +1730,38 @@ void Research::ensureReady() { if(!ready) readSkills(); }
 // there so the calculation also works when Phobos adds enhanced power itself.
 constexpr int powerOutputBeforeBuilding=0x14;
 DEFINE_HOOK(0x508CB0,SF_BuildingPowerOutputBegin,6) {
-    if(!buildingPower.empty())
+    if(!buildingPower.empty() || HexRuntime::reactorBonus(R->ESI<HouseClass*>()))
         R->Stack<int>(powerOutputBeforeBuilding,R->ESI<HouseClass*>()->PowerOutput);
     return 0;
 }
 DEFINE_HOOK(0x508D07,SF_BuildingPowerOutput,7) {
-    if(buildingPower.empty()) return 0;
     auto house=R->ESI<HouseClass*>();
+    const bool reactor=HexRuntime::reactorBonus(house);
+    if(buildingPower.empty() && !reactor) return 0;
     auto building=R->EDI<BuildingClass*>();
     const int before=R->Stack<int>(powerOutputBeforeBuilding);
     // Recover the unscaled contribution even if the native addition wrapped.
     const int output=static_cast<int>(static_cast<unsigned>(house->PowerOutput)-static_cast<unsigned>(before));
-    if(output>0) house->PowerOutput=before+powerContribution(building,output,before);
+    if(output>0) {
+        const int scaled=reactor && building && building->Type && !strcmp(building->Type->ID,"NANRCT") ?
+            output+output/2 : output;
+        house->PowerOutput=before+powerContribution(building,scaled,before);
+    }
     return 0;
 }
 DEFINE_HOOK(0x508D0E,SF_BuildingPowerDrain,6) {
     auto building=R->EDI<BuildingClass*>();
-    R->EAX(powerContribution(building,R->EAX<int>(),R->ESI<HouseClass*>()->PowerDrain));
+    auto owner=R->ESI<HouseClass*>();
+    R->EAX(HexRuntime::adjustDrain(powerContribution(building,R->EAX<int>(),owner->PowerDrain),owner,building));
     return 0;
 }
 // The blackout check queries output a second time, outside the accumulation.
 DEFINE_HOOK(0x508D29,SF_BuildingPowerOutageCheck,5) {
-    if(buildingPower.empty()) return 0;
     auto building=R->EDI<BuildingClass*>();
-    R->EAX(powerContribution(building,building->GetPowerOutput(),0));
+    const bool reactor=building && building->Type && !strcmp(building->Type->ID,"NANRCT") && HexRuntime::reactorBonus(building->Owner);
+    if(buildingPower.empty() && !reactor) return 0;
+    const int output=building->GetPowerOutput();
+    R->EAX(powerContribution(building,reactor?output+output/2:output,0));
     return 0x508D2E;
 }
 void ActionSequence::executeSteps(DWORD id,const Cast& cast,const vector<Skill>& steps) {
@@ -1764,6 +1777,8 @@ DEFINE_HOOK(0x4C6CB0,SF_ActionSequenceCommand,6) {
     auto event=R->ECX<EventClass*>();
     if(Taunt::blocksOrder(*event) || Training::order(*event)) return 0x4C6CEF;
     if(event->Type==EventType::Deploy) if(auto unit=event->Deploy.Whom.As_Techno();alive(unit)) {
+        if(unit->Owner && unit->Owner->ArrayIndex==event->HouseIndex && HexRuntime::sovietDeploy(unit,true))
+            return 0x4C6CEF;
         const int skill=ActiveSkills::deploySkill(unit);
         if(skill>=0 && unit->Owner && unit->Owner->ArrayIndex==event->HouseIndex) {
             ActiveSkills::execute(event->HouseIndex,skill,unit->UniqueID,0,unit->GetMapCoords());
@@ -1781,6 +1796,14 @@ DEFINE_HOOK(0x4C6CB0,SF_ActionSequenceCommand,6) {
 
 DEFINE_HOOK(0x730D0F,SF_DeployKeyActiveSkill,6) {
     auto unit=R->ESI<TechnoClass*>();
+    if(HexRuntime::sovietDeploy(unit,false)) {
+        if(unit->Owner && unit->Owner==HouseClass::CurrentPlayer) {
+            EventClass order(unit->Owner->ArrayIndex,EventType::Deploy);
+            order.Deploy.Whom=TargetClass(unit);
+            EventClass::OutList.Add(order);
+        }
+        return 0x730D24;
+    }
     const int skill=ActiveSkills::deploySkill(unit);
     if(skill<0) return 0;
     auto owner=HouseClass::CurrentPlayer;
@@ -1804,6 +1827,7 @@ DEFINE_HOOK(0x68AD2F, SF_MapPassiveBindings, 5) {
     ActSp::Decoys::pendingMapBind=true;
     if(ready) {TypeRecipes::bindTurretTypes();TypeRecipes::bindGlobalRules();}
     mapRules=std::move(rules);
+    mapRules.erase("starfall.testlab"); // HEXCore: disable upstream test lab entry.
     ActionSequence::mapFields.clear();ActionSequence::collect(ini,ActionSequence::mapFields);
     if(ready) {ActionSequence::load();ActSp::Decoys::readRules();EquipmentRecipes::rebind();ArtSp::TipsLabel::readRules();Logistics::readRules();Training::read();}
     mapPassiveBindings.clear();mapPassengersBySize.clear();bindings.clear();
@@ -1822,10 +1846,50 @@ DEFINE_HOOK(0x68AD2F, SF_MapPassiveBindings, 5) {
     return 0;
 }
 DEFINE_HOOK(0x683549, SF_ScenarioStart, 9) {
+    GetFullPathNameA("Starfall.ini",MAX_PATH,configPath,nullptr);
+    configLog("runtime init version=" STARFALL_VERSION " config=" + string(configPath) + " assets=HEXCore.mix");
     ResearchLab::newScenario();
     reset();
     installAresMindGuards();
     ActSp::reset();
+    return 0;
+}
+
+// HEXCore R03: scenario lifecycle, pause/resume and read-only frame tracking hooks.
+// 0x683549 (SF_ScenarioStart) only fires once when ScenarioClass is constructed at process start;
+// per-scenario activation happens on StartScenario/LoadGame request plus the first SF_Frame.
+DEFINE_HOOK(0x55D360, Hex_MainLoop, 5) {
+    HexRuntime::onMainLoop();
+    return 0;
+}
+DEFINE_HOOK(0x683AB0, Hex_StartScenario, 6) {
+    HexRuntime::onStartScenarioRequest(R->ECX<const char*>(), R->EDX<bool>(), R->Stack<int>(4));
+    return 0;
+}
+DEFINE_HOOK(0x67E440, Hex_LoadGame, 7) {
+    HexRuntime::onLoadGameRequest(R->ECX<const char*>());
+    return 0;
+}
+DEFINE_HOOK(0x67CEF0, Hex_SaveGame, 7) {
+    HexRuntime::onSaveGameRequest(R->ECX<const char*>());
+    return 0;
+}
+DEFINE_HOOK(0x683EB0, Hex_PauseGame, 6) {
+    HexRuntime::onPause();
+    return 0;
+}
+DEFINE_HOOK(0x683FB0, Hex_ResumeGame, 7) {
+    HexRuntime::onResume();
+    return 0;
+}
+DEFINE_HOOK(0x711F46, Hex_ProductionPrice, 5) {
+    R->EAX(HexRuntime::adjustProductionPrice(R->EAX<int>(), R->EDI<HouseClass*>(), R->ESI<TechnoTypeClass*>()));
+    return 0;
+}
+// CCToolTip::DrawText, after the optional MOEE visibility gate and
+// before the game chooses a surface or draws text. EDX is the draw data.
+DEFINE_HOOK(0x478E40, Hex_ProductionTooltip, 5) {
+    HexRuntime::beforeTooltipDraw(R->EDX<void*>());
     return 0;
 }
 // New units (including aircraft born off-grid), and units lifted from a cell
@@ -2020,6 +2084,18 @@ DEFINE_HOOK(0x45933D,SF_TankBunkerEntered,5) {
         captureEntry(CommandBarOrders::TankBunker,R->ESI<BuildingClass*>(),R->EBP<UnitClass*>());
     return 0;
 }
+DEFINE_HOOK(0x519F71,HX_BlockEngineerCapture,6) {
+    if(HexRuntime::engineerCaptureBlocked(R->ESI<InfantryClass*>(),R->EDI<BuildingClass*>())) return 0x51A010;
+    return 0;
+}
+DEFINE_HOOK(0x519FF8,HX_BlockSpyInfiltration,6) {
+    if(HexRuntime::spyInfiltrationBlocked(R->ESI<InfantryClass*>(),R->EDI<BuildingClass*>())) return 0x51A03E;
+    return 0;
+}
+DEFINE_HOOK(0x5F6CD6,HX_BlockCrush,6) {
+    if(HexRuntime::crushBlocked(R->ECX<void*>(),R->EDI<void*>())) return 0x5F6D8C;
+    return 0;
+}
 DEFINE_HOOK(0x519F84,SF_EngineerResearchBuilding,6) {
     auto actor=R->ESI<InfantryClass*>();
     auto building=R->EDI<BuildingClass*>();
@@ -2123,6 +2199,7 @@ DEFINE_HOOK(0x55DE9A,SF_MountFinalPose,5) {
 }
 
 DEFINE_HOOK(0x55B4E1, SF_Frame, 5) {
+    HexRuntime::onFrame();
     ResearchLab::tick();
     if(ActSp::Decoys::pendingMapBind) {
         TypeRecipes::bindPlacementRules();
@@ -2178,7 +2255,8 @@ DEFINE_HOOK(0x55B4E1, SF_Frame, 5) {
     return 0;
 }
 
-DEFINE_HOOK(0x6DD8B0, SF_MapAction, 6) {
+// HEXCore: 0x6DD8B0 hook detached; HEXBridge.dll forwards to this export.
+extern "C" __declspec(dllexport) DWORD __cdecl HEXCore_OnTAction(REGISTERS* R) {
     auto action=R->ECX<TActionClass*>();
     auto kind=static_cast<int>(action->ActionKind);
     if(kind!=9600 && kind!=9601 && kind!=9602) return 0;
@@ -2270,10 +2348,21 @@ DEFINE_HOOK(0x6E944B, SF_TeamGrantPassives, 6) {
 
 #include "runtime/Savegame.inc"
 
+bool HexRuntime::garrison(void* host,const char* id) {
+    auto* building=static_cast<BuildingClass*>(host);
+    return spawnInside(InfantryTypeClass::Find(id),building->Owner,building)!=nullptr;
+}
+bool HexRuntime::warpNearby(void* unit,short x,short y,int radius) {
+    return chronoTeleport(static_cast<TechnoClass*>(unit),CellStruct{x,y},radius);
+}
 SYRINGE_HANDSHAKE(info) {
     if(!info || info->cbSize<sizeof(SyringeHandshakeInfo)) return E_INVALIDARG;
-    if(info->exeCRC!=0x54CC0A13) return E_FAIL;
+    const bool known=info->exeCRC==0x54CC0A13 || info->exeCRC==0x1B499086;
+    char detail[128];
+    _snprintf_s(detail,sizeof(detail),_TRUNCATE,"handshake version=" STARFALL_VERSION " exeCRC=0x%08X %s",static_cast<unsigned>(info->exeCRC),known?"accepted":"rejected");
+    configLog(detail);
+    if(!known) return E_FAIL;
     if(info->Message && info->cchMessage>0)
-        _snprintf_s(info->Message,info->cchMessage,_TRUNCATE,"Starfall Lab " STARFALL_VERSION);
+        _snprintf_s(info->Message,info->cchMessage,_TRUNCATE,"HEXCore " STARFALL_VERSION);
     return S_OK;
 }

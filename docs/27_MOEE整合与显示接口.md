@@ -55,19 +55,27 @@
 - `src/hex/integration/DisplayApi.h` 定义主线程同步调用的 C ABI。`HX_GetDisplayApiV1` 返回版本、结构大小、生命与工时函数指针。hx3p 在末尾追加可选耗电查询，先检查结构大小，旧核心仍能提供生命和工时。悬停只缩减建筑耗电，发电量不受影响。对象只在调用期间借用，接口不返回引擎对象。模块缺失、版本错误、无活动局或无生命池时沿用原生读数。双方不链接对方的导入库。
 - 工时由实际类型和 MOEE 原始预估帧数按同一套分类倍率换算。整合版导出 `MOEE_HexDisplayV1`，核心跳过旧版文本校正。提示仍为估算，生产暂停、资金不足和后续供电变化会影响完工时间。
 - 同一属性的新卡只需接入结算。新增展示维度需要增加通用查询并更新相应界面，不在 MOEE 中判断卡号。破坏布局的变更使用新版本入口。不得在已发布的 V1 中移动或删除字段。
-- 核心使用 MSVC x86，界面使用 MinGW i686。两个 DLL 独立编译和加载。构建脚本从固定提交解包到临时目录，只应用 `patches/moee` 下的补丁。GCC 16 的兼容补丁仅为上游生产队列函数禁用内联。上游工作树不受影响。
+- 核心使用 MSVC x86，界面使用 MinGW i686。两个 DLL 独立编译和加载。Starfall（含 YRpp）与 MOEE 源码已纳入 `third_party/` 并直接修改；`tools/build_runtime.cmd` 与 `tools/build_moee.py` 直接编译源码，不再解包临时目录或应用补丁。GCC 16 兼容改动保留在 `third_party/moee/src/sidebar/BuildQueue.cpp`（为上游生产队列函数禁用内联）。`third_party/moee/src/HexDisplay.h` 通过相对路径引用 `src/hex/integration/DisplayApi.h`。
 
-在仓库根目录准备 Starfall、YRpp 和 `repos/MOEE` 后执行以下命令。已有构建目录时选一个新名字。构建名只是输出目录名。
+在仓库根目录执行以下命令。固定输出目录为 `build/release`，每次清理重建；一键脚本只出包，不覆盖游戏目录。
 
 ```powershell
 $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
-.\tools\build_core.cmd
-.\tools\build_runtime.cmd hx3x1 integrated
-python tools/build_moee.py hx3x1
-python tools/build_moee.py hx3x1 --package-only v0.1.0-beta.4
+.\tools\make_release.cmd
 ```
 
-构建覆盖包会通过 GitHub CLI 下载固定版本的 SyringeEx 并核对 SHA256。离线构建可预先把 `Syringe-v0.1.0.4.zip` 放到对应的构建目录。
+分步构建与显式 INI 打包：
+
+```powershell
+.\tools\build_core.cmd
+.\tools\build_runtime.cmd integrated
+python tools/build_moee.py
+python tools/build_moee.py --package-only release --ini config\HEXCore.ini
+python tools/build_moee.py --package-only release-qa --ini build\release\HEXCore-qa.ini
+python tools/build_moee.py --verify-release
+```
+
+`make_release.cmd` 产出正式包 `build/release/MO-Hextech-release.zip` 与 QA 包 `build/release/MO-Hextech-release-qa.zip`，两包各 22 项，并校验包内 `MO-Hextech/SHA256SUMS` 与 `HEXCore.ini` 哈希。构建覆盖包会通过 GitHub CLI 下载固定版本的 SyringeEx 并核对 SHA256；离线时可将 `Syringe-v0.1.0.4.zip` 预置到 `build/cache/`，或用环境变量 `HEX_SYRINGE_ZIP` 指向已下载的压缩包。
 
 ## 联机测试版 v0.1.0-allied-test.3
 
@@ -81,12 +89,12 @@ python tools/build_moee.py hx3x1 --package-only v0.1.0-beta.4
 
 ## 支援栏与反向同步（foehn-13）
 
-请配套更新 HEXCore.dll 和 MOExperience.dll。MOEE 补丁 0093 通过显示接口 V1 追加的可选 support 回调读取当前费用、反向同步冷却。缓存保留原始价格，悬停提示、资金判断和图标明暗使用当次返回值。免费时隐藏费用行。旋塔迁址、猎手护甲、角斗邀请和顺风航线的一次免费布塔沿用实际扣款判定。按原价扣款后返还部分费用的其他技能仍按原价检查资金。
+请配套更新 HEXCore.dll 和 MOExperience.dll。MOEE 显示层通过显示接口 V1 追加的可选 support 回调读取当前费用、反向同步冷却。缓存保留原始价格，悬停提示、资金判断和图标明暗使用当次返回值。免费时隐藏费用行。旋塔迁址、猎手护甲、角斗邀请和顺风航线的一次免费布塔沿用实际扣款判定。按原价扣款后返还部分费用的其他技能仍按原价检查资金。
 
-持有织机直连时，在支援栏点击反向同步，再左键选区，右键取消。补丁 0094 复用纳米同步图标，上方小字入口已移除。反向同步只还原半径 2.5 格内己方的同步兵，冷却 60 秒，无有效目标不扣冷却。MOEE 仅选择本机技能槽，实际换型由 HEXCore 的同步命令执行。
+持有织机直连时，在支援栏点击反向同步，再左键选区，右键取消。支援栏复用纳米同步图标，上方小字入口已移除。反向同步只还原半径 2.5 格内己方的同步兵，冷却 60 秒，无有效目标不扣冷却。MOEE 仅选择本机技能槽，实际换型由 HEXCore 的同步命令执行。
 
 ## 来源和授权
 
 [SyringeEx 源码](https://github.com/Phobos-developers/SyringeEx/tree/7dbb780dfa7441f8d9b2ae89300540f1cf5f854e) 由 Phobos-developers 发布。随包保留上游许可和第三方声明。
 
-[MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) 由 MagicShiba 开发。本项目按项目负责人确认的作者授权进行整合和适配，固定 `v1.05.796`（`a529eeea932ac778df6b30516fe3b068926833ac`）。保留原作者署名。MO-Hextech 自有代码采用 LGPL-3.0-only。MOEE 的授权范围独立，不能从本项目许可推导其再分发权限。上游玩法运行时为 windswhisper 的 [Starfall](https://github.com/windswhisper/starfall)，版本和构建说明见仓库 `third_party/README.md`。
+[MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) 由 MagicShiba 开发。本项目按项目负责人确认的作者授权进行整合和适配，源码已纳入 `third_party/moee/` 直接维护，原始基线为 `v1.05.796`（`a529eeea932ac778df6b30516fe3b068926833ac`）。保留原作者署名。MO-Hextech 自有代码采用 LGPL-3.0-only。MOEE 的授权范围独立，不能从本项目许可推导其再分发权限。上游玩法运行时为 windswhisper 的 [Starfall](https://github.com/windswhisper/starfall)，源码位于 `third_party/starfall/`，版本和构建说明见仓库 `third_party/README.md`。

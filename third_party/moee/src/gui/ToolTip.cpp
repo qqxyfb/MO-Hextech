@@ -29,6 +29,10 @@
 #include "ScaleBar.h"
 #include "SideScroll.h"
 #include "ToolTip.h"
+#include "HexDisplay.h"
+
+// Tell HEXCore to skip its legacy formatted-text adapter.
+extern "C" __declspec(dllexport) int __cdecl MOEE_HexDisplayV1() { return 1; }
 
 #define TT_SECTION "Features"
 
@@ -161,7 +165,7 @@ static int TT_PowerOf(void* pType, int wami)
     drain = *(int*)((char*)pType + OFF_PWR_DRAIN);
     if (bonus < -100000 || bonus > 100000) return 0;
     if (drain < -100000 || drain > 100000) return 0;
-    return bonus - drain;
+    return bonus - hxdisplay::drain(HexDisplay(), drain, (void*)pType);
 }
 
 /* 无 CRT 追加: 十进制无符号 (宽字符)。 */
@@ -271,7 +275,7 @@ extern "C" __declspec(dllexport) DWORD __cdecl ToolTip_Extend(void* regs)
         if (pos + 1 < TT_BUF_N) buf[pos++] = L' ';
     }
     if (pos + 1 < TT_BUF_N) buf[pos++] = (wchar_t)ICON_TIME;
-    secs = frames / 15;
+    secs = hxdisplay::seconds(HexDisplay(), pType, frames);
     pos = TT_Append2(buf, pos, secs / 60);
     if (pos + 1 < TT_BUF_N) buf[pos++] = L':';
     pos = TT_Append2(buf, pos, secs % 60);

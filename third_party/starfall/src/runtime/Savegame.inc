@@ -726,7 +726,7 @@ bool saveState(IStream* stream) {
 }
 bool loadState(IStream* stream) {
     auto fail=[](const char* reason) {
-        std::ofstream("Starfall.log",std::ios::app)<<"Starfall: save data rejected: "<<reason<<"\n";
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: save data rejected: "<<reason<<"\n";
         return false;
     };
     if(!stream) return fail("missing stream");
@@ -1274,7 +1274,7 @@ bool loadState(IStream* stream) {
     if(header[0]>=0x53504653) for(DWORD n=r.word();r.ok && n--;) {
         DWORD id=r.word();int slot=static_cast<int>(r.word());auto name=r.str();unsigned frame=r.word();
         auto weapon=name.empty()?nullptr:WeaponTypeClass::Find(name.c_str());
-        if(!name.empty() && !weapon) std::ofstream("Starfall.log",std::ios::app)<<"Starfall: missing saved volley weapon "<<name<<", using original\n";
+        if(!name.empty() && !weapon) std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: missing saved volley weapon "<<name<<", using original\n";
         if(slot<0 || slot>1 || !restoredVolleys.emplace(id,VolleyWeapon{slot,weapon,frame}).second) r.ok=false;
     }
     decltype(passiveStacks) restoredStacks;
@@ -1826,7 +1826,7 @@ DEFINE_HOOK(0x67E67B, SF_LoadStorage, 5) {
         Research::globalIncome.initialized=true;
         Research::globalIncome.lastFrame=static_cast<unsigned>(Unsorted::CurrentFrame);
     } else {
-        std::ofstream("Starfall.log",std::ios::app)<<"Starfall: cannot open saved state, HRESULT "<<std::hex<<opened<<"\n";
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: cannot open saved state, HRESULT "<<std::hex<<opened<<"\n";
         valid=false;
     }
     if(!valid || !loadLogistics(storage) || !ActSp::load(storage) || !loadFlightState(storage) || !loadUnitOrders(storage) || !loadDecoys(storage)) {

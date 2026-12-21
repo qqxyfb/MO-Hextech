@@ -457,7 +457,8 @@ static int BQ_ProduceInTransit(void* house)
 
 /* 复刻一次点击下单 (PRODUCE 事件手工进 OutList, 见文件头)。
  * OutList 满返回 0 (下帧重试), 否则返回 1。 */
-static int BQ_FireProduce(void* house, void* type)
+// GCC 16 needs the asm clobber list isolated from the caller frame.
+__attribute__((noinline)) static int BQ_FireProduce(void* house, void* type)
 {
     unsigned count;
     unsigned next;

@@ -11,7 +11,7 @@
 
 用法
   python tools/hook_audit.py --gamemd "F:/program Flie/Mental Omega/gamemd.exe" \
-      --sf H:/agent/MO-Hextech/repos/starfall --moe H:/agent/MO-Hextech/repos/MOEE
+      --sf H:/agent/MO-Hextech/third_party/starfall --moe H:/agent/MO-Hextech/third_party/moee
 
   python tools/hook_audit.py --gamemd ... --sf ... --moe ... --csv hooks.csv
 

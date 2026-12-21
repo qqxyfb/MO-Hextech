@@ -35,6 +35,8 @@ DEFINE_HOOK(0x4235D3,SF_PassiveTintBuildingAnim,6) {
 #include "../OrdnanceHooks.inc"
 DEFINE_HOOK(0x466507,SF_ProjectileLaunchScale,6) {
     auto bullet=R->ECX<BulletClass*>();
+    HexRuntime::onLaunch(bullet->UniqueID,bullet->Owner);
+    HexRuntime::foehnProjectile(bullet);
     if(auto owner=bullet->Owner) {
         if(owner->Owner && ((ActSp::Decoys::enabled() && bullet->IsHoming()) || ActionSequence::warheadScripts.contains(bullet->WH) || ProjectileShield::configured || Piercing::enabled(bullet->Type) ||
            (bullet->Type->Inviso?EntityWalls::hasInvisoBlockers():EntityWalls::hasProjectileBlockers())))
@@ -74,10 +76,15 @@ DEFINE_HOOK(0x469D06,SF_ExplosionEnd,6) {
 // exits of BulletClass::Detonate and keep an enclosing passive impact suppressed.
 DEFINE_HOOK(0x4690BC,SF_ImpactEnter,5) {
     auto bullet=R->ECX<BulletClass*>();
+    int houseHex=HexRuntime::beginFoehnImpact(bullet,R->EBP());
+    if(houseHex>=0) passiveBulletOwners[bullet->UniqueID]=houseHex;
     auto scale=VisualScale::projectiles.find(bullet->UniqueID);
+    const int spreadHex=HexRuntime::alliedSpread(bullet,scale==VisualScale::projectiles.end()?100:scale->second);
+    HexRuntime::alliedBlast(bullet,R->Base<CoordStruct*>(8));
+    HexRuntime::onDetonation(bullet->UniqueID,R->Base<CoordStruct*>(8));
     impactCenters.emplace_back(R->EBP(),*R->Base<CoordStruct*>(8));
     beginReapplyImpact(R->EBP(),bullet->WH);
-    enterSpread(R->EBP(),bullet->WH,scale==VisualScale::projectiles.end()?100:scale->second);
+    enterSpread(R->EBP(),bullet->WH,spreadHex);
     if(passiveBullets.contains(bullet->UniqueID)) passiveDetonations.insert(R->EBP());
     return 0;
 }
@@ -100,6 +107,12 @@ DEFINE_HOOK(0x469211,SF_BulletGrantPassives,6) {
 }
 // Suspend the outer radius before Phobos and the native area logic inspect it.
 DEFINE_HOOK(0x489280,SF_AreaSpreadEnter,6) {
+    if(HexRuntime::erasedSource(R->Stack<TechnoClass*>(4))) {
+        if(auto dummy=WarheadTypeClass::Find("DummyWH")) {
+            R->EDX(0);
+            R->Stack<WarheadTypeClass*>(8,dummy);
+        }
+    }
     // Scripted projectiles and casterless queued effects retain their firing house.
     // Forward it to native area damage as well as passive grants, so ally and
     // owner filtering still works after the original killer has been removed.
@@ -112,6 +125,8 @@ DEFINE_HOOK(0x489280,SF_AreaSpreadEnter,6) {
     if(!bombImpacts.empty() && !bombImpacts.back().areaFrame) {
         auto& impact=bombImpacts.back();impact.areaFrame=R->ESP()-sizeof(DWORD);
         R->EDX(ordnanceDamage(R->EDX<int>(),impact.snapshot.firepower));
+        if(impact.bomb) HexRuntime::ivanSplash(impact.bomb,R->ECX<CoordStruct*>(),
+            R->Stack<WarheadTypeClass*>(8),R->EDX<int>());
         enterSpread(impact.areaFrame,R->Stack<WarheadTypeClass*>(8),impact.snapshot.scale);
         return 0;
     }
@@ -130,6 +145,7 @@ DEFINE_HOOK(0x48928C,SF_AreaGrantPassives,5) {
     bool bulletArea=!reapplyImpacts.empty() && reapplyImpacts.back().wh==wh &&
         reapplyImpacts.back().frame==R->Base<DWORD>(0) && R->Base<DWORD>(4)==0x469A88;
     impactCenters.emplace_back(R->EBP(),*R->ECX<CoordStruct*>());
+    if(R->Base<DWORD>(4)!=0x469A88) HexRuntime::onDirectBlast(R->Base<TechnoClass*>(8),R->ECX<CoordStruct*>(),wh);
     if(!bulletArea) beginReapplyImpact(R->EBP(),wh);
     bool scripted=ActionSequence::warheadScripts.contains(wh);
     bool grants=grantRules.contains(wh) && wh->CellSpread>0;
@@ -173,14 +189,57 @@ DEFINE_HOOK_AGAIN(0x46A2FB,SF_ImpactLeave,5)
 DEFINE_HOOK(0x46A290,SF_ImpactLeave,5) {
     auto frame=R->EBP();
     leaveImpactCenter(frame);endReapplyImpact(frame);finishExplosions(frame);leaveSpread(frame);
+    HexRuntime::endFoehnImpact(frame);
     bulletGrantImpacts.erase(frame);passiveDetonations.erase(frame);
     finishWarheadScript(frame);
     return 0;
 }
-DEFINE_HOOK(0x4665E9,SF_BulletDestroyed,10) {auto id=R->ESI<BulletClass*>()->UniqueID;ActSp::Decoys::forgetBullet(R->ESI<BulletClass*>());Piercing::forget(id);ProjectileScript::forget(id);VisualScale::projectiles.erase(id);passiveBullets.erase(id);passiveBulletOwners.erase(id);return 0;}
+DEFINE_HOOK(0x4665E9,SF_BulletDestroyed,10) {auto id=R->ESI<BulletClass*>()->UniqueID;HexRuntime::forgetProjectile(id);ActSp::Decoys::forgetBullet(R->ESI<BulletClass*>());Piercing::forget(id);ProjectileScript::forget(id);VisualScale::projectiles.erase(id);passiveBullets.erase(id);passiveBulletOwners.erase(id);return 0;}
+// WeaponType::DecloakToFire is distinct from RevealOnFire. Follow the
+// engine's "no decloak" branch only for this owner's upgraded pillbox.
+DEFINE_HOOK(0x6FCA26,HX_CamoFire,6) {
+    return HexRuntime::concealedFire(R->ESI<TechnoClass*>()) ? 0x6FCA5E : 0;
+}
+
+// Base damage has returned NowDead. Return through each class's own
+// epilogue after the native warp removal path, including building cleanup.
+DEFINE_HOOK(0x737D57,HX_PhaseUnit,7) {
+    if(R->EAX<int>()!=int(DamageState::NowDead)) return 0;
+    return HexRuntime::finishPhaseErase(R->ESI<TechnoClass*>(),R->EBX<TechnoClass*>()) ? 0x737D60 : 0;
+}
+DEFINE_HOOK(0x44242A,HX_PhaseBuilding,8) {
+    if(R->EAX<int>()!=int(DamageState::NowDead)) return 0;
+    if(!HexRuntime::finishPhaseErase(R->ESI<TechnoClass*>(),R->EBP<TechnoClass*>())) return 0;
+    R->EDI(int(DamageState::NowDead));
+    return 0x44243A;
+}
+
+// Target-side Temporal::Update. Skip whole steps, never fabricate damage.
+DEFINE_HOOK(0x71A760,HX_AuxiliaryStep,5) {
+    return HexRuntime::skipAuxiliaryStep(R->ECX<void*>()) ? 0x71AB0F : 0;
+}
+DEFINE_HOOK(0x71AAD5,HX_AuxiliaryDone,5) {
+    return HexRuntime::finishAuxiliary(R->ESI<void*>()) ? 0x71AB08 : 0;
+}
+DEFINE_HOOK(0x707B29,HX_AuxiliaryExpired,6) {
+    HexRuntime::expireAuxiliary(R->ESI<void*>(),R->EBP<void*>());
+    return 0;
+}
+DEFINE_HOOK(0x6F458D,HX_AuxiliaryRelease,6) {
+    HexRuntime::expireAuxiliary(R->ESI<void*>(),nullptr);
+    return 0;
+}
+
+// FireDeathWeapon(this, additionalDamage). Skip only the erased instance.
+DEFINE_HOOK(0x70D690,HX_ErasedDeathWeapon,5) {
+    auto source=R->ECX<TechnoClass*>();
+    return HexRuntime::erasedSource(source) || HexRuntime::suppressNuclearReactorDeath(source) ? 0x70D732 : 0;
+}
+
 void queueDeath(TechnoClass* victim,TechnoClass* killer) {
+    HexRuntime::onDestroyed(victim,killer);
     vector<string> deathSkills;
-    if(victim && interested(victim,"ondeath",&deathSkills) && reportedDeaths.insert(victim->UniqueID).second) {
+    if(victim && !HexRuntime::phaseErase(victim,killer) && interested(victim,"ondeath",&deathSkills) && reportedDeaths.insert(victim->UniqueID).second) {
         auto e=eventSnapshot("ondeath",victim,killer,killer,victim,0);
         e.snapshot=std::move(deathSkills);pending.push_back(std::move(e));
     }
@@ -249,8 +308,37 @@ DEFINE_HOOK(0x6FD1FA,SF_FixedRearmFireRate,6) {
 // InRange performs a separate calculation. EDI now holds the maximum in
 // leptons, including native bonuses. MinimumRange is checked independently.
 DEFINE_HOOK(0x6F72E3,SF_WeaponRangeCheck,6) {
-    R->EDI(adjustedWeaponRange(R->ESI<TechnoClass*>(),R->EDI<int>()));
+    // EDI already includes AirRangeBonus, height and transport modifiers.
+    // Use the same target and weapon as the native InRange call.
+    auto* target=R->Base<AbstractClass*>(0xC);
+    R->EDI(adjustedWeaponRange(R->ESI<TechnoClass*>(),R->EDI<int>(),
+        R->Base<WeaponTypeClass*>(0x10),target && target->IsInAir()?1:0));
     return 0;
+}
+
+// BuildingClass::KickOutUnit, after successful infantry Unlimbo and
+// before native rally orders. ESI is the factory, EDI the delivered foot.
+DEFINE_HOOK_AGAIN(0x44441A,HX_BarracksExit,6)
+DEFINE_HOOK_AGAIN(0x44459A,HX_BarracksExit,5)
+DEFINE_HOOK_AGAIN(0x4448CE,HX_BarracksExit,6)
+DEFINE_HOOK(0x444CA3,HX_BarracksExit,6) {
+    HexRuntime::barracksExit(R->ESI<BuildingClass*>(),R->EDI<TechnoClass*>());
+    return 0;
+}
+
+// UnitClass mouse-over returns before the normal attack event is formed.
+// Only change the action for a tracked robot. No simulation writes here.
+DEFINE_HOOK(0x73FD67,HX_GuidedCursor,5) {
+    if(!HexRuntime::guidedBeacon(R->ESI<UnitClass*>(),R->EDI<ObjectClass*>())) return 0;
+    R->EAX(static_cast<unsigned>(Action::Attack));
+    return 0x73FD72;
+}
+
+// Native range test saved the firing unit at ESP+0xC before computing distance.
+DEFINE_HOOK(0x6F737F,SF_FoehnMinimumRange,6) {
+    auto* gun=R->EDX<WeaponTypeClass*>();
+    R->ECX(HexRuntime::minimumRange(R->Stack<TechnoClass*>(0xC),gun->MinimumRange));
+    return 0x6F7385;
 }
 // Legacy garrisons fire using the building as the engine shooter. Apply the
 // current occupant's passive firepower after the native occupy damage bonus.
@@ -271,7 +359,8 @@ DEFINE_HOOK(0x6FE40B,SF_NativeGarrisonFirepower,6) {
 // the resolved mount (including alternate aircraft weapons selected by Phobos).
 DEFINE_HOOK(0x4180FF,SF_AircraftAttackRange,6) {
     auto plane=R->ESI<AircraftClass*>();
-    if(!rangeBase.contains(plane->UniqueID) && !rangeState.contains(plane->UniqueID)) return 0;
+    if(!rangeBase.contains(plane->UniqueID) && !rangeState.contains(plane->UniqueID) &&
+       !HexRuntime::hasWeaponRangeModifier(plane)) return 0;
     auto mount=R->EAX<WeaponStruct*>();
     if(!mount || !mount->WeaponType || !plane->Target) return 0;
     int slot=R->EBX<int>();
@@ -289,6 +378,7 @@ DEFINE_HOOK(0x418BAE,SF_AircraftAttackDelayRange,5) {
 // Standard units, infantry, aircraft, and the base path used by buildings.
 // EAX already contains the mount chosen by the engine (including elite FLH).
 DEFINE_HOOK(0x70E190,SF_WeaponMount,5) {
+    if(auto alt=HexRuntime::alliedMount(R->ESI<TechnoClass*>(),R->EDI<int>())) R->EAX(alt);
     if(!weaponRules.empty() || !volleyWeapons.empty()) applyMount(R,R->ESI<TechnoClass*>()->UniqueID,R->EDI<int>());
     return 0;
 }
@@ -319,6 +409,9 @@ DEFINE_HOOK(0x4527BC,SF_BuildingMountEnd,7) {
 // For a conventional primary/secondary loadout, select the remaining weapon.
 // Native fire checks still enforce range, ammunition and targeting restrictions.
 DEFINE_HOOK(0x6F3330,SF_SelectEnabledSlot,5) {
+    if(HexRuntime::airSlot(R->ECX<TechnoClass*>(),R->Stack<AbstractClass*>(4))) {
+        R->EAX(1);return 0x6F3813;
+    }
     if(weaponRules.empty() && !ActSp::Decoys::enabled()) return 0;
     auto unit=R->ECX<TechnoClass*>();
     if(ActSp::Decoys::enabled()) {
@@ -387,6 +480,7 @@ DEFINE_HOOK(0x6FCDB8,SF_MountAssignTarget,6) {
     return 0;
 }
 DEFINE_HOOK(0x6FC0B0,SF_DisabledSlotCheck,8) {
+    if(HexRuntime::frozen(R->ECX<TechnoClass*>())) {R->EAX(int(FireError::BUSY));return 0x6FC876;}
     if(UnitMount::mounted(R->Stack<AbstractClass*>(4)) || Stasis::immune(R->Stack<AbstractClass*>(4))) {R->EAX(int(FireError::ILLEGAL));return 0x6FC876;}
     if(ActSp::Decoys::enabled() && R->Stack<int>(8)==1) {
         auto mount=R->ECX<TechnoClass*>()->GetWeapon(1);
@@ -549,6 +643,59 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
     auto bullet=R->EBX<BulletClass*>();
     applyRandomShot(R->EBP(),unit,bullet);
     auto origin=R->Stack<CoordStruct>(0x44);
+    HexRuntime::prepareShot(unit,bullet);
+    const int slotHex=R->Base<int>(12);
+    const int shots=HexRuntime::extraShots(unit,slotHex);
+    const int rider=HexRuntime::gunnerSlot(unit);
+    const bool salvo=HexRuntime::duplicateSalvo(unit,bullet);
+    auto* orb=static_cast<AbstractClass*>(HexRuntime::secondaryOrb(unit,bullet));
+    if((shots || rider>=0 || salvo || orb) && bullet && bullet->Type && bullet->Target && bullet->WeaponType && unit->Owner) {
+        auto launch=[&](AbstractClass* target,WeaponTypeClass* weapon,int damage) {
+            if(!weapon || !weapon->Projectile || !weapon->Warhead) return;
+            auto extra=weapon->Projectile->CreateBullet(target,unit,damage,weapon->Warhead,weapon->Speed,weapon->Bright);
+            if(!extra) return;
+            extra->SetWeaponType(weapon);
+            extra->DamageMultiplier=bullet->DamageMultiplier;
+            extra->Range=bullet->Range;
+            extra->InheritedColor=bullet->InheritedColor;
+            if(!extra->MoveTo(origin,launchVelocity(weapon,extra->Speed,origin,target,target->GetCenterCoords())))
+                extra->UnInit();
+        };
+        if(rider>=0) {
+            auto mount=unit->GetWeapon(rider);
+            auto w=mount?mount->WeaponType:nullptr;
+            if(w && w->Projectile && w->Warhead && w->Damage && !w->Warhead->Temporal &&
+               (w->Damage>0)==(bullet->Health>0) && (bullet->Target->IsInAir()?w->Projectile->AA:w->Projectile->AG) &&
+               unit->IsCloseEnough(bullet->Target,rider))
+                launch(bullet->Target,w,w->Damage/2);
+        }
+        if(orb) launch(orb,bullet->WeaponType,HexRuntime::secondaryDamage(unit,bullet));
+        if(salvo) launch(bullet->Target,bullet->WeaponType,bullet->Health);
+        if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
+        else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);
+        else if(shots<0) {
+            auto mount=unit->GetWeapon(shots==-2?1:0);
+            if(mount && mount->WeaponType && unit->IsCloseEnough(bullet->Target,shots==-2?1:0))
+                launch(bullet->Target,mount->WeaponType,mount->WeaponType->Damage);
+        } else if(bullet->Type->AA && bullet->Health>0) {
+            vector<TechnoClass*> targets;
+            for(auto other:TechnoClass::Array) {
+                if(!alive(other) || !other->Owner || other->InLimbo || !other->IsOnMap ||
+                   other==bullet->Target || !other->IsInAir() || unit->Owner==other->Owner ||
+                   unit->Owner->IsAlliedWith(other->Owner) || other->Owner->IsAlliedWith(unit->Owner) ||
+                   !other->GetTechnoType()->LegalTarget || !unit->IsCloseEnough(other,slotHex)) continue;
+                auto error=unit->GetFireError(other,slotHex,false);
+                if(error==FireError::OK || error==FireError::FACING || error==FireError::ROTATING || error==FireError::REARM)
+                    targets.push_back(other);
+            }
+            std::sort(targets.begin(),targets.end(),[unit](auto a,auto b){
+                int x=unit->DistanceFrom(a),y=unit->DistanceFrom(b);
+                return x!=y?x<y:a->UniqueID<b->UniqueID;
+            });
+            for(int i=0;i<shots && i<int(targets.size());++i)
+                launch(targets[i],bullet->WeaponType,!strcmp(unit->GetTechnoType()->ID,"SENT")?bullet->Health:bullet->Health/2);
+        }
+    }
     auto tracer=ArtSp::Tracers::onShot(unit->UniqueID,bullet?bullet->WeaponType:nullptr,bullet,origin,Unsorted::CurrentFrame);
     ArtSp::ContinuousBeam::takeExtras(R->EBP());
     if(anyMultiShot && !applyingDamage && passiveDetonations.empty()) {
@@ -581,6 +728,7 @@ DEFINE_HOOK(0x6FF4D2,SF_ContinuousBeam,8) {
 }
 DEFINE_HOOK(0x6FF660,SF_ShotCommitted,6) {
     auto firer=R->ESI<TechnoClass*>();
+    HexRuntime::shotCommitted(firer);
     if(auto roll=pendingShotRearm.extract(R->EBP());!roll.empty()) {
         const int original=firer->RearmTimer.GetTimeLeft();
         if(original>0) {
@@ -613,6 +761,7 @@ void buildingProduced(TechnoClass* unit) {
     if(alive(unit) && unit->IsOnMap && !unit->InLimbo && unit->WhatAmI()==AbstractType::Building &&
        BuildingSpawn::supported(static_cast<BuildingClass*>(unit)->Type)) {
         EntityWalls::built(static_cast<BuildingClass*>(unit));
+        HexRuntime::onBuildingProduced(unit);
         capture("onbuilt",unit,nullptr,unit,unit,0);
     }
 }
@@ -651,7 +800,7 @@ DEFINE_HOOK(0x701CC2,SF_DamageWarheadOwner,6) {
 // Preserve the original sign before Phobos and native damage adjustments.
 // The entry stack address distinguishes nested damage calls.
 DEFINE_HOOK(0x701900,SF_DamageInput,6) {
-    if(anyBeforeDealDamage || anyBeforeTakeDamage) {
+    if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive()) {
         auto amount=R->Stack<int*>(4);
         incomingDamage[R->ESP()]={R->ECX<TechnoClass*>(),amount,!amount || *amount<=0};
     }
@@ -691,7 +840,7 @@ DEFINE_HOOK(0x5F546A,SF_NativeHealMaxHealth,5) {
 DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
     auto object=R->ESI<ObjectClass*>();
     auto amount=R->EDI<int*>();
-    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage;
+    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive();
     bool nonpositiveInput=false;
     if(enabled && R->Stack<DWORD>(0x24)==0x701DFD) {
         auto found=incomingDamage.find(R->ESP()+0x108);
@@ -707,7 +856,7 @@ DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
             static_cast<TechnoClass*>(source) : nullptr;
         auto victim=static_cast<TechnoClass*>(object);
         if(alive(victim)) {
-            int damage=*amount;
+            int damage=HexRuntime::adjustDamage(*amount,attacker,victim,R->Stack<WarheadTypeClass*>(0x30));
             if(anyBeforeDealDamage && alive(attacker))
                 damage=adjustPendingDamage("onbeforedealdamage",attacker,victim,attacker,victim,damage);
             if(anyBeforeTakeDamage && damage>0)
@@ -746,6 +895,8 @@ DEFINE_HOOK(0x701DFF, SF_AfterDamage, 7) {
     auto victim=R->ESI<TechnoClass*>(), attacker=R->Stack<TechnoClass*>(0xD4);
     int damage=i->second-std::max(UnitHealth::current(victim),0);
     healthBefore.erase(i);
+    if(damage>0) HexRuntime::onCombat(victim,attacker);
+    if(damage<0) HexRuntime::onHealed(victim,-damage);
     // Some engine attacks deliver damage directly without detonating a bullet.
     if(damage!=0 && !grantRules.empty()) {
         auto wh=R->Stack<WarheadTypeClass*>(0xD0);

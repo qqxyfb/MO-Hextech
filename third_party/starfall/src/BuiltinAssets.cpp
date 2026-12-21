@@ -4,7 +4,7 @@
 
 namespace {
 std::vector<unsigned char> readBuiltin(std::uint32_t id,std::size_t limit) {
-    std::ifstream file("Starfall.mix",std::ios::binary | std::ios::ate);
+    std::ifstream file("HEXCore.mix",std::ios::binary | std::ios::ate);
     const std::streamoff size=file.tellg();
     if(size<10) return {};
     file.seekg(0);
@@ -33,7 +33,7 @@ std::vector<unsigned char> Resources::builtinBytes(int resource,std::size_t limi
         auto data=readBuiltin(Builtin::mixId(asset.name()),limit);
         if(data.empty()) {
             static const bool reported=[] {
-                std::ofstream("Starfall.log",std::ios::app)<<"Starfall: missing or incomplete Starfall.mix; install it beside gamemd.exe.\n";
+                std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: missing or incomplete HEXCore.mix; install it beside gamemd.exe.\n";
                 return true;
             }();
         }

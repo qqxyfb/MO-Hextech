@@ -57,12 +57,5 @@ g++ -shared -o dist\MOExperience.dll %OBJS% obj\icons.res.o ^
   -Wl,--enable-stdcall-fixup -Wl,--no-insert-timestamp -Wl,--entry,_DllMain@12 -Wl,-Map=obj\MOExperience.map
 if errorlevel 1 exit /b 1
 
-copy /Y dist\MOExperience.dll ..\MOExperience.dll >nul
-if errorlevel 1 (
-  echo [build] ERROR: cannot copy to ..\MOExperience.dll - is the game running?
-  exit /b 1
-)
-rem Hooks are embedded in .syhks00 now (no .inj needed, like AutoLoadDev).
-rem A stale game-dir .inj would declare every hook twice, so remove it.
-if exist ..\MOExperience.dll.inj del ..\MOExperience.dll.inj >nul
+rem Deployment is handled by tools\build_moee.py; never copy outside third_party.
 echo [build] ok

@@ -66,7 +66,7 @@ struct ConfigFormula {
     void report() const {
         if(reported) return;
         reported=true;
-        std::ofstream("Starfall.log",std::ios::app)<<"Starfall: skipped invalid formula result: "<<label<<"\n";
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: skipped invalid formula result: "<<label<<"\n";
     }
 };
 struct TooltipSegment {
