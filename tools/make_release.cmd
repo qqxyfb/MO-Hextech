@@ -12,12 +12,7 @@ if not exist "third_party\starfall\src\Starfall.cpp" (echo [deps] third_party\st
 if not exist "third_party\starfall\references\Phobos\YRpp\TechnoClass.h" (echo [deps] YRpp headers missing & goto fail)
 if not exist "third_party\moee\build-full.bat" (echo [deps] third_party\moee missing & goto fail)
 if not exist "src\hex\starfall\HexRuntime.cpp" (echo [deps] src\hex missing & goto fail)
-set "LOCATOR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if not defined HEX_VS_ROOT if exist "%LOCATOR%" for /f "usebackq delims=" %%v in (`"%LOCATOR%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "HEX_VS_ROOT=%%v"
-if not exist "%HEX_VS_ROOT%\VC\Auxiliary\Build\vcvars32.bat" (
-    echo [deps] MSVC x86 not found; set HEX_VS_ROOT to a Visual Studio installation with x86 tools
-    goto fail
-)
+call "%ROOT%\tools\setup_msvc.cmd" || goto fail
 if not defined MOE_MINGW if exist "%USERPROFILE%\.h3caiwork\binaries\mingw-i686\mingw32\bin\g++.exe" set "MOE_MINGW=%USERPROFILE%\.h3caiwork\binaries\mingw-i686\mingw32\bin"
 if not defined MOE_MINGW if exist "C:\Tools\msys64\mingw32\bin\g++.exe" set "MOE_MINGW=C:\Tools\msys64\mingw32\bin"
 if not defined MOE_MINGW (
@@ -57,10 +52,15 @@ if not exist "%RELEASE%\MO-Hextech.zip" (echo [verify] missing MO-Hextech.zip & 
 echo   %RELEASE%\MO-Hextech.zip
 type "%RELEASE%\SHA256SUMS.txt"
 echo [ok] output: %RELEASE%
+echo.
+echo Build finished. Review the output above; this window stays open.
 popd
+pause
 exit /b 0
 
 :fail
-echo [fail] build failed
+echo.
+echo [fail] build failed. Review the messages above; this window stays open.
 popd
+pause
 exit /b 1

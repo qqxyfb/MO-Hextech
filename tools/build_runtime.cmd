@@ -29,13 +29,7 @@ if not exist "%ROOT%\src\hex\starfall\HexRuntime.cpp" (
 )
 
 echo [2/6] locating MSVC x86 toolchain
-set "LOCATOR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if not defined HEX_VS_ROOT if exist "%LOCATOR%" for /f "usebackq delims=" %%v in (`"%LOCATOR%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "HEX_VS_ROOT=%%v"
-if not exist "%HEX_VS_ROOT%\VC\Auxiliary\Build\vcvars32.bat" (
-    echo [toolchain] set HEX_VS_ROOT to a Visual Studio installation with x86 tools
-    goto fail
-)
-call "%HEX_VS_ROOT%\VC\Auxiliary\Build\vcvars32.bat" >nul || (echo [toolchain] vcvars32 failed & goto fail)
+call "%ROOT%\tools\setup_msvc.cmd" || goto fail
 
 echo [3/6] preparing clean output tree
 if not exist "%LOGS%" mkdir "%LOGS%" || goto fail
@@ -70,11 +64,11 @@ xcopy /I /Y "%ROOT%\assets\audio\*.wav" "%ART%\MO-Hextech\Audio\" >nul || goto f
 
 echo [6/6] checking PE and collecting artifact manifest
 dumpbin /headers "%ART%\HEXCore.dll" > "%LOGS%\integrated-headers.txt" || goto fail
-findstr /i "14C machine" "%LOGS%\integrated-headers.txt" >nul || (echo [verify] HEXCore.dll is not x86 & goto fail)
-findstr /i "machine subsystem" "%LOGS%\integrated-headers.txt" > "%LOGS%\integrated-pe.txt"
+type "%LOGS%\integrated-headers.txt" | findstr /i "14C machine" >nul || (echo [verify] HEXCore.dll is not x86 & goto fail)
+type "%LOGS%\integrated-headers.txt" | findstr /i "machine subsystem" > "%LOGS%\integrated-pe.txt"
 dumpbin /dependents "%ART%\HEXCore.dll" > "%OUT%\artifacts\integrated-dependents.txt" || goto fail
 dumpbin /exports "%ART%\HEXCore.dll" > "%OUT%\artifacts\integrated-exports.txt" || goto fail
-findstr /m /c:"HX_GetDisplayApiV1" "%OUT%\artifacts\integrated-exports.txt" >nul || (echo [verify] HX_GetDisplayApiV1 export missing & goto fail)
+type "%OUT%\artifacts\integrated-exports.txt" | findstr /c:"HX_GetDisplayApiV1" >nul || (echo [verify] HX_GetDisplayApiV1 export missing & goto fail)
 set "MANIFEST=%OUT%\manifest.txt"
 > "%MANIFEST%" echo MO-Hextech runtime build manifest
 >> "%MANIFEST%" echo starfall_base=661d1847a101a5b42f8a65a8e11c774df09e6afd

@@ -30,6 +30,8 @@ AUDIO_FILES = ("appear_all", "appear_notify", "select_common", "select_rare", "s
 # original MO launcher intact by installing the verified build separately.
 LAUNCHER_VERSION = "v0.1.0.4"
 LAUNCHER_ZIP = "Syringe-" + LAUNCHER_VERSION + ".zip"
+LAUNCHER_URL = ("https://github.com/Phobos-developers/SyringeEx/releases/download/"
+                + LAUNCHER_VERSION + "/" + LAUNCHER_ZIP)
 LAUNCHER_HASH = "0cbc8723c7f0c6ba0c91bf6f0cd6945f6afe533b7a60c0c09c625c10bb2d9f88"
 LAUNCHER_EXE_HASH = "cda64be81b86d99ebefa4fe21b54bf71158f639f9f4baa9b3c92d9de5f22b972"
 
@@ -71,7 +73,7 @@ def build(compiler=None):
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     if not dll.is_file() or dll.stat().st_mtime_ns == before:
         raise ValueError("MOEE build did not produce a fresh MOExperience.dll")
-    info = subprocess.check_output([compiler / "objdump.exe", "-p", str(dll)])
+    info = subprocess.check_output([compiler / "objdump.exe", "-p", "dist/MOExperience.dll"], cwd=MOEE_SRC)
     (RELEASE / "logs" / "moee-pe.txt").write_bytes(info)
     if not all(token in info for token in (b"pei-i386", b"MOEE_HexDisplayV1", b"SyringeHandshake")):
         raise ValueError("MOEE ABI check failed")
@@ -98,21 +100,33 @@ def launcher_files(out):
     if not archive.exists():
         preset = []
         if os.environ.get("HEX_SYRINGE_ZIP"):
-            preset.append(Path(os.environ["HEX_SYRINGE_ZIP"]))
+            preset_path = Path(os.environ["HEX_SYRINGE_ZIP"])
+            if not preset_path.is_file():
+                raise ValueError("HEX_SYRINGE_ZIP points to a missing file: " + str(preset_path))
+            preset.append(preset_path)
         preset.append(ROOT / "build" / "cache" / LAUNCHER_ZIP)
         for candidate in preset:
             if candidate.is_file():
                 shutil.copyfile(candidate, archive)
                 break
     if not archive.exists():
+        print("Downloading SyringeEx " + LAUNCHER_VERSION + " (first build only)...")
         with tempfile.TemporaryDirectory(dir=out) as temp:
             candidate = Path(temp) / LAUNCHER_ZIP
-            subprocess.run(["gh", "release", "download", LAUNCHER_VERSION, "--repo",
-                            "Phobos-developers/SyringeEx", "--pattern", LAUNCHER_ZIP,
-                            "--output", str(candidate)], check=True)
+            try:
+                subprocess.run(["gh", "release", "download", LAUNCHER_VERSION, "--repo",
+                                "Phobos-developers/SyringeEx", "--pattern", LAUNCHER_ZIP,
+                                "--output", str(candidate)], check=True, timeout=180)
+            except subprocess.TimeoutExpired:
+                raise ValueError("SyringeEx download timed out. Download " + LAUNCHER_ZIP +
+                                 " manually from " + LAUNCHER_URL + ", then place it in build/cache/"
+                                 " or set HEX_SYRINGE_ZIP to its path")
             if sha256_file(candidate) != LAUNCHER_HASH:
                 raise ValueError("Unexpected SyringeEx download")
             candidate.replace(archive)
+            cache = ROOT / "build" / "cache"
+            cache.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(archive, cache / LAUNCHER_ZIP)
     if sha256_file(archive) != LAUNCHER_HASH:
         raise ValueError("SyringeEx archive checksum mismatch: " + str(archive))
     with zipfile.ZipFile(archive) as upstream:
