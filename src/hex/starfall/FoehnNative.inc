@@ -8,6 +8,10 @@ static int supportAmount(const SuperWeaponTypeClass* type,HouseClass* owner,int 
     if(!type || !owner || gState!=State::Active || amount>=0) return amount;
     const int h=seatOf(owner);
     if(h<0 || h>=8) return amount;
+    if(gDriver && std::string_view(type->ID)=="DisruptorSpecial" && alliedSeats[h].has("HX_USR_ANTI_01")) {
+        const int bp=gDriver->current().queryPower(hex::House(h),type->ID).priceBP;
+        return int(std::int64_t(amount)*std::max(4000,bp)/10000);
+    }
     return hex::foehn::powerAmount(type->ID,amount,alliedSeats[h],foehnHouses[h].freeSpin && !foehnHouses[h].spinSpent);
 }
 static int __fastcall nativePowerAmount(const BYTE* ext,HouseClass* owner) {
@@ -143,36 +147,43 @@ static __declspec(naked) void previewRead() {
         ret
     }
 }
-static bool installFoehnNative() {
-    static bool installed=false;
-    if(installed) return true;
-    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ares.dll"));
-    if(!base) return false;
-    auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if(dos->e_magic!=IMAGE_DOS_SIGNATURE) return false;
-    auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
-    if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.TimeDateStamp!=0x5fc37ef6 ||
-       nt->OptionalHeader.SizeOfImage!=0xda000) return false;
-    struct Site {
-        BYTE* address;
-        void (*read)();
-        BYTE original[7];
-        int size=6;
-    };
-    const Site sites[]={
-        {base+0x34e29,priceSidebar,{0x8b,0xae,0xa0,1,0,0}},
-        {base+0x34f23,priceGrey,{0x8b,0xb7,0xa0,1,0,0}},
-        {base+0x34f97,priceTip,{0x83,0xbf,0xa0,1,0,0,0},7},
-        {base+0x352b3,priceClick,{0x8b,0x83,0xa0,1,0,0}},
-        {base+0x382f2,priceAI,{0x8b,0xbe,0xa0,1,0,0}},
-        {base+0x32fdf,priceCommit,{0x8b,0x83,0xa0,1,0,0}},
-        {base+0x4332f,bountyCommit,{0x8b,0xa8,0xfc,2,0,0}},
-        {base+0x6d613,inhibitorRead,{0x8b,0xbf,0xe8,3,0,0}},
-        {reinterpret_cast<BYTE*>(0x6dc1c6),previewRead,{0xd9,0x87,0xf8,0,0,0}}
-    };
+// Ares tests ProtectedDriver after rejecting iron curtain, organic and
+// non-vehicle targets. Change that single comparison for this impact only.
+static bool __fastcall breachDriver(TechnoClass* u) {
+    if(gState!=State::Active || sovietBursts.empty() || !u || u->WhatAmI()!=AbstractType::Unit) return false;
+    const int h=sovietBursts.back().sniper;
+    auto* type=u->GetTechnoType();
+    return h>=0 && type && opponents(gHouses[h],u->Owner) && !u->IsIronCurtained() &&
+        hex::soviet::tierTwoDriver(type->TechLevel,type->ID);
+}
+static __declspec(naked) void driverProtection() {
+    __asm {
+        pushad
+        mov ecx,esi
+        call breachDriver
+        test al,al
+        jz original
+        cmp al,al
+        popad
+        ret
+    original:
+        mov ecx,[esp+24]
+        cmp byte ptr [ecx+163h],0
+        popad
+        ret
+    }
+}
+struct Site {
+    BYTE* address;
+    void (*read)();
+    BYTE original[8];
+    int size=6;
+};
+template<size_t N>
+static bool installNativeSites(const Site (&sites)[N]) {
     // No partial installs on a different build or an occupied hook.
     for(const auto& site:sites) if(std::memcmp(site.address,site.original,site.size)) {
-        log("Foehn: native site mismatch index="+std::to_string(&site-sites));
+        log("Ares: native site mismatch index="+std::to_string(&site-sites));
         return false;
     }
     auto write=[](const Site& site,const BYTE* bytes) {
@@ -184,7 +195,7 @@ static bool installFoehnNative() {
         return true;
     };
     for(const auto& site:sites) {
-        BYTE code[]={0xe8,0,0,0,0,0x90,0x90};
+        BYTE code[]={0xe8,0,0,0,0,0x90,0x90,0x90};
         const auto delta=reinterpret_cast<std::uintptr_t>(site.read)-reinterpret_cast<std::uintptr_t>(site.address+5);
         static_assert(sizeof(delta)==4);
         std::memcpy(code+1,&delta,4);
@@ -193,6 +204,50 @@ static bool installFoehnNative() {
             return false;
         }
     }
+    return true;
+}
+static bool prepareAres() {
+    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ares.dll"));
+    if(!base) return false;
+    auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE) return false;
+    auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.TimeDateStamp!=0x5fc37ef6 ||
+       nt->OptionalHeader.SizeOfImage!=0xda000) return false;
+    aresBase=base;
+    return true;
+}
+static bool installSiloNative() {
+    static bool installed=false;
+    if(installed) return true;
+    const Site sites[]={
+        {aresBase+0x73080,requireSilo,{0x80,0x7f,0x6d,0,0x8b,0x44,0x24,0x24},8},
+        {aresBase+0x730da,reinterpret_cast<void(*)()>(siloPredicate),{0xe8,0x41,0xa9,0xff,0xff},5}
+    };
+    return installed=installNativeSites(sites);
+}
+static bool installDriverNative() {
+    static bool installed=false;
+    if(installed) return true;
+    const Site sites[]={{aresBase+0x435d0,driverProtection,{0x38,0x81,0x63,1,0,0}}};
+    return installed=installNativeSites(sites);
+}
+static bool installFoehnNative() {
+    static bool installed=false;
+    if(installed) return true;
+    auto* base=aresBase;
+    const Site sites[]={
+        {base+0x34e29,priceSidebar,{0x8b,0xae,0xa0,1,0,0}},
+        {base+0x34f23,priceGrey,{0x8b,0xb7,0xa0,1,0,0}},
+        {base+0x34f97,priceTip,{0x83,0xbf,0xa0,1,0,0,0},7},
+        {base+0x352b3,priceClick,{0x8b,0x83,0xa0,1,0,0}},
+        {base+0x382f2,priceAI,{0x8b,0xbe,0xa0,1,0,0}},
+        {base+0x32fdf,priceCommit,{0x8b,0x83,0xa0,1,0,0}},
+        {base+0x4332f,bountyCommit,{0x8b,0xa8,0xfc,2,0,0}},
+        {base+0x6d613,inhibitorRead,{0x8b,0xbf,0xe8,3,0,0}},
+        {reinterpret_cast<BYTE*>(0x6dc1c6),previewRead,{0xd9,0x87,0xf8,0,0,0}}
+    };
+    if(!installNativeSites(sites)) return false;
     installed=true;
     log("Foehn: Ares 3.0 native costs, bounty, jammer and preview active");
     return true;

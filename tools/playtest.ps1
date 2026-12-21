@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Both','Hex','Moee')] [string]$Mode='Both',
     [ValidateSet('Focus','Full','Training','Health','Upgrade','Salvage','Factory','Combat','Industry','Economy','Supply','Tech','Flight','License','March')] [string]$Pool='Focus',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='hx3x1',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string]$Build='release',
     [switch]$Defense90,
     [switch]$PrepareOnly,
     [string]$Review
@@ -14,7 +14,7 @@ $replay=Join-Path $root 'build\hex\hex_tests.exe'
 function Start-IsolatedSession {
     if (!(Test-Path -LiteralPath "$qa\.hex-isolated") -or
         ((Get-Item -LiteralPath $qa).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'An isolated game copy with .hex-isolated is required. See docs/25.'
+        throw 'An isolated game copy with .hex-isolated is required. See docs/20_项目架构说明.md.'
     }
     if (Get-Process -Name gamemd,SyringeEx -ErrorAction SilentlyContinue) { throw 'Close the previous match first.' }
     $modules='-i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll'

@@ -1,0 +1,7 @@
+src/hex/core/CardSession.cpp
+src/hex/catalog/Catalog.cpp
+src/hex/acquisition/Acquisition.cpp
+src/hex/draft/Draft.cpp
+src/hex/effects/Effects.cpp
+src/hex/save/SaveCodec.cpp
+src/hex/world/FactsTracker.cpp

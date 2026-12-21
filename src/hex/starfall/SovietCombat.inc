@@ -78,6 +78,9 @@ static void syncNuwaRings() {
     nuwaRings.swap(live);
 }
 static void clearSoviet() {
+    sovietRounds.clear();
+    sovietBursts.clear();
+    fallout.clear();
     nuwaRings.clear();
     sovietZones.clear();
     sovietDrops.clear();
@@ -93,6 +96,8 @@ static void sovietZone(int h,CellStruct pos,SovietZone::Kind kind,int radius,int
 static bool sovietEMP(TechnoClass* t,int duration) {
     if(!usable(t) || t->IsIronCurtained() || t->IsInAir() || duration<=0) return false;
     const auto& a=alliedFor(t->Owner);
+    if(std::string_view(t->GetTechnoType()->ID)=="VOLKOV" && a.has("HX_USR_VOLK_03"))
+        duration=hex::soviet::empTime(duration,0,gCatalog->at("HX_USR_VOLK_03").base.v3);
     if(std::string_view(t->GetTechnoType()->ID)=="CTNK" && a.has("HX_CN_QILIN_01")) return false;
     auto& m=gUnitMods[t->UniqueID].soviet;
     if(!t->Deactivated) t->Deactivate();
@@ -121,7 +126,9 @@ static void shieldArea(int seat,CellStruct pos,bool death) {
     auto* owner=gHouses[seat];
     const bool wide=!death && a.has("HX_S_IRON_02");
     const bool infantry=!death && a.has("HX_S_IRON_03"), fast=!death && a.has("HX_S_IRON_04");
-    const int duration=death?45:hex::soviet::ironFrames(a.has("HX_S_IRON_01"),infantry || fast);
+    const bool coordinated=a.has("HX_S_IRON_01");
+    const int duration=death?45:hex::soviet::ironFrames(coordinated,infantry || fast,
+        coordinated?gCatalog->at("HX_S_IRON_01").power.durationBP:10000);
     if(death) cardFlash(pos,"IRONBLST",30);
     for(auto* t:TechnoClass::Array) {
         if(!usable(t) || t->IsInAir() || (t->Owner!=owner && !owner->IsAlliedWith(t->Owner))) continue;
@@ -130,6 +137,10 @@ static void shieldArea(int seat,CellStruct pos,bool death) {
         auto p=t->GetMapCoords();
         if(!hex::soviet::ironArea(p.X-pos.X,p.Y-pos.Y,wide)) continue;
         if(t->IronCurtainTimer.GetTimeLeft()<duration) t->IronCurtainTimer.Start(duration);
+        if(!death && coordinated) {
+            auto& until=gUnitMods[t->UniqueID].soviet.gravityShield;
+            until=std::max(until,gDriver->current().frame()+duration);
+        }
         if(fast) gUnitMods[t->UniqueID].soviet.ironSpeed=gDriver->current().frame()+duration;
     }
 }
@@ -138,7 +149,8 @@ static void sovietPower(int h,std::string_view id,CellStruct pos,const std::set<
     auto* owner=gHouses[h];
     const auto& a=alliedSeats[h];
     const int refund=hex::soviet::supportPrice(id)*(10000-price)/10000;
-    if(refund>0) owner->GiveMoney(refund);
+    // Disruptor price already went through the native affordability/commit hook.
+    if(refund>0 && !(id=="DisruptorSpecial" && a.has("HX_USR_ANTI_01"))) owner->GiveMoney(refund);
     if(id=="IronCurtainSpecial" && (a.has("HX_S_IRON_01") || a.has("HX_S_IRON_02") ||
         a.has("HX_S_IRON_03") || a.has("HX_S_IRON_04"))) shieldArea(h,pos,false);
     if(id=="EMPulsSpecial" && a.has("HX_CN_EMP_02"))
@@ -267,6 +279,8 @@ static void sovietDeliver(SovietDrop& drop) {
     }
 }
 static void sovietTick(hex::Frame now) {
+    advanceSovietRounds();
+    falloutTick(now);
     syncNuwaRings();
     if(!yunBursts.empty()) {
         auto bursts=std::move(yunBursts);yunBursts.clear();
@@ -368,6 +382,53 @@ static void sovietTick(hex::Frame now) {
 static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats,UnitMods& state,hex::Frame now) {
     auto& m=state.soviet;
     const auto& a=alliedSeats[h];
+    if(m.gravityShield && !u->IsIronCurtained()) m.gravityShield=0;
+    if(id=="VOLKOV") {
+        if(a.has("HX_USR_VOLK_03"))
+            u->EMPLockRemaining=hex::soviet::empTime(u->EMPLockRemaining,m.previousEMP,gCatalog->at("HX_USR_VOLK_03").base.v3);
+        m.previousEMP=u->EMPLockRemaining;
+    }
+    if(id=="MORALES") {
+        if(a.has("HX_LC_MORA_03")) {
+            const auto& p=gCatalog->at("HX_LC_MORA_03").base;
+            m.magazine.sync(u->Ammo,std::clamp(p.v1,1,8));
+            u->Ammo=m.magazine.rounds;
+            if(u->Ammo>0) u->ReloadTimer.Stop();
+            if(auto* strike=u->Airstrike) {
+                if(!m.migNormal) {
+                    m.migNormal=strike->AirstrikeRechargeTime;
+                    m.migElite=strike->EliteAirstrikeRechargeTime;
+                }
+                const int rate=std::clamp(p.v2,1,8);
+                strike->AirstrikeRechargeTime=(m.migNormal+rate-1)/rate;
+                strike->EliteAirstrikeRechargeTime=(m.migElite+rate-1)/rate;
+            }
+        } else if(m.magazine.active) {
+            if(u->Airstrike && m.migNormal) {
+                u->Airstrike->AirstrikeRechargeTime=m.migNormal;
+                u->Airstrike->EliteAirstrikeRechargeTime=m.migElite;
+            }
+            u->Ammo=std::min(1,u->Ammo);
+            m.magazine={};m.migNormal=0;m.rifleShot=false;
+        }
+    }
+    if(hex::soviet::apc(id)) {
+        const bool open=a.has("HX_S_APC_03");
+        if(open || m.open) {
+            int left=u->Passengers.NumPassengers;
+            for(auto* p=u->Passengers.FirstPassenger;p && left-->0;p=static_cast<FootClass*>(p->NextObject)) {
+                if(p->Transporter!=u) continue;
+                if(open) {
+                    if(!p->InOpenToppedTransport) u->EnteredOpenTopped(p);
+                    p->SetLocation(u->GetCenterCoords());
+                } else if(p->InOpenToppedTransport && !u->GetTechnoType()->OpenTopped) {
+                    u->ExitedOpenTopped(p);
+                    LogicClass::Instance.RemoveObject(p);
+                }
+            }
+        }
+        m.open=open;
+    }
     if(m.yunCap && now>=m.yunImpact) {
         if(u->EMPLockRemaining>unsigned(m.yunCap) && u->EMPLockRemaining<=360)
             u->EMPLockRemaining=m.yunCap;
@@ -382,6 +443,7 @@ static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stat
         m.disabled=false;m.forcedEMP=0;
     }
     if(!usable(u)) return;
+    if(m.raid && id=="WASTE") raidApproach(static_cast<AircraftClass*>(u),m);
     // The attacker is in limbo while attached. Sample the live victim instead.
     if(u->WhatAmI()==AbstractType::Unit) {
         auto* dog=static_cast<FootClass*>(u)->ParasiteEatingMe;

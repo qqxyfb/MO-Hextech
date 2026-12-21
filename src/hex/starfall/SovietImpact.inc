@@ -18,6 +18,40 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
     if(target && m.overload>gDriver->current().frame() && m.magneticSeat>=0 &&
        alliedSeats[m.magneticSeat].has("HX_USR_MAG_01")) sovietEMP(target,15);
     if(a.cards.empty()) return;
+    if(id=="MORALES" && (w=="SuperSniper" || w=="SuperSniperE") && a.has("HX_LC_MORA_04")) {
+        const auto& p=gCatalog->at("HX_LC_MORA_04").base;
+        // The instant sniper projectile may have an empty SourceCoords.
+        const auto start=u->GetMapCoords();
+        hex::soviet::fireLine(start.X,start.Y,center.X,center.Y,[&](int x,int y) {
+            sovietZone(h,{short(x),short(y)},SovietZone::Fire,0,p.v1,p.v2,"VultureBombsWH",u->UniqueID);
+        });
+    }
+    if(id=="VOLKOV" && w=="HXVolkov" && target && a.has("HX_USR_VOLK_03")) {
+        const auto& p=gCatalog->at("HX_USR_VOLK_03").base;
+        std::set<hex::Key> seen{target->UniqueID};
+        SecondaryBatch batch{h,u->UniqueID,b->WH->ID,{}};
+        sovietEMP(target,p.v2);
+        for(int i=1;i<std::clamp(p.v1,1,12);++i) {
+            TechnoClass* next=nullptr;
+            int best=5*256;
+            for(auto* t:TechnoClass::Array) {
+                if(!usable(t) || seen.count(t->UniqueID) || t->IsInAir() || !opponents(u->Owner,t->Owner) ||
+                   !t->GetTechnoType()->LegalTarget) continue;
+                const int distance=target->DistanceFrom(t);
+                if(distance>best || (distance==best && next && t->UniqueID>next->UniqueID) ||
+                   MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)<=0) continue;
+                best=distance;next=t;
+            }
+            if(!next) break;
+            if(auto* bolt=GameCreate<EBolt>()) bolt->Fire(target->GetCenterCoords(),next->GetCenterCoords(),0);
+            batch.hits.push_back({next->UniqueID,std::max(1,b->Health*std::max(15,30-5*i)/30),false});
+            sovietEMP(next,p.v2);
+            seen.insert(next->UniqueID);
+            target=next;
+        }
+        if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
+        return;
+    }
     if(!target && id=="TTNK") {
         int best=5;
         for(auto* t:TechnoClass::Array) if(usable(t) && opponents(u->Owner,t->Owner) && !t->IsInAir()) {
@@ -135,6 +169,8 @@ static void sovietKill(TechnoClass* k,TechnoClass* v) {
     auto& m=gUnitMods[k->UniqueID].soviet;
     if(m.overload>gDriver->current().frame() && m.magneticSeat>=0 &&
        alliedSeats[m.magneticSeat].has("HX_USR_MAG_03")) m.overload+=60;
+    if(id=="VOLKOV" && a.has("HX_USR_VOLK_03") && opponents(k->Owner,v->Owner))
+        k->RearmTimer.Start(0);
     if(id=="NATEK" && a.has("HX_CN_BUNK_02") && v->WhatAmI()==AbstractType::Building) {
         const auto& hit=gUnitMods[v->UniqueID].soviet;
         if(hit.wallSeat==seatOf(k->Owner) && hit.wallHit==gDriver->current().frame())

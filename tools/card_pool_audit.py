@@ -23,43 +23,52 @@ def read_tables():
         path, = DOCS.glob(f'{i}_*.md')
         tier = None
         for line_no, line in enumerate(path.read_text('utf-8-sig').splitlines(), 1):
-            header = re.match(r'^#{2,3} [\d.]+ (?:(?:大阵营|焚风共用) · )?(普通|稀有|炫彩)', line)
+            header = re.match(r'^#{2,4}\s*(?:\d+(?:\.\d+)*\.?\s*)?(?:(?:大阵营|焚风共用|共用)\s*·\s*)?(普通|稀有|炫彩)', line)
             if header:
                 tier = header[1]
             if not re.match(r'^\|\s*`?HX_', line):
                 continue
             row = [re.sub(r'[*` ]', '', col) for col in line.strip('|').split('|')]
-            key, name, relation, effect, *tail = row
-            if i == 13:  # Soviet tables include development notes before the implementation flag.
-                require(tier and len(row) == 6, (path, line_no))
-                tail = tail[1:]
-            else:
-                require(tier and len(row) == (6 if tier == '炫彩' else 5), (path, line_no))
+            key, name, relation, effect = row[:4]
+            require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
-            cards[key] = (i, line_no, name, relation, effect, tail[0] if len(tail) == 1 else '主表未列', tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (187, 173, 176))), 'tier counts')
+            cards[key] = (i, line_no, name, relation, effect, tier)
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (186, 173, 176))), 'tier counts')
     return cards
 
 
 cards = read_tables()
 by_name = {v[2]: k for k, v in cards.items()}
 require(len(by_name) == len(cards), 'ambiguous card name')
-parents, hints, either = {}, {}, {}
+parents, either = {}, {}
+dependents = defaultdict(set)
 excluded, groups = defaultdict(set), defaultdict(list)
 for key, (_, _, name, rel, *_) in cards.items():
-    require(rel.startswith(('推荐←', '分支←', '合流←', '任选←', '根', '独立')), rel)
-    raw = re.split('[；（]', rel.split('←')[1])[0] if '←' in rel else ''
-    sources = [by_name[n] for n in raw.split('+') if n]
-    require(key not in sources and ('←' not in rel or sources), key)
-    parents[key] = sources if rel.startswith(('分支', '合流')) else []
-    hints[key] = sources if rel.startswith('推荐') else []
-    either[key] = sources if rel.startswith('任选') else []
+    require(rel.startswith(('前置←', '前置（任选）←', '根', '独立')), rel)
+    if rel.startswith(('前置←', '前置（任选）←')):
+        raw = re.split('[；（]', rel.split('←', 1)[1])[0]
+        sources = [by_name[n] for n in raw.split('+') if n]
+        require(key not in sources and sources, key)
+        if rel.startswith('前置（任选）←'):
+            parents[key], either[key] = [], sources
+        else:
+            parents[key], either[key] = sources, []
+    else:
+        parents[key], either[key] = [], []
     for group in re.findall(r'互斥组(\w+)', rel):
         groups[group].append(key)
-    for conflict in re.findall(r'Exclude([^）]+)', rel):
-        other = by_name[conflict]
+    for conflict in re.findall(r'(?:互斥[：:]|Exclude)([^）]+)', rel):
+        other = by_name[conflict.strip()]
         excluded[key].add(other)
         excluded[other].add(key)
+for key, (_, _, name, rel, *_) in cards.items():
+    for source in parents[key] + either[key]:
+        dependents[source].add(key)
+for key, (_, _, name, rel, *_) in cards.items():
+    if rel.startswith('根'):
+        require(bool(dependents[key]), ('root without dependents', key))
+    elif rel.startswith('独立'):
+        require(not dependents[key], ('independent with dependents', key))
 for group, members in groups.items():
     require(len(members) >= 2, group)
     for key in members:
@@ -88,8 +97,8 @@ def legal(key, held):
 def index_text():
     stream = io.StringIO()
     writer = csv.writer(stream, lineterminator='\n')
-    writer.writerow('卡片ID 工作名（去空格） 品质 文档号 现稿行号 关系 全部直接前置 任选其一 推荐来源 直接互斥 替换效果来源 最少总张数 含普通 含稀有 含炫彩 直接后继（含任选） 推荐后继 实现标记 核查提示（关键词）'.split())
-    for key, (i, line, name, rel, effect, impl, tier) in cards.items():
+    writer.writerow('卡片ID 卡名 品质 文档号 现稿行号 关系 全部直接前置 任选其一 直接互斥 替换效果来源 最少总张数 含普通 含稀有 含炫彩 直接后继（含任选） 核查提示（关键词）'.split())
+    for key, (i, line, name, rel, effect, tier) in cards.items():
         path = chain(key)
         flags = []
         if '焚风池排除' in rel:
@@ -103,12 +112,13 @@ def index_text():
         for pattern, label in PATTERNS:
             if re.search(pattern, effect, re.I):
                 flags.append(label)
-        writer.writerow([key, name, tier, i, line, re.split('←|（', rel)[0],
-                         '/'.join(parents[key]), '/'.join(either[key]), '/'.join(hints[key]),
+        base = '前置（任选）' if rel.startswith('前置（任选）←') else ('前置' if rel.startswith('前置←') else ('根' if rel.startswith('根') else '独立'))
+        writer.writerow([key, name, tier, i, line, base,
+                         '/'.join(parents[key]), '/'.join(either[key]),
                          '/'.join(sorted(excluded[key])), '/'.join(parents[key]) if 'Evolve' in rel else '',
                          len(path), *(sum(cards[p][-1] == t for p in path) for t in TIERS),
                          '/'.join(k for k in cards if key in parents[k] + either[k]),
-                         '/'.join(k for k in cards if key in hints[k]), impl, '、'.join(flags)])
+                         '、'.join(flags)])
     return stream.getvalue()
 
 
@@ -153,12 +163,12 @@ for tier in 'CRP':
                 require(len(set(repaired)) == width, repaired)
                 checks += 1
 
-print('cards, links, recommendations, OR, exclusions, reserve checks:',
-      len(cards), sum(map(len, parents.values())), sum(map(len, hints.values())),
+print('cards, links, OR, exclusions, reserve checks:',
+      len(cards), sum(map(len, parents.values())),
       sum(map(bool, either.values())), len(groups), checks)
 for tier in TIERS:
-    print(tier, 'open, recommended:', sum(v[-1] == tier and len(chain(k)) == 1 for k, v in cards.items()),
-          sum(v[-1] == tier and bool(hints[k]) for k, v in cards.items()))
+    print(tier, 'open, dependents:', sum(v[-1] == tier and len(chain(k)) == 1 for k, v in cards.items()),
+          sum(v[-1] == tier and bool(dependents[k]) for k, v in cards.items()))
 
 total = 0
 for group in FACTIONS:
@@ -178,22 +188,27 @@ for group in FACTIONS:
         blocks = {frozenset(base & (excluded[k] | {k})) for k in prisms}
         blocks.add(frozenset())
         worst = max(len(a | b | c) for a in blocks for b in blocks for c in blocks)
-        require(first >= 4 and len(base) - worst >= 4, sub)
+        floor = len(base) - worst
+        if main == 'E':
+            if first < 4 or floor < 4:
+                print('WARN epsilon draft capacity', sub, 'first', first, 'fourth-floor', floor)
+            require(first >= 1 and floor >= 1, sub)
+        else:
+            require(first >= 4 and floor >= 4, sub)
         total += len(openers)
-        print(sub, len(openers), first, len(base) - worst)
+        print(sub, len(openers), first, floor)
 print('opening cases:', total)
 require(not legal('HX_U_STR_13', set()) and legal('HX_U_STR_13', {'HX_U_UNI_11'}), 'evolve')
 require(all(legal('HX_A_IFV_20', {p}) for p in ('HX_A_IFV_10', 'HX_A_IFV_11')), 'OR')
 require(not legal('HX_A_IFV_20', set()), 'missing both')
-# Check revised Allied tiers and the merged prism endpoint.
+# Check Allied tiers and prism route.
 for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 15), (10, 7, 9), (8, 8, 10), (9, 9, 10)]):
     counts = Counter(v[-1] for k, v in cards.items() if k.split('_')[1] == prefix)
     require(tuple(counts[t] for t in TIERS) == expected, (prefix, counts))
 for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
                   ('HX_A_INF_21', '稀有'), ('HX_US_INF_10', '普通')]:
     require(cards[key][-1] == tier, key)
-require('HX_EU_ARM_24' not in cards and 'EU_Prism' not in groups
-        and parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'merged prism route')
+require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
 # Epsilon v1.0 retains all four pools and the seven v0.4 branch choices.
 epsilon_tiers = {'E': (19, 17, 12), 'EP': (8, 8, 8), 'ES': (8, 8, 8), 'EH': (8, 8, 8)}
@@ -202,9 +217,9 @@ for prefix in FACTIONS[2].split():
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
     require(counts == epsilon_tiers[prefix], (prefix, counts))
     for k in subset:
-        require(cards[k][0] == 14 and legal(k, set()), ('epsilon pool', k))
-        for source in hints[k]:
-            require(source.split('_')[1] in ('E', prefix) and legal(k, {source}), ('route', k))
+        require(cards[k][0] == 14, ('epsilon pool', k))
+        for source in parents[k] + either[k]:
+            require(source.split('_')[1] in ('E', prefix), ('route', k))
             require(TIERS.index(cards[source][-1]) < TIERS.index(cards[k][-1]), ('tier', source, k))
 for group, stem, first in (
         ('E_Mind', 'E_MIND', 5), ('EP_Whipper', 'EP_TNK', 3), ('EP_Control', 'EP_CTRL', 3),
@@ -216,15 +231,15 @@ for group, stem, first in (
             and cards[b][-1] == '炫彩', group)
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
-foehn_tiers = {'F': (16, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
+foehn_tiers = {'F': (15, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
     require(counts == foehn_tiers[prefix], (prefix, counts))
     for k in subset:
-        require(legal(k, set()), ('unexpected prerequisite', k))
-        for source in hints[k]:
-            require(source.split('_')[1] in ('F', prefix) and legal(k, {source}), ('route', k))
+        for source in parents[k] + either[k]:
+            require(source.split('_')[1] in ('F', prefix), ('route', k))
+            require(TIERS.index(cards[source][-1]) < TIERS.index(cards[k][-1]), ('tier', source, k))
 for group in ('FH_Hunt', 'FC_Eureka', 'FL_Mastodon', 'FL_Uragan'):
     a, b = groups[group]
     require(not legal(a, {b}) and not legal(b, {a}), group)

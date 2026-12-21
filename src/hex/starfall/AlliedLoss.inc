@@ -37,7 +37,7 @@ static void alliedLoss(TechnoClass* u,int seat) {
         recalls.push_back(std::move(field));
     }
     auto* carrier=static_cast<FootClass*>(u);
-    const bool open=u->GetTechnoType()->OpenTopped;
+    const bool open=u->GetTechnoType()->OpenTopped || assaultTransport(u);
     int extra=0;
     if(isIFV(id)) extra=a.has("HX_A_IFV_20")?100:(a.has("HX_A_IFV_01")?35:0)+(a.has("HX_A_IFV_10")?25:0);
     if(id=="BFRT" && (a.has("HX_PA_ARM_01") || a.has("HX_PA_ARM_20"))) extra=100;

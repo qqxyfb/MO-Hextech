@@ -119,7 +119,8 @@ static void syncResearch() {
         for(auto* power:owner->Supers) {
             if(!power || !power->Type) continue;
             const auto idx=power->Type->ArrayIndex;
-            if(!power->IsPresent || power->IsOneTime || power->Type->ManualControl || power->Type->RechargeTime<=0) {
+            const bool second=std::string_view(power->Type->ID)=="HXSecondNuke";
+            if(!power->IsPresent || (power->IsOneTime && !second) || power->Type->ManualControl || power->Type->RechargeTime<=0) {
                 state.cycles.erase((std::uint64_t(h)<<32)|unsigned(idx)); continue;
             }
             // The one-use spin is a separate ready charge. Preserve the
@@ -129,8 +130,9 @@ static void syncResearch() {
             auto& timer=power->RechargeTimer;
             const int left=timer.GetTimeLeft();
             auto& cycle=state.cycles[(std::uint64_t(h)<<32)|unsigned(idx)];
-            const int baseBP=hex::runtime::majorPower(power->Type->ID)?sw.superCooldownBP:sw.cooldownBP;
-            const auto pw=gDriver->current().queryPower(seat,power->Type->ID);
+            const char* skill=second?"NukeSpecial":power->Type->ID;
+            const int baseBP=hex::runtime::majorPower(skill)?sw.superCooldownBP:sw.cooldownBP;
+            const auto pw=gDriver->current().queryPower(seat,skill);
             const int bp=std::max(3500,int(std::int64_t(baseBP)*pw.cooldownBP/10000));
             const int scaled=cycle.observe(left,bp,power->IsReady);
             if(left!=scaled) {

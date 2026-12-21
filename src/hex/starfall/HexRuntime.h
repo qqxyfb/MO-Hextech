@@ -1,6 +1,6 @@
 #pragma once
 
-// R03-R06 adapter hooks. Called from Starfall entry hooks (see patches/0007, 0008).
+// R03-R06 adapter hooks. Called from entry hooks in third_party/starfall (src/Starfall.cpp and runtime scripts).
 // Engine headers stay out of this header so it can be included from Starfall.cpp.
 
 namespace HexRuntime {
@@ -61,6 +61,14 @@ bool sovietDeploy(void* unit,bool execute);
 bool garrison(void* host,const char* id);
 void ivanSplash(void* bomb,const void* coords,void* warhead,int damage);
 void onDirectBlast(void* firer,const void* coords,void* warhead);
+bool assaultTransport(void* carrier);
+bool stopGravity(void* target,void* warhead);
+bool concreteTower(void* object);
+bool skipTowerDecay(void* animation);
+void* siloAim(void* building);
+int spyFormation(void* house,void* type,int count,void* aircraft);
+bool ownFallout(void* projectile,const void* coords);
+bool forgetFallout(const void* site);
 void forgetProjectile(unsigned id);
 void onCombat(void* victim,void* attacker);
 void onDestroyed(void* victim,void* killer);

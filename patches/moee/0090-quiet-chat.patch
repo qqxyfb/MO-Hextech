@@ -1,7 +1,0 @@
---- a/src/core/MOExperience.cpp
-+++ b/src/core/MOExperience.cpp
-@@ -542,3 +542,3 @@
-     tSeg = Perf_Now();
--    PvpNotice_Poll();
-+    // No periodic chat broadcasts in the integrated build.
-     Perf_Add(PF_B_PVP, tSeg);

@@ -1,9 +1,11 @@
 # 本地拉取的第三方源码（不入库）
 repos/
 
-# 第三方源码目录仅保留说明
+# 第三方上游源码已纳入仓库（直接修改，不再依赖 repos/）
 third_party/*
 !third_party/README.md
+!third_party/starfall/
+!third_party/moee/
 
 # 构建产物
 build/
