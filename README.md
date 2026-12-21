@@ -112,7 +112,6 @@ tools/hook_audit.py         hook 落点诊断（可选参考，不再是发版�
 reports/hooks.csv           实测明细（Starfall 322 + MOEE 70 条）
 third_party/starfall/       上游 Starfall 源码与固定版本 YRpp，直接在本仓库修改
 third_party/moee/           上游 MOEE 源码，直接在本仓库修改，保留作者署名
-bridge/                     HEXBridge 共存设计（待实现）
 config/                     正式 HEXCore.ini 与启动配置
 build/release/              固定出包目录（构建产物，不入库，每次清理重建）
 ```
