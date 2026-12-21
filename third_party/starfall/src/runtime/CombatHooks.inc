@@ -479,7 +479,61 @@ DEFINE_HOOK(0x6FCDB8,SF_MountAssignTarget,6) {
         R->Stack<AbstractClass*>(0x1C,Mount::attackTarget(R->ESI<TechnoClass*>(),target));
     return 0;
 }
+// Per-instance Soviet rules. The native branches keep responsibility for
+// admission, passenger logic registration, unloading and weapon selection.
+DEFINE_HOOK(0x51A451,HX_InfantryBoard,6) {
+    return HexRuntime::assaultTransport(R->EDI<TechnoClass*>())?0x51A45B:0;
+}
+DEFINE_HOOK(0x73A750,HX_UnitBoard,6) {
+    return HexRuntime::assaultTransport(R->ESI<TechnoClass*>())?0x73A75A:0;
+}
+DEFINE_HOOK(0x73DB8B,HX_AssaultUnload,6) {
+    return HexRuntime::assaultTransport(R->ESI<TechnoClass*>())?0x73DB95:0;
+}
+// AreaDamage's two Rocker paths converge at the next object.
+DEFINE_HOOK(0x489C48,HX_IronRocker,9) {
+    return HexRuntime::stopGravity(R->ESI<TechnoClass*>(),R->Base<WarheadTypeClass*>(0xC))?0x489E44:0;
+}
+DEFINE_HOOK(0x5F5402,HX_TowerArmor,6) {
+    if(!HexRuntime::concreteTower(R->ESI<ObjectClass*>())) return 0;
+    R->EAX(unsigned(Armor::Concrete));
+    return 0x5F5408;
+}
+DEFINE_HOOK(0x42456F,HX_TowerDecay,6) {
+    return HexRuntime::skipTowerDecay(R->ESI<AnimClass*>())?0x42465D:0;
+}
+// The warning animation and carrier read House::NukeTarget independently.
+DEFINE_HOOK(0x44C9DC,HX_SiloWarning,6) {
+    if(auto* target=HexRuntime::siloAim(R->ESI<BuildingClass*>())) {R->ECX(target);return 0x44C9E2;}
+    return 0;
+}
+DEFINE_HOOK(0x44CAA9,HX_SiloDestination,6) {
+    if(auto* target=HexRuntime::siloAim(R->ESI<BuildingClass*>())) {R->ECX(target);return 0x44CAAF;}
+    return 0;
+}
+DEFINE_HOOK(0x65EABF,HX_SpyPlaneCount,5) {
+    if(R->Stack<Mission>(0x28)==Mission::Attack)
+        R->Stack<int>(0x24,HexRuntime::spyFormation(R->EBP<HouseClass*>(),R->ECX<AircraftTypeClass*>(),R->Stack<int>(0x24),nullptr));
+    return 0;
+}
+DEFINE_HOOK(0x65EBE5,HX_SpyPlaneLaunch,10) {
+    if(R->Stack<Mission>(0x30)==Mission::Attack)
+        HexRuntime::spyFormation(R->EBP<HouseClass*>(),R->Stack<AircraftTypeClass*>(0x14),0,R->ESI<AircraftClass*>());
+    return 0;
+}
+DEFINE_HOOK(0x469150,HX_FalloutSource,5) {
+    return HexRuntime::ownFallout(R->ESI<BulletClass*>(),R->Base<CoordStruct*>(8))?0x46920B:0;
+}
+// Our additional sites never own Cell::RadSite. Their destructor must not
+// clear the unmodified site's cell pointer.
+DEFINE_HOOK(0x65B31D,HX_FalloutEnd,9) {
+    return HexRuntime::forgetFallout(R->ESI<void*>())?0x65B326:0;
+}
 DEFINE_HOOK(0x6FC0B0,SF_DisabledSlotCheck,8) {
+    if(HexRuntime::assaultTransport(R->ECX<TechnoClass*>())) {
+        auto* target=R->Stack<AbstractClass*>(4);
+        if(target && !target->IsInAir()) {R->EAX(int(FireError::ILLEGAL));return 0x6FC876;}
+    }
     if(HexRuntime::frozen(R->ECX<TechnoClass*>())) {R->EAX(int(FireError::BUSY));return 0x6FC876;}
     if(UnitMount::mounted(R->Stack<AbstractClass*>(4)) || Stasis::immune(R->Stack<AbstractClass*>(4))) {R->EAX(int(FireError::ILLEGAL));return 0x6FC876;}
     if(ActSp::Decoys::enabled() && R->Stack<int>(8)==1) {

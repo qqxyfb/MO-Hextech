@@ -1134,7 +1134,17 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==305+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==319+foehn);
+    for(const char* id:{"HX_S_IRON_01","HX_S_NUK_04","HX_S_NUK_05","HX_S_NUK_06",
+            "HX_S_NUK_07","HX_S_NUK_08","HX_S_APC_03","HX_USR_ANTI_01","HX_USR_VOLK_03",
+            "HX_USR_HERO_02","HX_USR_HERO_03","HX_LC_MORA_02","HX_LC_MORA_03","HX_LC_MORA_04"}) {
+        CHECK(!defs.at(id).deferred && net::enabled(defs.at(id).effect));
+        auto packet=net::encode({0,1,Operation::Pick,7,4,1,{id}},&defs);
+        net::Sync peer{7,3,3};
+        CHECK(packet && peer.accept(1,*packet,HouseState{},&defs));
+        CHECK(peer.inbox.front().house==1 && peer.inbox.front().targets==std::vector<Id>{id});
+        CHECK(!peer.accept(1,*packet,HouseState{},&defs));
+    }
     // 完整通用池均进入联机；阵营限定由核心按席位判定。
     for(auto e:{Effect::ProductionTime,Effect::DefenseTime,Effect::PowerSaving,Effect::CommandAccel,
                 Effect::SuperweaponResearch,Effect::SuperweaponPrep,Effect::SuperweaponAccel,
@@ -1201,6 +1211,8 @@ void networkDraft() {
     CHECK(signature!=net::signature(m,defs.fingerprint(),"Russia|USA|AI"));
     net::Sync x{signature,3}, y{signature,3}, bad{signature^1u,3};
     CHECK(!bad.accept(0,x.greeting(),a.state()) && bad.mismatch);
+    net::Sync outdated{signature,3};
+    CHECK(!outdated.accept(0,{net::hello,5,signature,3},a.state()) && outdated.mismatch);
     CHECK(!x.accept(2,x.greeting(),a.state()));
     auto early=net::encode({0,1,Operation::Buy,0,0,1});
     CHECK(early && !x.accept(0,*early,a.state()));
@@ -1926,6 +1938,70 @@ void sovietSuite() {
             CHECK(mismatch.session.choicesFor(0,id,&f)==std::vector<Id>{"HX_A_ECO_01"});
     }
     CHECK(Id(country(1,"UNKNOWN")).empty());
+    {
+        Match match; match.houses=2; match.sides={1,1}; match.factions={"Soviet","Soviet"};
+        match.subfactions={"USSR","Chinese"};
+        const auto defs=subset({"HX_S_NUK_04","HX_S_NUK_05","HX_S_NUK_06"});
+        Game left(match,defs),right(match,defs);
+        initPick(left,"HX_S_NUK_04");initPick(right,"HX_S_NUK_04");
+        for(auto* game:{&left,&right}) {
+            reliefToken(*game);game->open();game->pick("HX_S_NUK_05");
+            CHECK(game->session.queryPower(0,"PackAttackSpecial").formationFactor==2);
+            buyTier(*game,3);game->open();
+        }
+        auto& state=left.state();
+        auto& offer=state.offer;
+        auto choice=std::find(offer.choices.begin(),offer.choices.end(),"HX_S_NUK_06");
+        CHECK(choice!=offer.choices.end());
+        auto packet=net::encode({0,state.lastSequence+1,Operation::Pick,state.queue.front().id,
+            offer.version,unsigned(choice-offer.choices.begin())},&defs);
+        for(auto* game:{&left,&right}) {
+            net::Sync sync{7,3,3};
+            CHECK(packet && sync.accept(0,*packet,game->state(),&defs));
+            CHECK(game->step(sync.inbox).results.at(0).second==Result::Ok);
+            for(auto power:{"RadAttackSpecial","PackAttackSpecial"}) {
+                auto p=game->session.queryPower(0,power),other=game->session.queryPower(1,power);
+                CHECK(p.approachSteps==4 && p.exposureBP==12000 && p.cooldownBP==7500);
+                CHECK(formation(2,p.formationFactor,p.countAdd)==6 && formation(4,p.formationFactor,p.countAdd)==10);
+                CHECK(formation(4,other.formationFactor,other.countAdd)==4 && other.approachSteps==1);
+            }
+        }
+        CHECK(left.session.save()==right.session.save());
+        Game solo(match,subset({"HX_S_NUK_06"}));
+        prismaticPick(solo,"HX_S_NUK_06");
+        auto p=solo.session.queryPower(0,"PackAttackSpecial");
+        CHECK(p.approachSteps==1 && formation(4,p.formationFactor,p.countAdd)==6);
+        Game nuke(match,subset({"HX_S_NUK_07"}));
+        prismaticPick(nuke,"HX_S_NUK_07");
+        CHECK(nuke.session.buildLimitBonus(0,"NAMISL")==1 && nuke.session.buildLimitBonus(1,"NAMISL")==0);
+        CHECK(nuke.session.queryPower(0,"NukeSpecial").cooldownBP==7500);
+        Game tower(match,subset({"HX_USR_ANTI_01","HX_S_NUK_02"}));
+        initPick(tower,"HX_USR_ANTI_01");
+        CHECK(tower.session.queryPower(0,"DisruptorSpecial").priceBP==8000);
+        reliefToken(tower);tower.open();tower.pick("HX_S_NUK_02");
+        auto cost=tower.session.queryPower(0,"DisruptorSpecial");
+        CHECK(cost.priceBP==4000 && cost.cooldownBP==5100);
+        Game iron(match,subset({"HX_S_IRON_01"}));
+        initPick(iron,"HX_S_IRON_01");
+        auto shield=iron.session.queryPower(0,"IronCurtainSpecial");
+        CHECK(shield.durationBP==12500 && shield.cooldownBP==7500);
+    }
+    CHECK(ironFrames(true,false,13000)==780);
+    Silos pair;
+    CHECK(!pair.update(10,20) && !pair.update(10,20) && pair.update(20,0));
+    CHECK(!pair.update(20,30) && !pair.update(20,0));
+    CHECK(empTime(90,0,5000)==45 && empTime(44,45,5000)==44 && empTime(74,44,5000)==59);
+    CHECK(tierTwoDriver(5,"ROADR") && tierTwoDriver(11,"ARMAW") && !tierTwoDriver(9,"APOC"));
+    Magazine clip;
+    clip.sync(1,2);CHECK(clip.rounds==2 && clip.fire());
+    clip.sync(1,2);CHECK(clip.rounds==1 && !clip.fire());
+    clip.sync(0,2);CHECK(clip.rounds==0);
+    clip.sync(1,2);CHECK(clip.rounds==2);
+    std::set<std::pair<int,int>> fireCells;
+    fireLine(7,2,3,4,[&](int x,int y){fireCells.emplace(x,y);});
+    CHECK(fireCells.size()==5 && fireCells.count({7,2}) && fireCells.count({3,4}));
+    CHECK(catalog.at("HX_USR_HERO_02").groups==catalog.at("HX_USR_HERO_03").groups);
+    CHECK(catalog.at("HX_LC_MORA_03").groups==catalog.at("HX_LC_MORA_04").groups);
     Match m; m.sides={1}; m.factions={"Soviet"}; m.subfactions={"USSR"};
     Game g(m,subset({"HX_S_INF_01","HX_S_INF_02","HX_S_INF_03","HX_S_KIR_01","HX_S_KIR_02"}));
     initPick(g,"HX_S_INF_01");
@@ -2009,7 +2085,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++extra;
-    CHECK(checked==293+extra);
+    CHECK(checked==307+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

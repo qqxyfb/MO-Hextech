@@ -30,6 +30,7 @@ static void updateSovietHouses() {
     for(int h=0;h<int(gHouses.size());++h) {
         if(gDriver->current().view(hex::House(h)).faction!="Soviet") continue;
         auto* owner=gHouses[h];
+        syncSilos(h);
         auto& state=sovietHouses[h];
         const auto& a=alliedSeats[h];
         const bool flood=a.has("HX_S_INF_03"), converter=a.has("HX_S_NUK_02"), guard=a.has("HX_S_DEF_02");

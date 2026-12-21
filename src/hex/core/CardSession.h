@@ -253,6 +253,7 @@ struct Stats {
 };
 
 struct PowerStats {
+    int formationFactor = 1, approachSteps = 1, exposureBP = 10000;
     int priceBP = 10000, cooldownBP = 10000, durationBP = 10000;
     int rangeAdd = 0, countAdd = 0, chargesAdd = 0;
 };

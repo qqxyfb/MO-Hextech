@@ -272,6 +272,9 @@ PowerStats CardSession::queryPower(House h, const Id& power) const {
         out.cooldownBP = int(std::int64_t(out.cooldownBP) * c.power.cooldownBP / 10000);
         out.durationBP = int(std::int64_t(out.durationBP) * c.power.durationBP / 10000);
         out.rangeAdd += c.power.rangeAdd;
+        if (c.id=="HX_S_NUK_04") out.approachSteps=std::clamp(c.base.v1,1,8);
+        if (c.id=="HX_S_NUK_05") out.formationFactor=std::clamp(c.base.v1,1,4);
+        if (c.id=="HX_S_NUK_06") out.exposureBP=std::clamp(c.base.v1,10000,20000);
         out.countAdd += c.power.countAdd;
         out.chargesAdd += c.power.chargesAdd;
     }

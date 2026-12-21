@@ -7,6 +7,7 @@
 #include "hex/integration/SovietRules.h"
 #include "hex/integration/FoehnRules.h"
 #include <EBolt.h>
+#include <AirstrikeClass.h>
 #include <DisplayClass.h>
 #include <CCINIClass.h>
 #include <SpawnManagerClass.h>
@@ -130,6 +131,14 @@ std::array<bool,8> gSteel{};
 std::array<int,8> gBehemothBonus{};
 static void clearSoviet();
 struct SovietUnit {
+    WeaponStruct mount{};
+    hex::soviet::Magazine magazine;
+    unsigned previousEMP=0;
+    bool rifleShot=false,raid=false,open=false;
+    int approach=1,approachPending=0,exposure=10000,launchOwner=-1;
+    int migNormal=0,migElite=0;
+    CellStruct nukeTarget{};
+    hex::Frame gravityShield=0;
     hex::soviet::Overdrive overdrive;
     int regenBase=0;
     bool detonated=false;
@@ -148,6 +157,8 @@ struct SovietUnit {
     int parasiteTick=-1;
 };
 struct SovietHouse {
+    hex::soviet::Silos silos;
+    hex::PowerStats raidPower;
     hex::Frame reserves=0,maintenance=0;
     int trained=0,licenses=0,pendingConscripts=0;
     bool divided=false,flood=false,converter=false,guard=false;
@@ -783,6 +794,9 @@ static void applyRadiation(CellStruct cell,int radius,int amount) {
 #include "AlliedCombat.inc"
 CellStruct ownerStartCell(HouseClass* owner);
 static bool giftUnit(HouseClass*,TechnoTypeClass*,CellStruct,CellStruct*,Mission=Mission::Guard);
+#include "SovietWeapons.inc"
+#include "SovietSupport.inc"
+#include "SovietSilos.inc"
 #include "SovietEconomy.inc"
 #include "SovietCombat.inc"
 #include "SovietImpact.inc"
@@ -1226,7 +1240,9 @@ void applyStatsToEngine() {
         }
         // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
         const int baseStrength=mods.campaign?1500:strength;
-        const int targetMax = std::max(1, int(std::int64_t(baseStrength) * stats.healthBP / 10000));
+        const int targetMax = std::string_view(type->ID)=="NADIST" && alliedSeats[mapped].has("HX_USR_ANTI_01")
+            ? std::max(1,gCatalog->at("HX_USR_ANTI_01").base.v1)
+            : std::max(1, int(std::int64_t(baseStrength) * stats.healthBP / 10000));
         auto poolIt = UnitHealth::pools.find(unit->UniqueID);
         const int oldMax = poolIt != UnitHealth::pools.end() ? poolIt->second.maximum : strength;
         if (targetMax != oldMax || (poolIt == UnitHealth::pools.end() && targetMax != strength)) {
@@ -1675,12 +1691,23 @@ void activateScenario() {
         const auto* id=hex::runtime::foreignVehicle(side,i);
         if(!id || !UnitTypeClass::Find(id)) mcvReady=false;
     }
+    std::set<hex::Id> failed;
+    prepareSovietWeapons(failed);
+    const bool ares=prepareAres();
+    if(sovietEnabled("HX_S_NUK_07") && (!ares || !installSiloNative() || !prepareSecondNuke()))
+        failed.insert("HX_S_NUK_07");
+    if(sovietEnabled("HX_LC_MORA_02") && (!ares || !installDriverNative()))
+        failed.insert("HX_LC_MORA_02");
     const bool nativeFoehn=std::none_of(gCatalog->all().begin(),gCatalog->all().end(),[](const auto& e){
-        return !e.second.deferred && requiresFoehnNative(e.first);
-    }) || installFoehnNative();
-    if(!nativeFoehn) log("Foehn: unsupported native skill or bounty interface, six cards disabled");
+        return !e.second.deferred && (requiresFoehnNative(e.first) || e.first=="HX_USR_ANTI_01");
+    }) || (ares && installFoehnNative());
+    if(!nativeFoehn) {
+        log("Unsupported native price, skill or bounty interface");
+        failed.insert("HX_USR_ANTI_01");
+    }
+    for(const auto& id:failed) log("Missing native capability: "+id);
     gCatalog->restrictTo([&](const hex::Card& card){
-        if(!nativeFoehn && requiresFoehnNative(card.id)) return false;
+        if(failed.count(card.id) || (!nativeFoehn && requiresFoehnNative(card.id))) return false;
         // 联机目录必须与本地阵营无关，否则不同阵营玩家的规则指纹会不一致。
         return gOnline ? hex::net::enabled(card.effect) : hex::runtime::available(card.effect,mcvReady,side);
     });
@@ -2566,6 +2593,8 @@ void prepareShot(void* unit,void* projectile) {
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID,weapon=b->WeaponType->ID;
+    if(id=="MORALES" && a.has("HX_LC_MORA_03"))
+        gUnitMods[u->UniqueID].soviet.rifleShot=weapon=="SuperSniper" || weapon=="SuperSniperE";
     // The beacon warhead permits acquisition only. Preserve the native
     // targeting pulse and Tarchia area damage on the actual projectile.
     if(id=="TARCHIA" && (weapon=="HXGuideLock" || weapon=="HXGuideShot")) {
@@ -2661,6 +2690,7 @@ void* alliedMount(void* ptr,int slot) {
     auto* type=u->GetTechnoType();
     if(!type) return nullptr;
     const std::string_view id=type->ID;
+    if(!slot) if(auto* gun=sovietMount(u,id,a)) return gun;
     if(auto* alternate=foehnMount(u,slot,id,a)) return alternate;
     if(slot>=2) return nullptr;
     if(!slot && id=="HTNK" && a.has("HX_USR_RHINO_01")) {
@@ -2919,6 +2949,14 @@ void shotCommitted(void* ptr) {
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID;
     auto& m=gUnitMods[u->UniqueID];
+    if(id=="MORALES" && m.soviet.rifleShot && a.has("HX_LC_MORA_03")) {
+        m.soviet.rifleShot=false;
+        if(m.soviet.magazine.fire()) {
+            u->ReloadTimer.Stop();
+            u->RearmTimer.Start(std::max(1,gCatalog->at("HX_LC_MORA_03").base.v3));
+        } else u->ReloadTimer.Start(std::max(1,u->GetTechnoType()->Reload));
+        u->Ammo=m.soviet.magazine.rounds;
+    }
     if(id=="MEGA") startSlash(u,u->Target);
     if(id=="EUREKA") eurekaTimers(u,a);
     if(id=="ZEP" && a.has("HX_S_KIR_03")) {
@@ -2996,6 +3034,7 @@ int gunnerSlot(void* ptr) {
 int beginFoehnImpact(void* projectile,unsigned frame) {
     if(gState!=State::Active || !projectile) return -1;
     auto* b=static_cast<BulletClass*>(projectile);
+    sovietBegin(b,frame);
     if(!kingsShots.empty() || !kingsImpacts.empty()) {
         auto shot=kingsShots.find(b->UniqueID);
         if(shot!=kingsShots.end() || !kingsImpacts.empty())
@@ -3009,12 +3048,14 @@ int beginFoehnImpact(void* projectile,unsigned frame) {
     return seat<0?-1:gHouses[seat]->ArrayIndex;
 }
 void endFoehnImpact(unsigned frame) {
+    if(!sovietBursts.empty() && sovietBursts.back().frame==frame) sovietBursts.pop_back();
     if(!kingsImpacts.empty() && kingsImpacts.back().frame==frame) kingsImpacts.pop_back();
     if(!madImpacts.empty() && madImpacts.back().frame==frame) madImpacts.pop_back();
 }
 void foehnProjectile(void* projectile) {
     if(!projectile || gState!=State::Active || !gDriver) return;
     auto* b=static_cast<BulletClass*>(projectile);
+    sovietProjectile(b);
     if(!madImpacts.empty() && b->WH) {
         const auto& parent=madImpacts.back();
         if(parent.seat>=0 && parent.wh && hex::foehn::madChild(parent.wh->ID,b->WH->ID))
@@ -3126,7 +3167,66 @@ void onDirectBlast(void* firer,const void* coords,void* warhead) {
         tanyaBlast(*static_cast<const CoordStruct*>(coords));
     if(auto shot=cryoSource(firer)) addCryo(*shot,coords);
 }
+bool assaultTransport(void* ptr) {
+    auto* u=static_cast<TechnoClass*>(ptr);
+    return gState==State::Active && u && u->GetTechnoType() && hex::soviet::apc(u->GetTechnoType()->ID) &&
+        alliedFor(u->Owner).has("HX_S_APC_03");
+}
+bool stopGravity(void* ptr,void* wh) {
+    if(gState!=State::Active || !gDriver || !ptr || !wh ||
+       std::string_view(static_cast<WarheadTypeClass*>(wh)->ID)!="AntiGravityWH") return false;
+    auto* u=static_cast<TechnoClass*>(ptr);
+    auto it=gUnitMods.find(u->UniqueID);
+    return it!=gUnitMods.end() && it->second.soviet.gravityShield>gDriver->current().frame() && u->IsIronCurtained();
+}
+bool concreteTower(void* ptr) {
+    if(gState!=State::Active || !ptr) return false;
+    auto* obj=static_cast<ObjectClass*>(ptr);
+    if(obj->WhatAmI()!=AbstractType::Building) return false;
+    auto* b=static_cast<BuildingClass*>(obj);
+    return b->Type && std::string_view(b->Type->ID)=="NADIST" && alliedFor(b->Owner).has("HX_USR_ANTI_01");
+}
+bool skipTowerDecay(void* ptr) {
+    auto* anim=static_cast<AnimClass*>(ptr);
+    if(gState!=State::Active || !anim || !anim->Type || std::string_view(anim->Type->ID)!="NADIST_B") return false;
+    if(anim->OwnerObject) return concreteTower(anim->OwnerObject);
+    auto* cell=MapClass::Instance.TryGetCellAt(anim->GetMapCoords());
+    return cell && concreteTower(cell->GetBuilding());
+}
+void* siloAim(void* ptr) {
+    auto* b=static_cast<BuildingClass*>(ptr);
+    if(gState!=State::Active || !b || !b->Owner) return nullptr;
+    auto it=gUnitMods.find(b->UniqueID);
+    if(it==gUnitMods.end() || it->second.soviet.launchOwner<0 ||
+       it->second.soviet.launchOwner!=seatOf(b->Owner)) return nullptr;
+    return &it->second.soviet.nukeTarget;
+}
+int spyFormation(void* house,void* type,int count,void* aircraft) {
+    auto* owner=static_cast<HouseClass*>(house);
+    auto* model=static_cast<AircraftTypeClass*>(type);
+    if(gState!=State::Active || !gDriver || !owner || !model || std::string_view(model->ID)!="WASTE") return count;
+    const int h=seatOf(owner);
+    if(h<0) return count;
+    // SpyPlane creates the entire group synchronously. Resolve the power
+    // once, before changing its original 2/4 aircraft count.
+    auto& p=sovietHouses[h].raidPower;
+    if(!aircraft) {
+        p=gDriver->current().queryPower(hex::House(h),count==4?"PackAttackSpecial":"RadAttackSpecial");
+        return hex::soviet::formation(count,p.formationFactor,p.countAdd);
+    }
+    auto& m=gUnitMods[static_cast<AircraftClass*>(aircraft)->UniqueID].soviet;
+    m.raid=true;
+    m.approach=p.approachSteps;
+    m.exposure=p.exposureBP;
+    return count;
+}
+bool ownFallout(void* ptr,const void* coords) {
+    return gState==State::Active && !sovietRounds.empty() && ptr && coords &&
+        createFallout(static_cast<BulletClass*>(ptr),*static_cast<const CoordStruct*>(coords));
+}
+bool forgetFallout(const void* site) {return !fallout.empty() && fallout.erase(static_cast<const RadSiteClass*>(site))!=0;}
 void forgetProjectile(unsigned id) {
+    if(!sovietRounds.empty()) sovietRounds.erase(id);
     if(!kingsShots.empty()) kingsShots.erase(id);
     if(!madShots.empty()) madShots.erase(id);
     if(!gCryoShots.empty()) gCryoShots.erase(id);

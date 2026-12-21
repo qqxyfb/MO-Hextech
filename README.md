@@ -4,7 +4,7 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（22 项，含 `MO-Hextech/SHA256SUMS`），当前为单一测试包。`config/HEXCore.ini` 共 415 个卡片章节：通用 62、盟军 129、苏系 128（14 张暂缓）、焚风 96（全部开放）；厄普西隆 120 张为设计稿，尚未录入配置。
+当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（22 项，含 `MO-Hextech/SHA256SUMS`），当前为单一测试包。`config/HEXCore.ini` 共 415 个卡片章节：通用 62、盟军 129、苏系 128、焚风 96，均已开放测试。厄普西隆 120 张为设计稿，尚未录入配置。
 
 ## 安装
 

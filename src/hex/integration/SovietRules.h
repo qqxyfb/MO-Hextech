@@ -1,5 +1,8 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdlib>
 #include <string_view>
 namespace hex::soviet {
 using std::string_view;
@@ -10,6 +13,52 @@ inline int radiationDuration(int level,int multiple,int levelDelay,int lightDela
     const int first=std::max(levelDelay,lightDelay);
     if(first==2147483647) return 0;
     return std::max(level*multiple,first+1);
+}
+inline int formation(int base,int factor,int extra) {
+    if(base<=0) return base;
+    return int(std::clamp<std::int64_t>(std::int64_t(base)*factor+extra,1,64));
+}
+inline bool tierTwoDriver(int tech,string_view id) {
+    if(tech==5 || tech==6) return true;
+    for(auto variant:{"BOREKW","ARMAW","AIHOWI","TRIKE2","SHADOWF","MARAW","MSAW","ROADR2","CONFD"})
+        if(id==variant) return true;
+    return false;
+}
+inline unsigned empTime(unsigned left,unsigned previous,int bp) {
+    if(left<=previous) return left;
+    return previous+unsigned((std::int64_t(left-previous)*std::clamp(bp,0,10000)+9999)/10000);
+}
+struct Magazine {
+    int rounds=0;
+    bool active=false;
+    void sync(int ammo,int capacity) {
+        if(!active || (!rounds && ammo>0)) rounds=ammo>0?capacity:0;
+        active=true;
+    }
+    bool fire() {
+        if(rounds>0) --rounds;
+        return rounds>0;
+    }
+};
+// When the first silo is lost the surviving silo keeps its remaining time.
+struct Silos {
+    std::array<unsigned,2> ids{};
+    bool update(unsigned first,unsigned second) {
+        const bool promote=ids[1] && ids[1]==first && ids[0]!=first;
+        ids={first,second};
+        return promote;
+    }
+};
+template<class Visit> void fireLine(int x,int y,int tx,int ty,Visit visit) {
+    const int dx=std::abs(tx-x),sx=x<tx?1:-1,dy=-std::abs(ty-y),sy=y<ty?1:-1;
+    int err=dx+dy;
+    for(;;) {
+        visit(x,y);
+        if(x==tx && y==ty) break;
+        const int e=2*err;
+        if(e>=dy) {err+=dy;x+=sx;}
+        if(e<=dx) {err+=dx;y+=sy;}
+    }
 }
 inline bool apc(string_view id) {return id=="HTK" || id=="SCAR";}
 inline bool tesla(string_view id) {return id=="SHK" || id=="SHOCK";}
@@ -50,8 +99,9 @@ inline bool ironArea(int x,int y,bool wide) {
     const int limit=wide?2:1;
     return x>=-1 && x<=limit && y>=-1 && y<=limit;
 }
-inline int ironFrames(bool coordination,bool capstone) {
-    return 600+150*(int(coordination)+int(capstone));
+inline int ironFrames(bool coordination,bool capstone,int durationBP=12500) {
+    const int base=coordination?600*std::clamp(durationBP,10000,50000)/10000:600;
+    return base+(capstone?150:0);
 }
 inline int supportPrice(string_view id) {
     if(id=="TankDropSpecial") return 2400;
