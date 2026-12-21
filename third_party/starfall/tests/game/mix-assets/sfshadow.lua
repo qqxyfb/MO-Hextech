@@ -1,0 +1,1 @@
+return { looseOnly = function() end }

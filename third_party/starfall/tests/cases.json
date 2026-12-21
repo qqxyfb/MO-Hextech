@@ -1,0 +1,3236 @@
+{
+  "Version": 1,
+  "Units": [
+    "LuaRuntimeTest",
+    "ResearchAudioTest",
+    "ResearchTextTest",
+    "ResourceCacheTest",
+    "ResearchModelTest",
+    "ActionArgumentsTest"
+  ],
+  "Suites": {
+    "quick": [
+      "unit"
+    ],
+    "smoke": [
+      "example-starters",
+      "unit",
+      "health-formula",
+      "cloakable",
+      "lua-skills",
+      "research-cost",
+      "action-sequence"
+    ],
+    "passives": [
+      "garrison-passives",
+      "fortress-fusion",
+      "building-interactions",
+      "registered-type-actions",
+      "taunt",
+      "taunt-team",
+      "unit-mount",
+      "ground-pickups",
+      "building-transform",
+      "spawn-building",
+      "condition-formula",
+      "passive-gained",
+      "reapply",
+      "passive-stacks",
+      "aura",
+      "super-messages",
+      "audio-banks",
+      "registry-append",
+      "nested-open-topped",
+      "transport-support",
+      "spawn-passives",
+      "signal",
+      "promotion",
+      "deployed-state",
+      "immune",
+      "cloakable",
+      "before-damage",
+      "before-fire",
+      "weapon-script",
+      "multi-shot",
+      "fire-rate",
+      "weapon-range",
+      "max-health",
+      "passenger-consume"
+    ],
+    "lua": [
+      "mix-assets",
+      "weapon-script",
+      "building-transform",
+      "spawn-building",
+      "lua-skills",
+      "lua-timers",
+      "lua-anim",
+      "active-skills",
+      "active-hotkeys",
+      "status-ui",
+      "area-barrage",
+      "unit-orders",
+      "map-lua",
+      "action-sequence"
+    ],
+    "hex": [
+      "hex-test-lab",
+      "hex-combat-projects",
+      "hex-flying-grizzly",
+      "hex-economy",
+      "hex-defense",
+      "hex-helicopter",
+      "hex-fortress",
+      "hex-gameplay",
+      "hex-icons",
+      "hex-ordnance",
+      "hex-promotions",
+      "hex-support",
+      "hex-tactics"
+    ],
+    "research": [
+      "research-superweapon",
+      "research-unit-results",
+      "research-grant",
+      "research-counter",
+      "research-hud",
+      "research-cost",
+      "building-reward",
+      "building-upgrade",
+      "conversion",
+      "passive-gained"
+    ],
+    "visuals": [
+      "passive-animations",
+      "projectiles",
+      "tornado"
+    ],
+    "movement": [
+      "direct-control",
+      "actsp",
+      "force-move",
+      "vehicle-jump",
+      "passenger-ejection",
+      "chrono-teleport",
+      "tornado"
+    ],
+    "network": [
+      "multiplayer"
+    ],
+    "full": [
+      "garrison-passives",
+      "taunt",
+      "taunt-team",
+      "actsp",
+      "build-nodes",
+      "gate-rotation",
+      "entity-walls",
+      "projectile-blocker",
+      "piercing",
+      "projectile-script",
+      "spawn-docks",
+      "ground-docks",
+      "logistics",
+      "logistics-terrain",
+      "logistics-infantry",
+      "example-starters",
+      "unit-mount",
+      "direct-control",
+      "research-grant",
+      "research-superweapon",
+      "research-unit-results",
+      "research-counter",
+      "ground-pickups",
+      "unit",
+      "building-transform",
+      "spawn-building",
+      "action-sequence",
+      "active-skills",
+      "active-hotkeys",
+      "status-ui",
+      "area-barrage",
+      "aura",
+      "before-damage",
+      "before-fire",
+      "weapon-script",
+      "building-reward",
+      "building-upgrade",
+      "chrono-teleport",
+      "cloakable",
+      "condition-formula",
+      "conversion",
+      "deployed-state",
+      "fire-rate",
+      "force-move",
+      "vehicle-jump",
+      "passenger-ejection",
+      "health-formula",
+      "immune",
+      "lua-anim",
+      "lua-skills",
+      "lua-timers",
+      "map-drop-pods",
+      "map-lua",
+      "max-health",
+      "multi-shot",
+      "multiplayer",
+      "passenger-consume",
+      "passive-animations",
+      "passive-gained",
+      "passive-stacks",
+      "power-state",
+      "projectiles",
+      "promotion",
+      "reapply",
+      "research-cost",
+      "research-hud",
+      "script-grants",
+      "signal",
+      "spawn-passives",
+      "tornado",
+      "transport-support",
+      "weapon-range"
+    ]
+  },
+  "Cases": [
+    {"Name":"hex-test-lab","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"hex-test-lab.log","Phases":["disabled","fresh"],"Standalone":false,"Expected":{"disabled":["PASS map opt-in alone enables F8","PASS both switches off disable lab","PASS global opt-in alone enables lab"],"fresh":["PASS F8 opened the lab and Chinese search found the card","PASS lab granted the named project","PASS lab placed an elite unit","PASS lab placed a ship in the pond","PASS reset removed the unit and project"]}},
+    {"Name":"map-drop-pods","Kind":"game","Map":"maps/Starfall_TestRange.map","Save":"MapDropPods.sav","Log":"map-drop-pods.log","Phases":["fresh","load"],"Standalone":false,"Expected":{"fresh":["PASS five pods have distinct landing cells near the action waypoint","PASS regular reinforcement remains on the ground","PASS saved during descent","PASS all three infantry landed in the original team","PASS tank and fighter restored native locomotion","PASS action 7 launches a second wave at the team waypoint"],"load":["PASS all three infantry landed in the original team","PASS tank and fighter restored native locomotion","PASS action 7 launches a second wave at the team waypoint"]}},
+    {"Name":"garrison-passives","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"garrison-passives.log","Phases":["fresh"],"Standalone":false,"Expected":{"fresh":["PASS native garrison shot uses occupant damage","PASS native garrison checks occupant range at the boundary","PASS native garrison returns to base damage after withdrawal"]}},
+    {"Name":"visible-cloak","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"visible-cloak.log","Phases":["fresh"],"Standalone":true,"Expected":{"fresh":["PASS native infantry and vehicle silhouettes"]}},
+    {"Name":"mix-assets","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"mix-assets.log","Phases":["fresh"],"Standalone":false,"Expected":{"fresh":["PASS packed resources and script execution"]}},
+    {
+      "Name": "fortress-fusion", "Kind": "game", "Map": "maps/Starfall_FortressFusion.map",
+      "Log": "fortress-fusion.log", "Phases": ["fresh"], "Standalone": false,
+      "Expected": {"fresh": ["PASS map roster", "PASS turretless material on map", "PASS native model inherited", "PASS all nine ordered recipes"]}
+    },
+    {
+      "Name": "landing-transform", "Kind": "game", "Map": "maps/Starfall_TestRange.map",
+      "Save": "Landing.sav", "Log": "landing.log", "Standalone": false,
+      "Phases": ["fresh","load"],
+      "Expected": {"fresh":["PASS queued without reward","PASS saved","PASS converted then rewarded","PASS spawned target retained across landing","PASS blocked landing cancels remaining actions"],"load":["PASS converted then rewarded","PASS spawned target retained across landing","PASS blocked landing cancels remaining actions"]}
+    },
+    {
+      "Name": "animated-transform", "Kind": "game", "Map": "maps/Starfall_TestRange.map",
+      "Save":"TransformAnimation.sav","Log": "transform-animation.log", "Phases": ["fresh","load"], "Standalone": false,
+      "Expected": {"fresh":["PASS moving order accepted","PASS stopped before animation","PASS saved during animation","PASS converted after animation"],"load":["PASS restored same animation","PASS converted after animation"]}
+    },
+    {
+      "Name": "surface-transform", "Kind": "game", "Map": "maps/Starfall_TestRange.map",
+      "Log": "surface.log", "Phases": ["fresh"], "Standalone": false,
+      "Expected": {"fresh":["PASS land round trip","PASS water round trip"]}
+    },
+    {
+      "Name":"chrono-infantry","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"chrono-infantry.log","Save":"ChronoInfantry.sav","Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS active conversion to chrono legionnaire","PASS phase-in rejects conversion","PASS saved during phase-in","PASS finished teleport and released origin","PASS native eraser fired","PASS reverse conversion freed target","PASS walked and released teleport destination"],"load":["PASS finished teleport and released origin","PASS native eraser fired","PASS reverse conversion freed target","PASS walked and released teleport destination"]}
+    },
+    {
+      "Name": "infantry-transform","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"infantry-flight.log","Save":"InfantryFlight.sav",
+      "Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS converted with health and rank","PASS balloon infantry took off without a move order","PASS released ground spot after takeoff","PASS airborne instant transform rejected","PASS active landing queued","PASS saved during descent","PASS landed and continued once","PASS walked after landing","PASS released landing spot after walking","PASS ground infantry dealt damage"],"load":["PASS restored pending landing","PASS landed and continued once","PASS walked after landing","PASS released landing spot after walking","PASS ground infantry dealt damage"]}
+    },
+    {
+      "Name": "jumpjet-transform",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "jumpjet-transform.log",
+      "Phases": ["fresh"],
+      "Standalone": false,
+      "Expected": {"fresh": ["PASS passive switched locomotor", "PASS airborne rejected", "PASS landed at destination", "PASS reverse and drive"]}
+    },
+    {
+      "Name": "reward-text-map",
+      "Kind": "game",
+      "Map": "maps/Starfall_RewardText.map",
+      "Log": "reward-text-map.log",
+      "Save": "TipsLabel.sav",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {"fresh": ["PASS configured Chinese label rendered above the tank", "PASS cash phase", "PASS research phase", "PASS silent phase", "PASS cycle repeats", "PASS new tank label", "PASS conversion removes label", "PASS conversion restores label", "PASS removed tank label disappears", "PASS saved label fixture"], "load": ["PASS restored tank label after load"]}
+    },
+    {
+      "Name":"example-starters","Kind":"game","Map":"maps/Starfall_TestRange.map",
+      "Save":"","Log":"examples.log","Phases":["fresh"],"Standalone":true,
+      "Expected":{"fresh":["PASS repair on kill","PASS three choices and cash award","PASS two scripted shots six frames apart"]}
+    },
+    {
+      "Name":"weapon-script","Kind":"game","Map":"maps/Starfall_TestRange.map",
+      "Save":"WeaponScript.sav","Log":"weapon-script.log","Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS live target and snapshot","PASS one volley and full rearm","PASS per-shot origins and damage: explicit zero, INI formula and weapon default","PASS casterless Lua laser renders at its explicit origin","PASS ground and lost targets","PASS saved pending volley","PASS repeated attack orders","PASS direct-only warhead uses map parameters and suppresses synchronous self-recursion","PASS passive laser renders at the default muzzle","PASS passive electric bolt renders at the default muzzle","PASS passive machine gun draws its muzzle flash"],
+                  "load":["PASS restored callbacks and positions","PASS repeated attack orders"]}
+    },
+    {
+      "Name":"direct-control","Kind":"game","Map":"maps/Starfall_TestRange.map",
+      "Save":"DirectControl.sav","Log":"control.log","Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS bindings allow swaps and ignore native section","PASS invalid and conflicting bindings fall back individually","PASS lock and camera","PASS movement and order ownership","PASS drag cannot replace a turning first shot","PASS accepted tap survives cursor leaving the map","PASS single tap waits for turret after release","PASS stop and save"],
+                  "load":["PASS restored without keys","PASS keyboard fire uses local bindings after load","PASS lost lock and manual switch","PASS release to normal control"]}
+    },
+    {
+      "Name":"unit-mount","Kind":"game","Map":"maps/Starfall_TestRange.map",
+      "Save":"UnitMount.sav","Log":"mount.log","Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS shared kill awards parent once and preserves score","PASS untrainable child transfers experience","PASS mounted child follows parent elite","PASS detached tank can be targeted again","PASS mount excluded from attack targets","PASS mount attack redirects to parent","PASS retaliation targets parent","PASS mounted gun permits vehicle and infantry passage","PASS mount does not hide a real blocker","PASS independent and shared slots coexist","PASS Count All clears only the selected parent","PASS Lua filters counts and failed sequence","PASS mounted save","PASS transport fires","PASS mount follows synchronized ground attack","PASS stop interrupts ground attack immediately","PASS move interrupts unit attack immediately","PASS transport mount fires at ordered ground cell","PASS carrier stop interrupts virtual passenger","PASS ground order survives save","PASS outside transport mounted gun fires at ground","PASS mounted Initiate fires at Lasher ground target","PASS mounted gun fires during move","PASS parent removal","PASS turret rotates relative to fixed foundation","PASS sold building clears child"],
+                  "load":["PASS sharing flags survive load","PASS restored slots and references","PASS ground order survives save","PASS outside transport mounted gun fires at ground","PASS mounted Initiate fires at Lasher ground target","PASS mounted gun fires during move","PASS recycle last installed gun inside saved transport","PASS parent removal","PASS saved building roof restored","PASS sold building clears child"]}
+    },
+    {
+      "Name": "hex-economy",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexEconomy.sav",
+      "Log": "hex-economy.log",
+      "Phases": [
+        "art",
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "art": [
+          "PASS prepared complete art rules"
+        ],
+        "fresh": [
+          "PASS complete HexBrawl catalog loaded",
+          "PASS allied plant output increased only for researcher",
+          "PASS power surplus exact threshold and cap",
+          "PASS magnetron native enemy kill drops random reward crate",
+          "PASS native random reward crate collected",
+          "PASS native factory placement gifts exactly one sentry",
+          "PASS human factory placement gifts exactly one sentry",
+          "PASS building a sentry gifts exactly one other sentry",
+          "PASS building a giant sentry gifts exactly one other giant sentry",
+          "PASS upgraded research gifts exactly one giant sentry",
+          "PASS undeployment restores both native slots",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS load does not repeat construction gifts",
+          "PASS power and price research survive load",
+          "PASS all five projects persist through save"
+        ]
+      }
+    },
+    {
+      "Name": "hex-combat-projects",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "hex-combat-projects.log",
+      "Phases": ["fresh"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS Trojan Spider spawns one Terror Drone for a destroyed ground vehicle",
+          "PASS Intruder and Black Eagle shoot two additional enemies",
+          "PASS Sea Scorpion rolls correlated damage, scale and rearm for this shot",
+          "PASS Kirov deploy grants speed and respects its cooldown",
+          "PASS Heavy Rocketeer uses a non-arcing invisible 105mm at both ranks",
+          "PASS Heavy Rocketeer cannon hits without a traveling shell",
+          "PASS Kirov speed expires after 120 frames",
+          "PASS Yuri infantry converts with full health and buffs, and Brute cannot convert again",
+          "PASS transformed Yuri Clone releases its controlled units"
+        ]
+      }
+    },
+    {
+      "Name": "hex-flying-grizzly",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "hex-flying-grizzly.log",
+      "Phases": ["fresh"],
+      "Standalone": false,
+      "Expected": {"fresh": ["PASS converted veteran airborne with spinning turret", "PASS regular and elite cannons fire without a visible shell or turning", "PASS existing tank remains airborne at idle"]}
+    },
+    {
+      "Name": "hex-promotions",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "hex-promotions.log",
+      "Phases": ["fresh"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS promotions heal, stack permanent perks, and pay the base cost share",
+          "PASS vehicle death launches one 150-damage missile at its killer",
+          "PASS Ivan attaches a bomb at five cells",
+          "PASS Fireworks and Ivan Throw both apply in either acquisition order",
+          "PASS each tower drops a reward crate per 3000 cost and keeps its remainder"
+        ]
+      }
+    },
+    {
+      "Name": "research-counter",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ResearchCounter.sav",
+      "Log": "research-counter.log",
+      "Phases": ["fresh", "load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS player actions affect only acting house and its stage", "PASS global actions share live value and trigger both stages", "PASS stage converts current infantry and vehicles and grants category discount and replacement", "PASS later trucks keep original type", "PASS overlapping bonds grant distinct members and owner-only rewards", "PASS atomic replacement preserves one bond while dropping the other", "PASS stage-only grant checks initial formula", "PASS crossed stages grant cash price license and chained research in order", "PASS stage passive reaches reinforcements and free choice is issued", "PASS preview reads zero before acquisition", "PASS detail reads the displayed player", "PASS legacy placeholders and fixed precision coexist", "PASS bad detail formulas affect only their own text", "PASS counter references validated", "PASS unowned counter ignores writes", "PASS friendly kills excluded", "PASS first contributor below threshold", "PASS second contributor enables shared bonus", "PASS saved", "PASS signed formula withdraws bonus"],
+        "load": ["PASS separate player values survive reload", "PASS zero assignment uses event house without a unit", "PASS shared global survives reload", "PASS ownerless formulas and explicit zero work without overwriting on failure", "PASS restored bond reactivates without a second payout", "PASS loaded active bond loses its permanent grants below threshold", "PASS persistent stage grants survive save", "PASS threshold reentry does not duplicate credits or tickets", "PASS retirement removes entitlements and keeps issued rewards", "PASS tooltips refresh from restored and changed progress", "PASS progress preserved per project variable and player", "PASS signed formula withdraws bonus", "PASS positive overflow saturates", "PASS negative change clamps at zero"]
+      }
+    },
+    {
+      "Name": "research-unit-results",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "UnitResults.sav",
+      "Log": "unit-results.log",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {
+        "fresh": ["PASS raised native limit for purchaser","PASS two friendly barracks each ran ordered actions and Lua once","PASS saved","PASS repeat purchase"],
+        "load": ["PASS one-shot awards not replayed","PASS persistent build limit","PASS other house still limited","PASS repeat purchase"]
+      }
+    },
+    {
+      "Name": "research-superweapon",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ResearchSuper.sav",
+      "Log": "super-reward.log",
+      "Phases": ["fresh", "load"],
+      "Standalone": true,
+      "Expected": {
+        "fresh": ["PASS single-use ready", "PASS duplicate costs no points", "PASS other bundle reward paid", "PASS saved", "PASS single use consumed"],
+        "load": ["PASS ready after load", "PASS single use consumed", "PASS permanent charge preserved"]
+      }
+    },
+    {
+      "Name": "research-grant",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ResearchGrant.sav",
+      "Log": "research-grant.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS external DLL distinguishes missing house and empty ownership",
+          "PASS random research configuration validated",
+          "PASS INI rare reward is free and preserves ordinary progress",
+          "PASS random research announced once",
+          "PASS target owner receives live research passive",
+          "PASS Lua exact rarity ignores ordinary zero weights and rejects duplicates",
+          "PASS owner context grants remaining rare project without a unit",
+          "PASS ineligible pool fails without RNG consumption",
+          "PASS country prerequisite and effect restrictions enforced",
+          "PASS saved",
+          "PASS external DLL reads exact research IDs for each house",
+          "PASS default All grants one additional project",
+          "PASS reward draw leaves native RNG unchanged",
+          "PASS research switch blocks free grants",
+          "PASS scoped and unrestricted free cards survive save and load",
+          "PASS INI scope and default Lua pool use eligible distinct cards",
+          "PASS free choice validates scope owner and single use",
+          "PASS research effect queues a separate scoped choice at zero points",
+          "PASS explicit rarity includes zero-weight eligible projects",
+          "PASS AI claims one pending choice without research points",
+          "PASS completed random research test"
+        ],
+        "load": [
+          "PASS external DLL reads exact research IDs for each house",
+          "PASS free research and round zero survive load",
+          "PASS research passive survives load",
+          "PASS default All grants one additional project",
+          "PASS random research resumes same draw after load",
+          "PASS reward draw leaves native RNG unchanged",
+          "PASS research switch blocks free grants",
+          "PASS scoped and unrestricted free cards survive save and load",
+          "PASS INI scope and default Lua pool use eligible distinct cards",
+          "PASS free choice validates scope owner and single use",
+          "PASS research effect queues a separate scoped choice at zero points",
+          "PASS explicit rarity includes zero-weight eligible projects",
+          "PASS AI claims one pending choice without research points",
+          "PASS completed random research test"
+        ]
+      }
+    },
+    {
+      "Name": "ground-pickups",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Pickups.sav",
+      "Log": "ground-pickups.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS visible SHP changes ground pixels",
+          "PASS default pickup art available",
+          "PASS event spawns independent pickup",
+          "PASS custom SHP loads",
+          "PASS occupied cell uses nearby slot",
+          "PASS saved occupied and expiring pickups",
+          "PASS enemy on owned pickup receives no reward", "PASS owner-only pickup survives allied collector", "PASS owner collects exclusive pickup", "PASS collector receives rewards exactly once",
+          "PASS random actions execute per draw",
+          "PASS random refresh rejects occupied final cell",
+          "PASS relocated crate retains reward and pickup remains",
+          "PASS pickup avoids existing native crate",
+          "PASS full neighborhood rejects targeted crate",
+          "PASS global cleanup without center preserves native crate and queues no reward",
+          "PASS Lua point cleanup reports success and empty result",
+          "PASS superweapon cleanup uses clicked cell",
+          "PASS expiration and removal skip pickup feedback",
+          "PASS collect plays one animation at the pickup cell and its positional sound"
+        ],
+        "load": [
+          "PASS owner-only pickup survives allied collector", "PASS owner collects exclusive pickup", "PASS collector receives rewards exactly once",
+          "PASS collected and expired removed",
+          "PASS random actions execute per draw",
+          "PASS random refresh rejects occupied final cell",
+          "PASS relocated crate retains reward and pickup remains",
+          "PASS pickup avoids existing native crate",
+          "PASS full neighborhood rejects targeted crate",
+          "PASS global cleanup without center preserves native crate and queues no reward",
+          "PASS Lua point cleanup reports success and empty result",
+          "PASS superweapon cleanup uses clicked cell",
+          "PASS expiration and removal skip pickup feedback",
+          "PASS collect plays one animation at the pickup cell and its positional sound"
+        ]
+      }
+    },
+    {
+      "Name": "building-transform",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "BuildingTransform.sav",
+      "Log": "building-transform.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS matching native foundations",
+          "PASS different bib footprint rejected",
+          "PASS same bounds different occupied cells rejected",
+          "PASS foundation order is irrelevant",
+          "PASS different footprint leaves original intact",
+          "PASS placement failure restores original building and state",
+          "PASS Lua identity and immediate continuation",
+          "PASS native handle follows replacement",
+          "PASS passive animation follows replacement",
+          "PASS health ratio bonus and rank retained",
+          "PASS native ownership counts updated once",
+          "PASS temporary effects and original deadlines retained",
+          "PASS cooldown and queued callbacks retained",
+          "PASS INI building conversion",
+          "PASS saved conversion with queued scripts",
+          "PASS retired buildings cleaned before save",
+          "PASS repeated conversion and callbacks survive save load",
+          "PASS temporary effects expire at original time"
+        ],
+        "load": [
+          "PASS repeated conversion and callbacks survive save load",
+          "PASS native target index survives cleanup and load",
+          "PASS effects and cooldown persist across second conversion",
+          "PASS converted buildings participate in power",
+          "PASS temporary effects expire at original time"
+        ]
+      }
+    },
+    {
+      "Name": "spawn-building",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "SpawnBuilding.sav",
+      "Log": "spawn-building.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS INI configuration",
+          "PASS superweapon point and owner aliases",
+          "PASS spawn batch scope and original targets",
+          "PASS empty spawned skips consumption and continues",
+          "PASS Lua targets the newly spawned unit",
+          "PASS exact anchor and owner",
+          "PASS blocked radius fails without leaked objects",
+          "PASS nearest deterministic fallback preserves blocker",
+          "PASS partial foundation obstruction rejected",
+          "PASS fallback preserves occupying infantry",
+          "PASS reject incompatible water terrain",
+          "PASS reject foundation extending outside map",
+          "PASS Lua direct and section actions with victim owner",
+          "PASS destroyed victim location and snapshotted owner",
+          "PASS saved pending building result",
+          "PASS pending INI result executes exactly once",
+          "PASS spawned buildings supply power",
+          "PASS no duplicate creation"
+        ],
+        "load": [
+          "PASS pending INI result executes exactly once",
+          "PASS building identity position and owner preserved",
+          "PASS spawned buildings supply power",
+          "PASS no duplicate creation"
+        ]
+      }
+    },
+    {
+      "Name": "action-sequence",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Sequence.sav",
+      "Log": "sequence.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS delayed damage",
+          "PASS retired cast",
+          "Ares 0 Phobos 0",
+          "PASS presentation config",
+          "PASS global shake and offscreen local shake",
+          "PASS native positional sound from INI and Lua",
+          "PASS one-shot unit and point animations",
+          "PASS particle systems at both locations",
+          "PASS visible local shake",
+          "PASS local preference preserves action success",
+          "PASS death position without owner object",
+          "PASS directed particle target and owner",
+          "PASS ordered spatial equivalence",
+          "PASS detached unit in same frame",
+          "PASS detached move in same frame",
+          "PASS upper cell chain",
+          "PASS airborne query target",
+          "PASS new aircraft in next snapshot",
+          "PASS benchmark counts",
+          "PASS default damage uses Super",
+          "PASS default warhead damages selected enemy",
+          "PASS 50 percent verses on one target",
+          "PASS allies excluded",
+          "PASS neutral and enemy flags",
+          "PASS owner override",
+          "PASS InfDeath 3 explosion",
+          "PASS InfDeath 4 flames",
+          "PASS native provider grant",
+          "PASS duplicate command queued",
+          "PASS two sequence types",
+          "PASS first selected index",
+          "PASS second selected index",
+          "PASS reinforcement and credits",
+          "PASS independent charge",
+          "PASS saved after launch"
+        ],
+        "load": [
+          "PASS delayed damage",
+          "PASS retired cast"
+        ]
+      },
+      "ExpectedPhobos": {
+        "fresh": [
+          "PASS delayed damage",
+          "PASS retired cast",
+          "Ares 1 Phobos 1",
+          "PASS presentation config",
+          "PASS global shake and offscreen local shake",
+          "PASS native positional sound from INI and Lua",
+          "PASS one-shot unit and point animations",
+          "PASS particle systems at both locations",
+          "PASS visible local shake",
+          "PASS local preference preserves action success",
+          "PASS death position without owner object",
+          "PASS directed particle target and owner",
+          "PASS ordered spatial equivalence",
+          "PASS detached unit in same frame",
+          "PASS detached move in same frame",
+          "PASS upper cell chain",
+          "PASS airborne query target",
+          "PASS new aircraft in next snapshot",
+          "PASS benchmark counts",
+          "PASS default damage uses Super",
+          "PASS default warhead damages selected enemy",
+          "PASS 50 percent verses on one target",
+          "PASS allies excluded",
+          "PASS neutral and enemy flags",
+          "PASS owner override",
+          "PASS InfDeath 3 explosion",
+          "PASS InfDeath 4 flames",
+          "PASS native provider grant",
+          "PASS duplicate command queued",
+          "PASS two sequence types",
+          "PASS first selected index",
+          "PASS second selected index",
+          "PASS reinforcement and credits",
+          "PASS independent charge",
+          "PASS saved after launch"
+        ]
+      }
+    },
+    {
+      "Name":"buff-icons","Kind":"game","Map":"maps/Starfall_BuffIcons.map",
+      "Log":"buff-icons.log","Save":"BuffIcons.sav","Phases":["fresh"],"Standalone":false,
+      "Expected":{"fresh":["PASS tank icons","PASS infantry icons","PASS building icons"]}
+    },
+    {
+      "Name":"status-ui","Kind":"game","Map":"maps/Starfall_TestRange.map",
+      "Log":"status.log","Save":"Status.sav","Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS global options","PASS live stats","PASS draw badges","PASS temporary countdown","PASS saved"],
+                  "load":["PASS live stats","PASS temporary countdown","PASS expired restores UI"]}
+    },
+    {
+      "Name":"active-hotkeys","Kind":"game","Map":"maps/Starfall_TestRange.map",
+      "Log":"hotkeys.log","Save":"","Phases":["normal","quick","direct"],"Standalone":false,
+      "Expected":{"normal":["PASS reserved slots and merged cast","PASS repeated press and escape cancel","PASS normal targeted cast","PASS page and overflow","PASS cooldown consumes key","PASS synchronized cast executed"],
+                  "quick":["PASS invalid pointer has no order","PASS quick point area direction and unit"],
+                  "direct":["PASS priority off retains native key","PASS skill enabled during direct control"]}
+    },
+    {
+      "Name": "active-skills",
+      "Kind": "game",
+      "Map": "maps/Starfall_AreaBarrage.map",
+      "Save": "Active.sav",
+      "Log": "active.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS both skills bound",
+          "PASS INI binding overrides legacy",
+          "PASS INI display and parameters",
+          "PASS indicator configuration parsed",
+          "PASS no tooltip without configured description",
+          "PASS tooltip fits only configured Chinese description",
+          "PASS Chinese display text, icon path and script parameter from native INI include",
+          "PASS active preview does not start sampling",
+          "PASS unavailable button consumes click without order",
+          "PASS mixed selection queues only eligible caster",
+          "PASS order rechecks health before casting",
+          "PASS conditional cast at inclusive boundary",
+          "PASS regaining condition preserves cooldown",
+          "PASS queued delay starts cooldown once",
+          "PASS delays resume on exact frames with original spawned unit",
+          "PASS invalid caster visuals rejected",
+          "PASS engineer plays native cast gesture",
+          "PASS FireUp cast preserves orders and native weapon state",
+          "PASS interrupting cast faces point and plays default firing pose",
+          "PASS FireUp restores native drawing",
+          "PASS engineer resumes normal sequence",
+          "PASS vehicle plays own attack without firing",
+          "PASS vehicle firing frames return to idle",
+          "PASS voxel turret uses native recoil",
+          "PASS building plays its native special slot",
+          "PASS recast restarts the building slot",
+          "PASS unavailable caster visual preserves orders and cooldown",
+          "PASS shared script variant",
+          "PASS full health keeps active repair ready",
+          "PASS failed active skips animation and sound",
+          "PASS successful active plays animation and sound once",
+          "PASS animation-only active at selected cell",
+          "PASS targeted INI repair and cooldown",
+          "PASS spawned unit at cast point receives follow-up",
+          "PASS independent skill parameters",
+          "PASS canceled without orders",
+          "PASS single nearest caster",
+          "PASS both directional shots",
+          "PASS unit target",
+          "PASS exact clicked cell",
+          "PASS immediate cast once",
+          "PASS ordinary terrain issues a native order",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS cooldown after load",
+          "PASS nearby active delay resumes after load",
+          "PASS FireUp draw advances on original timeline",
+          "PASS visual firing keeps simulation and ammo intact",
+          "PASS FireUp restores native drawing",
+          "PASS delays resume on exact frames with original spawned unit",
+          "PASS resumed barrage"
+        ]
+      }
+    },
+    {
+      "Name": "unit-orders",
+      "Kind": "game",
+      "Map": "maps/Starfall_AreaBarrage.map",
+      "Save": "UnitOrders.sav",
+      "Log": "orders.log",
+      "Phases": ["fresh", "load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS auto enter uses native enter cursor", "PASS native button and stop hotkey suppressed while aiming", "PASS right click outside map cancels without native dispatch", "PASS escape cancels auto enter", "PASS confirm sends one order and restores cursor", "PASS confirm double click cannot issue native order", "PASS auto enter native building range", "PASS area attack native nuke rings span configured radius", "PASS area attack ability cursor and escape", "PASS area attack button uses native attack cursor", "PASS area attack captures deploy and stop", "PASS one area attack per selected unit after double click", "PASS same-name SHP visible", "PASS explicit MIX SHP overrides same-name file", "PASS explicit missing image logged once", "PASS solo ButtonList sets exact slot", "PASS native buttons flank AreaAttack", "PASS omitted multiplayer button stays hidden", "PASS multiplayer list controls its own order", "PASS right click cancels targeting", "PASS command bar orders ordinary units and groups", "PASS empty area", "PASS acquired beyond range", "PASS tank approached and fired inside range", "PASS real missile salvo", "PASS acquired another target", "PASS transport seats reserved up to capacity", "PASS shared garrison reserved", "PASS matched garrison and bunker", "PASS saved"],
+        "load": ["PASS restored area", "PASS player move cancels", "PASS Lua entry points", "PASS partially occupied hosts accept reinforcements", "PASS both transports full, three garrisoned and tank bunkered after load"]
+      }
+    },
+    {
+      "Name": "area-barrage",
+      "Kind": "game",
+      "Map": "maps/Starfall_AreaBarrage.map",
+      "Save": "Barrage.sav",
+      "Log": "barrage.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS bindings",
+          "PASS V3 barrage",
+          "PASS Grizzly barrage",
+          "PASS visible impacts",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS saved map binding on new tank",
+          "PASS real ground attack after load"
+        ]
+      }
+    },
+    {
+      "Name": "aura",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Aura.sav",
+      "Log": "aura.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS local range and overlap",
+          "PASS distinct stack providers and event snapshot",
+          "PASS aura layers respect stack cap",
+          "PASS aura layers survive manual reduction",
+          "PASS stack source withdrawal",
+          "PASS aura recipient requires research",
+          "PASS lone researched conscript has no bonus",
+          "PASS unresearched ally supplies a layer without receiving the bonus",
+          "PASS withdrawing the allied layer returns to zero bonus",
+          "PASS global filters",
+          "PASS atomic handoff",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS loaded sample",
+          "PASS loaded stack layers before refresh",
+          "PASS sampled exit",
+          "PASS stack layer withdrawn on sampled exit",
+          "PASS real reacquisition",
+          "PASS source destruction",
+          "PASS destroyed aura source withdraws its layer"
+        ]
+      }
+    },
+    {
+      "Name": "before-damage",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "BeforeDamage.sav",
+      "Log": "before-damage.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS config",
+          "PASS zero damage ignored",
+          "PASS lethal blocked",
+          "PASS blocked no damage event",
+          "PASS baseline",
+          "PASS second same frame hits",
+          "PASS unblocked damage event",
+          "PASS formula after armor",
+          "PASS formula chain",
+          "PASS filter ignored friendly",
+          "PASS second enemy hit blocked",
+          "PASS invalid formula skipped",
+          "PASS forced damage bypasses",
+          "PASS forced hit preserves charge",
+          "PASS block cooldown",
+          "PASS extra health lethal blocked",
+          "PASS extra health next hit",
+          "PASS missing attacker skips formula",
+          "PASS attacker health formula",
+          "PASS stack damage formula",
+          "PASS building lethal blocked",
+          "PASS outgoing config",
+          "PASS area per victim threshold",
+          "PASS outgoing before incoming",
+          "PASS no attacker skips finisher",
+          "PASS final intercepted hit blocked before passive removal",
+          "PASS event passive remains before limit",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS trigger count loaded",
+          "PASS blocked charge remains spent",
+          "PASS final heal after load removes passive and skips queued duplicate",
+          "PASS reacquired limited passive starts fresh",
+          "PASS outgoing grant loaded"
+        ]
+      }
+    },
+    {
+      "Name": "before-fire",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "BeforeFire.sav",
+      "Log": "before-fire.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS replacement fired",
+          "PASS weighted random replacement skips zero weight",
+          "PASS invalid random weapon lists rejected",
+          "PASS case-distinct native sections retain their names",
+          "PASS burst maintained",
+          "PASS remaining burst retained",
+          "PASS next volley restores original",
+          "PASS invalid target fallback",
+          "PASS range fallback",
+          "PASS onfire still triggers",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS volley restored",
+          "PASS volley shot after load"
+        ]
+      }
+    },
+    {
+      "Name": "registered-type-actions","Kind":"game","Map":"maps/Starfall_TestRange.map","Log":"registered-types.log","Save":"RegisteredTypes.sav",
+      "Phases":["fresh","load"],"Standalone":false,
+      "Expected":{"fresh":["PASS multi-cast skill loaded","PASS caster transformed","PASS registered weighted spawn and mount removal","PASS save design batch"],"load":["PASS registered types restored"]}
+    },
+    {
+      "Name": "building-interactions",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Interactions.sav",
+      "Log": "interactions.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS entrant healed inside transport","PASS interior grants reach transport garrison bunker and reactor","PASS inactive host withdraws interior grant","PASS all interactions counted once","PASS reactor bonus applied to house output","PASS recycled type licensed only for grinder owner","PASS entry grants configured building license to player slot","PASS saved"],
+        "load": ["PASS load preserves counts without replay","PASS interior grant rebuilt after load","PASS recycled type license survives load","PASS configured building license survives load","PASS unloading clears power bonus without entry rewards","PASS released occupants lose only the interior grant"]
+      }
+    },
+    {
+      "Name": "building-reward",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "BuildingReward.sav",
+      "Log": "building-reward.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS defaults closed",
+          "PASS independent flags",
+          "PASS spy privilege revoked on transfer",
+          "PASS engineer privilege",
+          "PASS claimed once",
+          "PASS free research does not advance ordinary rounds",
+          "PASS large pool offers three distinct positive-weight cards",
+          "PASS unoffered configured project rejected",
+          "PASS free count badge on research tab",
+          "PASS free authorization plays the available cue at zero points",
+          "PASS new free entitlement animates the research button",
+          "PASS repeated authorization does not replay the animation",
+          "PASS ordinary research accessible while free rewards are pending",
+          "PASS zero-point tab opens free research",
+          "PASS reopening preserves weighted board",
+          "PASS three building rewards counted and fixed lists retain order",
+          "PASS one claim consumes one free reward at zero points",
+          "PASS native engineer capture",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS saved permissions",
+          "PASS saved claimed",
+          "PASS free research round zero survives load",
+          "PASS weighted board and free count survive load",
+          "PASS restored free rewards do not replay the cue",
+          "PASS card click grants one free research through the command queue",
+          "PASS free selection plays the confirmation cue",
+          "PASS free selection animation completes",
+          "PASS loaded no duplicate"
+        ]
+      }
+    },
+    {
+      "Name": "building-upgrade",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "BuildingUpgrade.sav",
+      "Log": "building-upgrade.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS upgraded target receives result",
+          "PASS no repeat after load",
+          "PASS failed upgrade ignored",
+          "PASS native upgrade event",
+          "PASS saved pending event"
+        ],
+        "load": [
+          "PASS upgraded target receives result",
+          "PASS no repeat after load"
+        ]
+      }
+    },
+    {
+      "Name": "chrono-teleport",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Teleport.sav",
+      "Log": "teleport.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS all arrive with original identity",
+          "PASS blocker and passengers intact",
+          "PASS config validation",
+          "PASS exact destination",
+          "PASS teleport near incoming attacker",
+          "PASS horizontal distance to movement destination",
+          "PASS short move skips teleport",
+          "PASS canceled move ignores stale destination and aim",
+          "PASS teleport follows revised move order",
+          "PASS attack order captures unit once",
+          "PASS force attack captures ground once",
+          "PASS map click teleports into enclosed unreachable cell",
+          "PASS split cell order retains clicked cell",
+          "PASS one attack event despite native firing",
+          "PASS one attack event for native ground click",
+          "PASS vehicle jumps toward event target",
+          "PASS unit ejects toward event target",
+          "PASS passengers eject toward event target",
+          "PASS missing target skips action despite impact",
+          "PASS distinct fallback",
+          "PASS Lua moves target",
+          "PASS saved in transit"
+        ],
+        "load": [
+          "PASS all arrive with original identity",
+          "PASS blocker and passengers intact"
+        ]
+      }
+    },
+    {
+      "Name": "cloakable",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Cloakable.sav",
+      "Log": "cloakable.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS nested diamond grants once without layers",
+          "PASS linked copy protected",
+          "PASS ordinary copy transferred without resetting linked copy",
+          "PASS remaining parent keeps child",
+          "PASS last source clears progress",
+          "PASS condition reentry grants again",
+          "PASS stealing parent transfers package",
+          "PASS loaded package does not replay acquisition",
+          "PASS cloak and capability survive save",
+          "PASS overlapping source remains",
+          "PASS native capability coexists",
+          "PASS infantry building aircraft capability",
+          "PASS other class withdrawal",
+          "PASS destroyed object cleaned",
+          "PASS off-map capability suspended",
+          "PASS return restores active source",
+          "PASS explicit removal withdraws capability",
+          "PASS regrant restores capability",
+          "PASS native capability survives expiry",
+          "PASS last source expires",
+          "PASS native decloak and independent capability retained",
+          "PASS configuration validation",
+          "PASS delayed entry and no switch",
+          "PASS delay remains pending",
+          "PASS same type isolation without native flag writes",
+          "PASS native cloak transition",
+          "PASS truncated cloak data is atomic",
+          "PASS zero cloak ID rejected atomically",
+          "PASS previous save format accepted",
+          "PASS cloak capability restored immediately",
+          "PASS saved while cloaked"
+        ],
+        "load": [
+          "PASS linked child and gain history survive save",
+          "PASS loaded package does not replay acquisition",
+          "PASS cloak and capability survive save",
+          "PASS overlapping source remains",
+          "PASS native capability coexists",
+          "PASS infantry building aircraft capability",
+          "PASS other class withdrawal",
+          "PASS destroyed object cleaned",
+          "PASS off-map capability suspended",
+          "PASS return restores active source",
+          "PASS explicit removal withdraws capability",
+          "PASS regrant restores capability",
+          "PASS native capability survives expiry",
+          "PASS last source expires",
+          "PASS native decloak and independent capability retained"
+        ]
+      }
+    },
+    {
+      "Name": "condition-formula",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ConditionFormula.sav",
+      "Log": "condition-formula.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS below stack threshold",
+          "PASS removed damage key disables passive",
+          "PASS pending loss threshold",
+          "PASS below actual loss threshold",
+          "PASS inclusive stack threshold",
+          "PASS stack withdrawal",
+          "PASS ammo passengers health true",
+          "PASS ammo below threshold",
+          "PASS empty passenger false",
+          "PASS health above threshold",
+          "PASS unlimited ammo minus one",
+          "PASS missing target false",
+          "PASS live target condition",
+          "PASS lost target false",
+          "PASS event condition snapshot",
+          "PASS event numeric formula snapshot",
+          "PASS incoming type checks attacker",
+          "PASS type kind house and absent target filtered before count",
+          "PASS first listed type counted",
+          "PASS nearby formulas share the filtered count",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS stack and condition loaded",
+          "PASS removed target type preserved across save",
+          "PASS nearby count and scan timing survive save"
+        ]
+      }
+    },
+    {
+      "Name": "conversion",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Conversion.sav",
+      "Log": "conversion.log",
+      "Phases": [
+        "fresh",
+        "load",
+        "without-phobos",
+        "without-phobos-load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS Phobos loaded",
+          "PASS compatible fixture",
+          "PASS conversion",
+          "PASS identity and ownership",
+          "PASS house tracking",
+          "PASS passive retained",
+          "PASS passive action conversion",
+          "PASS infantry conversion",
+          "PASS aircraft conversion",
+          "PASS research conversion",
+            "PASS research converted carrier with its original drone",
+            "PASS Ares classified custom missile",
+          "PASS airborne custom drone survives conversion",
+            "PASS custom missile hit with configured damage and regenerated",
+            "PASS saved"
+        ],
+        "without-phobos": [
+          "PASS compatible fixture",
+          "PASS unsupported complex type skipped",
+          "PASS conversion",
+          "PASS identity and ownership",
+          "PASS house tracking",
+          "PASS passive retained",
+          "PASS passive action conversion",
+          "PASS infantry conversion",
+          "PASS aircraft conversion",
+          "PASS research conversion",
+            "PASS research converted carrier with its original drone",
+            "PASS Ares classified custom missile",
+          "PASS airborne custom drone survives conversion",
+            "PASS custom missile hit with configured damage and regenerated",
+            "PASS saved",
+          "PASS builtin health and ammo"
+        ],
+        "without-phobos-load": [
+          "PASS loaded conversion",
+          "PASS loaded passive",
+            "PASS loaded airborne drone and pending regeneration",
+            "PASS custom missile hit with configured damage and regenerated"
+        ],
+        "load": [
+          "PASS loaded conversion",
+          "PASS loaded passive",
+            "PASS loaded airborne drone and pending regeneration",
+            "PASS custom missile hit with configured damage and regenerated"
+        ]
+      },
+      "PhobosPhases": [
+        "fresh",
+        "load"
+      ]
+    },
+    {
+      "Name": "deployed-state",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "DeployedState.sav",
+      "Log": "deployment.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS deployed after save",
+          "PASS packed up",
+          "PASS redeployed",
+          "PASS initial posture",
+          "PASS deployed effects",
+          "PASS delay",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS deployed after save",
+          "PASS packed up",
+          "PASS redeployed"
+        ]
+      }
+    },
+    {
+      "Name": "fire-rate",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "FireRate.sav",
+      "Log": "rate.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS retained rate",
+          "PASS state exit",
+          "PASS lower limit",
+          "PASS upper limit",
+          "PASS stacked rate",
+          "PASS burst cadence",
+          "PASS real shots",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS retained rate",
+          "PASS state exit",
+          "PASS lower limit"
+        ]
+      }
+    },
+    {
+      "Name": "passenger-ejection",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Ejection.sav",
+      "Log": "ejection.log",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {
+        "fresh": ["PASS empty carrier keeps cooldown","PASS sequential launch","PASS ballistic crawl before opening","PASS midair save","PASS three separate parachute landings","PASS infantry follows move order after landing"],
+        "load": ["PASS queue flight and parachute restored","PASS three separate parachute landings","PASS infantry follows move order after landing"]
+      }
+    },
+    {
+      "Name": "vehicle-jump",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "VehicleJump.sav",
+      "Log": "jump.log",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {
+        "fresh": ["PASS takeoff effects only on accepted jumps","PASS landing effects once at final positions","PASS low arc blocked by cliff","PASS vehicle crush after crossing water","PASS distinct reservations","PASS full landing zone preserves cooldown","PASS landed and crushed","PASS diverted around friendly"],
+        "load": ["PASS restored flight","PASS landed and crushed","PASS diverted around friendly","PASS landing effects once at final positions"]
+      }
+    },
+    {
+      "Name": "force-move",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ForceMove.sav",
+      "Log": "force-move.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS overlap in transit without damage",
+          "PASS landing crushes occupant only",
+          "PASS building hurt and falling unit lost",
+          "PASS invalid terrain landing",
+          "PASS crossed unit retains occupation",
+          "PASS held and settling tilt",
+          "PASS eased last quarter",
+          "PASS all curves arrive",
+          "PASS INI and Lua disabled tilt",
+          "PASS released before upright",
+          "PASS resumed motion",
+          "PASS damage during forced move",
+          "PASS airborne replacement",
+          "PASS airborne collision waits for landing",
+          "PASS Lua offset lands vehicle at destination cell center",
+          "PASS orders enabled after landing",
+          "PASS pull stops at occupied center",
+          "PASS interrupt moving unit",
+          "PASS canceled path stays canceled",
+          "PASS interrupted vehicle reaches new order",
+          "PASS weight and iron configuration",
+          "PASS equal weight rejected",
+          "PASS heavier target retains control",
+          "PASS iron immune by default",
+          "PASS INI permits light iron target",
+          "PASS rejected replacement preserves motion",
+          "PASS Lua overrides weight and iron",
+          "PASS immediate directional tilt",
+          "PASS tilted voxel pixels only",
+          "PASS eased first quarter",
+          "PASS Lua and INI start",
+          "PASS orders rejected",
+          "PASS wall stops ground push",
+          "PASS saved in flight",
+          "PASS native threat position follows displacement",
+          "PASS threat removed from old region and added to new region",
+          "PASS enemy acquires displaced target at new position",
+          "PASS native shot aims at displaced coordinates",
+          "PASS leaving range restores threat totals and removes old target candidate",
+          "PASS sensors follow displaced position",
+          "PASS round trip preserves sensors and neighbour counts",
+          "PASS sensor registration cleaned on removal",
+          "PASS vehicle and infantry tracking follows motion after save load",
+          "PASS custom airborne threshold survives save load",
+          "PASS air targeting restored after save load",
+          "PASS native AA missile damages airborne ground unit",
+          "PASS saved airborne target cleans up",
+          "PASS below threshold remains ground target",
+          "PASS threshold admits AA and excludes ground-only acquisition",
+          "PASS target coordinates include lift once",
+          "PASS air registration has no duplicates",
+          "PASS aerial scan follows horizontal displacement",
+          "PASS replacement applies custom threshold immediately",
+          "PASS zero threshold disables air classification",
+          "PASS descent restores ground acquisition",
+          "PASS AA missile aims at elevated target",
+          "PASS infantry supports airborne targeting",
+          "PASS destroyed airborne unit leaves tracker",
+          "PASS INI custom airborne threshold",
+          "PASS Lua custom airborne threshold",
+          "PASS below-threshold lifted target takes normal damage",
+          "PASS air and ground chains do not duplicate splash damage"
+        ],
+        "load": [
+          "PASS overlap in transit without damage",
+          "PASS landing crushes occupant only",
+          "PASS building hurt and falling unit lost",
+          "PASS invalid terrain landing",
+          "PASS crossed unit retains occupation",
+          "PASS held and settling tilt",
+          "PASS eased last quarter",
+          "PASS all curves arrive",
+          "PASS INI and Lua disabled tilt",
+          "PASS released before upright",
+          "PASS resumed motion",
+          "PASS damage during forced move",
+          "PASS airborne replacement",
+          "PASS airborne collision waits for landing",
+          "PASS Lua offset lands vehicle at destination cell center",
+          "PASS orders enabled after landing",
+          "PASS pull stops at occupied center",
+          "PASS interrupt moving unit",
+          "PASS canceled path stays canceled",
+          "PASS interrupted vehicle reaches new order",
+          "PASS vehicle and infantry tracking follows motion after save load",
+          "PASS custom airborne threshold survives save load",
+          "PASS air targeting restored after save load",
+          "PASS native AA missile damages airborne ground unit",
+          "PASS saved airborne target cleans up"
+        ]
+      }
+    },
+    {
+      "Name": "health-formula",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HealthFormula.sav",
+      "Log": "formula.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS retained fractional stats",
+          "PASS retained state",
+          "PASS healed state",
+          "PASS legacy integer stats",
+          "PASS legacy shield records skipped",
+          "PASS valid save commits all staged state",
+          "PASS removed shield action rejected",
+          "PASS grammar",
+          "PASS comparison true",
+          "PASS comparison false",
+          "PASS invalid conditional syntax",
+          "PASS if distance threshold",
+          "PASS if lazy nested branches",
+          "PASS conditional state without target",
+          "PASS conditional distance state",
+          "PASS conditional event without target",
+          "PASS target health grammar",
+          "PASS target maximum increased",
+          "PASS dead target snapshot",
+          "PASS target event snapshot",
+          "PASS target event formula results",
+          "PASS target state current health",
+          "PASS target state live update",
+          "PASS target state no target",
+          "PASS target missing skips action",
+          "PASS damage grammar",
+          "PASS damage trigger validation",
+          "PASS damage formula results",
+          "PASS distance grammar",
+          "PASS distance geometry and attacker",
+          "PASS distance state target",
+          "PASS distance state no target",
+          "PASS distance missing target",
+          "PASS distance event snapshot",
+          "PASS rejected invalid skill",
+          "PASS event snapshot",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS retained fractional stats",
+          "PASS retained state",
+          "PASS healed state",
+          "PASS legacy integer stats",
+          "PASS legacy shield records skipped",
+          "PASS valid save commits all staged state",
+          "PASS distance result after load"
+        ]
+      }
+    },
+    {
+      "Name": "hex-defense",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexDefense.sav",
+      "Log": "hex-defense.log",
+      "Phases": [
+        "art",
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS epic project and nine replacements parsed",
+          "PASS all giant towers redraw complete silhouette and clear previous bounds on shrink",
+          "PASS scaled voxel turret and barrel stay aligned with the building body",
+          "PASS purchased giant tower research",
+          "PASS ordinary order cancelled with exact refund",
+          "PASS native factory accepts giant order",
+          "PASS saved"
+        ],
+        "art": [
+          "PASS prepared complete art rules"
+        ],
+        "load": [
+          "PASS research and replacements survive load",
+          "PASS giant order survives load"
+        ]
+      }
+    },
+    {
+      "Name": "hex-helicopter",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexHelicopter.sav",
+      "Log": "hex-helicopter.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS ordinary helicopter has closed cabin before research",
+          "PASS research fixture is airborne with silent passengers",
+          "PASS rare helicopter project available",
+          "PASS purchased helicopter research",
+          "PASS variant retains helicopter stats capacity weapons and price",
+          "PASS original helicopter weapon retained",
+          "PASS airborne conversion activates existing passengers and preserves identity rank cargo",
+          "PASS other house helicopter remains closed",
+          "PASS mixed passengers fire natively from airborne helicopter",
+          "PASS future helicopter and newly boarded passenger gain open cabin",
+          "PASS saved airborne open cabin"
+        ],
+        "load": [
+          "PASS loaded airborne helicopter and passenger firing state retained",
+          "PASS passengers continue native airborne firing after load",
+          "PASS native helicopter unloading clears passenger firing state",
+          "PASS conversion back to closed cabin clears passenger firing state",
+          "PASS closed cabin passengers stop firing"
+        ]
+      }
+    },
+    {
+      "Name": "hex-fortress",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexFortress.sav",
+      "Log": "hex-fortress.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS ordinary fortress unchanged before research",
+          "PASS full large infantry cargo can transform by count",
+          "PASS size based capacity still rejects oversized cargo",
+          "PASS epic fortress project available",
+          "PASS purchased fortress research",
+          "PASS fortress armor scale and speed",
+          "PASS triple production price only for researcher",
+          "PASS factory charges upgraded price",
+          "PASS conversion preserves passenger identity owner and rank",
+          "PASS other house fortress remains unchanged",
+          "PASS tank entry and eight-slot rules",
+          "PASS tank occupies one slot regardless of Size",
+          "PASS native tank boarding completes",
+          "PASS future production transforms automatically",
+          "PASS ninth passenger rejected",
+          "PASS fortress nesting rejected",
+          "PASS tank fires from open-topped fortress",
+          "PASS invalid capacity mode rejected without changing live state",
+          "PASS saved loaded fortress"
+        ],
+        "load": [
+          "PASS fortress armor scale and speed",
+          "PASS triple production price only for researcher",
+          "PASS loaded fortress research identity rank and mixed passengers",
+          "PASS loaded tank unloads normally",
+          "PASS unloading reopens one slot",
+          "PASS count based conversion remains available after load"
+        ]
+      }
+    },
+    {
+      "Name": "hex-gameplay",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexGameplay.sav",
+      "Log": "hex-gameplay.log",
+      "Phases": [
+        "fresh"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS energy aura range allies and vehicle filter",
+          "PASS energy overlap does not stack and new coils inherit",
+          "PASS energy aura withdraws on exit",
+          "PASS energy aura withdraws on source destruction",
+          "PASS shrink weapon selected for tanks with infantry combat retained",
+          "PASS native sniper fires shrink weapon",
+          "PASS shrink hit reduces size and outgoing damage",
+          "PASS cluster granted only to patriot and guardian GI",
+          "PASS cluster fires at two distinct enemies",
+          "PASS existing elite retrains without retroactive rewards",
+          "PASS repeat promotion awards all stats within caps",
+          "PASS elite returns to training",
+          "PASS no bonus on reset or idle",
+          "PASS repeated shrink refreshes without stacking",
+          "PASS shrink refresh extends original deadline",
+          "PASS shrink expires and restores size and damage after two seconds",
+          "PASS shrink engine vehicle modifiers",
+          "PASS aircraft kill pays half base cost",
+          "PASS disk can paralyze vehicle and aircraft for 105 frames",
+          "PASS both captures survive retargeting and controller removal",
+          "PASS restore pending rebirth",
+          "PASS rebirth joins original team on current script line",
+          "PASS both split children counted in the original slot",
+          "PASS last member's split team survives a normal game tick",
+          "PASS both split members move without replaying the first script line",
+          "PASS split children cannot split recursively",
+          "PASS eternal heals one percent each second",
+          "PASS rancor death grants nearby haste for five seconds"
+        ]
+      }
+    },
+    {
+      "Name": "hex-icons",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ScriptGrantTest.sav",
+      "Log": "hex-icons.log",
+      "Phases": [
+        "fresh"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS atlas and rarity",
+          "PASS PCX and fallback",
+          "PASS bounded image cache and LRU",
+          "PASS image reload and card cache cleanup",
+          "PASS projected PNG indicators and viewport clipping",
+          "PASS arrow caps preserved across lengths",
+          "PASS animated markers and bright blue validity color",
+          "PASS active UI alpha in ready cooldown and fallback states",
+          "PASS cached and animated card alpha",
+          "PASS active icon and label stay inside frame",
+          "PASS cooldown countdown rounding grouping and rendering",
+          "PASS all HexBrawl PCX icons and transparency",
+          "PASS shared and three faction UI skins",
+          "PASS custom and automatic research subtitles"
+        ],
+        "load": [
+          "PASS atlas and rarity",
+          "PASS PCX and fallback",
+          "PASS bounded image cache and LRU",
+          "PASS image reload and card cache cleanup",
+          "PASS projected PNG indicators and viewport clipping",
+          "PASS arrow caps preserved across lengths",
+          "PASS animated markers and bright blue validity color",
+          "PASS active UI alpha in ready cooldown and fallback states",
+          "PASS cached and animated card alpha",
+          "PASS active icon and label stay inside frame",
+          "PASS cooldown countdown rounding grouping and rendering",
+          "PASS all HexBrawl PCX icons and transparency",
+          "PASS shared and three faction UI skins",
+          "PASS custom and automatic research subtitles"
+        ]
+      }
+    },
+    {
+      "Name": "taunt-team",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "taunt-team.log",
+      "Phases": ["fresh"],
+      "Standalone": false,
+      "Expected": {"fresh":["PASS taunted during native waypoint move","PASS control completed both waypoints","PASS team resumed original waypoint and completed next step"]}
+    },
+    {
+      "Name": "taunt",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Taunt.sav",
+      "Log": "taunt.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS warhead locks to firer","PASS equal priority keeps target","PASS remove clears every source","PASS source lock","PASS player commands discarded","PASS AI and skill orders blocked","PASS Lua decoy","PASS save"],
+        "load": ["PASS restored decoy","PASS priority expires to original caster","PASS pursued out of range target","PASS deployed unit holds position","PASS attack dealt damage","PASS loss releases commands"]
+      }
+    },
+    {
+      "Name": "immune",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Immune.sav",
+      "Log": "immune.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": true,
+      "Expected": {
+        "fresh": [
+          "PASS EMP restored",
+          "PASS EMP overlapping source retained",
+          "PASS EMP release",
+          "PASS iron timer and protection restored",
+          "PASS iron expires naturally",
+          "PASS loaded immunity",
+          "PASS stasis restored",
+          "PASS stasis aircraft holds altitude",
+          "PASS vulnerable stasis selectable and damaged",
+          "PASS stasis expires and movement resumes",
+          "PASS one source left",
+          "PASS immunity ends",
+          "PASS innate immunity preserved",
+          "PASS mind loaded",
+          "PASS mind one source left",
+          "PASS mind immunity ends",
+          "PASS mind capture after expiry",
+          "PASS mind bullet after expiry",
+          "PASS mind release after expiry",
+          "PASS EMP aircraft crashes",
+          "PASS EMP locks vehicle",
+          "PASS iron duration validation",
+          "PASS longer iron preserved",
+          "PASS force shield preserved",
+          "PASS apply iron to target",
+          "PASS delayed entry",
+          "PASS same type isolation",
+          "PASS bypass",
+          "PASS native cursor",
+          "PASS mind delay",
+          "PASS mind isolation",
+          "PASS mind can capture",
+          "PASS mind direct blocked",
+          "PASS mind direct peer captured",
+          "PASS mind direct peer released",
+          "PASS mind bullet blocked",
+          "PASS mind peer captured",
+          "PASS mind peer released",
+          "PASS permanent mind bullet blocked",
+          "PASS permanent mind peer captured",
+          "PASS mind dominator blocked",
+          "PASS mind dominator peer captured",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS EMP restored",
+          "PASS EMP overlapping source retained",
+          "PASS EMP release",
+          "PASS iron timer and protection restored",
+          "PASS iron expires naturally",
+          "PASS loaded immunity",
+          "PASS stasis restored",
+          "PASS stasis aircraft holds altitude",
+          "PASS vulnerable stasis selectable and damaged",
+          "PASS stasis expires and movement resumes",
+          "PASS one source left",
+          "PASS immunity ends",
+          "PASS innate immunity preserved",
+          "PASS mind loaded",
+          "PASS mind one source left",
+          "PASS mind immunity ends",
+          "PASS mind capture after expiry",
+          "PASS mind bullet after expiry",
+          "PASS mind release after expiry"
+        ]
+      }
+    },
+    {
+      "Name": "lua-anim",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "LuaAnim.sav",
+      "Log": "lua-anim.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS started",
+          "PASS invalid handles safe",
+          "PASS owner cleanup",
+          "PASS short survives one frame",
+          "PASS short expires on schedule",
+          "PASS midpoint",
+          "PASS short expiry",
+          "PASS saved",
+          "PASS endpoint",
+          "PASS removed once",
+          "PASS legacy save compatible",
+          "PASS missing native image fixture"
+        ],
+        "load": [
+          "PASS restored midpoint",
+          "PASS endpoint",
+          "PASS removed once",
+          "PASS legacy save compatible"
+        ]
+      }
+    },
+    {
+      "Name": "lua-skills",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "LuaSkills.sav",
+      "Log": "lua-skills.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS registration",
+          "PASS deploy promotion and filters",
+          "PASS promotion event",
+          "PASS synchronous damage",
+          "PASS damageOnly",
+          "PASS damageParticipants",
+          "PASS damageArea",
+          "PASS world snapshot only for area query",
+          "PASS error isolation",
+          "PASS Lua yaw points west",
+          "PASS Lua pitch and roll match native voxel pixels",
+          "PASS Lua one-shot pose while stunned",
+          "PASS Lua movement destination accepted",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS loaded action chain",
+          "PASS Lua saved tilt reset independently of yaw",
+          "PASS Lua stun restored",
+          "PASS stun blocks native orders",
+          "PASS stun expires on time",
+          "PASS movement restored after stun",
+          "PASS Lua iron curtain",
+          "PASS no duplicate callback",
+          "PASS Lua unit reached destination and fired at ordered unit after load",
+          "PASS Lua unit fired at ordered ground cell"
+        ]
+      }
+    },
+    {
+      "Name": "lua-timers",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "LuaTimers.sav",
+      "Log": "lua-timers.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS eight strikes per caster",
+          "PASS saved",
+          "PASS twenty strikes per caster",
+          "PASS timer data and cancellation",
+          "PASS owner cleanup"
+        ],
+        "load": [
+          "PASS twelve remaining strikes per caster",
+          "PASS identical frames and impact cells",
+          "PASS timer data and cancellation"
+        ]
+      }
+    },
+    {
+      "Name": "map-lua",
+      "Kind": "game",
+      "Map": "game/map-lua/MapLua.map",
+      "Save": "MapLua.sav",
+      "Log": "map-lua.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS scheduled execution",
+          "PASS native map trigger and map configuration",
+          "PASS map script dispatch",
+          "PASS object and position dispatch",
+          "PASS saved pending"
+        ],
+        "load": [
+          "PASS scheduled execution"
+        ]
+      }
+    },
+    {
+      "Name": "max-health",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "MaxHealth.sav",
+      "Log": "hp.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS retained points",
+          "PASS minimum and clamp",
+          "PASS lethal",
+          "PASS grant and isolation",
+          "PASS native repair",
+          "PASS exact damage",
+          "PASS no damage on reduction",
+          "PASS engine growth 19",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS retained points",
+          "PASS minimum and clamp",
+          "PASS lethal",
+          "PASS engine count retained",
+          "PASS engine growth 20",
+          "PASS engine growth capped"
+        ]
+      }
+    },
+    {
+      "Name": "multi-shot",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "MultiShot.sav",
+      "Log": "multishot.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS zero stacks",
+          "PASS lone target",
+          "PASS nearest extra",
+          "PASS force fire does not spread to friends",
+          "PASS secondary repairs own damaged vehicle",
+          "PASS repair skips full health and enemies",
+          "PASS repair reaches damaged ally",
+          "PASS team buff includes full health",
+          "PASS friendly beam follows repair eligibility",
+          "PASS medic skips damaged vehicles",
+          "PASS medic drops former ally",
+          "PASS primary returns to enemies",
+          "PASS zero preference stacks keep nearest",
+          "PASS air primary prefers air",
+          "PASS ground primary prefers ground",
+          "PASS air primary falls back to ground",
+          "PASS two distinct extras",
+          "PASS nearer enemy does not steal split locks",
+          "PASS survivor keeps its branch",
+          "PASS replacement fills original vacancy",
+          "PASS three persistent beam endpoints",
+          "PASS split beams have no native duplicates",
+          "PASS losing one beam leaves the others connected",
+          "PASS next volley restores the split beam",
+          "PASS tracer resolves art section",
+          "PASS rifle tracer cadence on primary and secondary targets",
+          "PASS tracer expires",
+          "PASS beam persists and animates during reload",
+          "PASS no duplicate native beam",
+          "PASS beam endpoint follows moving target",
+          "PASS lost target removes continuous beam",
+          "PASS default tracer has an opaque solid tail",
+          "PASS explicit solid ignores unused tail color",
+          "PASS gradient tracer fades into the background",
+          "PASS AAHeatSeeker2",
+          "PASS Ballistic",
+          "PASS laser reaches intended target",
+          "PASS electric arcs reach three endpoints",
+          "PASS radiation beams reach three endpoints",
+          "PASS rail trails reach three endpoints",
+          "PASS flame targets",
+          "PASS spark targets",
+          "PASS particles bound to both secondary targets",
+          "PASS sonic targets",
+          "PASS magnetic primary only",
+          "PASS no secondary magnetic beams",
+          "PASS fewer enemies than layers",
+          "PASS conditional exit",
+          "PASS three extra without stacks",
+          "PASS fixed plus formula",
+          "PASS fraction rounded down",
+          "PASS formula follows stacks",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS restored layered shot",
+          "PASS restored split target order",
+          "PASS one round consumed",
+          "PASS removed passive",
+          "PASS both extra targets took damage"
+        ]
+      }
+    },
+    {
+      "Kind": "network",
+      "Name": "multiplayer",
+      "Tags": [
+        "network"
+      ]
+    },
+    {
+      "Name": "passenger-consume",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "PassengerConsume.sav",
+      "Log": "passenger-consume.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS two passengers",
+          "PASS invalid nested list remains intact",
+          "PASS nested subtree removed and sibling retained",
+          "PASS one passenger consumed",
+          "PASS passenger removed",
+          "PASS target cost and original event isolated",
+          "PASS removed target is not original enemy",
+          "PASS consumed event snapshot",
+          "PASS same action list steals direct passenger stacks",
+          "PASS queued abilities share remaining stacks and zero stack ownership",
+          "PASS consumed event reward",
+          "PASS empty skips chained reward",
+          "PASS open transport cleanup",
+          "PASS consume target carrier",
+          "PASS target carrier receives event",
+          "PASS building passenger consumed",
+            "PASS INI consumes event target without death reward",
+            "PASS Lua consumes nearby material exactly once without death reward",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS load pending event",
+          "PASS loaded event uses passenger snapshot",
+          "PASS loaded remaining stacks and zero stack ownership",
+          "PASS no duplicate inherited stacks",
+          "PASS event once after load"
+        ]
+      }
+    },
+    {
+      "Name": "passive-animations",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "PassiveAnimations.sav",
+      "Log": "animations.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS retained after save",
+          "PASS condition exit",
+          "PASS cloak hides animation",
+          "PASS uncloak restores animation",
+          "PASS removed passive clears animation",
+          "PASS tint after load",
+          "PASS condition exits restore tint",
+          "PASS cloak hides tint",
+          "PASS iron curtain takes precedence",
+          "PASS lost passive clears tint",
+          "PASS configuration",
+          "PASS initial visibility",
+          "PASS sound waits for event count",
+          "PASS enemy audio skipped without failing actions",
+          "PASS ally hears only allied EVA",
+          "PASS self hears sound and EVA",
+          "PASS EVA only event and cooldown",
+          "PASS EVA plays once on state entry",
+          "PASS sound-only event position and cooldown",
+          "PASS state sound waits for delay",
+          "PASS one sound on delayed state entry",
+          "PASS active state sound does not repeat",
+          "PASS condition and delay",
+          "PASS delayed activation and scale",
+          "PASS animation raster scales",
+          "PASS animation follows live scale",
+          "PASS tint configuration",
+          "PASS tint strength validation",
+          "PASS body pixels match RGB interpolation at half and full strength",
+          "PASS removing tint restores original pixels",
+          "PASS zero strength preserves original pixels",
+          "PASS voxel body tint",
+          "PASS infantry body tint",
+          "PASS aircraft body tint",
+          "PASS building body tint",
+          "PASS upgrade component pixels inherit tint",
+          "PASS upgrade component pixels restore",
+          "PASS combined tint without invulnerability",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS retained after save",
+          "PASS condition exit",
+          "PASS cloak hides animation",
+          "PASS uncloak restores animation",
+          "PASS removed passive clears animation",
+          "PASS tint after load",
+          "PASS condition exits restore tint",
+          "PASS cloak hides tint",
+          "PASS iron curtain takes precedence",
+          "PASS lost passive clears tint"
+        ]
+      }
+    },
+    {
+      "Name": "passive-gained",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "PassiveGained.sav",
+      "Log": "gained.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS no repeat after save",
+          "PASS pending gain",
+          "PASS reacquisition",
+          "PASS death reward",
+          "PASS actual damage points",
+          "PASS inclusive thresholds",
+          "PASS research and spawn",
+          "PASS source renewal",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS no repeat after save",
+          "PASS pending gain",
+          "PASS reacquisition",
+          "PASS death reward",
+          "PASS actual damage points"
+        ]
+      }
+    },
+    {
+      "Name": "passive-stacks",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "PassiveStacks.sav",
+      "Log": "stacks.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS stack retained",
+          "PASS queued stack snapshot retained",
+          "PASS last source expired",
+          "PASS reacquire starts one",
+          "PASS reacquire can gain",
+          "PASS exact reduction removes passive and modifier",
+          "PASS stack gain cannot recreate a removed passive",
+          "PASS excess reduction removes ordinary base layer",
+          "PASS explicit removal clears",
+          "PASS explicit reacquire starts one",
+          "PASS transferred ownership retained",
+          "PASS batch remove skips absent and clears all matches",
+          "PASS stack formula namespace",
+          "PASS tooltip config validation",
+          "PASS native hover five stacks",
+          "PASS native hover peer unchanged",
+          "PASS native hover inactive condition",
+          "PASS native hover combined formulas",
+          "PASS native hover retained",
+          "PASS native hover expired",
+          "PASS configuration validation",
+          "PASS initial one",
+          "PASS cap and unit isolation",
+          "PASS absent target skipped",
+          "PASS modify another unit",
+          "PASS death stack snapshot",
+          "PASS decrement and formula",
+          "PASS research layer survives excess reduction",
+          "PASS lost research clears stack",
+          "PASS event stack snapshot",
+          "PASS overlapping source retained",
+          "PASS steal list validation",
+          "PASS partial and single stack theft",
+          "PASS acquisition sees stolen stacks",
+          "PASS steal respects capacity",
+          "PASS last stack removes only matching passive",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS stack retained",
+          "PASS native hover retained",
+          "PASS native hover expired",
+          "PASS queued stack snapshot retained",
+          "PASS last source expired",
+          "PASS reacquire starts one",
+          "PASS reacquire can gain",
+          "PASS exact reduction removes passive and modifier",
+          "PASS stack gain cannot recreate a removed passive",
+          "PASS excess reduction removes ordinary base layer",
+          "PASS explicit removal clears",
+          "PASS explicit reacquire starts one",
+          "PASS transferred ownership retained",
+          "PASS batch remove skips absent and clears all matches"
+        ]
+      }
+    },
+    {
+      "Name": "power-state",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "PowerState.sav",
+      "Log": "power-state.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS stasis suspends output and drain",
+          "PASS stasis holds producer progress",
+          "PASS second provider keeps recharge running",
+          "PASS all providers frozen pause once",
+          "PASS thaw restores power income and recharge",
+          "PASS same passive halves output and drain",
+          "PASS stacked output and formula drain",
+          "PASS zero and withdrawal",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS restored grid",
+          "PASS owner transfer",
+          "PASS removed source"
+        ]
+      }
+    },
+    {
+      "Name": "projectiles",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ProjectileScale.sav",
+      "Log": "probe.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS fractional permanent body and shot scales",
+          "live Cannon 300",
+          "live BlimpBombP 300",
+          "completed 150",
+          "PASS triple explosion width",
+          "PASS independent health scale formulas",
+          "unit model 100",
+          "created 100 at distance 480",
+          "damage 0 restored 1 stack 0",
+          "created 300 at distance 480",
+            "PASS bucketed VXL raster reused across scale and heading",
+          "saved 1"
+        ],
+        "load": [
+          "PASS fractional permanent body and shot scales",
+          "live Cannon 300",
+          "live BlimpBombP 300",
+          "completed 150",
+          "PASS triple explosion width",
+          "boot 27 base 2 shots 2"
+        ]
+      }
+    },
+    {
+      "Name": "promotion",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Promotion.sav",
+      "Log": "promotion.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS baseline",
+          "PASS veteran",
+          "PASS elite",
+          "PASS direct elite",
+            "PASS stacked kill experience preserves score",
+            "PASS zero experience preserves score",
+            "PASS experience restored after removal",
+          "PASS specific only",
+          "PASS target receives kill-value points despite zero kill multiplier",
+          "PASS signed experience formula",
+          "PASS experience loss demotes",
+          "PASS experience floor",
+          "PASS experience cap",
+          "PASS untrainable target ignores award",
+          "PASS experience award crosses rank threshold",
+          "PASS promotion and deployment event order",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS queued promotion after load",
+          "PASS fractional experience after load",
+          "PASS no repeated promotion"
+        ]
+      }
+    },
+    {
+      "Name": "reapply",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Reapply.sav",
+      "Log": "reapply.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS first grant and opt out",
+          "PASS two actions two stacks",
+          "PASS no change no cooldown",
+          "PASS direct and area deduplicated",
+          "PASS independent hits in one frame",
+          "PASS capped renewal",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS restored stacks and duration",
+          "PASS expiry preserves other sources",
+          "PASS aura refresh is not an application",
+          "PASS reacquired at one"
+        ]
+      }
+    },
+    {
+      "Name": "research-cost",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Prices.sav",
+      "Log": "prices.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS stacked price and category",
+          "PASS other player unchanged",
+          "PASS ownership",
+          "PASS loaded production license",
+          "PASS technology list ownership",
+          "PASS native sidebar tech qualifies without a license",
+          "PASS missing factory prevents sidebar unlock",
+          "PASS sidebar condition ignores quota without changing production",
+          "PASS license alone cannot replace a factory",
+          "PASS licensed sidebar gate ignores build limit",
+          "PASS licensed research bypasses country for license holder only",
+          "PASS random awards honor license alternative",
+          "PASS licensed follow-up offered in ordinary research",
+          "PASS licensed unit in production queue",
+          "PASS purchase production license",
+          "PASS partially owned technology list",
+          "PASS shared rarity reads merged rules",
+          "PASS explicit shared rarity switch overrides rules",
+          "PASS invalid shared rarity switch diagnosed",
+          "PASS excess research rounds rejected atomically",
+          "PASS invalid research house rejected atomically",
+          "PASS excess research houses rejected atomically",
+          "PASS truncated research rounds rejected atomically",
+          "PASS legacy save resumes after owned projects",
+          "PASS research rounds restored from stream",
+          "PASS ordinary research rounds survive game load",
+          "PASS license respects build limit",
+          "PASS reject invalid price options",
+          "PASS locked order",
+          "PASS refund paid credits",
+          "PASS factory matches quoted price",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS stacked price and category",
+          "PASS other player unchanged",
+          "PASS ownership",
+          "PASS loaded production license",
+          "PASS technology list ownership",
+          "PASS licensed research bypasses country for license holder only",
+          "PASS random awards honor license alternative",
+          "PASS licensed follow-up offered in ordinary research",
+          "PASS licensed unit in production queue",
+          "PASS ordinary research rounds survive game load"
+        ]
+      }
+    },
+    {
+      "Name": "research-hud",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ResearchHUD.sav",
+      "Log": "hud.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS half border",
+          "PASS disabled at 50",
+          "PASS completed icons",
+          "PASS transparent badge on dark plate",
+          "PASS left badge hover",
+          "PASS balance tooltip",
+          "PASS retained refresh limits",
+          "PASS purchase",
+          "PASS purchase animation closes panel",
+          "PASS no alternative preserves allowance",
+          "PASS stationary diplomacy tooltip repaints changed count",
+          "PASS diplomacy tooltip uses selected player's count",
+          "PASS main research tooltip plus two vertical bond panels painted",
+          "PASS compact bond panels paginate inside the viewport",
+          "PASS native diplomacy dialog opens and returns",
+          "PASS switching players is read-only",
+          "PASS scenario reset releases voices and cached audio",
+          "PASS configuration reload preserves playing audio and clears cache",
+          "PASS legacy options ignored",
+          "PASS unregistered projects empty",
+          "PASS registered projects restored",
+          "PASS empty border",
+          "PASS silent available focus spans the battlefield",
+          "PASS available focus finishes without repeating",
+          "PASS disabled available focus stays hidden",
+          "PASS native click sound configured",
+          "PASS configured wav loaded",
+          "PASS embedded wav loaded",
+          "PASS embedded wav playback",
+          "PASS wav playback queued",
+          "PASS engine blocks click through",
+          "PASS canceled HUD release cannot issue an order",
+          "PASS card drag cannot select behind",
+          "PASS disabled at 99",
+          "PASS funded mid-click",
+          "PASS full border",
+          "PASS ini disables refresh",
+          "PASS independent refresh",
+          "PASS three free refreshes",
+          "PASS unique eligible projects",
+          "PASS reopen retains cards",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS half border",
+          "PASS disabled at 50",
+          "PASS completed icons",
+          "PASS transparent badge on dark plate",
+          "PASS left badge hover",
+          "PASS balance tooltip",
+          "PASS retained refresh limits",
+          "PASS purchase",
+          "PASS purchase animation closes panel",
+          "PASS no alternative preserves allowance",
+          "PASS stationary diplomacy tooltip repaints changed count",
+          "PASS diplomacy tooltip uses selected player's count",
+          "PASS main research tooltip plus two vertical bond panels painted",
+          "PASS compact bond panels paginate inside the viewport",
+          "PASS native diplomacy dialog opens and returns",
+          "PASS switching players is read-only",
+          "PASS scenario reset releases voices and cached audio"
+        ]
+      }
+    },
+    {
+      "Name": "script-grants",
+      "Kind": "game",
+      "Map": "game/script-grants/ScriptGrants.map",
+      "Save": "ScriptGrantTest.sav",
+      "Log": "integration.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "team line=3 success=1 members=2",
+          "frame 510",
+          "sf_fieldreload HTNK 0 = 1",
+          "object action 1",
+          "saved 1",
+          "sf_shotreward MTNK 0 = 2",
+          "sf_closedefense HTNK 0 = 10"
+        ],
+        "load": [
+          "team line=3 success=1 members=2",
+          "frame 510",
+          "sf_fieldreload HTNK 0 = 1",
+          "boot 60",
+          "sf_shotreward MTNK 0 = 2",
+          "sf_closedefense HTNK 0 = 10"
+        ]
+      }
+    },
+    {
+      "Name": "signal",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Signal.sav",
+      "Log": "signal.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS broadcast snapshots",
+          "PASS saved",
+          "PASS signal values",
+          "PASS dead target snapshot",
+          "PASS dead sender snapshot",
+          "PASS limited chain"
+        ],
+        "load": [
+          "PASS signal values loaded",
+          "PASS once after load"
+        ]
+      }
+    },
+    {
+      "Name": "actsp",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "ActSp.sav",
+      "Log": "actsp.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS guard rally plays native EVA once", "PASS native forbidden rally pointer", "PASS selected building draws native radius", "PASS native guard line follows Lua rally", "PASS guard capture round trip", "PASS sale clears flying parked vehicle and infantry guards", "PASS rally inclusive 3-4-5 boundary", "PASS out-of-range rally cursor action", "PASS invalid click does not queue a rally", "PASS rally limit preserves factory and guard points", "PASS patrol modes", "PASS saved", "PASS attack and rearm", "PASS Grizzly flew low and landed on guard cell", "PASS Grizzly fired and rearmed", "PASS ground guard waits for a free exit", "PASS ground guard lifecycle", "PASS better garrison lifecycle", "PASS native Stop command issues an order for the selected bunker", "PASS native stop clears the garrison order and both occupants' attacks", "PASS garrison stop preserves reload", "PASS garrison cannot reacquire on the stop frame", "PASS stopped occupants resume normal guard targeting", "PASS building type damage override applied to garrison shot", "PASS building type fire-rate override applied to garrison reload", "PASS capture immediately transfers the existing infantry guard", "PASS capture preserves pending guard replacement", "PASS infantry guard lifecycle"],
+        "load": ["PASS native guard line follows Lua rally", "PASS guard capture round trip", "PASS sale clears flying parked vehicle and infantry guards", "PASS rally limit preserves factory and guard points", "PASS patrol modes", "PASS attack and rearm", "PASS Grizzly flew low and landed on guard cell", "PASS Grizzly fired and rearmed", "PASS same ground guard after save", "PASS ground guard lifecycle", "PASS better garrison lifecycle", "PASS native Stop command issues an order for the selected bunker", "PASS native stop clears the garrison order and both occupants' attacks", "PASS garrison stop preserves reload", "PASS garrison cannot reacquire on the stop frame", "PASS stopped occupants resume normal guard targeting", "PASS building type damage override applied to garrison shot", "PASS building type fire-rate override applied to garrison reload", "PASS same infantry guard reached its rally after save", "PASS capture immediately transfers the existing infantry guard", "PASS capture preserves pending guard replacement", "PASS infantry guard lifecycle"]
+      }
+    },
+    {
+      "Name": "logistics-infantry",
+      "Kind": "game",
+      "Map": "maps/Starfall_InfantryFreight.map",
+      "Save": "InfantryFreight.sav",
+      "Log": "infantry-freight.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS two attached workers outside the building", "PASS saved infantry during harvesting"],
+        "load": ["PASS restored the edited cargo, workforce and next harvest time", "PASS delivered from tree and supply building without docks", "PASS lost worker replaced after delay", "PASS released workers when home was removed"]
+      }
+    },
+    {
+      "Name": "logistics-jumpjet",
+      "Kind": "game",
+      "Map": "maps/Starfall_JumpjetFreight.map",
+      "Save": "AirFreight.sav",
+      "Log": "air-freight.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS landed and hovering vehicles collected from terrain", "PASS saved during the return flight"],
+        "load": ["PASS restored flight cargo and inventory", "PASS delivered both cargo types once"]
+      }
+    },
+    {
+      "Name": "logistics-terrain",
+      "Kind": "game",
+      "Map": "maps/Starfall_TerrainFreight.map",
+      "Save": "TerrainFreight.sav",
+      "Log": "terrain-freight.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS truck faces terrain before harvesting", "PASS reserved six across two trucks", "PASS saved partially harvested terrain"],
+        "load": ["PASS insufficient stock stops the reward chain", "PASS consume target cargo and refill the warehouse", "PASS restored remaining stock and shipment", "PASS original removed and alternate terrain placed", "PASS delivered all eight once", "PASS lost terrain releases reservations and delivers only collected cargo"]
+      }
+    },
+    {
+      "Name": "logistics",
+      "Kind": "game",
+      "Map": "maps/Starfall_LogisticsDepot.map",
+      "Save": "Logistics.sav",
+      "Log": "logistics.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS two loaded trucks approached separate waiting cells while the berth was occupied", "PASS six requested as four plus two", "PASS stock debited on pickup", "PASS saved in transit"],
+        "load": ["PASS frozen depot preserves cargo and pauses docking", "PASS waiting truck claimed the freed berth before the next dispatch pass", "PASS restored shipment and reservations", "PASS delivered exactly six", "PASS surviving carrier fulfilled released reservation"]
+      }
+    },
+    {
+      "Name": "ground-docks",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "GroundDocks.sav",
+      "Log": "ground-docks.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS art half-cell berth loaded", "PASS half-cell parked before dispatch", "PASS reserved bay waits", "PASS full-health tank parked", "PASS drove out", "PASS manual recall without healing", "PASS occupied return waits", "PASS saved while reloading"],
+        "load": ["PASS parked vehicle restored", "PASS same tank drove out with ammo and unchanged health", "PASS destroyed vehicle replaced at bay", "PASS parked guard transfers with building", "PASS sale removes parked ground guard"]
+      }
+    },
+    {
+      "Name": "spawn-docks",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "SpawnDocks.sav",
+      "Log": "spawn-docks.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS new spawns use free docks", "PASS returning spawn waits for a free berth", "PASS both returned to separate docks", "PASS saved parked spawns"],
+        "load": ["PASS parked spawns restored", "PASS both took off after native reload", "PASS destroyed parked child replaced"]
+      }
+    },
+    {
+      "Name": "projectile-script",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Flight.sav",
+      "Log": "flight.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS independent climb and hover from weapon Speed","PASS native smoke trailer on climbing missile","PASS scripted wave pierces past aim with falloff before save","PASS slow line accumulates partial cells before save","PASS groundPoint uses raised terrain and bridge deck","PASS queried enemy and launched child from parent with firer credit","PASS saved mid-flight"],
+        "load": ["PASS return after reload skips old hits and expires at Lua endpoint","PASS target hit and Life expiry after reload","PASS shield and wall clip four-cell movement at contact","PASS native Fire uses projectile controller","PASS moveTo and explicit detonation use the requested position","PASS combined wall and shield hits stop before rear targets","PASS ground blast spacing resumes across load","PASS fast line emits multiple ground blasts only up to shield after firer removal"]
+      }
+    },
+    {
+      "Name": "piercing",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Piercing.sav",
+      "Log": "piercing.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS short sweep excludes distant ground objects","PASS closed foundation corner included exactly once","PASS new target visible in same frame","PASS target removed from ground grid remains visible","PASS large sweep uses full candidate set","PASS one hit each and falloff floor beyond aim","PASS out of lifetime range","PASS saved overlapping first target"],
+        "load": ["PASS restored direction lifetime hit history and falloff","PASS restored expiry detonates end warhead once at last step","PASS shield detonates end warhead once at contact","PASS shield takes attenuated hit and protects rear","PASS native weapon launches piercing projectile","PASS continues past destroyed aim","PASS expires at configured lifetime","PASS wall detonates at its face without duplicate damage","PASS full shield plays end animation without damage"]
+      }
+    },
+    {
+      "Name": "projectile-blocker",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Blocker.sav",
+      "Log": "blocker.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS legal shot hit front face", "PASS real arc cleared low wall", "PASS vertical shot hit roof", "PASS ally filter", "PASS instant shot passed", "PASS instant beam ends at building face", "PASS enabled building intercepts Inviso at face once", "PASS friendly Inviso passes enabled building", "PASS nearer building intercepts before active shield", "PASS explicit wall gates", "PASS original warhead splashed beside contact", "PASS shield height accepts both endpoints and rejects offsets beyond them", "PASS shield grid agrees with linear intersections", "PASS relocated shield is indexed in same frame", "PASS removed shield disappears from warm grid", "PASS shield 0.3 deals 30 once and splashes at entry", "PASS opt-in Inviso deals 30 to guard", "PASS Inviso passes default shield", "PASS default multiplier deals 100 once", "PASS zero absorbs direct hit splash and detonation", "PASS zero absorbs Inviso", "PASS absorbed physical shot plays one warhead animation", "PASS absorbed Inviso shot plays one warhead animation", "PASS zero shield absorbs laser damage", "PASS electric bolt drawn", "PASS radiation beam drawn", "PASS beam ends on incoming shield face", "PASS beam damages guard once at configured multiplier", "PASS unblocked beam damages original target", "PASS beam travels from overhead to the top of the shield", "PASS overhead damage matches the shield contact", "PASS homing missile keeps original target and firer at slanted launch", "PASS stock arcing shot reaches original aim", "PASS saved homing missile"],
+        "load": ["PASS restored missile hit ordinary building"]
+      }
+    },
+    {
+      "Name": "gate-rotation",
+      "Kind": "game",
+      "Map": "maps/Starfall_GateRotation.map",
+      "Log": "gate-rotation.log",
+      "Save": "",
+      "Phases": ["fresh"],
+      "Standalone": true,
+      "Expected": {"fresh":["PASS wheel changes native foundation","PASS blocked variant keeps paid gate","PASS blocked placement retains hotkey product","PASS placed variant cleared from sidebar and preview","PASS Q and W leave no placement ghost","PASS placed vertical gate from paid horizontal gate","PASS parent prerequisite","PASS combined build limit","PASS exact variant filtering","PASS parent research grants passive and discounts both orientations once","PASS selling gate releases limit and prerequisite","PASS full quota keeps hidden rotation out of sidebar","PASS hidden rotation stays out of sidebar after sale","PASS purchasable variant greys at parent quota","PASS purchasable variant returns after sale","PASS four native turret facings"] }
+    },
+    {
+      "Name": "build-nodes",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "build-nodes.log",
+      "Save": "",
+      "Phases": ["fresh"],
+      "Standalone": false,
+      "Expected": {"fresh": ["PASS grounded node", "PASS airborne Kirov node", "PASS default red and gray fill pixels", "PASS missing SHP falls back to stripes", "PASS native SHP replaces stripes", "PASS exclusion vetoes preview and foundation", "PASS AI rejects excluded site", "PASS inclusive four cell limit", "PASS diagonal disk boundary", "PASS nearest foundation default same type all houses", "PASS self filter uses issuing house", "PASS exclusion rejects stale paid order", "PASS paid placement", "PASS stale placement rejected"]}
+    },
+    {
+      "Name": "entity-walls",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "EntityWalls.sav",
+      "Log": "entity-walls.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": ["PASS node with construction art plays its buildup", "PASS correct visible body on the placement frame", "PASS placement pass draws filled connection cells", "PASS preview leaves no foundation or building", "PASS connection matches native valid PLACE.SHP tile", "PASS node and segment lines", "PASS projectile hit wall", "PASS saved entity walls"],
+        "load": ["PASS saved gap and walls restored"]
+      }
+    },
+    {
+      "Name": "high-platform",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HighPlatform.sav",
+      "Log": "platform-production.log",
+      "Phases": ["fresh","load"],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS single-cell building leaves terrain unchanged",
+          "PASS mixed interior fails placement and preview",
+          "PASS ordinary land building rejects the water",
+          "PASS land-only platform rejects the water",
+          "PASS mixed perimeter rejects the platform",
+          "PASS land placement follows AllowLand independently of AllowWater",
+          "PASS sea-only platform accepts water and both flags off reject it",
+          "PASS pure sea accepts platform placement",
+          "PASS sea platform preview accepts water within build radius",
+          "PASS sea deck supports land construction",
+          "PASS tank drives across the sea deck",
+          "PASS removing sea platform restores original water tiles and clears deck buildings",
+          "PASS placement preview rejects an occupied deck",
+          "PASS platform raises the native terrain by four levels",
+          "PASS platform uses the native building SHP",
+          "PASS platform SHP has matching ground shadows for both body frames",
+          "PASS platform draws below the combat units on its deck",
+          "PASS platform does not register building cover above its deck",
+          "PASS ordinary buildings still register cover on the deck",
+          "PASS deck tank has no false behind-building indicator",
+          "PASS native building occupies the ring and leaves the deck free",
+          "PASS outer ring blocks building placement",
+          "PASS outer ring is impassable to ground vehicles",
+          "PASS outer ring is impassable to infantry",
+          "PASS loaded rectangular 8x5 foundation from art",
+          "PASS rectangle raises its full 6x3 deck and leaves its outer rim blocked",
+          "PASS rectangular platform draws over rear units and behind foreground units",
+          "PASS infantry boards a deck cell beyond the old platform size",
+          "PASS deployment reaches the rectangle's far ground edge",
+          "PASS native rifle hits the platform cliff",
+          "PASS lower rifle and cannon cannot target deck occupants",
+          "PASS direct firing and force-fire cannot bypass the high platform cliff",
+          "PASS lower tank excludes deck occupants from native auto targeting",
+          "PASS cliff-exempt projectiles and downhill firing are allowed",
+          "PASS building cannot straddle cliff",
+          "PASS placement preview accepts a building within the deck and build radius",
+          "PASS tank crosses the raised deck at the raised height",
+          "PASS ground tank cannot climb the four-level cliff",
+          "PASS deck tank cannot drive off the four-level cliff",
+          "PASS both visible platform walls resolve to the controller",
+          "PASS unit on the deck is still selectable",
+          "PASS ground vehicle and infantry show the native Enter action",
+          "PASS unit INI switch disables entry",
+          "PASS both units walk to the outside of the full deck and wait",
+          "PASS vehicle boards when deck space opens with its original identity and health",
+          "PASS Stop cancels a waiting entry order",
+          "PASS infantry boards using a free deck cell",
+          "PASS Deploy sends both units to distinct outside cells",
+          "PASS native Deploy hotkey brings down deck units",
+          "PASS enemy wall offers the native attack action",
+          "PASS attacking the wall damages the high platform",
+          "PASS saved living platform and occupants",
+          "PASS destroyed platform collapses and kills the occupant"
+        ],
+        "load": [
+          "PASS sea deck and land building survive load",
+          "PASS removing sea platform restores original water tiles and clears deck buildings",
+          "PASS platform, terrain and both occupants survive save phase",
+          "PASS pending platform entry completes after loading",
+          "PASS rectangular deck and rim survive save",
+          "PASS saved infantry remains on the rectangle's far deck edge",
+          "PASS collapse restores terrain and pathing across the rectangular footprint",
+          "PASS standing platform does not hide the deck tank",
+          "PASS outer ring remains blocked while the saved platform stands",
+          "PASS collapse releases the outer ring for walking and building",
+          "PASS collapse destroys the upper building",
+          "PASS collapse begins bridge-style fall",
+          "PASS sold platform collapses and kills the occupant"
+        ]
+      }
+    },
+    {
+      "Name": "spawn-passives",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Spawns.sav",
+      "Log": "spawns.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS own children only",
+          "PASS child event",
+          "PASS withdraw and preserve other source",
+          "PASS reactivate",
+          "PASS regenerated child inherits",
+          "PASS validate references",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS own children only",
+          "PASS child event",
+          "PASS withdraw and preserve other source",
+          "PASS reactivate",
+          "PASS regenerated child inherits"
+        ]
+      }
+    },
+    {
+      "Name": "tornado",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "Tornado.sav",
+      "Log": "tornado.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS moving nearby query",
+          "PASS tornado visual follows eye",
+          "PASS tornado visual removed",
+          "PASS reached peak",
+          "PASS landed and released",
+          "PASS all houses hit along route",
+          "PASS sixteen damage pulses",
+          "PASS picked up along route",
+          "PASS building hit along route",
+          "PASS player drives out after tornado",
+          "PASS tornado WAV configured and decoded",
+          "PASS directional cast",
+          "PASS tornado visual created",
+          "PASS tornado native animation configured",
+          "PASS tornado native animation drawn",
+          "PASS tornado skips heavy and protected targets",
+          "PASS vortex tilts vehicle",
+          "PASS five turn rising spiral",
+          "PASS saved in vortex"
+        ],
+        "load": [
+          "PASS moving nearby query",
+          "PASS tornado visual follows eye",
+          "PASS tornado visual removed",
+          "PASS reached peak",
+          "PASS landed and released",
+          "PASS all houses hit along route",
+          "PASS sixteen damage pulses",
+          "PASS picked up along route",
+          "PASS building hit along route",
+          "PASS player drives out after tornado",
+          "PASS identical flight after load",
+          "PASS tornado visual restored",
+          "PASS restored tornado native animation drawn"
+        ]
+      }
+    },
+    {
+      "Name": "super-messages",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "SuperMessages.sav",
+      "Log": "super-messages.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS no automatic replay",
+          "PASS self",
+          "PASS enemy",
+          "PASS other ally",
+          "PASS omitted ally is silent",
+          "PASS omitted enemy is silent",
+          "PASS sequence message",
+          "PASS message registration",
+          "PASS silent message succeeds",
+          "PASS message audience",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS no automatic replay",
+          "PASS self",
+          "PASS enemy",
+          "PASS other ally",
+          "PASS omitted ally is silent",
+          "PASS omitted enemy is silent",
+          "PASS sequence message",
+          "PASS message registration",
+          "PASS silent message succeeds",
+          "PASS message audience"
+        ]
+      }
+    },
+    {
+      "Name": "audio-banks",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "AudioBanks.sav",
+      "Log": "audio-banks.log",
+      "Phases": [
+        "fresh"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS soundmd audience",
+          "PASS evamd audience",
+          "PASS enemy filtered",
+          "PASS allied sound only",
+          "PASS owner hears both",
+          "PASS explicit all overrides",
+          "PASS native enemy filtered",
+          "PASS native owner hears both",
+          "PASS unknown caller unchanged"
+        ]
+      }
+    },
+    {
+      "Name": "registry-append",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "RegistryAppend.sav",
+      "Log": "registry-append.log",
+      "Phases": [
+        "fresh"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS mixed passives",
+          "PASS research order and duplicates",
+          "PASS bonds",
+          "PASS cargo",
+          "PASS pickups",
+          "PASS orders",
+          "PASS scripts",
+          "PASS strict registries"
+        ]
+      }
+    },
+    {
+      "Name": "nested-open-topped",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "NestedOpenTopped.sav",
+      "Log": "nested-open-topped.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS nested automatic fire",
+          "PASS mount auto fire from outer carrier",
+          "PASS disabled mount holds fire",
+          "PASS outer stop",
+          "PASS outer attack",
+          "PASS outer ground attack",
+          "PASS outer move interrupts attack",
+          "PASS nested mount blocked",
+          "PASS closed mount blocked",
+          "PASS save"
+        ],
+        "load": [
+          "PASS loaded automatic fire",
+          "PASS mount auto fire from outer carrier",
+          "PASS outer stop",
+          "PASS outer attack",
+          "PASS unload",
+          "PASS inner control restored",
+          "PASS inner attack"
+        ]
+      }
+    },
+    {
+      "Name": "transport-support",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "TransportSupport.sav",
+      "Log": "transport-support.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS configuration",
+          "PASS two passengers stack",
+          "PASS snapshot layers",
+          "PASS passenger withdrawal",
+          "PASS separate layers",
+          "PASS conditional support",
+          "PASS no stack",
+          "PASS passenger combat multipliers",
+          "PASS passenger stats isolated",
+          "PASS passenger healing clears combat bonus",
+          "PASS open topped passenger range boundary",
+          "PASS open topped shot damage",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS load sources",
+          "PASS load no repeated gain",
+          "PASS passenger combat multipliers",
+          "PASS detached limbo clears combat bonus",
+          "PASS unloaded passenger uses normal state",
+          "PASS load removal"
+        ]
+      }
+    },
+    {
+      "Name": "weapon-range",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "WeaponRange.sav",
+      "Log": "range.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS retained per-unit range",
+          "PASS state exit",
+          "PASS event lower limit",
+          "PASS event upper limit",
+          "PASS two layers",
+          "PASS firing boundary",
+          "PASS acquired distant enemy",
+          "PASS shot at distant enemy",
+          "PASS saved"
+        ],
+        "load": [
+          "PASS retained per-unit range",
+          "PASS state exit",
+          "PASS event lower limit"
+        ]
+      }
+    },
+    {
+      "Name": "hex-ordnance",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexOrdnance.sav",
+      "Log": "hex-ordnance.log",
+      "Phases": [
+        "art",
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "art": [
+          "PASS prepared complete art rules"
+        ],
+        "fresh": [
+          "PASS complete HexBrawl catalog loaded",
+          "PASS allied and soviet native production unlocked",
+          "PASS miner elite uses same weapon family",
+          "PASS normal and elite rocket damage and radius doubled",
+          "PASS actual detonation schedules independent Lua fireworks",
+          "PASS research leaves previously planted ordinary bombs unchanged",
+          "PASS elite Ivan uses elite fireworks weapon",
+          "PASS direct hit and area damage invoke one warhead callback",
+          "PASS two same-frame warhead detonations on empty ground invoke separate callbacks",
+          "PASS saved mid fireworks",
+          "PASS eight bursts per bomb finish without recursion or timer leaks",
+          "PASS mini nuke fixed 120 damage and terrorist warhead",
+          "PASS flak attacks probabilistically emit additional mini nuke projectiles",
+          "PASS treasure pays 15000 immediately once",
+          "PASS soviet barracks supports both licensed units",
+          "PASS one nearby conscript grants five percent",
+          "PASS conscript bonus caps at fifty percent",
+          "PASS legacy heals and grants fire rate after death"
+        ],
+        "load": [
+          "PASS unexploded bomb and ongoing Lua sequence restored",
+          "PASS miner lifetime choice survives load",
+          "PASS save load preserves exact random positions timing and damage"
+        ]
+      }
+    },
+    {
+      "Name": "hex-support",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexSupport.sav",
+      "Log": "hex-support.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "fresh": [
+          "PASS native reward chain excludes self and duplicates with one payment and round",
+          "PASS healing exact interval amount and maximum",
+          "PASS saved between healing ticks",
+          "PASS completed infantry and random reward projects"
+        ],
+        "load": [
+          "PASS research and modifiers persist without duplicate rewards",
+          "PASS healing exact interval amount and maximum",
+          "PASS random chain resumes same stream after load",
+          "PASS completed infantry and random reward projects"
+        ]
+      }
+    },
+    {
+      "Name": "fixed-wing",
+      "Kind": "game",
+      "Map": "maps/Starfall_FixedWing.map",
+      "Save": "Wing.sav",
+      "Log": "wing.log",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {"fresh":["PASS move and orbit","PASS saved"],"load":["PASS resumed orbit","PASS repeated attack passes","PASS stop and orbit"]}
+    },
+    {
+      "Name": "decoy-flare",
+      "Kind": "game",
+      "Map": "maps/Starfall_DecoyRange.map",
+      "Save": "Decoy.sav",
+      "Log": "decoy.log",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {"fresh":["PASS map aircraft equips secondary","PASS paired burst opposite sides and one cooldown","PASS incoming pair tracks live moving flares","PASS release protects ally already under fire","PASS new distant launch targeting protected ally diverts immediately","PASS entering existing field does not reroll old missile","PASS failed diversion does not retry","PASS saved active diversion"],"load":["PASS restored launcher and two guided rounds","PASS restored field protects ally on launch","PASS friendly flare field protects airborne Kirov before it dispenses","PASS expired flare point hit by original warheads","PASS subsequent launch alternates sides","PASS original warhead hits live flare","PASS replacement secondary dispenses","PASS native flyby fires primary and releases flare","PASS airborne Kirov diverts incoming missile with its own paired flares","PASS expired flare missile accelerates from launch speed","PASS expired flare missile reaches its speed cap"] }
+    },
+    {
+      "Name": "rocker-pitch",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "rocker-pitch.log",
+      "Phases": ["fresh"],
+      "Standalone": true,
+      "Expected": {"fresh": ["PASS ordinary shot uses the configured 0.02 pitch", "PASS rapid shots cap at 45 degrees", "PASS rendered hull nose lifts", "PASS native shot captures east direction", "PASS right side lifts", "PASS left side lifts", "PASS rear lifts", "PASS native shot combines pitch and turret travel", "PASS turretless vehicle ignores travel", "PASS turret travel works without pitch", "PASS drawing restores shared type and native state", "PASS native travel does not stack", "PASS matches native turret transform", "PASS turret returns halfway", "PASS turret returns to rest", "PASS smooth return to neutral"]}
+    },
+    {
+      "Name": "elite-training",
+      "Kind": "game",
+      "Map": "maps/Starfall_EliteTraining.map",
+      "Log": "elite-training.log",
+      "Save": "EliteTraining.sav",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {
+        "fresh": ["PASS training map ready", "PASS saved before crossing the foundation", "PASS both trainees visibly entered and activated the grinder", "PASS elite graduates", "PASS same elite weapon at triple rate", "PASS training cannot stack"],
+        "load": ["PASS entry movement restored", "PASS both trainees visibly entered and activated the grinder", "PASS elite graduates", "PASS same elite weapon at triple rate", "PASS training cannot stack"]
+      }
+    },
+    {
+      "Name": "training-queue",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "TrainingQueue.sav",
+      "Log": "training.log",
+      "Phases": ["fresh","load"],
+      "Standalone": true,
+      "Expected": {
+        "fresh": ["PASS whitelist and per-building switch", "PASS native entry cursors", "PASS stop cancels waiting trainee", "PASS no partial payment", "PASS layer and cargo exchanged for passive", "PASS delayed building result pending", "PASS delayed script affects training building", "PASS graduate follows rally point", "PASS ordered mixed queue", "PASS saved during training", "PASS paid once per graduate"],
+        "load": ["PASS queue restored", "PASS delayed script affects training building", "PASS graduate follows rally point", "PASS paid once per graduate"]
+      }
+    },
+    {
+      "Name": "turret-arc",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Log": "turret-arc.log",
+      "Phases": ["fresh"],
+      "Standalone": true,
+      "Expected": {"fresh": ["PASS idle side turret", "PASS locked side gun rejects front ground shot", "PASS building half arc", "PASS building rejects dead zone shot", "PASS building clears dead zone target", "PASS wide turret reached other side", "PASS side turret turns hull and fires", "PASS BLOCK retains dead zone target", "PASS building fires inside arc"]}
+    },
+    {
+      "Name": "hex-tactics",
+      "Kind": "game",
+      "Map": "maps/Starfall_TestRange.map",
+      "Save": "HexTactics.sav",
+      "Log": "hex-tactics.log",
+      "Phases": [
+        "fresh",
+        "load"
+      ],
+      "Standalone": false,
+      "Expected": {
+        "load": [
+          "PASS loaded full stage retains exactly one firepower bonus",
+          "PASS teleport cooldown never disables dodge",
+          "PASS research stats persist after load",
+          "PASS teleport available at exact cooldown boundary",
+          "PASS second teleport succeeds immediately after cooldown",
+          "PASS blocked landing leaves position and teleport cooldown unchanged",
+          "PASS refreshed debuffs expire at thirty frames in fresh and loaded games",
+          "PASS completed five tactics projects"
+        ],
+        "fresh": [
+          "PASS elite final stage rounds gain damage",
+          "PASS ground and air rounds follow current Gattling stage",
+          "PASS next state tick grants maximum stage firepower without a shot",
+          "PASS next state tick removes firepower after cooling without a shot",
+          "PASS ground vehicle death refunds exactly base cost thirty percent",
+          "PASS native mind control blocked by Boris aura",
+          "PASS parasite kill detonates ninety damage within one point five cells without friendly fire",
+          "PASS native seventy percent dodge uses one independent chance per hit",
+          "PASS saved with teleport cooldown",
+          "PASS instant teleport updates map registration without native chrono freeze",
+          "PASS no vehicle leaves position and teleport cooldown unchanged",
+          "PASS refreshed debuffs expire at thirty frames in fresh and loaded games",
+          "PASS completed five tactics projects"
+        ]
+      }
+    }
+  ]
+}
