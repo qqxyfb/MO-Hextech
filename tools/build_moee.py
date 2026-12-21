@@ -1,10 +1,9 @@
-"""Build the in-tree MOEE companion and package fixed release bundles."""
+"""Build the in-tree MOEE companion and package the single test bundle."""
 import argparse
 import datetime
 import hashlib
 import os
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
@@ -19,8 +18,7 @@ MOEE_SRC = ROOT / "third_party" / "moee"
 DEFAULT_MINGW = r"C:\Tools\msys64\mingw32\bin"
 LOCAL_MINGW = Path.home() / ".h3caiwork" / "binaries" / "mingw-i686" / "mingw32" / "bin"
 
-FORMAL_LABEL = "release"
-QA_LABEL = "release-qa"
+BUNDLE_NAME = "MO-Hextech.zip"
 EXPECTED_ENTRIES = 22
 CORE_FILES = (
     "HEXCore.dll", "HEXCore.mix", "HEXCore.ini", "MOExperience.dll", "MOExperience.ini",
@@ -126,27 +124,18 @@ def launcher_files(out):
                 "MO-Hextech/SyringeEx/NOTICE.txt": (ROOT / "config/overlay/SyringeEx-NOTICE.txt").read_bytes()}
 
 
-def package(label, ini_path=None):
+def package():
     """Build a ZIP that can be extracted directly beside MentalOmegaClient.exe."""
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,60}", label):
-        raise ValueError("Invalid package label")
-    if ini_path is None:
-        ini_path = ART / "HEXCore.ini"
-    else:
-        ini_path = Path(ini_path)
-        if not ini_path.is_absolute():
-            ini_path = ROOT / ini_path
+    ini_path = ROOT / "config" / "HEXCore.ini"
     if not ini_path.is_file():
         raise ValueError("HEXCore.ini not found: " + str(ini_path))
     ini_bytes = ini_path.read_bytes()
     ini_hash = sha256_bytes(ini_bytes)
-    # Explicitly switch the shared artifact INI before packaging so each bundle
-    # embeds the exact configuration it was requested with.
     ART.mkdir(parents=True, exist_ok=True)
     (ART / "HEXCore.ini").write_bytes(ini_bytes)
     if sha256_file(ART / "HEXCore.ini") != ini_hash:
-        raise ValueError("Failed to switch artifact HEXCore.ini")
-    bundle = RELEASE / ("MO-Hextech-" + label + ".zip")
+        raise ValueError("Failed to sync artifact HEXCore.ini")
+    bundle = RELEASE / BUNDLE_NAME
     entries = {f: ART / f for f in CORE_FILES}
     for sound in AUDIO_FILES:
         path = "MO-Hextech/Audio/" + sound + ".wav"
@@ -169,7 +158,7 @@ def package(label, ini_path=None):
         if [s for s in settings if s.startswith(key)] != [line]:
             raise ValueError("Unexpected launcher settings in " + client)
     if sha256_bytes(files["HEXCore.ini"]) != ini_hash:
-        raise ValueError("Packaged HEXCore.ini differs from requested source")
+        raise ValueError("Packaged HEXCore.ini differs from config/HEXCore.ini")
     if len(files) + 1 != EXPECTED_ENTRIES:
         raise ValueError("Unexpected package entry count: " + str(len(files) + 1))
     hashes = [sha256_bytes(data) + "  " + path for path, data in files.items()]
@@ -179,16 +168,7 @@ def package(label, ini_path=None):
             z.writestr(path, data)
     digest = sha256_file(bundle)
     verify_bundle(bundle, ini_hash)
-    (RELEASE / "logs" / ("package-" + label + ".txt")).write_text(
-        "\n".join(("label=" + label,
-                   "ini_source=" + str(ini_path),
-                   "ini_sha256=" + ini_hash,
-                   "zip=" + str(bundle.relative_to(ROOT)),
-                   "zip_sha256=" + digest,
-                   "entries=" + str(EXPECTED_ENTRIES))) + "\n", encoding="utf-8")
-    bundles = sorted(RELEASE.glob("MO-Hextech-*.zip"))
-    sums = "".join(f"{sha256_file(item)}  {item.name}\n" for item in bundles)
-    (RELEASE / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
+    (RELEASE / "SHA256SUMS.txt").write_text(f"{digest}  {bundle.name}\n", encoding="ascii")
     print("Packaged", bundle.relative_to(ROOT), digest, "HEXCore.ini", ini_hash)
     return bundle
 
@@ -254,68 +234,48 @@ def is_pe32(data):
 
 
 def verify_release():
-    formal_zip = RELEASE / ("MO-Hextech-" + FORMAL_LABEL + ".zip")
-    qa_zip = RELEASE / ("MO-Hextech-" + QA_LABEL + ".zip")
-    formal_ini = ROOT / "config" / "HEXCore.ini"
-    qa_ini = RELEASE / "HEXCore-qa.ini"
-    for path in (formal_zip, qa_zip, formal_ini, qa_ini):
+    bundle = RELEASE / BUNDLE_NAME
+    ini_path = ROOT / "config" / "HEXCore.ini"
+    for path in (bundle, ini_path):
         if not path.is_file():
             raise ValueError("Missing release input: " + str(path))
-    formal_hash = sha256_file(formal_ini)
-    qa_hash = sha256_file(qa_ini)
-    rows = []
-    for bundle, expected_hash, label in (
-            (formal_zip, formal_hash, "formal"), (qa_zip, qa_hash, "qa")):
-        ini_hash = verify_bundle(bundle, expected_hash)
-        rows.append((label, bundle, sha256_file(bundle), ini_hash))
+    ini_hash = verify_bundle(bundle, sha256_file(ini_path))
     if b"MOEE_HexDisplayV1" not in (RELEASE / "logs" / "moee-pe.txt").read_bytes():
         raise ValueError("MOEE_HexDisplayV1 export missing from moee-pe.txt")
     for dll in ("HEXCore.dll", "MOExperience.dll"):
         if not is_pe32((ART / dll).read_bytes()):
             raise ValueError(dll + " is not 32-bit PE")
-    now = datetime.datetime.now()
-    sums = "".join(f"{digest}  {bundle.name}\n" for _, bundle, digest, _ in rows)
-    (RELEASE / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
+    digest = sha256_file(bundle)
+    (RELEASE / "SHA256SUMS.txt").write_text(f"{digest}  {bundle.name}\n", encoding="ascii")
     lines = [
-        "MO-Hextech release manifest",
-        "generated=" + now.isoformat(timespec="seconds"),
-        f"formal_ini=config/HEXCore.ini sha256={formal_hash}",
-        f"qa_ini=build/release/HEXCore-qa.ini sha256={qa_hash}",
+        "MO-Hextech build manifest",
+        "generated=" + datetime.datetime.now().isoformat(timespec="seconds"),
+        f"HEXCore.ini sha256={ini_hash}",
         "--- artifacts ---",
     ]
     for name in ("HEXCore.dll", "HEXCore.mix", "MOExperience.dll"):
         lines.append(f"{name} sha256={sha256_file(ART / name)}")
-    lines.append("--- packages ---")
-    for label, bundle, digest, ini_hash in rows:
-        lines.append(f"{bundle.name} sha256={digest} entries={EXPECTED_ENTRIES} "
-                     f"ini_sha256={ini_hash} kind={label}")
-    manifest = "\n".join(lines) + "\n"
-    (RELEASE / "manifest.txt").write_text(manifest, encoding="utf-8")
-    history = ROOT / "build" / "history" / now.strftime("%Y%m%d-%H%M%S")
-    history.mkdir(parents=True, exist_ok=True)
-    (history / "summary.txt").write_text(manifest, encoding="utf-8")
-    (history / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
-    for label, bundle, digest, ini_hash in rows:
-        print(f"[verify] {bundle.relative_to(ROOT)}: {EXPECTED_ENTRIES} entries, SHA256SUMS ok, "
-              f"HEXCore.ini sha256={ini_hash}")
+    lines.append("--- package ---")
+    lines.append(f"{bundle.name} sha256={digest} entries={EXPECTED_ENTRIES} ini_sha256={ini_hash}")
+    (RELEASE / "manifest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[verify] {bundle.relative_to(ROOT)}: {EXPECTED_ENTRIES} entries, SHA256SUMS ok, "
+          f"HEXCore.ini sha256={ini_hash}")
     print("[ok] manifest:", (RELEASE / "manifest.txt").relative_to(ROOT))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--mingw", default=None, help="MinGW i686 bin directory (default: MOE_MINGW)")
-    parser.add_argument("--package-only", metavar="LABEL",
-                        help="Package existing build/release artifacts under this label")
-    parser.add_argument("--ini", metavar="PATH",
-                        help="HEXCore.ini to embed with --package-only (default: artifact INI)")
+    parser.add_argument("--package-only", action="store_true",
+                        help="Package existing build/release artifacts")
     parser.add_argument("--verify-release", action="store_true",
-                        help="Verify formal and QA bundles and write manifest")
+                        help="Verify the bundle and write manifest")
     args = parser.parse_args()
     try:
         if args.verify_release:
             verify_release()
         elif args.package_only:
-            package(args.package_only, args.ini)
+            package()
         else:
             build(args.mingw)
     except Exception as exc:

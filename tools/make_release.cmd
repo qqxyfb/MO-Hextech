@@ -1,12 +1,12 @@
 @echo off
-rem One-shot release build: core tests, HEXCore, MOEE, formal and QA bundles.
+rem One-shot build: core tests, HEXCore, MOEE and the single test bundle.
 rem Output is always build\release; this script never installs into a game folder.
 setlocal EnableExtensions
 for %%i in ("%~dp0..") do set "ROOT=%%~fi"
 pushd "%ROOT%" || exit /b 1
 set "RELEASE=%ROOT%\build\release"
 
-echo [1/9] checking dependencies
+echo [1/8] checking dependencies
 where python >nul 2>nul || (echo [deps] python not found & goto fail)
 if not exist "third_party\starfall\src\Starfall.cpp" (echo [deps] third_party\starfall missing & goto fail)
 if not exist "third_party\starfall\references\Phobos\YRpp\TechnoClass.h" (echo [deps] YRpp headers missing & goto fail)
@@ -32,41 +32,35 @@ if not "%MINGW_MACHINE%"=="i686-w64-mingw32" (
     goto fail
 )
 
-echo [2/9] cleaning build\release
+echo [2/8] cleaning build\release
 if exist "%RELEASE%" rmdir /s /q "%RELEASE%" || goto fail
 mkdir "%RELEASE%\logs" || goto fail
 
-echo [3/9] generating formal and QA card tables
+echo [3/8] generating card table
 python tools\foehn_catalog.py || goto fail
-python tools\foehn_catalog.py --test-output "%RELEASE%\HEXCore-qa.ini" || goto fail
 
-echo [4/9] building core and running tests
+echo [4/8] building core and running tests
 call tools\build_core.cmd || goto fail
 
-echo [5/9] building HEXCore
+echo [5/8] building HEXCore
 call tools\build_runtime.cmd integrated || goto fail
 
-echo [6/9] building MOEE
+echo [6/8] building MOEE
 python tools\build_moee.py || goto fail
 
-echo [7/9] packaging formal and QA bundles
-python tools\build_moee.py --package-only release --ini config\HEXCore.ini || goto fail
-python tools\build_moee.py --package-only release-qa --ini "%RELEASE%\HEXCore-qa.ini" || goto fail
+echo [7/8] packaging test bundle
+python tools\build_moee.py --package-only || goto fail
 
-echo [8/9] verifying packages and writing manifest
+echo [8/8] verifying bundle and writing manifest
 python tools\build_moee.py --verify-release || goto fail
-
-echo [9/9] release bundles
-for %%z in ("%RELEASE%\MO-Hextech-release.zip" "%RELEASE%\MO-Hextech-release-qa.zip") do (
-    if not exist "%%~fz" (echo [verify] missing %%~nxz & goto fail)
-    echo   %%~fz
-)
+if not exist "%RELEASE%\MO-Hextech.zip" (echo [verify] missing MO-Hextech.zip & goto fail)
+echo   %RELEASE%\MO-Hextech.zip
 type "%RELEASE%\SHA256SUMS.txt"
-echo [ok] release output: %RELEASE%
+echo [ok] output: %RELEASE%
 popd
 exit /b 0
 
 :fail
-echo [fail] release build failed
+echo [fail] build failed
 popd
 exit /b 1

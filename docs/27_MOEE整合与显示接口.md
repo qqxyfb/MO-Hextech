@@ -1,6 +1,6 @@
 # MO-Hextech 整合版
 
-**焚风 v1.2 开发测试**　foehn-03-qa-full 开放 90 张测试候选，其余 7 张关闭。foehn-03-full 默认关闭焚风测试卡。两包都可以独立覆盖原游戏目录，选择其中一包即可。请先在本地新开遭遇战。下文旧版的联机测试结论不覆盖焚风卡，焚风尚未完成原生读档、双人同步和逐卡验收。
+**焚风 v1.2 开发测试**　当前为单一测试配置与单一测试包：焚风 97 个编号中 96 张可用测试卡默认开放，已并入织机直连的 `HX_F_V1C_27`（两套军装）保持关闭。不再区分正式包与 QA 包。请先在本地新开遭遇战。下文旧版的联机测试结论不覆盖焚风卡，焚风尚未完成原生读档、双人同步和逐卡验收。
 
 **关闭游戏和客户端，将 ZIP 全部内容解压到 `MentalOmegaClient.exe` 所在目录，合并同名文件夹并选择覆盖。** 重新打开客户端即可，无需运行脚本。
 
@@ -64,18 +64,17 @@ $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
 .\tools\make_release.cmd
 ```
 
-分步构建与显式 INI 打包：
+分步构建与打包：
 
 ```powershell
 .\tools\build_core.cmd
 .\tools\build_runtime.cmd integrated
 python tools/build_moee.py
-python tools/build_moee.py --package-only release --ini config\HEXCore.ini
-python tools/build_moee.py --package-only release-qa --ini build\release\HEXCore-qa.ini
+python tools/build_moee.py --package-only
 python tools/build_moee.py --verify-release
 ```
 
-`make_release.cmd` 产出正式包 `build/release/MO-Hextech-release.zip` 与 QA 包 `build/release/MO-Hextech-release-qa.zip`，两包各 22 项，并校验包内 `MO-Hextech/SHA256SUMS` 与 `HEXCore.ini` 哈希。构建覆盖包会通过 GitHub CLI 下载固定版本的 SyringeEx 并核对 SHA256；离线时可将 `Syringe-v0.1.0.4.zip` 预置到 `build/cache/`，或用环境变量 `HEX_SYRINGE_ZIP` 指向已下载的压缩包。
+`make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`，包内 22 项，并校验 `MO-Hextech/SHA256SUMS` 与 `HEXCore.ini` 哈希（等于 `config/HEXCore.ini`）。构建覆盖包会通过 GitHub CLI 下载固定版本的 SyringeEx 并核对 SHA256；离线时可将 `Syringe-v0.1.0.4.zip` 预置到 `build/cache/`，或用环境变量 `HEX_SYRINGE_ZIP` 指向已下载的压缩包。
 
 ## 联机测试版 v0.1.0-allied-test.3
 

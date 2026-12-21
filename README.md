@@ -106,8 +106,8 @@ config/HEXCore.ini          62 张通用卡 + 129 张盟军卡定义（盟军暂
 tests/hex/                  模拟战局与回放测试
 tools/build_core.cmd        MSVC x86 一键构建和测试
 tools/build_runtime.cmd     从 third_party/starfall 直接构建 HEXCore，固定输出 build/release
-tools/build_moee.py         从 third_party/moee 直接构建 MOEE，并负责双包打包与校验
-tools/make_release.cmd      一键出包：核心测试 → 编译 HEXCore/MOEE → 正式/QA 双包 → 校验清单
+tools/build_moee.py         从 third_party/moee 直接构建 MOEE，并负责单包打包与校验
+tools/make_release.cmd      一键出包：核心测试 → 编译 HEXCore/MOEE → 单一测试包 → 校验清单
 tools/hook_audit.py         hook 落点诊断（可选参考，不再是发版门禁）
 reports/hooks.csv           实测明细（Starfall 322 + MOEE 70 条）
 third_party/starfall/       上游 Starfall 源码与固定版本 YRpp，直接在本仓库修改
@@ -161,12 +161,11 @@ $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
 .\tools\playtest.cmd -Mode Both -Pool Focus
 ```
 
-`make_release.cmd` 一次完成核心测试、正式/QA 卡表生成、HEXCore 与 MOEE 编译、双包打包和 22 项/SHA-256 校验，输出固定到 `build/release`：
+`make_release.cmd` 一次完成核心测试、焚风卡表生成、HEXCore 与 MOEE 编译、单包打包和 22 项/SHA-256 校验，输出固定到 `build/release`：
 
-- 正式包 `build/release/MO-Hextech-release.zip`（内嵌 `config/HEXCore.ini`）
-- QA 包 `build/release/MO-Hextech-release-qa.zip`（内嵌 `build/release/HEXCore-qa.ini`）
+- 唯一测试包 `build/release/MO-Hextech.zip`（内嵌 `config/HEXCore.ini`；焚风 96 张可用测试卡默认开放，已并入织机直连的旧卡 `HX_F_V1C_27` 保持关闭）
 
-脚本每次清理重建 `build/release`，只出包、不自动覆盖游戏目录；`playtest.cmd` 默认读取 `build/release/artifacts/integrated`。如需分步构建可执行 `.\tools\build_runtime.cmd integrated`、`python tools/build_moee.py`，再按 `docs/27` 的显式 INI 打包命令生成指定包。
+脚本每次清理重建 `build/release`，只出包、不自动覆盖游戏目录；`playtest.cmd` 默认读取 `build/release/artifacts/integrated`。如需分步构建可执行 `.\tools\build_runtime.cmd integrated`、`python tools/build_moee.py`，再执行 `python tools/build_moee.py --package-only` 生成测试包。
 
 按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。`-Pool Health` 验证步兵体格、载具体格和工事速成。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。隔离测试仅用于单人遭遇战。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
 
@@ -271,4 +270,4 @@ python tools/hook_audit.py \
 
 ### 测试包交付约定
 
-每次发布统一运行 `tools/make_release.cmd`，固定输出到 `build/release`，包含正式包 `MO-Hextech-release.zip` 与 QA 包 `MO-Hextech-release-qa.zip`。每包 22 项：HEXCore 三件套、六个 WAV、配套 MOExperience 及中英文资源、SyringeEx.exe、`Resources/ClientDefinitions.ini`、许可说明与 `MO-Hextech/SHA256SUMS`。脚本只出包，不自动覆盖游戏目录；安装时由用户关闭游戏后解压到 `MentalOmegaClient.exe` 所在目录，并按包内 `MO-Hextech/SHA256SUMS` 核对。禁止用仅含 HEXCore 的增量包替代完整测试包。
+每次发布统一运行 `tools/make_release.cmd`，固定输出到 `build/release/MO-Hextech.zip`（唯一测试包，内嵌 `config/HEXCore.ini`，焚风测试卡池已合并进默认配置，不再区分正式包与 QA 包）。包内 22 项：HEXCore 三件套、六个 WAV、配套 MOExperience 及中英文资源、SyringeEx.exe、`Resources/ClientDefinitions.ini`、许可说明与 `MO-Hextech/SHA256SUMS`。脚本只出包，不自动覆盖游戏目录；安装时由用户关闭游戏后解压到 `MentalOmegaClient.exe` 所在目录，并按包内 `MO-Hextech/SHA256SUMS` 核对。禁止用仅含 HEXCore 的增量包替代完整测试包。
