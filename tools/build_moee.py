@@ -143,7 +143,7 @@ def package():
     client = "Resources/ClientDefinitions.ini"
     entries[client] = ROOT / "config/overlay" / client
     # Keep generic license and manifest names out of the game's root.
-    entries.update({"MO-Hextech/README.md": ROOT / "docs/27_MOEE整合与显示接口.md",
+    entries.update({"MO-Hextech/README.md": ROOT / "README.md",
                     "MO-Hextech/LICENSE": ROOT / "LICENSE", "MO-Hextech/COPYING": ROOT / "COPYING",
                     "MO-Hextech/MOEE-version.txt": RELEASE / "logs/moee-source.txt"})
     missing = [str(source) for source in entries.values() if not source.is_file()]

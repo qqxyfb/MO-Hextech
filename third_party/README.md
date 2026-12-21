@@ -21,4 +21,4 @@
 - `tools/build_runtime.cmd` 直接从 `third_party/starfall` 编译 `HEXCore.dll` / `HEXCore.mix`，固定输出 `build/release/artifacts/integrated`。
 - `tools/build_moee.py` 直接在 `third_party/moee` 调用 `build-full.bat` 编译 MOEE，并负责单包打包与 22 项/SHA-256 校验。
 - `tools/make_release.cmd` 一键完成核心测试、卡表生成、编译、单包打包与清单校验；只出包，不自动安装到游戏目录。
-- 需要 MSVC x86、32 位 MinGW i686（`MOE_MINGW`）与 Python；授权说明、构建命令和验收步骤见[整合说明](../docs/27_MOEE整合与显示接口.md)。
+- 需要 MSVC x86、32 位 MinGW i686（`MOE_MINGW`）与 Python；授权说明、构建命令和安装步骤见[项目架构说明](../docs/20_项目架构说明.md)。

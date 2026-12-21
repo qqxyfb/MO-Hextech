@@ -47,7 +47,7 @@ require(len(by_name) == len(cards), 'ambiguous card name')
 parents, hints, either = {}, {}, {}
 excluded, groups = defaultdict(set), defaultdict(list)
 for key, (_, _, name, rel, *_) in cards.items():
-    require(rel.startswith(('推荐←', '分支←', '合流←', '任选←', '根', '独立')), rel)
+    require(rel.startswith(('推荐←', '分支←', '合流←', '任选←', '根', '独立', '已合并')), rel)
     raw = re.split('[；（]', rel.split('←')[1])[0] if '←' in rel else ''
     sources = [by_name[n] for n in raw.split('+') if n]
     require(key not in sources and ('←' not in rel or sources), key)

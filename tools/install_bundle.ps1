@@ -75,11 +75,11 @@ $ini=$encoding.GetString([IO.File]::ReadAllBytes("$Game\$client"))
 $launcher='GameLauncherExecutableName=SyringeEx.exe'
 $ini=$ini -creplace '(?m)^GameLauncherExecutableName=Syringe\.exe(?=\r?$)',$launcher
 $affinity=[regex]::Match($ini,'(?m)^ExtraCommandLineParams=(?: -CD -SPEEDCONTROL -LOG -AFFINITY:(\d+)| --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:(\d+)" --nodetach)(?=\r?$)')
-if (!$affinity.Success) { throw 'Custom launcher arguments. Review docs/26 before installing.' }
+if (!$affinity.Success) { throw 'Custom launcher arguments. Review docs/20_项目架构说明.md before installing.' }
 $mask=if ($affinity.Groups[1].Success) { $affinity.Groups[1].Value } else { $affinity.Groups[2].Value }
 $flags='ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:'+$mask+'" --nodetach'
 if (($ini -split '\r?\n') -cnotcontains $launcher -or ($ini -split '\r?\n') -cnotcontains $flags) {
-    throw 'Custom launcher arguments. Review docs/26 before installing.'
+    throw 'Custom launcher arguments. Review docs/20_项目架构说明.md before installing.'
 }
 $backup=Join-Path (Split-Path -Parent $Game) ('MO-Hextech-backups\'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $backup | Out-Null
