@@ -238,7 +238,7 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
                 int bonus=drop.baseValue*(int(has("HX_A_CHR_10"))+int(has("HX_A_ECO_21")))/10;
                 st.minerBonus[seat]+=bonus;
             }
-            log("unload house="+std::to_string(seat)+" miner="+std::to_string(drop.miner)+" base="+std::to_string(drop.baseValue)+
+            if(traceEnabled) log("unload house="+std::to_string(seat)+" miner="+std::to_string(drop.miner)+" base="+std::to_string(drop.baseValue)+
                 " full="+std::to_string(drop.full)+" load="+std::to_string(drop.loadValue));
         }
     }

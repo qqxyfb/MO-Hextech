@@ -85,6 +85,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace Research::Detail { void installBuildLimitChecks(); }
@@ -328,6 +329,11 @@ bool gCaptured = false;
 bool gDefenseTest = false;
 bool gMoee = false;
 bool gDisplayV1 = false;
+// Performance: diagnostic logging and frame recording are opt-in via
+// environment variables. Both are pure local I/O and never feed simulation
+// state, so enabling them cannot affect network determinism.
+bool gLogEnabled = false;
+bool gRecordEnabled = false;
 int gDisplaySamples = 0, gTimeSamples = 0;
 hxdisplay::Health gLastDisplay{};
 struct TooltipState {
@@ -354,9 +360,16 @@ struct TestCommand {
 std::vector<TestCommand> gTestCommands;
 size_t gTestCursor = 0;
 
-void log(const std::string& message) {
+static void logImpl(const std::string& message) {
     std::ofstream out("HEXCore.log", std::ios::app);
     out << "HEXCore: " << message << "\n";
+}
+// Short-circuit before argument evaluation so disabled logging also skips
+// every std::to_string / string concatenation on the simulation thread.
+#define log(...) do { if (gLogEnabled) logImpl(__VA_ARGS__); } while (0)
+static void logError(const std::string& message) {
+    std::ofstream out("HEXCore.log", std::ios::app);
+    out << "HEXCore: ERROR " << message << "\n";
 }
 
 std::string safeText(const char* text) {
@@ -581,7 +594,7 @@ void disable(const std::string& reason) {
     gPaused = false;
     gFrames = FrameStats{};
     closeSession();
-    log("match disabled reason=" + reason);
+    logError("match disabled reason=" + reason);
 }
 
 void loadTestCommands() {
@@ -1113,19 +1126,47 @@ void applyStatsToEngine() {
     applyStatusFields(session.frame(),hasAuras);
     std::vector<hex::Key> produced,sealHosts;
     std::map<hex::Key, bool> seen;
+    // O(1) HouseClass* -> seat lookup, rebuilt each frame (array count is tiny).
+    std::unordered_map<const HouseClass*, int> seatByHouse;
+    seatByHouse.reserve(gHouses.size());
+    for (size_t i = 0; i < gHouses.size(); ++i) seatByHouse[gHouses[i]] = int(i);
+    // query() is a pure read of the session; within one frame the result for a
+    // given (seat, category, typeId) is constant because run==nullptr and tags
+    // depend only on the type and seat. Cache it so a swarm of same-type units
+    // pays for one query instead of one per unit. Determinism is unaffected:
+    // this is the same value the original code computed for every such unit.
+    struct QueryKey { int seat; hex::Category category; std::string typeId;
+        bool operator==(const QueryKey& o) const {
+            return seat==o.seat && category==o.category && typeId==o.typeId;
+        }
+    };
+    struct QueryKeyHash {
+        size_t operator()(const QueryKey& k) const {
+            size_t h=std::hash<int>()(k.seat) ^ (std::hash<int>()(int(k.category))<<1);
+            h ^= std::hash<std::string>()(k.typeId) + 0x9e3779b9 + (h<<6) + (h>>2);
+            return h;
+        }
+    };
+    std::unordered_map<QueryKey, hex::Stats, QueryKeyHash> queryCache;
     for (TechnoClass* unit : TechnoClass::Array) {
         if (!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
-        int mapped = -1;
-        for (size_t i = 0; i < gHouses.size(); ++i) {
-            if (gHouses[i] == unit->Owner) { mapped = int(i); break; }
-        }
-        if (mapped < 0) continue;
+        auto seatIt = seatByHouse.find(unit->Owner);
+        if (seatIt == seatByHouse.end()) continue;
+        const int mapped = seatIt->second;
         TechnoTypeClass* type = unit->GetTechnoType();
         const int strength = type->Strength;
         if (strength <= 0) continue;
         const auto category=categoryOf(type);
-        hex::ProductTags tags=productTags(mapped,type);
-        auto stats = session.query(hex::House(mapped),category,type->ID,nullptr,tags);
+        hex::Stats stats;
+        const QueryKey qk{mapped, category, type->ID};
+        auto qcIt = queryCache.find(qk);
+        if (qcIt != queryCache.end()) {
+            stats = qcIt->second;
+        } else {
+            hex::ProductTags tags=productTags(mapped,type);
+            stats = session.query(hex::House(mapped),category,type->ID,nullptr,tags);
+            queryCache.emplace(qk, stats);
+        }
         if(std::string_view(type->ID)=="PROME" && alliedSeats[mapped].has("HX_FL_V1P_09")) {
             if(auto it=gEffectMods.find(unit->UniqueID);it!=gEffectMods.end()) {
                 auto& mod=it->second;
@@ -1464,12 +1505,12 @@ struct EngineWorldPort final : hex::WorldPort {
         return gFrameFacts;
     }
     bool tryCommit(hex::Frame frame, const hex::Report& report) override {
-        if(!hex::runtime::supportedBatch(report,gHouses.size())) {log("reject reason=unsupported-batch");return false;}
+        if(!hex::runtime::supportedBatch(report,gHouses.size())) {logError("reject reason=unsupported-batch");return false;}
         for(const auto& r:report.recon) {
             bool fallback=false;
             const auto cell=reconCenter(r,gHouses[r.house],fallback);
             if(!inBounds(cell.X,cell.Y)) {
-                log("reject reason=recon-cell x="+std::to_string(cell.X)+" y="+std::to_string(cell.Y));
+                logError("reject reason=recon-cell x="+std::to_string(cell.X)+" y="+std::to_string(cell.Y));
                 return false;
             }
         }
@@ -1487,7 +1528,7 @@ struct EngineWorldPort final : hex::WorldPort {
                !gameCards.models.count(e.subject)) return false;
         }
         for(const auto& e:report.events) if(e.kind=="MCV" && !placeVehicle(e)) {
-            log("reject reason=vehicle-placement"); return false;
+            logError("reject reason=vehicle-placement"); return false;
         }
         for(const auto& e:report.events) if(e.kind!="MCV" && e.kind!="CooldownScale") gameCards.pending.push_back(e);
         for(const auto& r:report.repairs) {
@@ -1702,10 +1743,10 @@ void activateScenario() {
         return !e.second.deferred && (requiresFoehnNative(e.first) || e.first=="HX_USR_ANTI_01");
     }) || (ares && installFoehnNative());
     if(!nativeFoehn) {
-        log("Unsupported native price, skill or bounty interface");
+        logError("Unsupported native price, skill or bounty interface");
         failed.insert("HX_USR_ANTI_01");
     }
-    for(const auto& id:failed) log("Missing native capability: "+id);
+    for(const auto& id:failed) logError("Missing native capability: "+id);
     gCatalog->restrictTo([&](const hex::Card& card){
         if(failed.count(card.id) || (!nativeFoehn && requiresFoehnNative(card.id))) return false;
         // 联机目录必须与本地阵营无关，否则不同阵营玩家的规则指纹会不一致。
@@ -1716,6 +1757,10 @@ void activateScenario() {
     prepareReverseSync();
     char trace[2]{};
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
+    // Diagnostics are opt-in: default off so the 15 FPS simulation thread never
+    // pays for file I/O or string building unless explicitly requested.
+    gLogEnabled=GetEnvironmentVariableA("HEX_LOG",trace,sizeof(trace))==1 && trace[0]=='1';
+    gRecordEnabled=GetEnvironmentVariableA("HEX_RECORD",trace,sizeof(trace))==1 && trace[0]=='1';
     gDefenseTest=!gOnline && traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
         GetEnvironmentVariableA("HEX_QA_DEFENSE90",trace,sizeof(trace))==1 && trace[0]=='1';
     if(gDefenseTest) log("qa defense override=1000 minimum=1");
@@ -1780,8 +1825,8 @@ void activateScenario() {
     static unsigned scenarioNumber=0;
     const auto path=traceEnabled ? "HEXCore-HX3-"+std::to_string(GetCurrentProcessId())+"-"+
         std::to_string(++scenarioNumber)+".facts" : std::string("HEXCore-HX3.facts");
-    gRecord.open(path, std::ios::binary | std::ios::trunc);
-    log(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
+    if (gRecordEnabled) gRecord.open(path, std::ios::binary | std::ios::trunc);
+    if (gRecordEnabled) logError(std::string(gRecord.is_open()?"recording ":"recording failed ")+path);
     if (gRecord.is_open()) {
         hex::recording::header(gRecord,gOnline,mcvReady,side,match,*gCatalog);
         gRecord.flush();
@@ -1958,7 +2003,7 @@ bool receiveDraft(void* ptr) {
     for(hex::House h=0;h<gHouses.size();++h) {
         if(gHouses[h]->ArrayIndex!=event->HouseIndex) continue;
         const bool accepted=gSync.accept(h,packet,gDriver->current().view(h),gCatalog.get());
-        log("net receive seat="+std::to_string(h)+" code="+std::to_string(packet.code)+
+        if(traceEnabled) log("net receive seat="+std::to_string(h)+" code="+std::to_string(packet.code)+
             " seq="+std::to_string(packet.sequence)+" token="+std::to_string(packet.token)+
             " version="+std::to_string(packet.version)+" accepted="+std::to_string(accepted));
         break;
@@ -2009,15 +2054,14 @@ void onFrame() {
     try {
         if (!gDriver || !gTracker || driverFrame<=gDriver->current().frame()) return;
         if(driverFrame!=gDriver->current().frame()+1) {disable("frame-gap"); return;}
-        auto tracker = *gTracker;
         {
             hex::WorldSnapshot snap = sampleWorld();
             snap.loadReset = gLoadReset;
             snap.confirmDeaths=true;
             snap.deaths=gDeaths;
 
-            const hex::WorldResult result = tracker.step(snap);
-            for (const auto& note : result.notes) log("fact house=" + std::to_string(note.house) + " " + note.text);
+            const hex::WorldResult result = gTracker->step(snap);
+            if(traceEnabled) for (const auto& note : result.notes) log("fact house=" + std::to_string(note.house) + " " + note.text);
             gFrameFacts = result.facts;
             // Disappearance is ambiguous (sale, conversion, embarkation).
             for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].losses=gLosses[i];
@@ -2062,13 +2106,12 @@ void onFrame() {
             if (adv==hex::Advance::Rejected && !commands.empty()) {
                 // World preflight failed without writes. Tick once without the rejected
                 // operation so native time and the unchanged hand remain usable.
-                log("rejected input frame="+std::to_string(driverFrame));
+                logError("rejected input frame="+std::to_string(driverFrame));
                 gPanelStatus="无法执行，保留原手，请重试";
                 commands.clear();
                 adv=gDriver->advance(driverFrame,port);
             }
             if (adv == hex::Advance::Applied) {
-                *gTracker=std::move(tracker);
                 gKills.clear(); for(auto& losses:gLosses) losses.clear();
                 gDeaths.clear();
                 gLoadReset=false;
@@ -2154,12 +2197,12 @@ void onFrame() {
             } else {
                 std::ostringstream s;
                 s << "advance rejected frame=" << driverFrame << " result=" << advanceName(adv);
-                log(s.str());
+                logError(s.str());
                 disable("frame-rejected"); return;
             }
         }
     } catch (const std::exception& e) {
-        log(std::string("adapter error: ") + e.what());
+        logError(std::string("adapter error: ") + e.what());
         teardown("scenario error");
         return;
     }
