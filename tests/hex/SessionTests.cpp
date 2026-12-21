@@ -162,10 +162,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==416);
+    CHECK(catalog.all().size()==415);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==144 && count[1]==132 && count[2]==140);
+    CHECK(count[0]==143 && count[1]==132 && count[2]==140);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -1598,7 +1598,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==416);
+    CHECK(enabled==415);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1805,7 +1805,7 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.all.empty() && c.any.empty());
     }
-    CHECK(pools["Faction:Foehn"]==30 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["Faction:Foehn"]==29 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==23);
     for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
         if(!c.branch.empty()) CHECK(catalog.all().count(c.branch));

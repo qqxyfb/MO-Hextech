@@ -20,7 +20,6 @@ F C22 FASONI,FAGUAR,FARAIL
 F C23 FAFILDS,FACONFS
 F C25 NMIN+FAREFN
 F C26 SYNC,SYNC_N,@ReconSortieSpecial
-F C27 KINGS,RAIL,DEVI,SYNC_N,DUPL,ZORB_N,BANE_N
 F R03 JACKAL+KNIGHT,COVE,HUNTR,SYNC,ZORB
 F R06 FASPIN,!spin
 F R07 FASPIN,@SpinbladeSpecial
@@ -143,23 +142,19 @@ FL P12 URAGAN HealthBP=7500
 """
 data={key(a,b):(['TargetModels='+model] if model!='-' else [])+fields
       for a,b,model,*fields in (s.split() for s in mods.splitlines() if s)}
-# HX_F_V1C_27（两套军装）已并入织机直连，保留编号但旧卡停发。
 def render():
     rows=[]
     for line in next((ROOT/'docs').glob('15_*.md')).read_text('utf8').splitlines():
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==len(gates)==97 and set(gates)==set(names.values())
+    assert len(rows)==len(gates)==96 and set(gates)==set(names.values())
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')
         rarity={'C':'Common','R':'Rare','P':'Prismatic'}[tier[-1]]
         faction={'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool]
-        if id=='HX_F_V1P_04':
-            text=text.replace('分别开启两座己方旋塔','选中旋塔按部署键（默认 D）开关，开启两座')
         ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data','FoehnNeeds='+gates[id]]
-        if id=='HX_F_V1C_27': ls.append('Deferred=1')
         if '推荐←' in relation: ls.append('BranchOf='+names[relation.split('←')[1].split('（')[0].strip()])
         if '互斥组' in relation: ls.append('ExcludeGroup='+re.search(r'互斥组\s*(\w+)',relation)[1])
         ls.extend(data.get(id,[]))
@@ -173,4 +168,4 @@ if __name__=='__main__':
         raise SystemExit("Unexpected non-Foehn sections after the generated catalog")
     base=prefix.rstrip()
     config.write_text(base+'\n\n'+render(),'utf8')
-    print('Foehn:',len(gates),'active:',len(gates)-1)
+    print('Foehn:',len(gates))

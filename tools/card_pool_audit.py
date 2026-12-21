@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (187, 173, 176))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (186, 173, 176))), 'tier counts')
     return cards
 
 
@@ -43,7 +43,7 @@ require(len(by_name) == len(cards), 'ambiguous card name')
 parents, hints, either = {}, {}, {}
 excluded, groups = defaultdict(set), defaultdict(list)
 for key, (_, _, name, rel, *_) in cards.items():
-    require(rel.startswith(('推荐←', '分支←', '合流←', '任选←', '根', '独立', '已合并')), rel)
+    require(rel.startswith(('推荐←', '分支←', '合流←', '任选←', '根', '独立')), rel)
     raw = re.split('[；（]', rel.split('←')[1])[0] if '←' in rel else ''
     sources = [by_name[n] for n in raw.split('+') if n]
     require(key not in sources and ('←' not in rel or sources), key)
@@ -181,15 +181,14 @@ print('opening cases:', total)
 require(not legal('HX_U_STR_13', set()) and legal('HX_U_STR_13', {'HX_U_UNI_11'}), 'evolve')
 require(all(legal('HX_A_IFV_20', {p}) for p in ('HX_A_IFV_10', 'HX_A_IFV_11')), 'OR')
 require(not legal('HX_A_IFV_20', set()), 'missing both')
-# Check revised Allied tiers and the merged prism endpoint.
+# Check Allied tiers and prism route.
 for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 15), (10, 7, 9), (8, 8, 10), (9, 9, 10)]):
     counts = Counter(v[-1] for k, v in cards.items() if k.split('_')[1] == prefix)
     require(tuple(counts[t] for t in TIERS) == expected, (prefix, counts))
 for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
                   ('HX_A_INF_21', '稀有'), ('HX_US_INF_10', '普通')]:
     require(cards[key][-1] == tier, key)
-require('HX_EU_ARM_24' not in cards and 'EU_Prism' not in groups
-        and parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'merged prism route')
+require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
 # Epsilon v1.0 retains all four pools and the seven v0.4 branch choices.
 epsilon_tiers = {'E': (19, 17, 12), 'EP': (8, 8, 8), 'ES': (8, 8, 8), 'EH': (8, 8, 8)}
@@ -212,7 +211,7 @@ for group, stem, first in (
             and cards[b][-1] == '炫彩', group)
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
-foehn_tiers = {'F': (16, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
+foehn_tiers = {'F': (15, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
