@@ -2258,6 +2258,10 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
         frames=std::max(1,frames*100/115);
     if(id=="VOLKOV" && a.has("HX_USR_VOLK_02") && unit->Target && unit->SelectWeapon(unit->Target)==1)
         frames=std::max(1,frames*3/4);
+    if(id=="VOLKOV" && a.has("HX_USR_VOLK_03")) {
+        const int bp=std::clamp(gCatalog->at("HX_USR_VOLK_03").base.v2,10000,100000);
+        frames=int(std::clamp<std::int64_t>((std::int64_t(frames)*bp+5000)/10000,1,INT_MAX));
+    }
     if(isIFV(id) && a.has("HX_A_IFV_12") && (unit->CurrentWeaponNumber==1 || unit->CurrentWeaponNumber==20))
         frames=std::max(1,frames*2/3);
     if(unit->Transporter && unit->Transporter->GetTechnoType() &&
@@ -2266,7 +2270,10 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
     if(auto it=gUnitMods.find(unit->UniqueID);it!=gUnitMods.end() && it->second.haste)
         frames=std::max(1,frames*100/(100+it->second.haste));
     if(id=="EUREKA") if(int delay=eurekaInterval(type,a)) frames=std::min(frames,delay);
-    if(id=="ZEP" && a.has("HX_S_KIR_03")) frames*=2;
+    if(id=="ZEP" && a.has("HX_S_KIR_03")) {
+        const int bp=std::clamp(gCatalog->at("HX_S_KIR_03").base.v1,10000,100000);
+        frames=int(std::clamp<std::int64_t>((std::int64_t(frames)*bp+5000)/10000,1,INT_MAX));
+    }
     if(id=="GHTNK" && a.has("HX_FL_V1R_04") && unit->Passengers.NumPassengers>=2)
         frames=std::max(1,frames*7/10);
     if(id=="SHRAY" && a.has("HX_FH_V1C_07") && unit->Target &&
@@ -3171,6 +3178,14 @@ bool assaultTransport(void* ptr) {
     auto* u=static_cast<TechnoClass*>(ptr);
     return gState==State::Active && u && u->GetTechnoType() && hex::soviet::apc(u->GetTechnoType()->ID) &&
         alliedFor(u->Owner).has("HX_S_APC_03");
+}
+bool sovietPassengerTarget(void* ptr,void* target) {
+    auto* u=static_cast<TechnoClass*>(ptr);
+    if(!assaultTransport(u) || !target || u->Passengers.NumPassengers<=0) return false;
+    // The card's own weapon is AA-only. Forward force-fire and attack targets
+    // to the open-topped passengers so they can still shoot the clicked cell.
+    u->SetTargetForPassengers(static_cast<AbstractClass*>(target));
+    return true;
 }
 bool stopGravity(void* ptr,void* wh) {
     if(gState!=State::Active || !gDriver || !ptr || !wh ||

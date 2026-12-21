@@ -3,7 +3,7 @@ struct SovietZone {
     int seat;
     CellStruct cell;
     hex::Frame next,end;
-    enum Kind {Fire,Smoke,Rad,Nuwa,Fragments,Blast,Wave,SmallBomb,NavalEMP} kind;
+    enum Kind {Fire,SniperFire,Smoke,Rad,Nuwa,Fragments,Blast,Wave,SmallBomb,NavalEMP} kind;
     int radius,damage;
     hex::Id wh;
     hex::Key source;
@@ -348,6 +348,8 @@ static void sovietTick(hex::Frame now) {
             const bool phos=alliedSeats[z.seat].has("HX_LC_PHOS_01");
             cardFlash(z.cell,phos?(((now/15)&1)?"BURNEXPW2":"BURNEXPW"):"NAPALMF",15);
         }
+        // SniperFire draws its full-length NAPALMF once at creation. Re-flashing
+        // here would restart the native flame animation every damage tick.
         if(z.kind==SovietZone::Fragments || z.kind==SovietZone::SmallBomb || z.kind==SovietZone::Blast)
             cardFlash(z.cell,z.kind==SovietZone::Fragments?(z.wh=="V3WH"?"TWLT070B":z.wh=="V3EWH"?"TWLT100B":"MISSANIM"):"BLIMPEXP",22);
         SecondaryBatch batch{z.seat,z.source,z.wh,{}};
@@ -369,7 +371,8 @@ static void sovietTick(hex::Frame now) {
                         batch.hits.push_back({t->UniqueID,std::max(1,ground->GetRadLevel()/5),false});
                 }
             } else {
-                if(z.kind==SovietZone::Fire && alliedSeats[z.seat].has("HX_LC_PHOS_01"))
+                if((z.kind==SovietZone::Fire || z.kind==SovietZone::SniperFire) &&
+                   alliedSeats[z.seat].has("HX_LC_PHOS_01"))
                     gUnitMods[t->UniqueID].noHeal=now+15;
                 batch.hits.push_back({t->UniqueID,z.damage,false});
             }

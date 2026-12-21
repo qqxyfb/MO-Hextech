@@ -117,7 +117,10 @@ static void falloutTick(hex::Frame now) {
             double level=reinterpret_cast<LevelAt>(0x65B8F0)(site,&pos)*site->GetEffectPercentage();
             if(level<1) continue;
             if(building) {
-                int damage=int(level*rules->RadLevelFactor);
+                // 核子冬天 originally killed buildings far faster than units.
+                // Value2 is the building damage BP (2500 = one quarter).
+                const int bp=std::clamp(gCatalog->at("HX_S_NUK_08").base.v2,1,10000);
+                int damage=int(std::int64_t(int(level*rules->RadLevelFactor))*bp/10000);
                 if(damage>0) hits.push_back({u->UniqueID,shot.seat,damage});
             } else exposed[{shot.seat,u->UniqueID}]=shot.exposure;
         }

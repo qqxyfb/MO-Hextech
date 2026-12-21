@@ -2002,6 +2002,17 @@ void sovietSuite() {
     CHECK(fireCells.size()==5 && fireCells.count({7,2}) && fireCells.count({3,4}));
     CHECK(catalog.at("HX_USR_HERO_02").groups==catalog.at("HX_USR_HERO_03").groups);
     CHECK(catalog.at("HX_LC_MORA_03").groups==catalog.at("HX_LC_MORA_04").groups);
+    CHECK(catalog.at("HX_LC_MORA_04").base.v1==225);
+    CHECK(catalog.at("HX_S_NUK_08").base.v1==2 && catalog.at("HX_S_NUK_08").base.v2==2500);
+    CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
+    CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==826);
+    CHECK(catalog.at("HX_USR_VOLK_03").firepowerBP==10000 &&
+          catalog.at("HX_USR_VOLK_03").base.v2==20000 &&
+          catalog.at("HX_USR_VOLK_03").base.v3==5000);
+    CHECK(catalog.at("HX_USR_HERO_02").base.v1==3000 &&
+          catalog.at("HX_USR_HERO_03").base.v1==4000);
+    CHECK(catalog.at("HX_S_AIR_01").healthBP==12500 &&
+          catalog.at("HX_S_AIR_01").firepowerBP==12000);
     Match m; m.sides={1}; m.factions={"Soviet"}; m.subfactions={"USSR"};
     Game g(m,subset({"HX_S_INF_01","HX_S_INF_02","HX_S_INF_03","HX_S_KIR_01","HX_S_KIR_02"}));
     initPick(g,"HX_S_INF_01");

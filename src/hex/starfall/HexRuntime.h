@@ -62,6 +62,7 @@ bool garrison(void* host,const char* id);
 void ivanSplash(void* bomb,const void* coords,void* warhead,int damage);
 void onDirectBlast(void* firer,const void* coords,void* warhead);
 bool assaultTransport(void* carrier);
+bool sovietPassengerTarget(void* carrier,void* target);
 bool stopGravity(void* target,void* warhead);
 bool concreteTower(void* object);
 bool skipTowerDecay(void* animation);

@@ -54,14 +54,12 @@ static void prepareSovietWeapons(std::set<hex::Id>& failed) {
                 {"RadLevel","200"},{"Projectile","CannonAbrams"},{"FireInTransport","no"}}))
             failed.insert("HX_USR_HERO_03");
     }
-    // No native shrapnel on this mount. S23's branching blue bolts would
-    // otherwise fire in addition to the card's six distinct hits.
-    if(sovietEnabled("HX_USR_VOLK_03") && (!WarheadTypeClass::Find("ShockCyborgB") ||
-       !sovietDefinition<WeaponTypeClass>("HXVolkov",{
-            {"Damage","30"},{"ROF","3"},{"Range","9.5"},{"Speed","100"},{"Bright","yes"},
-            {"Warhead","ShockCyborgB"},{"Report","SpinbladeAttackAir"},{"Projectile","InvisibleMedium"},
-            {"IsElectricBolt","yes"},{"Bolt.Color1","100,115,225"},{"Bolt.Color2","50,90,215"},
-            {"Bolt.Color3","150,150,240"},{"OpenToppedAnim","UCELEC"},{"Anim","TTNKMUZ"}})))
+    // Super Volkov is a native shrapnel chain: VolkovBoltBlue -> CyborgbounceB
+    // -> two blue fragments per bounce, with no EMP on ShockCyborgB. FirepowerBP
+    // on the card scales all four tiers to 25% of the original damage.
+    if(sovietEnabled("HX_USR_VOLK_03") && (!WeaponTypeClass::Find("VolkovBoltBlue") ||
+       !WarheadTypeClass::Find("ShockCyborgB") || !BulletTypeClass::Find("CyborgbounceB") ||
+       !BulletTypeClass::Find("CyborgbounceB2") || !BulletTypeClass::Find("CyborgbounceB3")))
         failed.insert("HX_USR_VOLK_03");
     if(sovietEnabled("HX_S_NUK_08") && !sovietDefinition<WarheadTypeClass>("HXRadBuilding",{
         {"Verses","0%,0%,0%,0%,0%,0%,100%,100%,100%,0%,0%"},{"Radiation","yes"},{"InfDeath","7"}}))
@@ -73,7 +71,7 @@ static WeaponStruct* sovietMount(TechnoClass* u,std::string_view id,const Allied
         auto& aa=type->GetWeapon(1,u->Veterancy.IsElite());
         return aa.WeaponType?&aa:&type->GetWeapon(1,false);
     }
-    const char* variant=id=="VOLKOV" && a.has("HX_USR_VOLK_03")?"HXVolkov":
+    const char* variant=id=="VOLKOV" && a.has("HX_USR_VOLK_03")?"VolkovBoltBlue":
         id=="KRUKOV" && a.has("HX_USR_HERO_02")?"HXKBeam":
         id=="REZNOV" && a.has("HX_USR_HERO_03")?"HXReznov":nullptr;
     if(!variant) return nullptr;

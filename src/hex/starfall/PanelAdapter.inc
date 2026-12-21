@@ -217,28 +217,29 @@ void drawPanel() {
                 bar(xy.X-3,xy.Y-1,7,3,cyan);
             }
         }
-        if(alliedSeats[gLocal].has("HX_S_DEF_02")) for(auto* b:gHouses[gLocal]->Buildings) {
+        // 要塞化 widens Iron Guard from 5 to 7 cells. Ares draws the native
+        // iron-curtain particle ring from the type's unmodified weapon range,
+        // so suppress that ring locally and redraw it at the real card range.
+        auto* guardType=BuildingTypeClass::Find("NAIRDM");
+        const bool fortress=alliedSeats[gLocal].has("HX_S_DEF_02");
+        if(guardType) guardType->HasRadialIndicator=!fortress;
+        if(fortress && guardType) for(auto* b:gHouses[gLocal]->Buildings) {
             if(!operational(b) || !b->IsSelected || b->Deactivated || !b->Type ||
                std::string_view(b->Type->ID)!="NAIRDM") continue;
             auto* wh=WarheadTypeClass::Find("IronGuardWH");
             if(!wh || wh->CellSpread<=0) continue;
-            // Match the scaled CellSpread used by alliedSpread/enterSpread (+2 cells).
+            // Match the scaled CellSpread used by alliedSpread (+2 cells).
             const int pct=100+int(100.0*2/wh->CellSpread+0.5);
-            const double radius=double(wh->CellSpread)*pct/100.0;
-            const auto p=CellClass::Coord2Cell(b->GetCenterCoords());
-            const int r=int(radius)+2;
-            auto inside=[&](int dx,int dy){return double(dx*dx+dy*dy)<=radius*radius+0.001;};
-            for(int dy=-r;dy<=r;++dy) for(int dx=-r;dx<=r;++dx) {
-                if(!inside(dx,dy)) continue;
-                if(inside(dx+1,dy) && inside(dx-1,dy) && inside(dx,dy+1) && inside(dx,dy-1)) continue;
-                auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(p.X+dx),short(p.Y+dy)});
-                if(!cell || cell->IsShrouded()) continue;
-                auto pos=cell->GetCoordsWithBridge();
-                Point2D xy{};
-                if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) continue;
-                TacticalClass::Instance->RegisterDirtyArea({xy.X-3,xy.Y-2,7,5},false);
-                bar(xy.X-3,xy.Y-1,7,3,color(255,188,96));
-            }
+            const float radius=float(double(wh->CellSpread)*pct/100.0);
+            const auto pos=b->GetCenterCoords();
+            Point2D xy{};
+            if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) continue;
+            const int pad=int(radius)*24+40;
+            TacticalClass::Instance->RegisterDirtyArea({xy.X-pad,xy.Y-pad,2*pad,2*pad},false);
+            auto* previous=DSurface::Temp;
+            DSurface::Temp=DSurface::Composite;
+            Game::DrawRadialIndicator(false,true,pos,b->Owner->Color,radius,false,true);
+            DSurface::Temp=previous;
         }
         auto animate=[&](CellStruct pos,const char* name,int tick) {
             auto* anim=AnimTypeClass::Find(name);
@@ -305,8 +306,10 @@ void drawPanel() {
                 auto* fallback=RulesClass::Instance->WoodCrateImg;
                 if(fallback && fallback->GetImage()) image=fallback->GetImage()->GetData();
             }
+            // CRATE.SHP has multiple frames; cycling them makes the spawned
+            // box flicker. The native crate overlay uses its first frame.
             for(const auto& item:gameCards.boxes)
-                sprite(item.cell,image,FileSystem::UNITx_PAL,Unsorted::CurrentFrame/4);
+                sprite(item.cell,image,FileSystem::UNITx_PAL,0);
         }
     }
     const int phase=int((GetTickCount64()/16)%180);

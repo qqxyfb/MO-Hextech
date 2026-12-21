@@ -42,6 +42,20 @@ template<class Accept> static bool nearby(CellStruct around,int range,Accept acc
     }
     return false;
 }
+// Crates are hand-collected, so prefer the cell directly south of the base
+// (screen-down) and then expand ring by ring before trying other directions.
+template<class Accept> static bool nearbyBox(CellStruct around,int range,Accept accept) {
+    for(int r=1;r<=range;++r) {
+        CellStruct south{short(around.X),short(around.Y+r)};
+        if(inBounds(south.X,south.Y) && accept(south)) return true;
+        for(int dy=r;dy>=-r;--dy) for(int dx=-r;dx<=r;++dx) {
+            if(std::max(std::abs(dx),std::abs(dy))!=r || (dx==0 && dy==r)) continue;
+            CellStruct xy{short(around.X+dx),short(around.Y+dy)};
+            if(inBounds(xy.X,xy.Y) && accept(xy)) return true;
+        }
+    }
+    return false;
+}
 static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed,Mission mission) {
     if(!t || !owner) return false;
     const bool aircraft=t->WhatAmI()==AbstractType::AircraftType;
@@ -80,7 +94,7 @@ static bool placeBox(hex::Event& e) {
         }
         if(e.subject.empty()) return false;
     }
-    return nearby(center,18,[&](CellStruct pos) {
+    return nearbyBox(center,18,[&](CellStruct pos) {
         if(!freeCell(pos,SpeedType::Wheel,MovementZone::Normal)) return false;
         auto* cell=MapClass::Instance.TryGetCellAt(pos);
         if(!cell || cell->OverlayTypeIndex>=0) return false;

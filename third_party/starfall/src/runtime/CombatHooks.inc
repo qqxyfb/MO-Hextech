@@ -477,6 +477,7 @@ DEFINE_HOOK(0x6FCDB8,SF_MountAssignTarget,6) {
     auto target=R->Stack<AbstractClass*>(0x1C);
     if(UnitMount::mounted(target))
         R->Stack<AbstractClass*>(0x1C,Mount::attackTarget(R->ESI<TechnoClass*>(),target));
+    HexRuntime::sovietPassengerTarget(R->ESI<TechnoClass*>(),target);
     return 0;
 }
 // Per-instance Soviet rules. The native branches keep responsibility for
@@ -532,7 +533,13 @@ DEFINE_HOOK(0x65B31D,HX_FalloutEnd,9) {
 DEFINE_HOOK(0x6FC0B0,SF_DisabledSlotCheck,8) {
     if(HexRuntime::assaultTransport(R->ECX<TechnoClass*>())) {
         auto* target=R->Stack<AbstractClass*>(4);
-        if(target && !target->IsInAir()) {R->EAX(int(FireError::ILLEGAL));return 0x6FC876;}
+        // Normal ground auto-targets stay illegal for the AA-only mount, but
+        // force-fire (ignoreRange) and direct ground-cell clicks must reach the
+        // open-topped passengers.
+        const bool forced=target && (target->WhatAmI()==AbstractType::Cell || R->Stack<int>(0xC));
+        if(target && !target->IsInAir() && !forced) {
+            R->EAX(int(FireError::ILLEGAL));return 0x6FC876;
+        }
     }
     if(HexRuntime::frozen(R->ECX<TechnoClass*>())) {R->EAX(int(FireError::BUSY));return 0x6FC876;}
     if(UnitMount::mounted(R->Stack<AbstractClass*>(4)) || Stasis::immune(R->Stack<AbstractClass*>(4))) {R->EAX(int(FireError::ILLEGAL));return 0x6FC876;}

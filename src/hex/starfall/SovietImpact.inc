@@ -23,34 +23,13 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
         // The instant sniper projectile may have an empty SourceCoords.
         const auto start=u->GetMapCoords();
         hex::soviet::fireLine(start.X,start.Y,center.X,center.Y,[&](int x,int y) {
-            sovietZone(h,{short(x),short(y)},SovietZone::Fire,0,p.v1,p.v2,"VultureBombsWH",u->UniqueID);
+            CellStruct cell{short(x),short(y)};
+            // FoxtrotCloudSys -> NapalmCloudPart -> NAPALMF is the flame left by
+            // Buratino/Foxtrot fire shells. Draw it once over the full 15s so the
+            // native 28-frame animation does not restart every damage tick.
+            cardFlash(cell,"NAPALMF",p.v1);
+            sovietZone(h,cell,SovietZone::SniperFire,0,p.v1,p.v2,"VultureBombsWH",u->UniqueID);
         });
-    }
-    if(id=="VOLKOV" && w=="HXVolkov" && target && a.has("HX_USR_VOLK_03")) {
-        const auto& p=gCatalog->at("HX_USR_VOLK_03").base;
-        std::set<hex::Key> seen{target->UniqueID};
-        SecondaryBatch batch{h,u->UniqueID,b->WH->ID,{}};
-        sovietEMP(target,p.v2);
-        for(int i=1;i<std::clamp(p.v1,1,12);++i) {
-            TechnoClass* next=nullptr;
-            int best=5*256;
-            for(auto* t:TechnoClass::Array) {
-                if(!usable(t) || seen.count(t->UniqueID) || t->IsInAir() || !opponents(u->Owner,t->Owner) ||
-                   !t->GetTechnoType()->LegalTarget) continue;
-                const int distance=target->DistanceFrom(t);
-                if(distance>best || (distance==best && next && t->UniqueID>next->UniqueID) ||
-                   MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)<=0) continue;
-                best=distance;next=t;
-            }
-            if(!next) break;
-            if(auto* bolt=GameCreate<EBolt>()) bolt->Fire(target->GetCenterCoords(),next->GetCenterCoords(),0);
-            batch.hits.push_back({next->UniqueID,std::max(1,b->Health*std::max(15,30-5*i)/30),false});
-            sovietEMP(next,p.v2);
-            seen.insert(next->UniqueID);
-            target=next;
-        }
-        if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
-        return;
     }
     if(!target && id=="TTNK") {
         int best=5;
