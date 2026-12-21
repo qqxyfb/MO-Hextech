@@ -6,13 +6,13 @@
 
 **单人及私人联机测试版**　[下载 v0.1.0-beta.4](https://github.com/qqxyfb/MO-Hextech/releases/tag/v0.1.0-beta.4) · [通用卡实测清单](docs/28_通用卡集中测试.md)
 
-关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。已附带 `SyringeEx.exe`，如有同名文件请先备份。联机限同版私人房，已完成双机实测；联机卡池已覆盖全部 62 张通用卡。
+关闭游戏及客户端，将 ZIP 内所有文件解压到 `MentalOmegaClient.exe` 所在目录并覆盖。已附带 `SyringeEx.exe`，如有同名文件请先备份。联机限同版私人房；当前为单一测试包，焚风测试卡池已并入默认配置。
 
-**整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。hx3n 集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
+**整合版入口**　[单包安装、还原和显示接口](docs/27_MOEE整合与显示接口.md)。整合版集成 MOEE 的选中面板、悬停生命值和建造工时。单人遭遇战已实测。
 
 | 项 | 状态 |
 |---|---|
-| 阶段 | **M1 单机实测中** · [运行时与实机验收](docs/25_运行时重构与实机验收.md) |
+| 阶段 | **开发测试版** · [构建与出包](docs/45_上游源码合并与一键出包方案.md) |
 | 目标游戏 | Mental Omega 3.3.6 / YR 1.001 / Ares 3.0 系 |
 | 运行平台 | Windows（32 位 DLL，Syringe 加载） |
 | 许可 | LGPL-3.0-only（自有代码） |
@@ -42,7 +42,7 @@ MO 的乐趣是"按阵营打套路"；本项目在**不改游戏主程序和原�
 
 | 环境 | 说明 |
 |---|---|
-| `gamemd.exe` | YR 1.001。上游存在 CRC 校验，已加入本地版本白名单（实测本机为换壳版 `0x1B499086`，而 hook 落点 322/322 全部合法，代码映像一致） |
+| `gamemd.exe` | YR 1.001。上游存在 CRC 校验，已加入本地版本白名单（实测本机为换壳版 `0x1B499086`，代码映像一致） |
 | `Ares.dll` | MO 自带的 Ares 3.0 系 |
 | `SyringeEx.exe` | 整合包附带 v0.1.0.4，保留原版 `Syringe.exe` |
 | `MOExperience.dll` | MagicShiba 的 MOEE 适配版，动态读取海克斯生命和工时 |
@@ -73,7 +73,7 @@ gamemd.exe                 原样，不修改
 | 表达层 | 被动 / 持续状态 / 主动技能 / 科研项目的 INI 描述语言与执行器 | 复用语法，**配置全部为 MO 原创** |
 | 状态层 | 自有存档流、每帧子系统顺序、场景重置 | 复用（联机同步与读档的地基） |
 
-当前 HEXCore 已让出双方上游重叠的地图动作入口。显示接口独立于地图动作转发，旧版桥设计见 [docs/00_实施方案.md](docs/00_实施方案.md)。
+当前 HEXCore 已让出双方上游重叠的地图动作入口，显示接口独立于地图动作转发。历史方案见 [docs/00_实施方案.md](docs/00_实施方案.md)。
 
 ---
 
@@ -95,21 +95,19 @@ docs/                       设计文档（archive/ 存历史版本）
   30_P0能力层实现说明.md        EffectSpec / TargetSelector / 支援技能覆盖 / 伤害与死亡管线实现说明
   31_P1能力层实现说明.md        Replaces / 生产许可与建造上限 / 武器载员查询层实现说明
   32_通用状态场光环系统说明.md  通用状态 / 区域场 / 光环的字段与运行时实现说明
-  33_完工事件与生产流程钩子说明.md  完工事件字段、单位/建筑完工回调与补丁 0018 说明
-  34_武器装填射程与预装载员说明.md  补丁 0019 武器装填/射程接入与 CompletePassengers 预装载员说明
+  33_完工事件与生产流程钩子说明.md  完工事件字段、单位/建筑完工回调与接入说明
+  34_武器装填射程与预装载员说明.md  武器装填/射程接入与 CompletePassengers 预装载员说明
   35_主动技能命令入口与载员武器效率说明.md  主动技能 Activate 命令/存档/协议与 PassengerWeaponBP 说明
   36_建筑升级注入与目标型主动技能说明.md  CompleteUpgrade 建筑自动升级与目标型主动技能坐标编码说明
   37_通用数值字段与阵营卡池说明.md  Effect=Data 共享效果、通用数值字段与阵营/子阵营卡池过滤
   38_盟军卡片接入与进度.md      盟军 129 张卡片配置骨架、卡池映射与接入进度
 src/hex/                    独立 C++17 核心与 FrameDriver 适配接口
-config/HEXCore.ini          62 张通用卡 + 129 张盟军卡定义（盟军暂以 Deferred 占位）
+config/HEXCore.ini          通用 62 + 盟军 129 + 苏系 128 + 焚风 97 卡表（416 个章节，焚风 96 张可用测试卡默认开放）
 tests/hex/                  模拟战局与回放测试
 tools/build_core.cmd        MSVC x86 一键构建和测试
 tools/build_runtime.cmd     从 third_party/starfall 直接构建 HEXCore，固定输出 build/release
 tools/build_moee.py         从 third_party/moee 直接构建 MOEE，并负责单包打包与校验
 tools/make_release.cmd      一键出包：核心测试 → 编译 HEXCore/MOEE → 单一测试包 → 校验清单
-tools/hook_audit.py         hook 落点诊断（可选参考，不再是发版门禁）
-reports/hooks.csv           实测明细（Starfall 322 + MOEE 70 条）
 third_party/starfall/       上游 Starfall 源码与固定版本 YRpp，直接在本仓库修改
 third_party/moee/           上游 MOEE 源码，直接在本仓库修改，保留作者署名
 config/                     正式 HEXCore.ini 与启动配置
@@ -168,17 +166,6 @@ $env:MOE_MINGW='C:\Tools\msys64\mingw32\bin'
 
 按 **Ctrl+Alt+H** 或点击右上角入口，打开卡片，预选后确认。点击「已选卡」或按住 **Esc 下方的 ~ 键** 查看全员已选卡，悬停徽章查看详情。Tab 保留给原版积分面板。`-Pool Health` 验证步兵体格、载具体格和工事速成。默认只测三张问题卡和侦察补位。`-Pool Training` 集中测试生产设施、步兵和战机。`-Defense90` 仅在隔离副本放大工事速成，详见[实机记录](docs/25_运行时重构与实机验收.md)。`-Pool Full` 使用完整 INI，仍会过滤未接入效果。退出后查看 `build/evidence/` 下对应场次的 `summary.txt`。隔离测试仅用于单人遭遇战。已有安装的升级、回退和停用步骤见[安装说明](docs/26_安装与还原.md)。
 
-### 5.4 兼容性参考（可选，不再是发版门禁）
-
-```bash
-python -m pip install capstone
-python tools/hook_audit.py \
-  --gamemd "F:/program Flie/Mental Omega/gamemd.exe" \
-  --sf third_party/starfall --moe third_party/moee --csv reports/hooks.csv
-```
-
-输出每条 hook 是否落在完整指令边界、两扩展的同址/区间冲突与明细 CSV，仅用于排查兼容问题；上游源码已直接纳入本仓库，发版以核心测试、22 项打包校验和实机回归为准。历史基线（2026-12-14 实测）：Starfall 322/322、MOEE 70/70 落点合法，同址冲突 1 处（`0x6DD8B0`）。
-
 ---
 
 ## 六、文档与规范
@@ -197,6 +184,8 @@ python tools/hook_audit.py \
 | [15_焚风篇卡片设计](docs/15_焚风篇卡片设计.md) | v1.2 | [97 张开放开发测试，验收进度](docs/42_焚风接入与验收.md) |
 | [20_卡片系统架构设计方案](docs/20_卡片系统架构设计方案.md) | v0.1 | 独立核心可测试 |
 | [21_Starfall 接入方案](docs/21_Starfall接入与首个可运行版本开发方案.md) | v0.1 | R01–R09 验收标准 |
+| [44_开发工作交接](docs/44_开发工作交接.md) | 2026-12-21 | 当前交接与历史记录 |
+| [45_上游源码合并与一键出包方案](docs/45_上游源码合并与一键出包方案.md) | 已实施 | 单一测试包构建与出包流程 |
 
 选牌验证见 [19 号文档](docs/19_选卡容量验证.md)。正式卡优先，推荐路线可独立入池，缺格时使用同品质战术。
 
