@@ -125,7 +125,7 @@ Catalog Catalog::parse(std::istream& ini) {
         c.id = entry.first;
         hash(c.id);
         static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
-            "FoehnNeeds","MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom","Summary",
+            "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom","Summary",
             "Value","Value2","Value3","Value4",
             "TargetModels","ExcludeModels","TargetTags","ExcludeTags",
             "SourceModels","ExcludeSourceModels","SourceTags","ExcludeSourceTags",
@@ -185,17 +185,6 @@ Catalog Catalog::parse(std::istream& ini) {
         }
         c.groups = refs(f["ExcludeGroup"]);
         if (!c.groups.empty()) c.group = c.groups.front();
-        if(f.count("FoehnNeeds")) {
-            std::string spec=f.at("FoehnNeeds");
-            for(size_t start=0;;) {
-                auto end=spec.find('+',start);
-                auto options=refs(spec.substr(start,end-start));
-                if(options.empty()) throw std::invalid_argument("Empty FoehnNeeds in "+c.id);
-                c.foehnNeeds.push_back(std::move(options));
-                if(end==std::string::npos) break;
-                start=end+1;
-            }
-        }
         c.branch = f["BranchOf"];
         c.all = refs(f["Prereq"]);
         c.any = refs(f["PrereqAny"]);

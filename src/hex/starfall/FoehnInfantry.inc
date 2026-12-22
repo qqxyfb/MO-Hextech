@@ -120,7 +120,7 @@ static bool reverseInfantry(TechnoClass* u,HouseClass* owner) {
 static std::vector<hex::Key> reverseTargets(int h,int x,int y) {
     std::vector<hex::Key> ids;
     if(!inBounds(x,y)) return ids;
-    // Use the live type after in-place conversions, as in foehnFacts. The
+    // Use the live type after in-place conversions. The
     // stricter replacement/landing checks only apply to the respawn fallback.
     for(auto* u:TechnoClass::Array) {
         if(!reverseInfantry(u,gHouses[h])) continue;

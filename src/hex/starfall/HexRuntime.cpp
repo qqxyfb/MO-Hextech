@@ -1962,7 +1962,8 @@ bool receiveDraft(void* ptr) {
            actor->WhatAmI()==AbstractType::Infantry) {
             if(mission==Mission::Attack) return false;
             for(auto* object:{target.As_Techno(),dest.As_Techno()})
-                if(object && object->WhatAmI()==AbstractType::Building && spyInfiltrationBlocked(actor,object))
+                if(object && object->WhatAmI()==AbstractType::Building &&
+                   (spyInfiltrationBlocked(actor,object) || engineerCaptureBlocked(actor,object)))
                     return true;
         }
     }
@@ -2070,7 +2071,6 @@ void onFrame() {
                 else if(i==gLocal) gFrameFacts[i].kills=gKills;
             }
             for(size_t i=0;i<gFrameFacts.size();++i) collectExtra(int(i),driverFrame,gFrameFacts[i]);
-            for(int h=0;h<int(gHouses.size());++h) foehnFacts(h,gFrameFacts[h]);
         }
         if (gDriver) {
             std::vector<hex::Intent> commands;
@@ -2281,6 +2281,13 @@ bool spyInfiltrationBlocked(const void* actorPtr,const void* buildingPtr) {
     if(building->Type && std::string_view(building->Type->ID)=="GAOREP" &&
        alliedFor(building->Owner).has("HX_A_ECO_10")) return true;
     return ownsEffect(building->Owner,hex::Effect::CaptureImmunity);
+}
+void cancelCaptureEntry(void* actorPtr) {
+    if(gState!=State::Active || !gDriver || !gCatalog) return;
+    auto* actor=static_cast<InfantryClass*>(actorPtr);
+    if(!actor || !actor->Owner || !actor->Type) return;
+    // Clear target/destination and switch to Guard; never consume the unit.
+    actor->Guard();
 }
 int adjustWeaponReload(const void* unitPtr,int frames) {
     if(!unitPtr || frames<=0 || !gDriver || !gCatalog || gState!=State::Active) return frames;

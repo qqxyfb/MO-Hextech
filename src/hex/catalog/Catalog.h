@@ -76,7 +76,6 @@ struct Card {
     Rarity rarity{};
     Effect effect{};
     std::string pool = "Universal";
-    std::vector<std::vector<Id>> foehnNeeds;
     int weight = 100;
     bool early = false;
     int maxStack = 1;

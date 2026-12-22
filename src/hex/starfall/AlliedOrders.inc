@@ -176,18 +176,21 @@ static void alliedOrders() {
             if(inf->Type->Engineer) for(auto* dest:{inf->Destination,inf->Target,inf->ArchiveTarget}) {
                 if(!dest || dest->WhatAmI()!=AbstractType::Building) continue;
                 auto* building=static_cast<BuildingClass*>(dest);
+                const bool blockedCapture=engineerCaptureBlocked(inf,building);
                 auto it=gUnitMods.find(building->UniqueID);
-                if(it==gUnitMods.end() || !building->Owner || !inf->Owner->IsAlliedWith(building->Owner) ||
-                   (!it->second.foehn.noRepair && it->second.foehn.blockRepair<=gDriver->current().frame())) continue;
+                const bool blockedRepair=!blockedCapture && it!=gUnitMods.end() && building->Owner &&
+                    inf->Owner->IsAlliedWith(building->Owner) &&
+                    (it->second.foehn.noRepair || it->second.foehn.blockRepair>gDriver->current().frame());
+                if(!blockedCapture && !blockedRepair) continue;
                 inf->StopMoving();inf->SetTarget(nullptr);inf->SetArchiveTarget(nullptr);
                 inf->SetDestination(nullptr,false);inf->QueueUpToEnter=nullptr;
                 inf->QueueMission(Mission::Guard,true);break;
             }
-            if(inf->Type->Infiltrate) for(auto* dest:{inf->Destination,inf->Target,inf->ArchiveTarget}) {
+            for(auto* dest:{inf->Destination,inf->Target,inf->ArchiveTarget}) {
                 if(!dest || dest->WhatAmI()!=AbstractType::Building || !spyInfiltrationBlocked(inf,dest)) continue;
-                inf->SetTarget(nullptr);inf->SetArchiveTarget(nullptr);inf->SetDestination(nullptr,false);
-                inf->QueueUpToEnter=nullptr;inf->QueueMission(Mission::Guard,true);
-                break;
+                inf->StopMoving();inf->SetTarget(nullptr);inf->SetArchiveTarget(nullptr);
+                inf->SetDestination(nullptr,false);inf->QueueUpToEnter=nullptr;
+                inf->QueueMission(Mission::Guard,true);break;
             }
         }
         if(u->WhatAmI()==AbstractType::Unit && std::string_view(u->GetTechnoType()->ID)=="CHRTNK") {

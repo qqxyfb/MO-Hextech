@@ -153,6 +153,9 @@ void clearInitial(Game& g) {
 bool isTactic(const Id& id) {
     return id.size()>=5 && id[0]=='B' && id[3]=='-';
 }
+bool isFoehnPool(const Card& c) {
+    return c.pool=="Faction:Foehn" || c.pool.rfind("SubFaction:Guild",0)==0;
+}
 void consumeTactic(Game& g) {
     g.open();
     const auto& cards=g.state().offer.choices;
@@ -1133,7 +1136,7 @@ void networkDraft() {
     unsigned active=0;
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
-    for(auto& [id,c]:defs.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++foehn;
+    for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
     CHECK(!defs.at("HX_CN_CENT_03").deferred && active==319+foehn);
     for(const char* id:{"HX_S_IRON_01","HX_S_NUK_04","HX_S_NUK_05","HX_S_NUK_06",
             "HX_S_NUK_07","HX_S_NUK_08","HX_S_APC_03","HX_USR_ANTI_01","HX_USR_VOLK_03",
@@ -1834,16 +1837,12 @@ void foehnSuite() {
     for(int i=0;i<119;++i) CHECK(!flight.sample(10,1));
     CHECK(flight.sample(10,-1) && !flight.sample(-10,0) && !flight.sample(0,0));
     std::map<Id,int> pools;
-    for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
+    for(const auto& [id,c]:catalog.all()) if(isFoehnPool(c)) {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
     CHECK(pools["Faction:Foehn"]==29 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==23);
-    for(const auto& [id,c]:catalog.all()) if(!c.foehnNeeds.empty()) {
-        if(!c.branch.empty()) CHECK(catalog.all().count(c.branch));
-        for(const auto& group:c.foehnNeeds) CHECK(!group.empty());
-    }
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
     const Id cyclops="HX_FH_V1C_01";
@@ -1856,7 +1855,6 @@ void foehnSuite() {
     if(auto pos=ore.find("Deferred=1");pos!=Id::npos) ore.erase(pos,10);
     auto mine=parse(ore);
     Game mining(m,mine);
-    mining.facts[0].fielded={"FAREFN","NMIN"};
     initPick(mining,"HX_F_V1C_25");
     for(int i=0;i<6;++i) {
         mining.facts[0].unloads={{30,false,1,600,true},{50,true,2,600,false},{50,true,3,600,true}};
@@ -1865,7 +1863,6 @@ void foehnSuite() {
     Game saved(m,mine);
     CHECK(saved.session.restore(mining.session.save()) && saved.state().miteDeliveries==5);
     Game late(m,mine);
-    late.facts[0].fielded={"FAREFN","NMIN"};
     late.facts[0].nodes[1]=true;
     late.step();
     late.facts[0].nodes[1]=false;
@@ -1876,7 +1873,6 @@ void foehnSuite() {
     // The opening offer is common. Exercise the merged skill in this isolated pool.
     reverse.replace(reverse.find("Rarity=Prismatic"),sizeof("Rarity=Prismatic")-1,"Rarity=Common");
     Game uniforms(m,parse(reverse));
-    uniforms.facts[0].fielded={"FABARR","KNIGHT","KINGS"};
     initPick(uniforms,"HX_F_V1P_02");
     Intent cast{0,uniforms.state().lastSequence+1,Operation::Activate,0,0,1};
     cast.targetX=32;cast.targetY=45;
@@ -1886,32 +1882,24 @@ void foehnSuite() {
     CHECK(uniforms.step({cast}).results.at(0).second==Result::Ok);
     CHECK(uniforms.state().skillReady.at("HX_F_V1P_02")==uniforms.session.frame()+900);
     Game allowed(m,defs);
-    allowed.facts[0].buildable.insert("CYCL");
     initPick(allowed,cyclops);
     auto stats=allowed.session.query(0,Category::Vehicle,"CYCL");
     CHECK(stats.priceBP==7500 && stats.buildTimeBP==7500);
     CHECK(allowed.session.query(0,Category::Vehicle,"MEGA").priceBP==10000);
     auto vehicle=section("HX_FH_V1C_02");
     if(auto pos=vehicle.find("Deferred=1");pos!=Id::npos) vehicle.erase(pos,10);
-    Game together(m,parse(vehicle));
-    together.facts[0].buildable={"JACKAL"};
-    together.step();together.open();
-    CHECK(!together.has("HX_FH_V1C_02"));
-    Game mixed(m,parse(vehicle));
-    mixed.facts[0].fielded={"JACKAL"};
-    mixed.facts[0].buildable={"RAIL"};
-    initPick(mixed,"HX_FH_V1C_02");
+    // 无科技/无可用型号也可抽取，且抽取后不因 facts 变化被判失效。
+    Game noTech(m,parse(vehicle));
+    noTech.step();noTech.open();
+    CHECK(noTech.has("HX_FH_V1C_02"));
     Game stale(m,defs);
-    stale.facts[0].fielded.insert("CYCL");
     stale.step();stale.open();
     CHECK(stale.has(cyclops));
-    stale.facts[0].fielded.clear();
-    stale.act(Operation::Pick,0,Result::Stale);
-    CHECK(stale.state().grants.empty() && !stale.has(cyclops));
+    stale.pick(cyclops);
+    CHECK(stale.state().grants.size()==1 && stale.state().grants.front().card==cyclops);
     for(auto country:{"Guild2","Guild3"}) {
         m.subfactions={country};
         Game denied(m,defs);
-        denied.facts[0].fielded.insert("CYCL");
         denied.step();denied.open();
         CHECK(!denied.has(cyclops));
     }
@@ -2063,9 +2051,8 @@ void standaloneSuite() {
         Match m; m.houses=1; m.seed=1;
         if(c.pool.rfind("Faction:",0)==0) m.factions={c.pool.substr(8)};
         if(c.pool.rfind("SubFaction:",0)==0) m.subfactions={c.pool.substr(11)};
-        if(!c.foehnNeeds.empty()) m.factions={"Foehn"};
+        if(isFoehnPool(c)) m.factions={"Foehn"};
         Game g(m,isolated);
-        for(const auto& options:c.foehnNeeds) g.facts[0].fielded.insert(options.front());
         g.step(); g.open();
         const auto& first=g.state().offer.choices;
         auto tactic=std::find_if(first.begin(),first.end(),isTactic);
@@ -2095,7 +2082,7 @@ void standaloneSuite() {
         ++checked;
     }
     int extra=0;
-    for(auto& [id,c]:catalog.all()) if(!c.deferred && !c.foehnNeeds.empty()) ++extra;
+    for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
     CHECK(checked==307+extra);
 }
 void cryoSuite() {

@@ -1,55 +1,5 @@
 static bool freeCell(CellStruct,SpeedType,MovementZone);
 template<class Accept> static bool nearby(CellStruct,int,Accept);
-// Only synchronized world state participates in draft eligibility. Do not
-// sample local visibility, sidebar selection or the current player's camera.
-static void foehnFacts(int h,hex::Facts& facts) {
-    auto* owner=gHouses[h];
-    if(!owner->Type || owner->Type->SideIndex!=3) return;
-    const auto& player=gDriver->current().view(hex::House(h));
-    if(player.queue.empty() && player.offer.choices.empty()) return;
-    std::set<hex::Id> needed;
-    for(const auto& [id,c]:gCatalog->all()) {
-        if(c.deferred || c.foehnNeeds.empty()) continue;
-        if(c.pool!="Faction:Foehn" && c.pool!="SubFaction:"+player.subfaction) continue;
-        for(const auto& group:c.foehnNeeds) needed.insert(group.begin(),group.end());
-    }
-    if(needed.empty()) return;
-    for(auto* sw:owner->Supers) if(sw && sw->Type && sw->IsPresent && !sw->IsSuspended) {
-        auto name=std::string("@")+sw->Type->ID;
-        if(needed.count(name)) facts.fielded.insert(name);
-        if(name=="@SpinbladeSpecial" && sw->IsReady && needed.count("!spin")) facts.fielded.insert("!spin");
-    }
-    for(auto* u:TechnoClass::Array) {
-        if(!usable(u)) continue;
-        auto* type=u->GetTechnoType();
-        if(u->Owner==owner) {
-            if(needed.count(type->ID) && (u->WhatAmI()!=AbstractType::Building ||
-               operational(static_cast<BuildingClass*>(u)))) facts.fielded.insert(type->ID);
-        } else if(needed.count("!air") && opponents(owner,u->Owner) &&
-                  (u->IsInAir() || type->ConsideredAircraft || u->WhatAmI()==AbstractType::Aircraft))
-            facts.fielded.insert("!air");
-    }
-    if(needed.count("!air") && !facts.fielded.count("!air")) {
-        for(auto* enemy:gHouses) {
-            if(!opponents(owner,enemy)) continue;
-            auto canFly=[&](TechnoTypeClass* t) {
-                return t && t->TechLevel>=0 && enemy->CanBuild(t,false,false)==CanBuildResult::Buildable &&
-                    t->FindFactory(true,false,false,enemy);
-            };
-            bool found=false;
-            for(auto* t:AircraftTypeClass::Array) if(canFly(t)) {found=true;break;}
-            if(!found) for(auto* t:UnitTypeClass::Array)
-                if(t && t->ConsideredAircraft && canFly(t)) {found=true;break;}
-            if(found) {facts.buildable.insert("!air");break;}
-        }
-    }
-    for(const auto& id:needed) {
-        if(id.front()=='@' || id.front()=='!' || facts.fielded.count(id)) continue;
-        auto* type=TechnoTypeClass::Find(id.c_str());
-        if(type && owner->CanBuild(type,false,false)==CanBuildResult::Buildable &&
-           type->FindFactory(true,false,false,owner)) facts.buildable.insert(id);
-    }
-}
 static bool foehnCombat(TechnoClass* u) {
     return u->WhatAmI()!=AbstractType::Building && u->IsArmed() &&
         std::string_view(u->GetTechnoType()->ID)!="NMIN";

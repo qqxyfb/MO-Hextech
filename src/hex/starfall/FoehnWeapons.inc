@@ -25,7 +25,9 @@ static void prepareCenturion() {
 // sounds and targeting data. Never write to the original type or its extension.
 static void prepareFoehnWeapons() {
     if(!std::any_of(gCatalog->all().begin(),gCatalog->all().end(),[](const auto& it) {
-        return !it.second.foehnNeeds.empty() && !it.second.deferred;
+        const auto& pool=it.second.pool;
+        return !it.second.deferred &&
+            (pool=="Faction:Foehn" || pool.rfind("SubFaction:Guild",0)==0);
     })) return;
     auto variant=[](const char* name,const char* source,auto customize,const char* ammo=nullptr) {
         auto* base=WeaponTypeClass::Find(source);

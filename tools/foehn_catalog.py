@@ -2,108 +2,7 @@
 import re
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-# Each group of comma-separated ids requires one owned or trainable model.
-# A second group after + is mandatory. @ is an available support power.
-needs="""
-F C02 KNIGHT,KINGS
-F C03 COVE,RAIL
-F C06 KINGS,RAIL,DEVI,SYNC_N,DUPL,ZORB_N,BANE_N
-F C07 JACKAL+KNIGHT,COVE,HUNTR,DEVI,KINGS,RAIL,BANE,BANE_N,SYNC,SYNC_N,ZORB,ZORB_N,CLAIR,DUPL
-F C12 @SpinbladeSpecial
-F C13 FASPIN,@SpinbladeSpecial+SWPR,RACC,COON,ORCIN,JACKAL,ROACH,PROME,DRACO
-F C14 TERA+!air
-F C15 TERA,MANTA,BANE,SHRIKE,PHNT,FASWPR
-F C18 SWPR,FASWPR
-F C19 @DecoyTeamSpecial
-F C20 BUZZ,COND
-F C22 FASONI,FAGUAR,FARAIL
-F C23 FAFILDS,FACONFS
-F C25 NMIN+FAREFN
-F C26 SYNC,SYNC_N,@ReconSortieSpecial
-F R03 JACKAL+KNIGHT,COVE,HUNTR,SYNC,ZORB
-F R06 FASPIN,!spin
-F R07 FASPIN,@SpinbladeSpecial
-F R08 RACC,COON
-F R10 TERA,MANTA,BANE,SHRIKE,PHNT,FASWPR
-F R12 BUZZ,COND,VIPER,HURR,DIVER
-F R15 HUNTR,DEVI,@DevourerSpecial
-F R16 NMIN
-F R17 @BlasticadeSpecial+FABTRC
-F P02 FABARR+KNIGHT,COVE,HUNTR,SYNC,ZORB,BANE,CLAIR
-F P03 FABARR+KNIGHT,COVE,HUNTR,BANE,SYNC,ZORB,CLAIR
-F P04 FASPIN
-F P09 MSA,FAMSA+TERA,SWPR,FASWPR
-F P10 FAREPR
-FH C01 CYCL
-FH C02 JACKAL+COVE,RAIL
-FH C04 SIBFIN,SICALI
-FH C05 MEGA
-FH C06 DIVER
-FH C07 SHRAY
-FH C08 CYCL,MEGA
-FH C09 CONF
-FH R01 CYCL
-FH R02 JACKAL+KNIGHT,COVE,HUNTR,BANE,SYNC,ZORB,RAIL,KINGS
-FH R04 SIBFIN+SICALI
-FH R05 MEGA
-FH R07 SHRAY
-FH R08 @SignalJammerSpecial
-FH R09 WASP
-FH R10 CONF
-FH P01 MEGA+@MegaarenaSpecial
-FH P02 MEGA
-FH P03 CYCL
-FH P05 @SignalJammerSpecial
-FH P06 SIBFIN,SICALI
-FH P07 @BlackoutMissileSpecial
-FH P08 MAD
-FC C01 DRACO
-FC C03 BUZZ,COND,VIPER,HURR,DRACOD,DIVER
-FC C04 ZORB,ZORB_N
-FC C05 TARCHIA
-FC C06 HURR+!air
-FC C07 VIPER
-FC C09 EUREKA
-FC R01 DRACO,DRACOD
-FC R04 ZORB,ZORB_N
-FC R05 HURR+BUZZ,COND,VIPER
-FC R06 VIPER
-FC R07 @KnightfallSpecial
-FC R08 ORCIN,FAORCI
-FC R09 EUREKA
-FC P01 DRACO
-FC P03 HURR+BUZZ,COND,VIPER,DRACOD,DIVER
-FC P06 @KnightfallSpecial
-FC P08 @HarbingerSpecial
-FC P09 EUREKA
-FC P10 EUREKA
-FC P11 TARCHIA
-FL C01 ROACH
-FL C03 BANE,BANE_N
-FL C04 GHTNK
-FL C05 PROME
-FL C06 SWPR,FASWPR
-FL C07 FACOAT
-FL C08 BOID,FABOID
-FL C09 URAGAN
-FL R02 ROACH,PROME+KINGS,RAIL,DEVI,SYNC_N,DUPL,ZORB_N,BANE_N
-FL R03 BANE,BANE_N+ROACH,PROME
-FL R04 GHTNK
-FL R05 PROME
-FL R06 @SweeperDropSpecial
-FL R08 @BoidBlitzSpecial,@MADMineSpecial
-FL R09 URAGAN
-FL P03 GHTNK
-FL P04 BANE,BANE_N
-FL P05 FAAVAL
-FL P06 BOID,FABOID
-FL P09 PROME
-FL P10 PROME
-FL P11 URAGAN
-FL P12 URAGAN
-"""
 def key(a,b): return 'HX_'+a+'_V1'+b[0]+'_'+b[1:]
-gates={key(a,b):s for a,b,s in (line.split() for line in needs.splitlines() if line)}
 # Model-specific modifiers go through the existing stat pipeline.
 mods="""
 F C03 RAIL SpeedFlat=2
@@ -148,13 +47,13 @@ def render():
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==len(gates)==96 and set(gates)==set(names.values())
+    assert len(rows)==96 and len(names)==96
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')
         rarity={'C':'Common','R':'Rare','P':'Prismatic'}[tier[-1]]
         faction={'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool]
-        ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data','FoehnNeeds='+gates[id]]
+        ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data']
         if relation.startswith('前置（任选）←'):
             rhs=re.split('[（；]',relation.split('←',1)[1])[0].strip()
             ls.append('PrereqAny='+','.join(names[n.strip()] for n in rhs.split('+') if n.strip()))
@@ -172,5 +71,6 @@ if __name__=='__main__':
            for m in re.findall(r'^\[([^]]+)\]',current,re.M)):
         raise SystemExit("Unexpected non-Foehn sections after the generated catalog")
     base=prefix.rstrip()
-    config.write_text(base+'\n\n'+render(),'utf8')
-    print('Foehn:',len(gates))
+    rendered=render()
+    config.write_text(base+'\n\n'+rendered,'utf8')
+    print('Foehn:',len(re.findall(r'^\[',rendered,re.M)))

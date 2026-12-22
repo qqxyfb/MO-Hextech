@@ -2084,12 +2084,24 @@ DEFINE_HOOK(0x45933D,SF_TankBunkerEntered,5) {
         captureEntry(CommandBarOrders::TankBunker,R->ESI<BuildingClass*>(),R->EBP<UnitClass*>());
     return 0;
 }
-DEFINE_HOOK(0x519F71,HX_BlockEngineerCapture,6) {
-    if(HexRuntime::engineerCaptureBlocked(R->ESI<InfantryClass*>(),R->EDI<BuildingClass*>())) return 0x51A010;
+// Before the engineer capture prelude (owner flag / ownership change). Jumping
+// to the function epilogue after Guard() keeps the engineer alive outside.
+DEFINE_HOOK(0x519F2F,HX_BlockEngineerCapture,7) {
+    auto actor=R->ESI<InfantryClass*>();
+    if(HexRuntime::engineerCaptureBlocked(actor,R->EDI<BuildingClass*>())) {
+        HexRuntime::cancelCaptureEntry(actor);
+        return 0x51A034;
+    }
     return 0;
 }
+// Before spy infiltration effects and absorption. Same Guard() + epilogue
+// path: the spy stays alive and never enters the protected building.
 DEFINE_HOOK(0x519FF8,HX_BlockSpyInfiltration,6) {
-    if(HexRuntime::spyInfiltrationBlocked(R->ESI<InfantryClass*>(),R->EDI<BuildingClass*>())) return 0x51A03E;
+    auto actor=R->ESI<InfantryClass*>();
+    if(HexRuntime::spyInfiltrationBlocked(actor,R->EDI<BuildingClass*>())) {
+        HexRuntime::cancelCaptureEntry(actor);
+        return 0x51A034;
+    }
     return 0;
 }
 DEFINE_HOOK(0x5F6CD6,HX_BlockCrush,6) {
