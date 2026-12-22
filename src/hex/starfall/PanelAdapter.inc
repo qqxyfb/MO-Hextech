@@ -94,8 +94,9 @@ static void drawUnitFeedback(hex::Frame now) {
         // Follow the native health bar. Status arrows remain independent.
         const bool showBars=u->IsSelected || u->IsMouseHovering;
         const int timed=showBars?u->IronCurtainTimer.GetTimeLeft():0;
-        const int layers=showBars?m.foehn.shields.total():0;
-        const int points=showBars?m.shield+layers:0;
+        const int foehn=showBars?m.foehn.shields.total():0;
+        const int epsilon=showBars?m.epsilon.shields.total():0;
+        const int points=showBars?m.shield+foehn+epsilon:0;
         const bool nuclear=m.soviet.path && now>=m.soviet.pathEnd;
         if(nuclear) a.speedUp=a.fireUp=a.armorDown=false;
         const bool station=m.foehn.maintenance && !m.foehn.pack && !u->Deactivated && !u->IsUnderEMP();
@@ -117,7 +118,8 @@ static void drawUnitFeedback(hex::Frame now) {
             TacticalClass::Instance->RegisterDirtyArea(back,false);
             y-=5;
         };
-        if(points>0) shield(points,m.shieldMax+(layers?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
+        if(points>0) shield(points,m.shieldMax+(foehn?UnitHealth::read(u).maximum:0)+
+            (epsilon?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
         if(timed>0) shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
         auto [at,visible]=TacticalClass::Instance->CoordsToClient(u->GetCenterCoords());
         if(!visible) continue;

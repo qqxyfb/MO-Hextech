@@ -1030,6 +1030,41 @@ DEFINE_HOOK(0x471D40,SF_MindImmuneCapture,7) {
     if(target && (UnitMount::mounted(target) || mindImmuneUnits.contains(target->UniqueID))) {R->AL(0);return 0x471D5A;}
     return 0;
 }
+// Epsilon cards can raise MaxControlNodes above the native single target.
+// Allow a manual order at full capacity; automatic acquisition still checks
+// CannotControlAnyMore and therefore stays capped.
+DEFINE_HOOK(0x471D19, SF_EpsilonMindControlReplaceCheck, 5) {
+    auto* mgr=R->EBX<CaptureManagerClass*>();
+    auto* owner=mgr?mgr->Owner:nullptr;
+    if(mgr && !mgr->InfiniteMindControl && mgr->MaxControlNodes>1 &&
+       mgr->ControlNodes.Count>=mgr->MaxControlNodes && owner && owner->Owner &&
+       owner->Owner->Type && owner->Owner->Type->SideIndex==2) return 0x471D1E;
+    return 0;
+}
+DEFINE_HOOK(0x471D81, SF_EpsilonMindControlReplaceOldest, 6) {
+    auto* mgr=R->EBX<CaptureManagerClass*>();
+    auto* owner=mgr?mgr->Owner:nullptr;
+    if(mgr && !mgr->InfiniteMindControl && mgr->MaxControlNodes>1 &&
+       mgr->ControlNodes.Count>=mgr->MaxControlNodes && owner && owner->Owner &&
+       owner->Owner->Type && owner->Owner->Type->SideIndex==2) {
+        if(auto* node=mgr->ControlNodes.GetItemOrDefault(0); node && node->Unit)
+            mgr->FreeUnit(node->Unit);
+        return 0x471DA0;
+    }
+    return 0;
+}
+// The native MindControl pip scale takes its total from the weapon Damage
+// field. Use the per-instance capacity instead so card upgrades are visible.
+DEFINE_HOOK(0x70A0B5, SF_EpsilonMindControlPips, 7) {
+    auto* unit=R->EBP<TechnoClass*>();
+    auto* type=R->EAX<TechnoTypeClass*>();
+    if(type && static_cast<unsigned>(type->PipScale)==5 && unit && unit->CaptureManager) {
+        auto& mgr=*unit->CaptureManager;
+        if(!mgr.InfiniteMindControl && mgr.MaxControlNodes>R->EBX<int>())
+            R->EBX(mgr.MaxControlNodes);
+    }
+    return 0;
+}
 // Native Psychic Dominator selection; its damage is handled independently.
 DEFINE_HOOK(0x53B270,SF_MindImmuneDominator,6) {
     auto target=R->ESI<TechnoClass*>();

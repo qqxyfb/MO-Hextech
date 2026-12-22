@@ -2122,6 +2122,9 @@ void sovietSuite() {
     CHECK(catalog.at("HX_S_NUK_08").base.v1==2 && catalog.at("HX_S_NUK_08").base.v2==2500);
     CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
     CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==826);
+    CHECK(catalog.at("HX_E_GENE_08").name=="英雄复制" && catalog.at("HX_E_GENE_09").name=="记忆继承");
+    CHECK(catalog.at("HX_E_GENE_09").powerIds==std::vector<Id>{"KineticBarrierSpecial"});
+    CHECK(catalog.at("HX_EP_TNK_02").base.v3==450);
     CHECK(catalog.at("HX_USR_VOLK_03").firepowerBP==10000 &&
           catalog.at("HX_USR_VOLK_03").base.v2==20000 &&
           catalog.at("HX_USR_VOLK_03").base.v3==5000);

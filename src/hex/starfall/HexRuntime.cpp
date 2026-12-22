@@ -2024,6 +2024,11 @@ bool receiveDraft(void* ptr) {
                 }
                 if(power && power->Type && std::string_view(power->Type->ID)=="ZephyrBeaconSpecial" &&
                    alliedSeats[seat].has("HX_FC_V1P_11")) watchZephyr(seat,place.Location);
+                if(power && power->Type && (std::string_view(power->Type->ID)=="HXOmegaBlast" ||
+                   std::string_view(power->Type->ID)=="HXOmegaStorm")) {
+                    alliedPower(power,&place.Location);
+                    return true;
+                }
                 alliedPower(power,&place.Location);
             }
             break;

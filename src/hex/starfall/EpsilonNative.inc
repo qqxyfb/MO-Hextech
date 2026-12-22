@@ -6,12 +6,12 @@ static bool epsilonSpecial(const char* id,bool storm) {
         auto* ini=GameCreate<CCINIClass>();
         auto put=[&](const char* k,const char* v){ini->WriteString(id,k,v);};
         put("Name",storm?"Omega Storm":"Omega Blast");
-        put("Type","GenericWarhead");put("Action","Custom");put("Cursor","Illusion");
+        put("Type","GenericWarhead");put("Action","None");put("Cursor","Illusion");
         put("SW.Warhead",storm?"DummyWH":"HXOmegaWH");put("SW.Damage",storm?"0":"5");
         put("SidebarPCX",storm?"psysicon.pcx":"psybicon.pcx");
         put("SW.Designators","LIBRA");put("IsPowered","no");put("ShowTimer","no");
         put("DisableableFromShell","no");put("SW.FireIntoShroud","no");
-        put("RechargeTime",storm?"5":".5");put("Range",storm?"0":"3.5");
+        put("RechargeTime",storm?"5":".5");put("Range",storm?"0":"3.5");put("SW.UseAITargeting","yes");
         put("SW.CreateRadarEvent","no");put("SW.AITargeting","Offensive");
         if(!storm) {put("SW.Animation","OMGARING2");put("SW.Sound","YuriDeploy");}
         using Make=SuperWeaponTypeClass* (__thiscall*)(void*,const char*);
@@ -130,7 +130,6 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     if(!WarheadTypeClass::Find("DummyWH")) {
         failed.insert("HX_E_MIND_11");failed.insert("HX_EP_FIELD_01");failed.insert("HX_EP_LIBRA_05");
     }
-    if(!AnimTypeClass::Find("REGEN") || !WarheadTypeClass::Find("RegenHealWH")) failed.insert("HX_E_GENE_09");
     if(!WeaponTypeClass::Find("PsiWave")) {failed.insert("HX_E_MIND_03");failed.insert("HX_E_MIND_06");}
     if(!InfantryTypeClass::Find("LIBRA") || !InfantryTypeClass::Find("LIBRC")) {
         failed.insert("HX_EP_LIBRA_02");failed.insert("HX_EP_LIBRA_03");failed.insert("HX_EP_LIBRA_04");

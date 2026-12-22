@@ -47,6 +47,16 @@ static void epRage(TechnoClass* u,bool half,bool native=false) {
 static void epBlast(int h,CellStruct cell,hex::Key source,const char* wh,int damage) {
     epsilonWorld.blasts.push_back({h,cell,source,wh,damage});
 }
+static void epWaveFx(TechnoClass* origin,CellStruct cell,WeaponTypeClass* gun) {
+    if(!gun) return;
+    CoordStruct point{};
+    if(origin && usable(origin)) point=origin->GetCenterCoords();
+    else if(auto* ground=MapClass::Instance.TryGetCellAt(cell)) point=ground->GetCoordsWithBridge();
+    else return;
+    for(auto* anim:gun->Anim) if(anim) GameCreate<AnimClass>(anim,point);
+    for(auto sound:gun->Report)
+        if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,point);
+}
 static void epWave(TechnoClass* u,CellStruct center,bool death) {
     auto& a=alliedFor(u->Owner);
     const int h=seatOf(u->Owner);
@@ -55,16 +65,17 @@ static void epWave(TechnoClass* u,CellStruct center,bool death) {
     if(!echo && (!stun || death)) return;
     auto* gun=WeaponTypeClass::Find("PsiWave");
     if(!gun || !gun->Warhead) return;
-    // Snapshot all locations before the first pulse can kill another controller.
-    std::vector<CellStruct> centers{center};
+    // Snapshot all origins and locations before the first pulse can kill another controller.
+    struct WaveCenter { TechnoClass* origin; CellStruct cell; };
+    std::vector<WaveCenter> centers{{nullptr,center}};
     if(echo && u->CaptureManager) for(auto* node:u->CaptureManager->ControlNodes)
-        if(node && usable(node->Unit)) centers.push_back(node->Unit->GetMapCoords());
+        if(node && usable(node->Unit)) centers.push_back({node->Unit,node->Unit->GetMapCoords()});
     for(size_t i=0;i<centers.size();++i) {
-        const auto cell=centers[i];
+        const auto cell=centers[i].cell;
         if(stun) for(auto* v:UnitClass::Array)
             if(usable(v) && opponents(gHouses[h],v->Owner) && epDistance(cell,v->GetMapCoords())<=gun->Warhead->CellSpread*gun->Warhead->CellSpread)
                 sovietEMP(v,ep("HX_E_MIND_06").v1);
-        if(!death && !i) continue; // Already delivered by the deploy weapon.
+        if(!death && !i) continue; // Already delivered with the native deploy weapon.
         const int damage=i?gun->Damage*ep("HX_E_MIND_03").v1/100:gun->Damage;
         if(auto* ground=MapClass::Instance.TryGetCellAt(cell)) {
             const auto point=ground->GetCoordsWithBridge();
@@ -72,22 +83,21 @@ static void epWave(TechnoClass* u,CellStruct center,bool death) {
             if(auto* anim=MapClass::SelectDamageAnimation(damage,gun->Warhead,ground->LandType,point))
                 GameCreate<AnimClass>(anim,point);
         }
+        epWaveFx(centers[i].origin,cell,gun);
     }
 }
 static void epsilonCloneExit(BuildingClass* b,TechnoClass* u) {
     if(epModel(b)!="NACLON" || !u || u->WhatAmI()!=AbstractType::Infantry) return;
     auto& m=gUnitMods[u->UniqueID].epsilon;
     if(m.clone) return;
+    // Yurix is a hero and is not cloned by the vat under normal rules. The
+    // hero-cloning card creates paid copies through epsilonWorld.copies only.
+    if(epModel(u)=="YURIX" && !m.copy) {
+        m.clone=true;m.expire=gDriver->current().frame();return;
+    }
     m.clone=true;
     const auto& a=alliedFor(b->Owner);
     if(a.has("HX_E_GENE_08")) epShield(u,hex::epsilon::Clone,ep("HX_E_GENE_08").v1);
-    if(a.has("HX_E_GENE_09")) {
-        m.regen=gDriver->current().frame()+ep("HX_E_GENE_09").v1;
-        if(auto* fx=AnimTypeClass::Find("REGEN")) {
-            auto* anim=GameCreate<AnimClass>(fx,u->GetCenterCoords(),0,255);
-            anim->Owner=u->Owner;anim->SetOwnerObject(u);m.regenAnim=anim->UniqueID;
-        }
-    }
 }
 #include "EpsilonNative.inc"
 #include "EpsilonCombat.inc"

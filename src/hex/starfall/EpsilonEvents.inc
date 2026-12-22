@@ -90,6 +90,7 @@ static void epDelayed(hex::Frame now) {
         if(!vat || !unit || unit->Owner!=vat->Owner || !operational(vat) || !vat->IsPowerOnline()) continue;
         auto* clone=static_cast<InfantryClass*>(unit->GetTechnoType()->CreateObject(vat->Owner));
         if(!clone) continue;
+        gUnitMods[clone->UniqueID].epsilon.copy=true;
         if(vat->KickOutUnit(clone,CellStruct::Empty)==KickOutResult::Succeeded) epsilonCloneExit(vat,clone);
         else clone->UnInit();
     }
@@ -152,12 +153,6 @@ static void epsilonTick(hex::Frame now) {
             }
         }
         auto& m=gUnitMods[u->UniqueID].epsilon;
-        if(m.regenAnim && (now>=m.regen || (m.owner>=0 && m.owner!=seatOf(u->Owner)))) {
-            for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==m.regenAnim && fx->OwnerObject==u) {
-                fx->TimeToDie=true;break;
-            }
-            m.regenAnim=0;
-        }
         if(m.expire && now>=m.expire) {expired.push_back(u->UniqueID);continue;}
         if(m.returnAt && now>=m.returnAt) released.push_back(u->UniqueID);
         if(auto* bomb=u->AttachedBomb; bomb && bomb->Owner && bomb->OwnerHouse) {
@@ -173,7 +168,7 @@ static void epsilonTick(hex::Frame now) {
         auto& seat=w.seats[h];
         const auto& a=alliedSeats[h];
         m.cell=u->GetMapCoords();
-        if(id=="LIBRA") seat.libras.push_back(u->UniqueID);
+        if(id=="LIBRA" && !m.clone) seat.libras.push_back(u->UniqueID);
         if(id=="GOTTER") seat.fleet.push_back(u->UniqueID);
         if((id=="YARIFT" || id=="YAQUAD") && (a.has("HX_E_STL_02") || a.has("HX_E_STL_03")) &&
            !u->Deactivated && operational(static_cast<BuildingClass*>(u)) && u->IsPowerOnline()) {
@@ -207,5 +202,8 @@ static void epsilonTick(hex::Frame now) {
         }
         t->UnInit();
     }
-    for(int h=0;h<int(gHouses.size());++h) epPowers(h,now);
+    for(int h=0;h<int(gHouses.size());++h) {
+        epKineticBarrier(h);
+        epPowers(h,now);
+    }
 }

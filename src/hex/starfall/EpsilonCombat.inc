@@ -22,6 +22,11 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
     if(wh=="DominatorWH" || wh=="HXShockWH") for(auto& cast:epsilonWorld.dominations)
         if(cast.building==to->UniqueID && now-cast.start<450) return 0;
     if(wh=="GeneticGasWH" && epBeast(victim) && def.has("HX_E_GENE_03")) return 0;
+    if(wh=="LibraLightWH") {
+        const auto now0=gDriver->current().frame();
+        for(const auto& z:epsilonWorld.zones)
+            if(z.kind==EpsilonWorld::Storm && z.end>now0 && z.excluded==to->UniqueID) return 0;
+    }
     if(inf && (wh=="VirusGas" || wh=="Gas")) {
         if(def.has("HX_ES_SERUM_01") || (epBeast(victim) && def.has("HX_E_GENE_10"))) {
             healBy(to,amount);return 0;
@@ -112,7 +117,11 @@ static void epsilonShot(TechnoClass* u,BulletClass* b,std::string_view id,std::s
         if(m.ammo<0) m.ammo=u->Ammo;
         if(a.has("HX_EP_TNK_03") && m.ammo>=4) m.volley=true;
         int factor=100;
-        if(a.has("HX_EP_TNK_02")) factor+=m.ammo==1?ep("HX_EP_TNK_02").v2:ep("HX_EP_TNK_02").v1;
+        if(a.has("HX_EP_TNK_02")) {
+            const auto& p=ep("HX_EP_TNK_02");
+            if(m.ammo==1 && now>=m.nextArmor) {factor+=p.v2;m.nextArmor=now+std::max(1,p.v3);}
+            else factor+=p.v1;
+        }
         if(m.volley) factor=factor*ep("HX_EP_TNK_03").v1/100;
         b->Health=scale(b->Health,100*factor);
     }
@@ -290,10 +299,28 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
     if(id=="LIBRC" && d.has("HX_EP_LIBRA_04")) {
         const auto& p=ep("HX_EP_LIBRA_04");
         for(auto* t:InfantryClass::Array) if(usable(t) && t->Owner==v->Owner && epModel(t)=="LIBRA" &&
-            around(cell,t->GetMapCoords(),p.v1)) {
+            !gUnitMods[t->UniqueID].epsilon.clone && around(cell,t->GetMapCoords(),p.v1)) {
             auto& cd=gUnitMods[t->UniqueID].epsilon.relay;
             if(cd<=now) {epRage(t,true);cd=now+p.v2;}
         }
+    }
+    if(id=="YURIX") {
+        std::vector<std::pair<TechnoClass*,HouseClass*>> saved;
+        if(v->CaptureManager) for(auto* node:v->CaptureManager->ControlNodes)
+            if(node && usable(node->Unit))
+                saved.push_back({node->Unit,node->OriginalOwner?node->OriginalOwner:node->Unit->OriginallyOwnedByHouse});
+        if(v->CaptureManager) v->CaptureManager->FreeAll();
+        auto restore=[&](TechnoClass* t,HouseClass* original) {
+            if(!usable(t) || !original || original==v->Owner || t->Owner!=v->Owner) return;
+            t->MindControlledBy=nullptr;t->MindControlledByAUnit=false;t->MindControlledByHouse=nullptr;
+            if(auto* ring=t->MindControlRingAnim) {ring->TimeToDie=true;t->MindControlRingAnim=nullptr;}
+            t->SetOwningHouse(original,false);
+        };
+        for(auto& [t,original]:saved) restore(t,original);
+        for(auto* t:TechnoClass::Array) if(usable(t) && t!=v && t->Owner==v->Owner &&
+            (t->MindControlledBy==v || (t->MindControlledByHouse==v->Owner &&
+                t->OriginallyOwnedByHouse && t->OriginallyOwnedByHouse!=v->Owner)))
+            restore(t,t->OriginallyOwnedByHouse);
     }
     if(id=="KAOS" && state.blast && !state.larva && d.has("HX_E_TOX_06"))
         for(int i=0;i<ep("HX_E_TOX_06").v1;++i) epsilonWorld.spawns.push_back({seat,cell,ep("HX_E_TOX_06").v2,true});
@@ -319,8 +346,8 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
     if(k=="DEVO" && inf && a.has("HX_EH_COLOSSUS_04")) epsilonWorld.brutes.emplace_back(h,cell);
     if(epBeast(k) && wh!="GeneburstWH" && wh!="SpiderBombWH" && wh!="HXPsiDeath") {
         if(inf && a.has("HX_E_GENE_01")) epHeal(killer,ep("HX_E_GENE_01").v1);
-        if(inf && a.has("HX_E_GENE_03")) epBlast(h,cell,source,"GeneburstWH",500);
-        if(inf && a.has("HX_E_GENE_10")) epBlast(h,cell,source,"SpiderBombWH",150);
-        if((inf || v->WhatAmI()==AbstractType::Unit) && a.has("HX_E_GENE_11")) epBlast(h,cell,source,"HXPsiDeath",100);
+        if(inf && a.has("HX_E_GENE_03")) epBlast(h,cell,source,"GeneburstWH",100);
+        if(inf && a.has("HX_E_GENE_10")) epBlast(h,cell,source,"SpiderBombWH",30);
+        if((inf || v->WhatAmI()==AbstractType::Unit) && a.has("HX_E_GENE_11")) epBlast(h,cell,source,"HXPsiDeath",20);
     }
 }

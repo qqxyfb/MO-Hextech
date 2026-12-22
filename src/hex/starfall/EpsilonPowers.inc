@@ -1,3 +1,16 @@
+static void epKineticBarrier(int h) {
+    if(!alliedSeats[h].has("HX_E_GENE_09")) return;
+    auto* owner=gHouses[h];
+    auto* type=SuperWeaponTypeClass::Find("KineticBarrierSpecial");
+    if(!owner || !type) return;
+    auto* sw=owner->Supers.GetItemOrDefault(type->ArrayIndex);
+    if(!sw || sw->Type!=type || sw->IsPresent) return;
+    if(!sw->Grant(false,false,false)) return;
+    if(owner->IsCurrentPlayer()) {
+        SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
+        SidebarClass::Instance.RepaintSidebar(1);
+    }
+}
 static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame now) {
     const auto& a=alliedSeats[h];
     auto* owner=gHouses[h];
@@ -7,21 +20,36 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
         return;
     }
     if(id=="HXOmegaBlast" || id=="HXOmegaStorm") {
-        const int slot=id=="HXOmegaStorm";
+        const bool storm=id=="HXOmegaStorm";
+        const int slot=storm?1:0;
         const auto& p=ep("HX_EP_LIBRA_05");
         TechnoClass* caster=nullptr;
-        for(auto* t:InfantryClass::Array) if(usable(t) && t->Owner==owner && epModel(t)=="LIBRA" &&
-            gUnitMods[t->UniqueID].epsilon.omega[slot]<=now && (!caster ||
-            epDistance(t->GetMapCoords(),center)<epDistance(caster->GetMapCoords(),center))) caster=t;
-        if(caster) {
-            gUnitMods[caster->UniqueID].epsilon.omega[slot]=now+(slot?p.v2:p.v1);
-            if(slot) {
-                if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
-                    auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
-                    anim->Owner=owner;anim->SetOwnerObject(caster);
-                    epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,caster->GetMapCoords(),now+150,caster->UniqueID,anim->UniqueID});
-                }
+        for(auto key:epsilonWorld.seats[h].libras) {
+            auto* t=findLive(key);
+            if(!usable(t) || t->Owner!=owner || epModel(t)!="LIBRA" ||
+               gUnitMods[key].epsilon.clone || gUnitMods[key].epsilon.omega[slot]>now) continue;
+            if(!caster || key<caster->UniqueID) caster=t;
+        }
+        if(!caster) return;
+        gUnitMods[caster->UniqueID].epsilon.omega[slot]=now+(storm?p.v2:p.v1);
+        const auto cell=caster->GetMapCoords();
+        auto* ground=MapClass::Instance.TryGetCellAt(cell);
+        const auto at=ground?ground->GetCoordsWithBridge():caster->GetCenterCoords();
+        if(storm) {
+            if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
+                auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
+                anim->Owner=owner;anim->SetOwnerObject(caster);
+                epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,cell,now+150,caster->UniqueID,anim->UniqueID});
             }
+        } else {
+            if(auto* fx=AnimTypeClass::Find("OMGARING2")) {
+                auto* anim=GameCreate<AnimClass>(fx,at,0,255);
+                anim->Owner=owner;anim->SetOwnerObject(caster);
+            }
+            const int sound=VocClass::FindIndex("YuriDeploy");
+            if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,at);
+            if(auto* wh=WarheadTypeClass::Find("HXOmegaWH"))
+                MapClass::DamageArea(at,5,nullptr,wh,false,owner);
         }
         return;
     }
@@ -121,7 +149,7 @@ static void epPowers(int h,hex::Frame now) {
             continue;
         }
         if(!sw->IsPresent) {
-            if(!sw->Grant(true,false,false)) continue;
+            if(!sw->Grant(false,false,false)) continue;
             if(owner->IsCurrentPlayer()) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
         }
         hex::Frame ready=now+type->RechargeTime;

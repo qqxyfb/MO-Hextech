@@ -149,7 +149,9 @@ static int TT_BuildFrames(void* pType, int wami, void* house)
     *(void**)(trick + OFF_OWNER) = house;
     *(void**)(trick + typeOff) = pType;
     frames = FN_TIMETOBUILD(trick);
-    if (frames < 0 || frames > 36000) return -1;
+    // Unlock cards can cancel a large native BuildTimeMultiplier (e.g. 121)
+    // through the core display scaling, so keep the raw positive estimate.
+    if (frames < 0) return -1;
     if (frames < 54) frames = 54;
     return frames;
 }
