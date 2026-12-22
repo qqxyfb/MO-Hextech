@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (186, 173, 176))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (188, 175, 176))), 'tier counts')
     return cards
 
 
@@ -210,8 +210,8 @@ for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
     require(cards[key][-1] == tier, key)
 require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
-# Epsilon v1.0 retains all four pools and the seven v0.4 branch choices.
-epsilon_tiers = {'E': (19, 17, 12), 'EP': (8, 8, 8), 'ES': (8, 8, 8), 'EH': (8, 8, 8)}
+# Epsilon v1.4 retains all four pools and the v0.4 branch choices.
+epsilon_tiers = {'E': (19, 15, 12), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (8, 9, 8)}
 for prefix in FACTIONS[2].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
@@ -221,14 +221,18 @@ for prefix in FACTIONS[2].split():
         for source in parents[k] + either[k]:
             require(source.split('_')[1] in ('E', prefix), ('route', k))
             require(TIERS.index(cards[source][-1]) < TIERS.index(cards[k][-1]), ('tier', source, k))
-for group, stem, first in (
-        ('E_Mind', 'E_MIND', 5), ('EP_Whipper', 'EP_TNK', 3), ('EP_Control', 'EP_CTRL', 3),
-        ('SC_Mantis', 'ES_TNK', 3), ('SC_Havoc', 'ES_HAVOC', 2),
-        ('EH_Opus', 'EH_TNK', 3), ('EH_Mirage', 'EH_MIRAGE', 3)):
-    a, b = (f'HX_{stem}_{n:02d}' for n in (first, first + 1))
-    require(set(groups[group]) == {a, b} and not legal(a, {b}) and not legal(b, {a}), group)
-    require(cards[a][-1] == ('稀有' if group == 'SC_Havoc' else '炫彩')
-            and cards[b][-1] == '炫彩', group)
+for group, members in (
+        ('E_Mind', (('HX_E_MIND_05', '炫彩'), ('HX_E_MIND_06', '炫彩'))),
+        ('EP_Whipper', (('HX_EP_TNK_03', '炫彩'), ('HX_EP_TNK_04', '炫彩'))),
+        ('EP_Control', (('HX_EP_CTRL_03', '炫彩'), ('HX_EP_CTRL_04', '炫彩'), ('HX_EP_CTRL_05', '炫彩'))),
+        ('SC_Mora', (('HX_ES_MORA_03', '炫彩'), ('HX_ES_MORA_04', '炫彩'))),
+        ('EH_Mirage', (('HX_EH_MIRAGE_03', '炫彩'), ('HX_EH_MIRAGE_04', '炫彩'))),
+        ('EH_Ilkala', (('HX_EH_ILK_03', '炫彩'), ('HX_EH_ILK_04', '炫彩')))):
+    require(set(groups[group]) == {m for m, _ in members}, group)
+    for i, (a, tier) in enumerate(members):
+        require(cards[a][-1] == tier, group)
+        for b, _ in members[i + 1:]:
+            require(not legal(a, {b}) and not legal(b, {a}), group)
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
 foehn_tiers = {'F': (15, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
