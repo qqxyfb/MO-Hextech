@@ -12,8 +12,13 @@ using Frame = std::int64_t;
 using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
-// 时间节拍：开局 + 9:00 / 20:00 / 30:00。
-inline constexpr Frame TimeBeatFrames[] = {0, 9 * 60 * TicksPerSecond, 20 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
+// 时间节拍：开局 + 8:00 / 14:00 / 20:00 / 25:00 / 30:00。
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5 };
+inline constexpr Frame TimeBeatFrames[] = {0, 8 * 60 * TicksPerSecond, 14 * 60 * TicksPerSecond,
+    20 * 60 * TicksPerSecond, 25 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
+inline constexpr Source TimeBeatSources[] = {Source::Initial, Source::Time1, Source::Time2,
+    Source::Time3, Source::Time4, Source::Time5};
+inline constexpr unsigned TimeBeatCount = sizeof(TimeBeatFrames) / sizeof(TimeBeatFrames[0]);
 inline constexpr Frame TechHoldFrames = 5 * 60 * TicksPerSecond;
 inline constexpr int BuyPrices[]={7500,12500,20000};
 inline int reconSeconds(int sector, Rarity tier) {
@@ -30,9 +35,10 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test };
 enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test };
+inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
+inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech, Sequence };
 enum class Category {
     Infantry, Vehicle, Other,

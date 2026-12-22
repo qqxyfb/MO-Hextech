@@ -110,8 +110,9 @@ bool CardSession::restore(const std::string& bytes) {
         if (!(s >> n) || n > 46) return false;
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
-            if (!(s >> id >> slot >> tier >> origin) || slot > unsigned(Source::Test) || tier > 2 || origin >= houses)
-                return false;
+            if (!(s >> id >> slot >> tier >> origin) || tier > 2 || origin >= houses) return false;
+            if (slot > unsigned(Source::Test) &&
+                slot != unsigned(Source::Time4) && slot != unsigned(Source::Time5)) return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
         if (!readOffer(s, p.offer) || !readOffer(s, p.savedOffer)) return false;
@@ -159,7 +160,7 @@ bool CardSession::validState() const {
     std::set<std::pair<House,Source>> slots;
     unsigned sent = 0, received = 0;
     for (const auto& p : players_) {
-        if ((p.used & ~(2047u|TestUsed)) || p.rerolls > 64 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 64 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
         sent += p.sent;
         received += p.received;
@@ -172,7 +173,8 @@ bool CardSession::validState() const {
             } else if (t.source == Source::Supply) {
                 if (t.rarity != Rarity::Common) return false;
             } else {
-                if (unsigned(t.source) > unsigned(Source::Relief)) return false;
+                if (unsigned(t.source) > unsigned(Source::Relief) &&
+                    t.source != Source::Time4 && t.source != Source::Time5) return false;
                 if (!slots.emplace(t.origin,t.source).second ||
                     !(players_[t.origin].used & (1u << unsigned(t.source)))) return false;
             }

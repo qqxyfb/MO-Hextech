@@ -124,6 +124,23 @@ void CardSession::appendAiCommands(const std::vector<Facts>& world,std::vector<I
     }
 }
 
+namespace {
+bool successorOfHeld(const Card& c, const HouseState& p) {
+    if (c.all.empty() && c.any.empty() && c.branch.empty()) return false;
+    for (const auto& g : p.grants) {
+        if (c.branch == g.card) return true;
+        if (std::find(c.all.begin(), c.all.end(), g.card) != c.all.end()) return true;
+        if (std::find(c.any.begin(), c.any.end(), g.card) != c.any.end()) return true;
+    }
+    return false;
+}
+int poolTier(const Card& c) {
+    if (c.pool.rfind("SubFaction:", 0) == 0) return 3; // 专属阵营
+    if (c.pool.rfind("Faction:", 0) == 0) return 2;    // 阵营通用
+    return 1;                                           // 通用
+}
+} // namespace
+
 void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
     auto& offer = p.offer;
     const auto& token = p.queue.front();
@@ -141,57 +158,58 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
         if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
         pool.push_back(&c);
     }
-    bool reserved = false;
     for (auto& choice : offer.choices) {
         if (!choice.empty()) continue;
         const bool early = token.source == Source::Initial &&
             std::any_of(pool.begin(),pool.end(),[](auto c){return c->early;});
-        auto eligible = [&](const Card* c){return !early || c->early || c->pool!="Universal";};
-        auto linked = [](const Card& c, const Id& id) {
-            return c.branch == id || std::find(c.all.begin(),c.all.end(),id) != c.all.end() ||
-                std::find(c.any.begin(),c.any.end(),id) != c.any.end();
+        // 分层抽签：先 后置卡3 : 非后置卡2，再 专属3 : 阵营通用2 : 通用1，档位内均分。
+        std::array<std::array<std::vector<const Card*>,4>,2> buckets{};
+        for (const Card* c : pool) {
+            if (early && !c->early && c->pool == "Universal") continue;
+            buckets[successorOfHeld(*c,p) ? 1 : 0][poolTier(*c)].push_back(c);
+        }
+        auto nonEmpty=[&](int group) {
+            return !buckets[group][1].empty() || !buckets[group][2].empty() || !buckets[group][3].empty();
         };
-        Id route;
-        if (!reserved) {
-            for (auto it = p.grants.rbegin(); it != p.grants.rend(); ++it) {
-                if (std::any_of(pool.begin(),pool.end(),[&](auto c){
-                    return eligible(c) && linked(*c,it->card);
-                })) {
-                    route = it->card;
-                    reserved = true;
-                    break;
-                }
+        if (nonEmpty(0) || nonEmpty(1)) {
+            int group = 0;
+            if (nonEmpty(0) && nonEmpty(1)) group = draw(5) < 3 ? 1 : 0;
+            else group = nonEmpty(1) ? 1 : 0;
+            unsigned tierWeight = 0;
+            for (int tier = 1; tier <= 3; ++tier)
+                if (!buckets[group][tier].empty()) tierWeight += unsigned(tier);
+            unsigned roll = draw(tierWeight);
+            int tier = 1;
+            unsigned cumulative = 0;
+            for (int candidate = 3; candidate >= 1; --candidate) {
+                if (buckets[group][candidate].empty()) continue;
+                cumulative += unsigned(candidate);
+                if (roll < cumulative) { tier = candidate; break; }
             }
-        }
-        std::vector<std::pair<Id,unsigned>> weights;
-        unsigned total = 0;
-        for (auto c : pool) {
-            if (!eligible(c) || (!route.empty() && !linked(*c,route))) continue;
-            unsigned weight=unsigned(c->weight);
-            for(const auto& g:p.grants) if(g.card==c->branch) {weight*=2;break;}
-            total += weight;
-            weights.emplace_back(c->id,total);
-        }
-        if (!total) {
+            const auto& bucket = buckets[group][tier];
+            choice = bucket[draw(unsigned(bucket.size()))]->id;
+        } else {
+            std::vector<std::pair<Id,unsigned>> weights;
+            unsigned total = 0;
             for (int i = 1; i <= 8; ++i) {
                 Id id = "B0" + std::to_string(i) + "-" + "CRP"[unsigned(token.rarity)];
                 if (excluded.count(id)) continue;
                 total += id.substr(0,3) == p.previousTactic ? 1u : 2u;
                 weights.emplace_back(id,total);
             }
-        }
-        // On a four-slot alternate reroll all eight tactics may be blocked.
-        // Reuse saved-page tactics only after exhausting fresh ones.
-        if (!total && p.altActive) {
-            for (const auto& id:p.savedOffer.choices) {
-                if (id.size()!=5 || id[0]!='B' ||
-                    std::find(offer.choices.begin(),offer.choices.end(),id)!=offer.choices.end()) continue;
-                weights.emplace_back(id,++total);
+            // On a four-slot alternate reroll all eight tactics may be blocked.
+            // Reuse saved-page tactics only after exhausting fresh ones.
+            if (!total && p.altActive) {
+                for (const auto& id:p.savedOffer.choices) {
+                    if (id.size()!=5 || id[0]!='B' ||
+                        std::find(offer.choices.begin(),offer.choices.end(),id)!=offer.choices.end()) continue;
+                    weights.emplace_back(id,++total);
+                }
             }
+            if (!total) throw std::logic_error("Reserve invariant broken");
+            unsigned roll = draw(total);
+            choice = std::find_if(weights.begin(),weights.end(),[&](const auto& w){return roll < w.second;})->first;
         }
-        if (!total) throw std::logic_error("Reserve invariant broken");
-        unsigned roll = draw(total);
-        choice = std::find_if(weights.begin(),weights.end(),[&](const auto& w){return roll < w.second;})->first;
         excluded.insert(choice);
         pool.erase(std::remove_if(pool.begin(),pool.end(),[&](auto c){return c->id == choice;}),pool.end());
     }

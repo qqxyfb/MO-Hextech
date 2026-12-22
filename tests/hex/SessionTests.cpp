@@ -252,7 +252,7 @@ void timeline() {
         Game bots(match);
         for(unsigned h=1;h<4;++h) bots.facts[h].nodes={true,true,true};
         std::array<int,4> picks{};
-        for(int frame=0;frame<TimeBeatFrames[3]+15;++frame) {
+        for(int frame=0;frame<TimeBeatFrames[5]+15;++frame) {
             std::vector<Intent> commands;
             if(frame==1) commands.push_back({0,1,Operation::Open,bots.state().queue.front().id,0});
             bots.session.appendAiCommands(bots.facts,commands);
@@ -264,7 +264,7 @@ void timeline() {
             }
         }
         CHECK(!picks[0] && bots.state().offer.version);
-        for(unsigned h=1;h<4;++h) CHECK(picks[h]>=7 && bots.session.view(h).queue.empty());
+        for(unsigned h=1;h<4;++h) CHECK(picks[h]>=9 && bots.session.view(h).queue.empty());
     }
     {
         Game chain;
@@ -288,7 +288,7 @@ void timeline() {
         CHECK(!panel.pending);
     }
     Game g;
-    for (int f=0; f<=TimeBeatFrames[3]; ++f) {
+    for (int f=0; f<=TimeBeatFrames[5]; ++f) {
         if (f==100 || f==200 || f==300) g.facts[0].nodes[f/100-1]=true;
         if (f==500) g.act(Operation::Buy,1);
         else if (f==501) g.act(Operation::Buy,2,Result::Cooldown);
@@ -305,13 +305,33 @@ void timeline() {
         if (f==TimeBeatFrames[2]) CHECK(g.state().queue.size()==9);
         if (f==TimeBeatFrames[3]-1) CHECK(g.state().queue.size()==9);
         if (f==TimeBeatFrames[3]) CHECK(g.state().queue.size()==10);
+        if (f==TimeBeatFrames[4]-1) CHECK(g.state().queue.size()==10);
+        if (f==TimeBeatFrames[4]) CHECK(g.state().queue.size()==11);
+        if (f==TimeBeatFrames[5]-1) CHECK(g.state().queue.size()==11);
+        if (f==TimeBeatFrames[5]) CHECK(g.state().queue.size()==12);
     }
     CHECK(g.facts[0].balance==60000);
-    CHECK(g.state().queue.size()==10 && g.state().used==1023);
+    CHECK(g.state().queue.size()==12 && g.state().used==25599);
     std::array<int,3> tiers{};
     for (const auto& t:g.state().queue) ++tiers[unsigned(t.rarity)];
-    CHECK(tiers[0]==4 && tiers[1]==3 && tiers[2]==3);
-    for (int i=0;i<10;++i) {
+    CHECK(tiers[0]+tiers[1]+tiers[2]==12);
+    auto tokenOf=[&](Source source)->const Token& {
+        for(const auto& token:g.state().queue) if(token.source==source) return token;
+        throw std::runtime_error("missing token");
+    };
+    CHECK(tokenOf(Source::Time1).rarity==Rarity::Common);
+    CHECK(tokenOf(Source::Time2).rarity==Rarity::Rare);
+    CHECK(tokenOf(Source::Time3).rarity==Rarity::Common || tokenOf(Source::Time3).rarity==Rarity::Rare);
+    CHECK(tokenOf(Source::Time4).rarity==Rarity::Rare || tokenOf(Source::Time4).rarity==Rarity::Prismatic);
+    CHECK(tokenOf(Source::Time5).rarity==Rarity::Prismatic);
+    CHECK(tokenOf(Source::Buy2).rarity==Rarity::Rare || tokenOf(Source::Buy2).rarity==Rarity::Prismatic);
+    const bool time4Up=tokenOf(Source::Time4).rarity==Rarity::Prismatic;
+    const bool buy2Up=tokenOf(Source::Buy2).rarity==Rarity::Prismatic;
+    CHECK(!(time4Up && buy2Up));
+    CHECK(g.state().flexUsed==(time4Up || buy2Up));
+    CHECK(tiers[2]>=3 && tiers[2]<=4);
+    for (int i=0;i<12 || !g.state().queue.empty();++i) {
+        CHECK(i<20);
         if (i) g.open();
         CHECK(g.state().offer.choices.size()>=3);
         const auto id=g.state().offer.choices.front();
@@ -321,8 +341,37 @@ void timeline() {
             if (!options.empty()) targets.push_back(options.front());
         }
         g.command(Operation::Pick,0,targets);
+        if (g.state().altActive) {
+            const auto alt=g.state().offer.choices.front();
+            std::vector<Id> altTargets;
+            if (catalog.all().count(alt)) {
+                auto options=g.session.choicesFor(0,alt,&g.facts[0]);
+                if (!options.empty()) altTargets.push_back(options.front());
+            }
+            g.command(Operation::Pick,0,altTargets);
+        }
     }
     CHECK(g.state().queue.empty());
+    { // 时间④先占用机动名额时，购买②不能再升炫
+        bool checked=false;
+        for(Key seed=1; seed<=200 && !checked; ++seed) {
+            Match m; m.seed=seed; m.houses=1;
+            Game late(m);
+            late.facts[0].nodes={true,true,true};
+            late.until(TimeBeatFrames[4]);
+            const Token* t4=nullptr;
+            for(const auto& token:late.state().queue) if(token.source==Source::Time4) t4=&token;
+            if(!t4 || t4->rarity!=Rarity::Prismatic) continue;
+            late.act(Operation::Buy,1);
+            late.until(late.state().buyAfter);
+            late.act(Operation::Buy,2);
+            const Token* b2=nullptr;
+            for(const auto& token:late.state().queue) if(token.source==Source::Buy2) b2=&token;
+            CHECK(b2 && b2->rarity==Rarity::Rare && late.state().flexUsed);
+            checked=true;
+        }
+        CHECK(checked);
+    }
     Game reset;
     reset.until(99);
     reset.facts[0].nodes[0]=true;
@@ -430,6 +479,43 @@ void draft() {
         cardPick.targetX = 1; cardPick.targetY = 2;
         CHECK(card.step({cardPick}).results[0].second == Result::Invalid);
         CHECK(card.state().queue.size() == 1 && card.state().grants.empty());
+    }
+    { // 分层概率：无后置卡时 专属3 : 阵营通用2 : 通用1，与卡数无关
+        std::string text;
+        for (int i=0;i<10;++i) text += "[HX_T_E"+std::to_string(i)+"]\nName=E"+std::to_string(i)+"\nRarity=Common\nPool=SubFaction:USA\nEffect=Data\n";
+        for (int i=0;i<5;++i) text += "[HX_T_F"+std::to_string(i)+"]\nName=F"+std::to_string(i)+"\nRarity=Common\nPool=Faction:Allied\nEffect=Data\n";
+        text += "[HX_T_U0]\nName=U0\nRarity=Common\nPool=Universal\nEffect=Data\n";
+        auto cat=parse(text);
+        int u=0,f=0,s=0;
+        for (Key seed=1; seed<=3000; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,cat);
+            sample.step(); sample.open();
+            const auto& card=cat.at(sample.state().offer.choices.front());
+            if (card.pool=="Universal") ++u;
+            else if (card.pool.rfind("Faction:",0)==0) ++f;
+            else ++s;
+        }
+        CHECK(u>400 && u<600 && f>850 && f<1150 && s>1350 && s<1650);
+    }
+    { // 分层概率：后置卡3 : 非后置卡2（均为同档位）
+        auto cat=parse(
+            "[HX_T_A]\nName=A\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_B]\nName=B\nRarity=Common\nPool=Universal\nEffect=Data\nPrereq=HX_T_A\n"
+            "[HX_T_C]\nName=C\nRarity=Common\nPool=Universal\nEffect=Data\n"
+            "[HX_T_D]\nName=D\nRarity=Common\nPool=Universal\nEffect=Data\n"
+            "[HX_T_E]\nName=E\nRarity=Common\nPool=Universal\nEffect=Data\n");
+        int succ=0;
+        for (Key seed=1; seed<=2000; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,cat);
+            initPick(sample,"HX_T_A");
+            sample.facts[0].nodes[0]=true;
+            sample.act(Operation::Buy,1);
+            sample.open();
+            if (sample.state().offer.choices.front()=="HX_T_B") ++succ;
+        }
+        CHECK(succ>1050 && succ<1350);
     }
 }
 void effects() {
@@ -810,8 +896,9 @@ void general() {
         CHECK(s.priceBP==7500 && s.buildTimeBP==6000);
     }
     {
-        CHECK(ui::nextBeat(0)=="09:00" && ui::nextBeat(8099)=="00:01");
-        CHECK(ui::nextBeat(8100)=="11:00" && ui::nextBeat(18000)=="10:00");
+        CHECK(ui::nextBeat(0)=="08:00" && ui::nextBeat(7199)=="00:01");
+        CHECK(ui::nextBeat(7200)=="06:00" && ui::nextBeat(12600)=="06:00");
+        CHECK(ui::nextBeat(18000)=="05:00" && ui::nextBeat(22500)=="05:00");
         CHECK(ui::nextBeat(27000).empty() && ui::countdown(TechHoldFrames)=="05:00");
         HouseState p;
         CHECK(ui::nextTech(p)==0);
@@ -2060,9 +2147,9 @@ void standaloneSuite() {
         g.act(Operation::Pick,unsigned(tactic-first.begin()));
         if(c.id=="HX_F_V1C_25") {
             // Buying tier 2 would permanently close the early mining window.
-            for(int i=1;i<=3;++i) {
+            for(int i=1;i<=5;++i) {
                 g.until(TimeBeatFrames[i]);
-                if(i<3) consumeTactic(g);
+                if(i<5) consumeTactic(g);
             }
         } else buyTier(g,3);
         g.facts[0].copyable={c.id};
@@ -2902,7 +2989,7 @@ void worldFacts() {
             if (f == 200) s.objects = { cy, node };
             auto r = t.step(s);
             session.step(r.facts);
-            if (f == 4599) CHECK(session.view(0).queue.size() == 1); // 仅初始牌，时间①延后至 8100 帧
+            if (f == 4599) CHECK(session.view(0).queue.size() == 1); // 仅初始牌，时间①延后至 7200 帧
             if (f == 4699) CHECK(session.view(0).queue.size() == 1);
             if (f == 4700) {
                 CHECK(session.view(0).queue.size() == 2 && session.view(0).queue.back().source == Source::N1);
