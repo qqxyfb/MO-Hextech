@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (188, 175, 176))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (190, 172, 177))), 'tier counts')
     return cards
 
 
@@ -210,8 +210,8 @@ for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
     require(cards[key][-1] == tier, key)
 require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
-# Epsilon v1.4 retains all four pools and the v0.4 branch choices.
-epsilon_tiers = {'E': (19, 15, 12), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (8, 9, 8)}
+# Epsilon v1.5 keeps four pools; Headquarters Guard is rebalanced to 10/6/9.
+epsilon_tiers = {'E': (19, 15, 12), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
 for prefix in FACTIONS[2].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
@@ -226,7 +226,8 @@ for group, members in (
         ('EP_Whipper', (('HX_EP_TNK_03', '炫彩'), ('HX_EP_TNK_04', '炫彩'))),
         ('EP_Control', (('HX_EP_CTRL_03', '炫彩'), ('HX_EP_CTRL_04', '炫彩'), ('HX_EP_CTRL_05', '炫彩'))),
         ('SC_Mora', (('HX_ES_MORA_03', '炫彩'), ('HX_ES_MORA_04', '炫彩'))),
-        ('EH_Mirage', (('HX_EH_MIRAGE_03', '炫彩'), ('HX_EH_MIRAGE_04', '炫彩'))),
+        ('EH_Colossus', (('HX_EH_COLOSSUS_03', '炫彩'), ('HX_EH_COLOSSUS_04', '炫彩'))),
+        ('EH_Larin', (('HX_EH_LARIN_03', '炫彩'), ('HX_EH_LARIN_04', '炫彩'))),
         ('EH_Ilkala', (('HX_EH_ILK_03', '炫彩'), ('HX_EH_ILK_04', '炫彩')))):
     require(set(groups[group]) == {m for m, _ in members}, group)
     for i, (a, tier) in enumerate(members):
