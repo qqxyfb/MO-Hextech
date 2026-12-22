@@ -22,6 +22,7 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
     try {
         const auto& session=gDriver->current();
         auto* type=static_cast<TechnoTypeClass*>(object);
+        if(std::string_view(type->ID)=="HEPH" && alliedSeats[gLocal].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v2/hex::TicksPerSecond;
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
             session.query(gLocal,hex::Category::Production).buildTimeBP);
         const int seconds=hxdisplay::estimate(frames,bp);
@@ -86,7 +87,7 @@ static int32_t __cdecl displayShield(void* object,int32_t* protection) noexcept 
     auto it=gUnitMods.find(unit->UniqueID);
     if(it==gUnitMods.end()) return 0;
     const auto& m=it->second;
-    return m.shield+m.foehn.shields.total();
+    return m.shield+m.foehn.shields.total()+m.epsilon.shields.total();
 }
 static int32_t __cdecl displaySupport(void* ptr,int32_t amount,int32_t* left) noexcept {
     auto* type=static_cast<SuperWeaponTypeClass*>(ptr);

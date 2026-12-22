@@ -257,11 +257,11 @@ inline std::string describe(const Binding& b, const Params& p) {
 
 inline constexpr const char* baseVehicles[]{"AMCV","SMCV","PCV","FMCV"};
 inline bool epic(std::string_view id) {
-    return id=="CNTR" || id=="GOTTER" || id=="MAD" || id=="BOID";
+    return id=="HEPH" || id=="CNTR" || id=="GOTTER" || id=="MAD" || id=="BOID";
 }
 inline bool hero(std::string_view id) {
     for(auto name:{"TANY","SIEG","ARMR","VOLKOV","CHITZ","MORALES","YUNRU","ASSN",
-                   "UNDER","LIBRA","SIBFIN","SICALI","EUREKA","URAGAN","CYCOM"})
+                   "UNDER","LIBRA","YURIX","RHAD","SIBFIN","SICALI","EUREKA","URAGAN","CYCOM"})
         if(id==name) return true;
     return false;
 }

@@ -8,7 +8,8 @@ static int supportAmount(const SuperWeaponTypeClass* type,HouseClass* owner,int 
     if(!type || !owner || gState!=State::Active || amount>=0) return amount;
     const int h=seatOf(owner);
     if(h<0 || h>=8) return amount;
-    if(gDriver && std::string_view(type->ID)=="DisruptorSpecial" && alliedSeats[h].has("HX_USR_ANTI_01")) {
+    if(gDriver && (gDriver->current().view(hex::House(h)).side==2 ||
+       (std::string_view(type->ID)=="DisruptorSpecial" && alliedSeats[h].has("HX_USR_ANTI_01")))) {
         const int bp=gDriver->current().queryPower(hex::House(h),type->ID).priceBP;
         return int(std::int64_t(amount)*std::max(4000,bp)/10000);
     }

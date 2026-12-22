@@ -11,7 +11,7 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=7; // Five time beats with shared prismatic flex slot.
+constexpr Key protocol=8; // Epsilon extends the ordered card target index. Packet layout is unchanged.
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
 inline Key signature(const Match& m,Key catalog,std::string_view seats) {

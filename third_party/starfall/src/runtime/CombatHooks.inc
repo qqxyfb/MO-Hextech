@@ -122,12 +122,23 @@ DEFINE_HOOK(0x489280,SF_AreaSpreadEnter,6) {
                owner->second>=0 && owner->second<HouseClass::Array.Count)
                 R->Stack<HouseClass*>(0x10,HouseClass::Array.Items[owner->second]);
     }
-    if(!bombImpacts.empty() && !bombImpacts.back().areaFrame) {
+    const bool bombArea=!bombImpacts.empty() && !bombImpacts.back().areaFrame;
+    int amount=R->EDX<int>();
+    void* replacement=nullptr;
+    const int epsilon=HexRuntime::epsilonArea(R->Stack<HouseClass*>(0x10),R->ECX<CoordStruct*>(),
+        R->Stack<WarheadTypeClass*>(8),bombArea?bombImpacts.back().bomb:nullptr,amount,replacement);
+    if(replacement) R->Stack<WarheadTypeClass*>(8,static_cast<WarheadTypeClass*>(replacement));
+    R->EDX(amount);
+    if(!bombArea && epsilon!=100) {
+        enterSpread(R->ESP()-sizeof(DWORD),R->Stack<WarheadTypeClass*>(8),epsilon);
+        return 0;
+    }
+    if(bombArea) {
         auto& impact=bombImpacts.back();impact.areaFrame=R->ESP()-sizeof(DWORD);
         R->EDX(ordnanceDamage(R->EDX<int>(),impact.snapshot.firepower));
         if(impact.bomb) HexRuntime::ivanSplash(impact.bomb,R->ECX<CoordStruct*>(),
             R->Stack<WarheadTypeClass*>(8),R->EDX<int>());
-        enterSpread(impact.areaFrame,R->Stack<WarheadTypeClass*>(8),impact.snapshot.scale);
+        enterSpread(impact.areaFrame,R->Stack<WarheadTypeClass*>(8),impact.snapshot.scale*epsilon/100);
         return 0;
     }
     if(R->Stack<DWORD>(0)==0x6632CC) {
@@ -732,7 +743,8 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
         }
         if(orb) launch(orb,bullet->WeaponType,HexRuntime::secondaryDamage(unit,bullet));
         if(salvo) launch(bullet->Target,bullet->WeaponType,bullet->Health);
-        if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
+        if(shots==-5) launch(bullet->Target,bullet->WeaponType,bullet->Health/2);
+        else if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
         else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);
         else if(shots<0) {
             auto mount=unit->GetWeapon(shots==-2?1:0);
@@ -861,6 +873,8 @@ DEFINE_HOOK(0x701CC2,SF_DamageWarheadOwner,6) {
 // Preserve the original sign before Phobos and native damage adjustments.
 // The entry stack address distinguishes nested damage calls.
 DEFINE_HOOK(0x701900,SF_DamageInput,6) {
+    if(HexRuntime::magneticImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC)))
+        if(auto* dummy=WarheadTypeClass::Find("DummyWH")) R->Stack<WarheadTypeClass*>(0xC,dummy);
     if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive()) {
         auto amount=R->Stack<int*>(4);
         incomingDamage[R->ESP()]={R->ECX<TechnoClass*>(),amount,!amount || *amount<=0};
@@ -917,7 +931,7 @@ DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
             static_cast<TechnoClass*>(source) : nullptr;
         auto victim=static_cast<TechnoClass*>(object);
         if(alive(victim)) {
-            int damage=HexRuntime::adjustDamage(*amount,attacker,victim,R->Stack<WarheadTypeClass*>(0x30));
+            int damage=HexRuntime::adjustDamage(*amount,attacker,victim,R->Stack<WarheadTypeClass*>(0x30),R->Stack<HouseClass*>(0x40));
             if(anyBeforeDealDamage && alive(attacker))
                 damage=adjustPendingDamage("onbeforedealdamage",attacker,victim,attacker,victim,damage);
             if(anyBeforeTakeDamage && damage>0)
@@ -957,7 +971,10 @@ DEFINE_HOOK(0x701DFF, SF_AfterDamage, 7) {
     int damage=i->second-std::max(UnitHealth::current(victim),0);
     healthBefore.erase(i);
     if(damage>0) HexRuntime::onCombat(victim,attacker);
-    if(damage<0) HexRuntime::onHealed(victim,-damage);
+    if(damage<0) {
+        HexRuntime::onHealed(victim,-damage);
+        HexRuntime::epsilonHealing(victim,R->Stack<WarheadTypeClass*>(0xD0),-damage);
+    }
     // Some engine attacks deliver damage directly without detonating a bullet.
     if(damage!=0 && !grantRules.empty()) {
         auto wh=R->Stack<WarheadTypeClass*>(0xD0);
@@ -1016,7 +1033,7 @@ DEFINE_HOOK(0x471D40,SF_MindImmuneCapture,7) {
 // Native Psychic Dominator selection; its damage is handled independently.
 DEFINE_HOOK(0x53B270,SF_MindImmuneDominator,6) {
     auto target=R->ESI<TechnoClass*>();
-    return target && (UnitMount::mounted(target) || mindImmuneUnits.contains(target->UniqueID))?0x53B364:0;
+    return target && (HexRuntime::blockDominance(target) || UnitMount::mounted(target) || mindImmuneUnits.contains(target->UniqueID))?0x53B364:0;
 }
 // Extend the base capability query, including FootClass's qualified base call.
 // The caller still applies CloakStop, detection, firing and native cloak timers.

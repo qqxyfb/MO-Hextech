@@ -40,6 +40,7 @@ static void alliedLoss(TechnoClass* u,int seat) {
     const bool open=u->GetTechnoType()->OpenTopped || assaultTransport(u);
     int extra=0;
     if(isIFV(id)) extra=a.has("HX_A_IFV_20")?100:(a.has("HX_A_IFV_01")?35:0)+(a.has("HX_A_IFV_10")?25:0);
+    if(id=="DRIL" && a.has("HX_E_STL_12")) extra=100;
     if(id=="BFRT" && (a.has("HX_PA_ARM_01") || a.has("HX_PA_ARM_20"))) extra=100;
     if((hex::soviet::apc(id) && a.has("HX_S_APC_02")) ||
        (id=="CNTR" && a.has("HX_CN_CENT_01")) ||

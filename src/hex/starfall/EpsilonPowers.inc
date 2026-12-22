@@ -1,0 +1,173 @@
+static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame now) {
+    const auto& a=alliedSeats[h];
+    auto* owner=gHouses[h];
+    if(!owner->Type || owner->Type->SideIndex!=2) return;
+    if(id=="PsychicDominatorSpecial" && (a.has("HX_E_MIND_09") || a.has("HX_E_MIND_10") || a.has("HX_E_MIND_11"))) {
+        epsilonWorld.dominations.push_back({h,center,now,0});
+        return;
+    }
+    if(id=="HXOmegaBlast" || id=="HXOmegaStorm") {
+        const int slot=id=="HXOmegaStorm";
+        const auto& p=ep("HX_EP_LIBRA_05");
+        TechnoClass* caster=nullptr;
+        for(auto* t:InfantryClass::Array) if(usable(t) && t->Owner==owner && epModel(t)=="LIBRA" &&
+            gUnitMods[t->UniqueID].epsilon.omega[slot]<=now && (!caster ||
+            epDistance(t->GetMapCoords(),center)<epDistance(caster->GetMapCoords(),center))) caster=t;
+        if(caster) {
+            gUnitMods[caster->UniqueID].epsilon.omega[slot]=now+(slot?p.v2:p.v1);
+            if(slot) {
+                if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
+                    auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
+                    anim->Owner=owner;anim->SetOwnerObject(caster);
+                    epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,caster->GetMapCoords(),now+150,caster->UniqueID,anim->UniqueID});
+                }
+            }
+        }
+        return;
+    }
+    if(id!="VisionSpecial" && id!="IllusionSpecial" && id!="RageInductorSpecial" &&
+       id!="KineticBarrierSpecial" && id!="RegenDrugsSpecial" && id!="WonderDrugsSpecial") return;
+    for(auto* t:TechnoClass::Array) {
+        if(!usable(t) || t->Owner!=owner || !epGround(t)) continue;
+        const auto cell=t->GetMapCoords();
+        if(id=="VisionSpecial" && a.has("HX_E_MIND_04") && epCombat(t)) {
+            const auto& p=ep("HX_E_MIND_04");
+            if(around(center,cell,p.v1)) addStatus(t,h,"vulnerable",p.v2,p.v3);
+        }
+        auto affected=[&](const char* name) {
+            auto* wh=WarheadTypeClass::Find(name);
+            return wh && epDistance(center,cell)<=wh->CellSpread*wh->CellSpread &&
+                MapClass::GetTotalDamage(10000,wh,t->GetTechnoType()->Armor,0)!=0;
+        };
+        if(id=="IllusionSpecial" && a.has("HX_E_STL_01") && affected("IllusionWH"))
+            gUnitMods[t->UniqueID].epsilon.hide=now+hex::epsilon::scale(750,gDriver->current().queryPower(h,"IllusionSpecial").durationBP);
+        if(id=="RageInductorSpecial" && a.has("HX_E_MIND_08") && affected("RageInductorWH")) epRage(t,false,true);
+        if(t->WhatAmI()!=AbstractType::Infantry) continue;
+        if(id=="KineticBarrierSpecial" && a.has("HX_EH_BARRIER_01") && affected("KineticBarrierWH"))
+            epShield(t,hex::epsilon::Barrier,ep("HX_EH_BARRIER_01").v1,ep("HX_EH_BARRIER_01").v2);
+        if((id=="RegenDrugsSpecial" || id=="WonderDrugsSpecial") && a.has("HX_E_BLD_02") &&
+           affected(id=="RegenDrugsSpecial"?"RegenWH":"WonderWH")) epHeal(t,ep("HX_E_BLD_02").v1);
+    }
+}
+
+// Bind control and occupation to the actual delayed warhead, never the cursor.
+static int epDominate(CellStruct cell,HouseClass* owner,WarheadTypeClass* native,int damage) {
+    const auto now=gDriver->current().frame();
+    for(auto& cast:epsilonWorld.dominations) {
+        if(cast.fired || (owner && gHouses[cast.h]!=owner) || !around(cast.cell,cell,1)) continue;
+        cast.fired=true;cast.start=now;owner=gHouses[cast.h];
+        const auto& a=alliedSeats[cast.h];
+        if(a.has("HX_E_MIND_09")) if(auto* ground=MapClass::Instance.TryGetCellAt(cast.cell)) {
+            auto* b=ground->GetBuilding();
+            if(usable(b) && b->Type->Capturable && !b->IsIronCurtained() &&
+               b->Owner!=owner && !owner->IsAlliedWith(b->Owner) && b->SetOwningHouse(owner))
+                cast.building=b->UniqueID;
+        }
+        const bool shock=a.has("HX_E_MIND_11");
+        const bool rage=a.has("HX_E_MIND_10");
+        if(shock || rage) {
+            // The native offset table ends at 10. Queue direct hits for the
+            // extended annulus, or the entire circle for the shock variant.
+            const int base=int(native->CellSpread);
+            const int radius=base+gCatalog->at(shock?"HX_E_MIND_11":"HX_E_MIND_10").power.rangeAdd;
+            const int peak=shock?ep("HX_E_MIND_11").v1:damage;
+            SecondaryBatch batch{cast.h,0,shock?"HXShockWH":"DominatorWH",{}};
+            for(auto* t:TechnoClass::Array) {
+                if(!usable(t) || !opponents(owner,t->Owner) || t->UniqueID==cast.building) continue;
+                const int d2=epDistance(cell,t->GetMapCoords());
+                if(d2>radius*radius || (!shock && (d2<=base*base || t->WhatAmI()!=AbstractType::Building))) continue;
+                if(shock && !t->IsMindControlled() && !t->MindControlledByAUnit)
+                    cast.controlled.emplace_back(t->UniqueID,t->Owner->ArrayIndex);
+                int d=0;
+                while((d+1)*(d+1)<=d2*10000) ++d;
+                const int bp=10000-98*d/radius;
+                batch.hits.push_back({t->UniqueID,hex::epsilon::scale(peak,bp),false});
+            }
+            if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
+        }
+        if(rage) {
+            const int radius=RulesClass::Instance->DominatorCaptureRange+gCatalog->at("HX_E_MIND_10").power.rangeAdd;
+            std::vector<hex::Key> targets;
+            for(auto* t:TechnoClass::Array) if(usable(t) && epGround(t) && opponents(owner,t->Owner) &&
+               around(cast.cell,t->GetMapCoords(),radius) && !t->IsIronCurtained() && t->CanBePermaMindControlled())
+                targets.push_back(t->UniqueID);
+            for(auto key:targets) if(auto* t=findLive(key)) {
+                if(!t->SetOwningHouse(owner)) continue;
+                t->MindControlledByAUnit=true;
+                if(auto* fx=AnimTypeClass::Find("MINDANIMR")) {
+                    auto* anim=GameCreate<AnimClass>(fx,t->GetCenterCoords());
+                    anim->SetOwnerObject(t);t->MindControlRingAnim=anim;
+                }
+                epRage(t,false);
+            }
+        }
+        return cast.h;
+    }
+    return -1;
+}
+
+static void epPowers(int h,hex::Frame now) {
+    auto& seat=epsilonWorld.seats[h];
+    auto* owner=gHouses[h];
+    const auto& a=alliedSeats[h];
+    if(!a.has("HX_EP_LIBRA_05")) return;
+    for(int i=0;i<2;++i) {
+        auto* type=SuperWeaponTypeClass::Find(i?"HXOmegaStorm":"HXOmegaBlast");
+        if(!type) continue;
+        auto* sw=owner->Supers.GetItemOrDefault(type->ArrayIndex);
+        if(!sw) continue;
+        if(seat.libras.empty()) {
+            if(sw->IsPresent) sw->Lose();
+            continue;
+        }
+        if(!sw->IsPresent) {
+            if(!sw->Grant(true,false,false)) continue;
+            if(owner->IsCurrentPlayer()) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
+        }
+        hex::Frame ready=now+type->RechargeTime;
+        for(auto id:seat.libras) ready=std::min(ready,gUnitMods[id].epsilon.omega[i]);
+        int left=int(std::max<hex::Frame>(0,ready-now));
+        if(sw->IsReady!=(left==0)) {sw->SetCharge(left?0:100);sw->SetReadiness(!left);}
+        if(sw->RechargeTimer.GetTimeLeft()!=left) sw->RechargeTimer.Start(left);
+    }
+}
+static void epManifest(AircraftClass* plane,int h,EpsilonUnit& state) {
+    if(state.manifest || plane->Passengers.NumPassengers!=3) return;
+    auto* first=plane->Passengers.FirstPassenger;
+    auto model=epModel(first);
+    if(model!="HIJACKER" && model!="LIBRC") return;
+    const bool libra=model=="LIBRC";
+    auto* card=libra?"HX_EP_LIBRA_02":"HX_ES_HIJACK_01";
+    if(!alliedSeats[h].has(card)) return;
+    for(auto* p=first;p;p=static_cast<FootClass*>(p->NextObject)) if(epModel(p)!=model) return;
+    state.manifest=true;
+    const int extra=gCatalog->at(card).power.countAdd;
+    for(int i=0;i<extra;++i) {
+        auto* rider=static_cast<FootClass*>(first->GetTechnoType()->CreateObject(plane->Owner));
+        if(!rider) break;
+        rider->SetLocation(plane->GetCenterCoords());
+        if(first->Transporter==plane) rider->Transporter=plane;
+        plane->Passengers.AddPassenger(rider);
+    }
+    if(plane->NumParadropsLeft==3) plane->NumParadropsLeft=char(plane->Passengers.NumPassengers);
+    if(libra) for(auto* p=plane->Passengers.FirstPassenger;p;p=static_cast<FootClass*>(p->NextObject))
+        gUnitMods[p->UniqueID].epsilon.landing=true;
+}
+static void epWing(int h,hex::Key key) {
+    auto* target=findLive(key);
+    auto* type=AircraftTypeClass::Find("BLIGHT");
+    if(!type || !target || !opponents(gHouses[h],target->Owner)) return;
+    auto& map=MapClass::Instance;
+    const auto dest=target->GetMapCoords();
+    auto pos=map.PickCellOnEdge(Edge::North,dest,dest,SpeedType::Winged,false,MovementZone::Normal);
+    auto* cell=map.TryGetCellAt(pos);
+    if(!cell) return;
+    auto* wing=static_cast<AircraftClass*>(type->CreateObject(gHouses[h]));
+    if(!wing) return;
+    auto point=cell->GetCoordsWithBridge();point.Z+=type->FlightLevel;
+    if(!wing->Unlimbo(point,DirType::South)) {wing->UnInit();return;}
+    auto& m=gUnitMods[wing->UniqueID].epsilon;
+    m.wing=true;m.expire=gDriver->current().frame()+900;
+    wing->Ammo=ep("HX_E_STL_08").v1;
+    wing->SetTarget(target);wing->SetDestination(target,true);wing->QueueMission(Mission::Attack,false);
+}

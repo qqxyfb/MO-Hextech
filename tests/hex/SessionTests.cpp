@@ -5,6 +5,7 @@
 #include "hex/integration/AlliedRules.h"
 #include "hex/integration/SovietRules.h"
 #include "hex/integration/FoehnRules.h"
+#include "hex/integration/EpsilonRules.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
 #include "hex/core/CardSession.h"
@@ -186,10 +187,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==415);
+    CHECK(catalog.all().size()==539);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==143 && count[1]==132 && count[2]==140);
+    CHECK(count[0]==190 && count[1]==172 && count[2]==177);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -1224,7 +1225,43 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==319+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==319+124+foehn);
+    unsigned epCount=0;
+    for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
+        ++epCount;
+        CHECK(!c.deferred && net::enabled(c.effect));
+        auto packet=net::encode({0,1,Operation::Pick,7,4,1,{id}},&defs);
+        net::Sync peer{7,3,3};
+        CHECK(packet && peer.accept(1,*packet,HouseState{},&defs));
+        CHECK(peer.inbox.front().targets==std::vector<Id>{id});
+        CHECK(!peer.accept(1,*packet,HouseState{},&defs));
+    }
+    CHECK(epCount==124);
+    {
+        Match m;m.houses=2;m.sides={2,2};m.factions={"Epsilon","Epsilon"};
+        m.subfactions={"PsiCorps","ScorpionCell"};
+        const auto pool=subset({"HX_EP_TNK_01","HX_ES_TNK_01","HX_EH_TNK_01"});
+        Game left(m,pool),right(m,pool);
+        for(auto* g:{&left,&right}) {
+            g->step();g->open();
+            CHECK(!g->has("HX_ES_TNK_01") && !g->has("HX_EH_TNK_01"));
+            g->pick("HX_EP_TNK_01");
+            CHECK(g->session.query(0,Category::Vehicle,"LTNK").healthBP==11500);
+            CHECK(g->session.query(1,Category::Vehicle,"LTNK").healthBP==10000);
+        }
+        m.subfactions[0]="Headquaters";
+        Game guard(m,pool);initPick(guard,"HX_EH_TNK_01");
+        CHECK(guard.session.query(0,Category::Vehicle,"STNK").healthBP==12000);
+        m.subfactions[0]="ScorpionCell";
+        Game cell(m,pool);initPick(cell,"HX_ES_TNK_01");
+        CHECK(cell.session.query(0,Category::Vehicle,"QTNK").priceBP==8000);
+        epsilon::Shields shield;
+        for(int i=0;i<6;++i) shield.grant(epsilon::Hunt,10);
+        shield.grant(epsilon::Barrier,25,720);
+        CHECK(shield.total()==75 && !shield.absorb(20));
+        shield.expire(720);shield.expire(27000);
+        CHECK(shield.total()==50 && shield.absorb(55)==5);
+    }
     for(const char* id:{"HX_S_IRON_01","HX_S_NUK_04","HX_S_NUK_05","HX_S_NUK_06",
             "HX_S_NUK_07","HX_S_NUK_08","HX_S_APC_03","HX_USR_ANTI_01","HX_USR_VOLK_03",
             "HX_USR_HERO_02","HX_USR_HERO_03","HX_LC_MORA_02","HX_LC_MORA_03","HX_LC_MORA_04"}) {
@@ -1301,8 +1338,10 @@ void networkDraft() {
     CHECK(signature!=net::signature(m,defs.fingerprint(),"Russia|USA|AI"));
     net::Sync x{signature,3}, y{signature,3}, bad{signature^1u,3};
     CHECK(!bad.accept(0,x.greeting(),a.state()) && bad.mismatch);
-    net::Sync outdated{signature,3};
-    CHECK(!outdated.accept(0,{net::hello,5,signature,3},a.state()) && outdated.mismatch);
+    for(Key version:{5u,7u}) {
+        net::Sync outdated{signature,3};
+        CHECK(!outdated.accept(0,{net::hello,version,signature,3},a.state()) && outdated.mismatch);
+    }
     CHECK(!x.accept(2,x.greeting(),a.state()));
     auto early=net::encode({0,1,Operation::Buy,0,0,1});
     CHECK(early && !x.accept(0,*early,a.state()));
@@ -1312,6 +1351,8 @@ void networkDraft() {
         CHECK(x.ready()==(h==1));
     }
     CHECK(y.ready() && !net::encode({0,1,Operation::Gift}));
+    // Once the handshake is complete, late greetings must not invalidate it.
+    CHECK(!x.accept(1,{net::hello,7,signature,3},a.state()) && x.ready());
     CHECK(!net::encode({0,1,Operation::Pick,1,1,0,{"unavailable"}}));
     auto tick=[](Game& game,net::Sync& sync) {
         game.session.appendAiCommands(game.facts,sync.inbox);
@@ -1721,7 +1762,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==415);
+    CHECK(enabled==539);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -2139,6 +2180,7 @@ void standaloneSuite() {
         if(c.pool.rfind("Faction:",0)==0) m.factions={c.pool.substr(8)};
         if(c.pool.rfind("SubFaction:",0)==0) m.subfactions={c.pool.substr(11)};
         if(isFoehnPool(c)) m.factions={"Foehn"};
+        if(epsilon::card(c.id)) {m.factions={"Epsilon"};m.sides={2};}
         Game g(m,isolated);
         g.step(); g.open();
         const auto& first=g.state().offer.choices;
@@ -2170,7 +2212,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==307+extra);
+    CHECK(checked==307+124+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

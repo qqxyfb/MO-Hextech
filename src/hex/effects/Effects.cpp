@@ -54,12 +54,19 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     for (const auto& g : p.grants) {
         const auto& c = rules_->at(g.card);
         if (superseded(p, c)) continue;
+        if(model=="YAPLN" && c.id.rfind("HX_EP_HELI_",0)==0) {
+            if(c.id=="HX_EP_HELI_02") fireAdd+=c.base.v1;
+            else healthAdd+=c.base.v1;
+            continue;
+        }
         if (!c.target.matches(model, queryTraits)) continue;
         if(c.id=="HX_A_BLD_20") {
             if(model!="GACNST") healthAdd+=2500;
             if(category==Category::Defense) {mul(priceBP,8000);mul(timeBP,7500);}
         }
         const Params& pr = c.base;
+        if(c.id=="HX_EP_LIBRA_01" && model=="LIBRA") mul(priceBP,pr.v1);
+        if(c.id=="HX_EH_COLOSSUS_01" && model=="DEVOD") fireAdd+=pr.v1;
         mul(priceBP, c.priceBP); mul(timeBP, c.buildTimeBP); mul(powerBP, c.powerDrainBP);
         mul(cdBP, c.cooldownBP); mul(superCdBP, c.superCooldownBP); mul(incomeBP, c.incomeBP);
         healthAdd += c.healthBP - 10000;
@@ -529,6 +536,7 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
     const Grant* immortalGrant = grantOf(p, Effect::Immortal);
     if (immortalGrant && superseded(p, rules_->at(immortalGrant->card))) immortalGrant = nullptr;
     for (const auto& loss : facts.losses) {
+        int modelRefundBP=0;
         if (loss.paid > 0 && !loss.marchOnly) {
             DeathContext ctx;
             ctx.building = loss.building;
@@ -536,9 +544,10 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             ctx.victimModel = loss.type;
             ctx.victimCategory = loss.building ? Category::Building :
                 (loss.aircraft ? Category::Aircraft : loss.infantry ? Category::Infantry : Category::Vehicle);
-            const auto mods = death(House(-1), h, ctx);
-            if (mods.refundBP > 0) {
-                const int refund=int(int64_t(loss.paid)*mods.refundBP/10000);
+            modelRefundBP=death(House(-1), h, ctx).refundBP;
+            // The Mantis refund competes with Immortal on this same paid order.
+            if (modelRefundBP>0 && !(immortalGrant && loss.type=="QTNK")) {
+                const int refund=int(int64_t(loss.paid)*modelRefundBP/10000);
                 out.cashDelta[h]+=refund;
                 if(refund>0) out.cues.push_back({h,Effect::Loot,loss.x,loss.y,refund});
             }
@@ -557,7 +566,8 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
         if ((immortalGrant || mantisGrant) && !loss.aircraft && !loss.marchOnly) {
             if (immortalGrant) {
                 const Params& pr = paramsOf(p, *immortalGrant);
-                const int refund=int(int64_t(loss.paid)*pr.v1/10000);
+                const int bp=loss.type=="QTNK"?std::min(5000,std::max(pr.v1,modelRefundBP)):pr.v1;
+                const int refund=int(int64_t(loss.paid)*bp/10000);
                 out.cashDelta[h]+=refund;
                 if(refund>0) out.cues.push_back({h,Effect::Immortal,loss.x,loss.y,refund});
                 const int heal = int(int64_t(loss.maximumHealth) * pr.v2 / 10000);

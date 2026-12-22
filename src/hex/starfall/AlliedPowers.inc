@@ -262,6 +262,7 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     const std::string_view id=sw->Type->ID;
     auto& a=alliedSeats[cast.seat];
     const auto p=gDriver->current().queryPower(hex::House(cast.seat),sw->Type->ID);
+    epsilonPower(cast.seat,id,cast.cell,now);
     sovietPower(cast.seat,id,cast.cell,cast.existing,now,p.priceBP);
     const int full=id=="KnightfallSpecial"?4000:id=="AmericanParaDropSpecial"?1000:id=="BloodhoundsSpecial"?1500:
         id=="PaladinAidSpecial"?2600:id=="ZephyrBeaconSpecial"?500:
@@ -712,7 +713,7 @@ static void processPowers(hex::Frame now) {
     for(const auto& cast:casts) {
         for(auto* sw:gHouses[cast.seat]->Supers)
             if(sw && sw->Type && sw->Type->ArrayIndex==cast.index &&
-               (sw->IsPresent && !sw->IsReady)) {
+               ((sw->IsPresent && !sw->IsReady) || (!sw->IsPresent && std::string_view(sw->Type->ID).starts_with("HXOmega")))) {
                 log("power committed "+std::string(sw->Type->ID)+" seat="+std::to_string(cast.seat));
                 applyAlliedPower(cast,sw,now);break;
             }

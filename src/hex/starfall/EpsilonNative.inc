@@ -1,0 +1,180 @@
+// Bind the same additional definitions on all peers before the catalog handshake.
+static bool epsilonSpecial(const char* id,bool storm) {
+    auto* type=SuperWeaponTypeClass::Find(id);
+    if(!type) {
+        for(auto* h:gHouses) if(h->Supers.Count!=SuperWeaponTypeClass::Array.Count) return false;
+        auto* ini=GameCreate<CCINIClass>();
+        auto put=[&](const char* k,const char* v){ini->WriteString(id,k,v);};
+        put("Name",storm?"Omega Storm":"Omega Blast");
+        put("Type","GenericWarhead");put("Action","Custom");put("Cursor","Illusion");
+        put("SW.Warhead",storm?"DummyWH":"HXOmegaWH");put("SW.Damage",storm?"0":"5");
+        put("SidebarPCX",storm?"psysicon.pcx":"psybicon.pcx");
+        put("SW.Designators","LIBRA");put("IsPowered","no");put("ShowTimer","no");
+        put("DisableableFromShell","no");put("SW.FireIntoShroud","no");
+        put("RechargeTime",storm?"5":".5");put("Range",storm?"0":"3.5");
+        put("SW.CreateRadarEvent","no");put("SW.AITargeting","Offensive");
+        if(!storm) {put("SW.Animation","OMGARING2");put("SW.Sound","YuriDeploy");}
+        using Make=SuperWeaponTypeClass* (__thiscall*)(void*,const char*);
+        type=reinterpret_cast<Make>(0x6CE5B0)(YRMemory::AllocateChecked(sizeof(SuperWeaponTypeClass)),id);
+        bool ok=type->LoadFromINI(ini);
+        GameDelete(ini);
+        if(!ok) return false;
+    }
+    type->UIName=storm?L"终极风暴":L"终结冲击";
+    for(auto* h:HouseClass::Array) if(h && h->Supers.Count==type->ArrayIndex) {
+        using Make=SuperClass* (__thiscall*)(void*,SuperWeaponTypeClass*,HouseClass*);
+        auto* power=reinterpret_cast<Make>(0x6CAF90)(YRMemory::AllocateChecked(sizeof(SuperClass)),type,h);
+        if(h->Supers.Count==type->ArrayIndex) h->Supers.AddItem(power);
+    }
+    for(auto* h:gHouses) if(!h->Supers.GetItemOrDefault(type->ArrayIndex)) return false;
+    return true;
+}
+
+// Scope changes to the native instance update. Restore even if the object was
+// removed by the update. The type lives until scenario teardown.
+template<class T> struct EpsilonUpdate {
+    using Update=void(__thiscall*)(T*);
+    static inline Update previous=nullptr;
+    static void __fastcall update(T* u,void*) {
+        if(gState!=State::Active || !epsilonWorld.active || !u->Type || !u->Owner) return previous(u);
+        auto* t=u->Type;
+        const std::string_view id=t->ID;
+        const auto& a=alliedFor(u->Owner);
+        if constexpr(std::is_same_v<T,UnitClass>) {
+            if(id=="HEPH" && a.has("HX_EH_HADES_01")) {
+                // E24's stage thresholds are only read during this unit's update.
+                const int stages=t->WeaponStages,count=t->WeaponCount,up=t->RateUp,down=t->RateDown;
+                int normal[6],elite[6];
+                for(int i=0;i<6;++i) {
+                    normal[i]=t->WeaponStage[i];elite[i]=t->EliteStage[i];
+                    t->WeaponStage[i]=t->EliteStage[i]=i+1;
+                }
+                t->WeaponStages=6;t->WeaponCount=12;t->RateUp=t->RateDown=1;
+                previous(u);
+                t->WeaponStages=stages;t->WeaponCount=count;t->RateUp=up;t->RateDown=down;
+                for(int i=0;i<6;++i) {t->WeaponStage[i]=normal[i];t->EliteStage[i]=elite[i];}
+                return;
+            }
+            if((id=="YMIN" || id=="YMON") && a.has("HX_E_STL_05")) {
+                const int before=t->Storage;
+                t->Storage=hex::epsilon::scale(before,ep("HX_E_STL_05").v1);
+                previous(u);t->Storage=before;return;
+            }
+        } else if constexpr(std::is_same_v<T,AircraftClass>) {
+            if((id=="BLIGHT" && a.has("HX_E_STL_06")) || (id=="YAPLN" && a.has("HX_EP_HELI_03"))) {
+                const int before=t->Ammo;
+                t->Ammo=id=="BLIGHT"?ep("HX_E_STL_06").v1:before*ep("HX_EP_HELI_03").v2;
+                previous(u);t->Ammo=before;return;
+            }
+        } else if constexpr(std::is_same_v<T,BuildingClass>) {
+            if(id=="YAMPSI" && a.has("HX_E_MIND_02")) {
+                const int before=t->PsychicDetectionRadius;
+                const bool powered=t->Powered;
+                t->PsychicDetectionRadius=ep("HX_E_MIND_02").v1;t->Powered=false;
+                previous(u);t->Powered=powered;t->PsychicDetectionRadius=before;return;
+            }
+        }
+        previous(u);
+    }
+    static bool install() {
+        if(previous) return true;
+        // AbstractClass::Update is slot 23 of the primary YRpp x86 vtable.
+        auto* slot=reinterpret_cast<Update*>(T::AbsVTable+23*sizeof(Update));
+        DWORD protection;
+        if(!VirtualProtect(slot,sizeof(Update),PAGE_READWRITE,&protection)) return false;
+        previous=*slot;
+        *slot=reinterpret_cast<Update>(&update);
+        VirtualProtect(slot,sizeof(Update),protection,&protection);
+        return true;
+    }
+};
+
+static void prepareEpsilon(std::set<hex::Id>& failed) {
+    bool found=false;
+    for(const auto& [id,c]:gCatalog->all()) if(hex::epsilon::card(id) && !c.deferred) {
+        found=true;
+        for(const auto& model:c.target.models) if(!TechnoTypeClass::Find(model.c_str())) failed.insert(id);
+        for(const auto& name:c.powerIds) if(!SuperWeaponTypeClass::Find(name.c_str())) failed.insert(id);
+        for(const auto& model:c.completePassengers) if(!InfantryTypeClass::Find(model.c_str())) failed.insert(id);
+    }
+    if(!found) return;
+    if(!EpsilonUpdate<UnitClass>::install()) {failed.insert("HX_E_STL_05");failed.insert("HX_EH_HADES_01");}
+    if(!EpsilonUpdate<AircraftClass>::install()) {
+        failed.insert("HX_E_STL_06");failed.insert("HX_EP_HELI_03");
+    }
+    if(!EpsilonUpdate<BuildingClass>::install()) failed.insert("HX_E_MIND_02");
+    auto requireWarheads=[&](const char* card,std::initializer_list<const char*> list) {
+        for(auto* name:list) if(!WarheadTypeClass::Find(name)) {failed.insert(card);break;}
+    };
+    requireWarheads("HX_E_MIND_03",{"PsiPulse"});
+    requireWarheads("HX_E_MIND_06",{"PsiPulse"});
+    requireWarheads("HX_E_MIND_08",{"RageInductorWH"});
+    for(auto* id:{"HX_E_MIND_09","HX_E_MIND_10","HX_E_MIND_11"}) requireWarheads(id,{"DominatorWH"});
+    requireWarheads("HX_E_GENE_03",{"GeneticGasWH","GeneburstWH"});
+    requireWarheads("HX_E_GENE_10",{"VirusGas","Gas","SpiderBombWH"});
+    requireWarheads("HX_E_TOX_02",{"VirusWH","VirusWHE"});
+    requireWarheads("HX_E_STL_01",{"IllusionWH"});
+    for(auto* id:{"HX_E_STL_02","HX_E_STL_03"}) requireWarheads(id,{"StealthGeneratorWH","StealthHazequadWH"});
+    requireWarheads("HX_E_BLD_02",{"RegenWH","WonderWH"});
+    requireWarheads("HX_EP_FIELD_01",{"MagnetShiftWH","MagnetShift2WH"});
+    requireWarheads("HX_EP_GRAV_02",{"RepulsorWH"});
+    requireWarheads("HX_ES_BURA_03",{"PlagueWH","SpiderBombWH"});
+    requireWarheads("HX_ES_SERUM_01",{"Gas","VirusGas"});
+    requireWarheads("HX_EH_BARRIER_01",{"KineticBarrierWH"});
+    requireWarheads("HX_EH_LARIN_03",{"GeneburstWH"});
+    if(!InfantryTypeClass::Find("KAOS"))
+        for(auto* id:{"HX_E_TOX_03","HX_ES_BURA_03","HX_ES_FAKE_01","HX_ES_TYR_03"}) failed.insert(id);
+    if(!InfantryTypeClass::Find("BRUTE")) failed.insert("HX_EH_COLOSSUS_04");
+    if(!AircraftTypeClass::Find("YAPLN"))
+        for(auto* id:{"HX_EP_HELI_01","HX_EP_HELI_02","HX_EP_HELI_03"}) failed.insert(id);
+    if(!WarheadTypeClass::Find("DummyWH")) {
+        failed.insert("HX_E_MIND_11");failed.insert("HX_EP_FIELD_01");failed.insert("HX_EP_LIBRA_05");
+    }
+    if(!AnimTypeClass::Find("REGEN") || !WarheadTypeClass::Find("RegenHealWH")) failed.insert("HX_E_GENE_09");
+    if(!WeaponTypeClass::Find("PsiWave")) {failed.insert("HX_E_MIND_03");failed.insert("HX_E_MIND_06");}
+    if(!InfantryTypeClass::Find("LIBRA") || !InfantryTypeClass::Find("LIBRC")) {
+        failed.insert("HX_EP_LIBRA_02");failed.insert("HX_EP_LIBRA_03");failed.insert("HX_EP_LIBRA_04");
+    }
+    if(!InfantryTypeClass::Find("HIJACKER")) failed.insert("HX_ES_HIJACK_01");
+    if(!AnimTypeClass::Find("IRKLSHLD")) failed.insert("HX_EH_ILK_01");
+    if(sovietEnabled("HX_EP_LIBRA_05") &&
+       (!sovietDefinition<WarheadTypeClass>("HXOmegaWH",{
+           {"Verses","1000%,1000%,1000%,1%,1%,1%,0%,0%,0%,1%,0%"},{"CellSpread","3.5"},
+           {"EMP.Duration","240"},{"EMP.Cap","240"},{"EMP.Sparkles","EMP_FX01"},{"Rocker","yes"},
+           {"InfDeath","6"},{"PsychicDamage","yes"},{"Ripple.Radius","20"},{"AffectsAllies","no"},
+           {"Versus.sieg","1%"},{"Versus.tany","0%"},{"Versus.armory","1%"},{"Versus.defense","1%"}}) ||
+        !AnimTypeClass::Find("LIBRALIGHT2") || !epsilonSpecial("HXOmegaBlast",false) ||
+        !epsilonSpecial("HXOmegaStorm",true))) failed.insert("HX_EP_LIBRA_05");
+    if(sovietEnabled("HX_E_MIND_11") && !sovietDefinition<WarheadTypeClass>("HXShockWH",{
+        {"Verses","100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%"},
+        {"CellSpread","0"},
+        {"PercentAtMax",".02"},{"PsychicDamage","yes"},{"InfDeath","6"},{"Ripple.Radius","300"},
+        {"AffectsAllies","no"},{"Particle","PromeLightSys"}})) failed.insert("HX_E_MIND_11");
+    if(sovietEnabled("HX_E_GENE_11") && !sovietDefinition<WarheadTypeClass>("HXPsiDeath",{
+        {"Verses","105%,105%,95%,100%,100%,100%,50%,50%,50%,50%,50%"},{"CellSpread","2.5"},
+        {"Rocker","yes"},{"AffectsAllies","no"},{"Ripple.Radius","90"},{"AnimList","RESRING2"},
+        {"Wood","yes"},{"InfDeath","6"}})) failed.insert("HX_E_GENE_11");
+    if(sovietEnabled("HX_EH_LARIN_03")) {
+        // Preserve the beam and reports. Only the killing warhead loses InfDeath=9.
+        auto* wh=sovietDefinition<WarheadTypeClass>("HXAssnWH",{
+            {"Verses","200%,190%,180%,90%,80%,70%,85%,80%,70%,200%,100%"},
+            {"AnimList","RAHNEXP"},{"CellSpread",".3"},{"PercentAtMax",".3"},
+            {"AffectsAllies","no"},{"InfDeath","1"}});
+        for(bool elite:{false,true}) {
+            auto* src=WeaponTypeClass::Find(elite?"MutationRailgunE":"MutationRailgun");
+            auto* dst=WeaponTypeClass::FindOrAllocate(elite?"HXAssnE":"HXAssn");
+            if(!src || !dst || !wh) {failed.insert("HX_EH_LARIN_03");break;}
+            dst->Warhead=wh;dst->Damage=src->Damage;dst->Range=src->Range;
+            dst->ROF=src->ROF;dst->Projectile=src->Projectile;dst->Speed=src->Speed;
+            dst->AmbientDamage=src->AmbientDamage;dst->IsRailgun=src->IsRailgun;
+            dst->IsLaser=src->IsLaser;dst->LaserDuration=src->LaserDuration;
+            dst->LaserInnerColor=src->LaserInnerColor;dst->LaserOuterColor=src->LaserOuterColor;
+            dst->LaserOuterSpread=src->LaserOuterSpread;dst->AttachedParticleSystem=src->AttachedParticleSystem;
+            if(!dst->Report.Count) for(auto sound:src->Report) dst->Report.AddItem(sound);
+            if(!dst->Anim.Count) for(auto anim:src->Anim) dst->Anim.AddItem(anim);
+        }
+    }
+    if(!UnitTypeClass::Find("HEPH") || !WeaponTypeClass::Find("Megalaser") ||
+       !WeaponTypeClass::Find("MegalaserAA")) failed.insert("HX_EH_HADES_01");
+    Research::Detail::installBuildLimitChecks();
+}

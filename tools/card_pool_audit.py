@@ -191,7 +191,7 @@ for group in FACTIONS:
         floor = len(base) - worst
         if main == 'E':
             if first < 4 or floor < 4:
-                print('WARN epsilon draft capacity', sub, 'first', first, 'fourth-floor', floor)
+                print('WARN epsilon capacity', sub, 'first', first, 'fourth-floor', floor)
             require(first >= 1 and floor >= 1, sub)
         else:
             require(first >= 4 and floor >= 4, sub)

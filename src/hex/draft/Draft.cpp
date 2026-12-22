@@ -1,5 +1,6 @@
 #include "hex/core/CardSession.h"
 #include <algorithm>
+#include "hex/integration/EpsilonRules.h"
 #include <stdexcept>
 
 namespace hex {
@@ -63,6 +64,7 @@ bool CardSession::modeAllowed(Effect e) const {
 bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     if (c.pool=="Universal") return true;
     if (c.pool.rfind("Faction:",0)==0) {
+        if (c.pool=="Faction:Epsilon" && p.side>=0 && p.side!=2) return false;
         if (c.pool=="Faction:Foehn" && p.side>=0 && p.side!=3) return false;
         if (c.pool=="Faction:Soviet" && p.side>=0 && p.side!=1) return false;
         if (c.pool=="Faction:Allied" && p.side>=0 && p.side!=0) return false;
@@ -71,6 +73,7 @@ bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
     if (c.pool.rfind("SubFaction:",0)==0) {
         if (p.subfaction.empty() || c.pool.substr(11)!=p.subfaction) return false;
         // Older recordings can omit the side, but contradictory seat data cannot unlock a pool.
+        if(epsilon::country(p.subfaction)) return (p.side<0 || p.side==2) && p.faction=="Epsilon";
         if(p.subfaction=="Guild1" || p.subfaction=="Guild2" || p.subfaction=="Guild3")
             return (p.side<0 || p.side==3) && p.faction=="Foehn";
         if (p.subfaction=="USSR" || p.subfaction=="Chinese" || p.subfaction=="Latin")
