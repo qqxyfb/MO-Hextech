@@ -35,6 +35,10 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
             amount=scale(amount,ep("HX_E_TOX_01").v1);
     }
     auto reduce=[&](int percent){amount=scale(amount,(100-percent)*100);};
+    if(victim=="LIBRA" && !v.clone && v.stormEnd>now) {
+        const int cut=ep("HX_EP_LIBRA_05").v4;
+        reduce(cut>0?cut:80);
+    }
     if(def.has("HX_EP_CTRL_01")) {
         const auto& p=ep("HX_EP_CTRL_01");
         if(to->MindControlledBy && controller(epModel(to->MindControlledBy))) reduce(p.v1);
@@ -159,6 +163,7 @@ static void epsilonShot(TechnoClass* u,BulletClass* b,std::string_view id,std::s
 }
 static void epsilonFired(TechnoClass* u,std::string_view id,const AlliedSeat& a,EpsilonUnit& m) {
     const auto now=gDriver->current().frame();
+    if(id=="KAOS") m.blast=true;
     if(id=="LTNK") {
         if(m.volley && u->Ammo>0) u->RearmTimer.Start(std::max(1,ep("HX_EP_TNK_03").v3/3));
         if(u->Ammo==0) {
@@ -175,6 +180,7 @@ static void epsilonFired(TechnoClass* u,std::string_view id,const AlliedSeat& a,
     if(id=="BLIGHT" && m.wing && u->Ammo<=0) m.expire=now+45;
 }
 
+static std::set<hex::Key> crossfireBullets;
 static void epsilonImpact(BulletClass* b,const CoordStruct& point) {
     auto* u=b->Owner;
     if(!u || !u->Owner || !b->WH || erasedSource(u)) return;
@@ -228,17 +234,41 @@ static void epsilonImpact(BulletClass* b,const CoordStruct& point) {
         std::erase_if(zones,[&](auto& z){return z.kind==EpsilonWorld::Vortex && z.h==h && z.excluded==target->UniqueID;});
         zones.push_back({EpsilonWorld::Vortex,h,center,now+ep("HX_EP_MAG_03").v4,target->UniqueID});
     }
-    if(hex::epsilon::tower(id) && a.has("HX_E_DEF_03")) {
+    if(hex::epsilon::tower(id) && a.has("HX_E_DEF_03") && !crossfireBullets.count(b->UniqueID)) {
         for(auto* other:u->Owner->Buildings) {
             if(other==u || !operational(other) || other->Deactivated || !other->IsPowerOnline() ||
                !hex::epsilon::tower(epModel(other)) || !target->IsClearlyVisibleTo(other->Owner)) continue;
-            const int slot=other->SelectWeapon(target);
-            if(slot<0 || !other->IsCloseEnough(target,slot)) continue;
+            int slot=other->SelectWeapon(target);
+            if(slot<0 || slot>=2) slot=0;
+            if(!other->IsCloseEnough(target,slot)) continue;
             auto* mount=other->GetWeapon(slot);
             auto* gun=mount?mount->WeaponType:nullptr;
             if(!gun || !gun->Warhead || !gun->Projectile || (target->IsInAir()?!gun->Projectile->AA:!gun->Projectile->AG)) continue;
-            secondaryHits.push_back({h,other->UniqueID,gun->Warhead->ID,
-                {{target->UniqueID,int(gun->Damage*other->FirepowerMultiplier*ep("HX_E_DEF_03").v1/100),false}}});
+            const auto fireError=other->GetFireError(target,slot,false);
+            if(fireError!=FireError::OK && fireError!=FireError::FACING &&
+               fireError!=FireError::ROTATING && fireError!=FireError::REARM) continue;
+            // Deliver a visible native shot at 70% weapon damage: muzzle anim, report, beam,
+            // and native bullet detonation for warhead Verses/AnimList. Guard recursion by ID.
+            const auto origin=other->GetCenterCoords();
+            const auto dest=target->GetCenterCoords();
+            for(auto* anim:gun->Anim) if(anim) GameCreate<AnimClass>(anim,origin);
+            for(auto snd:gun->Report) if(snd>=0 && snd<VocClass::Array.Count) {VocClass::PlayAt(snd,origin);break;}
+            if(gun->IsLaser) {
+                const bool houseColor=gun->IsHouseColor;
+                const auto color=houseColor?other->Owner->LaserColor:gun->LaserInnerColor;
+                if(auto* laser=GameCreate<LaserDrawClass>(origin,dest,color,gun->LaserOuterColor,
+                    gun->LaserOuterSpread,gun->LaserDuration)) laser->IsHouseColor=houseColor;
+            }
+            const int dmg=std::max(1,int(gun->Damage*other->FirepowerMultiplier*ep("HX_E_DEF_03").v1/100));
+            if(auto* shot=gun->Projectile->CreateBullet(target,other,dmg,gun->Warhead,gun->Speed,gun->Bright)) {
+                shot->SetWeaponType(gun);
+                shot->SetLocation(origin);
+                const auto shotId=shot->UniqueID;
+                crossfireBullets.insert(shotId);
+                shot->Detonate(dest);
+                crossfireBullets.erase(shotId);
+                shot->UnInit();
+            }
             break;
         }
     }
@@ -322,7 +352,9 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
                 t->OriginallyOwnedByHouse && t->OriginallyOwnedByHouse!=v->Owner)))
             restore(t,t->OriginallyOwnedByHouse);
     }
-    if(id=="KAOS" && state.blast && !state.larva && d.has("HX_E_TOX_06"))
+    if(id=="KAOS" && !state.larva && d.has("HX_E_TOX_06") &&
+       (state.blast || (state.lastWarhead=="SpiderBombWH" && state.lastDamage==now &&
+                        (killer==v || (!killer && state.cause==seat)))))
         for(int i=0;i<ep("HX_E_TOX_06").v1;++i) epsilonWorld.spawns.push_back({seat,cell,ep("HX_E_TOX_06").v2,true});
     if(id=="SCAV" && d.has("HX_ES_TYR_03")) epsilonWorld.spawns.push_back({seat,cell,0});
     if((killer || (state.lastDamage==now && state.cause>=0 && opponents(gHouses[state.cause],v->Owner))) && (id=="YACXST" || id=="YATXCH" || id=="YAPPXT") && d.has("HX_ES_FAKE_01"))
@@ -343,7 +375,7 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
     if(k=="UNDER" && a.has("HX_ES_MORA_04")) epHeal(killer,ep("HX_ES_MORA_04").v2);
     if(k=="ASSN" && inf && a.has("HX_EH_LARIN_03") && wh=="HXAssnWH")
         epBlast(h,cell,source,"GeneburstWH",200);
-    if(k=="DEVO" && inf && a.has("HX_EH_COLOSSUS_04")) epsilonWorld.brutes.emplace_back(h,cell);
+    // HX_EH_COLOSSUS_04 converts killed infantry through native InfDeath=9 on the mounted weapon.
     if(epBeast(k) && wh!="GeneburstWH" && wh!="SpiderBombWH" && wh!="HXPsiDeath") {
         if(inf && a.has("HX_E_GENE_01")) epHeal(killer,ep("HX_E_GENE_01").v1);
         if(inf && a.has("HX_E_GENE_03")) epBlast(h,cell,source,"GeneburstWH",20);

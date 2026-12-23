@@ -1059,32 +1059,51 @@ DEFINE_HOOK(0x5F53CD,SF_ImmuneFlag,6) { // common damage check: victim in ESI
 DEFINE_HOOK(0x46921F,SF_MindImmuneBullet,6) {
     auto bullet=R->ESI<BulletClass*>();
     auto target=bullet?bullet->Target:nullptr;
-    if(target && (target->AbstractFlags&AbstractFlags::Techno)!=AbstractFlags::None &&
-       (UnitMount::mounted(target) || mindImmuneUnits.contains(static_cast<TechnoClass*>(target)->UniqueID))) return 0x469AA4;
+    // Force-firing ground can leave a non-Techno or expired cell as the bullet
+    // target. Native CaptureUnit must never receive that object.
+    if(!target || (target->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None) return 0x469AA4;
+    if(UnitMount::mounted(target) || mindImmuneUnits.contains(static_cast<TechnoClass*>(target)->UniqueID)) return 0x469AA4;
     return 0;
 }
-// The engine and Phobos both expose capture eligibility through this entry.
+// Both __thiscall entries take one pointer argument. Their prologues have
+// not run yet. Keep AL and return directly, without changing Syringe's ESP.
+// The original ret at 0x471D39 is inside the live 0x471D35 jump.
+static __declspec(naked) void captureEntryReturn() {
+    __asm { ret 4 }
+}
+static DWORD captureDecision(REGISTERS* R,bool allow) {
+    R->AL(allow?1:0);
+    return reinterpret_cast<DWORD>(&captureEntryReturn);
+}
+static bool blockedCaptureTarget(TechnoClass* target) {
+    return !target || (target->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None ||
+        UnitMount::mounted(target) || mindImmuneUnits.contains(target->UniqueID);
+}
 DEFINE_HOOK(0x471C90,SF_MindImmuneCanCapture,6) {
-    auto target=R->Stack<TechnoClass*>(4);
-    if(target && (UnitMount::mounted(target) || mindImmuneUnits.contains(target->UniqueID))) {R->AL(0);return 0x471D39;}
+    auto* target=R->Stack<TechnoClass*>(4);
+    if(blockedCaptureTarget(target)) return captureDecision(R,false);
+    if(HexRuntime::mindControlCanCapture(R->ECX<CaptureManagerClass*>(),target,R->ESP()))
+        return captureDecision(R,true);
     return 0;
 }
 DEFINE_HOOK(0x471D40,SF_MindImmuneCapture,7) {
-    auto target=R->Stack<TechnoClass*>(4);
-    if(target && (UnitMount::mounted(target) || mindImmuneUnits.contains(target->UniqueID))) {R->AL(0);return 0x471D5A;}
+    if(blockedCaptureTarget(R->Stack<TechnoClass*>(4))) return captureDecision(R,false);
     return 0;
 }
-// Epsilon cards can raise MaxControlNodes above the native single target.
-// Allow a manual order at full capacity; automatic acquisition still checks
-// CannotControlAnyMore and therefore stays capped.
-DEFINE_HOOK(0x471D19, SF_EpsilonMindControlReplaceCheck, 5) {
-    auto* mgr=R->EBX<CaptureManagerClass*>();
-    auto* owner=mgr?mgr->Owner:nullptr;
-    if(mgr && !mgr->InfiniteMindControl && mgr->MaxControlNodes>1 &&
-       mgr->ControlNodes.Count>=mgr->MaxControlNodes && owner && owner->Owner &&
-       owner->Owner->Type && owner->Owner->Type->SideIndex==2) return 0x471D1E;
+// Paired exits of CanCapture (both native and Ares only return here). Restore
+// the temporary capacity boost made in SF_MindImmuneCanCapture. Each hook must
+// cover the complete seven-byte epilogue, including pop ebx and ret $4.
+// The entry trampoline saved EBX and ESI, so the original ESP is eight bytes up.
+DEFINE_HOOK(0x471D2E, SF_MindControlRestoreCapAllow, 7) {
+    HexRuntime::mindControlRestoreCapacity(R->ESP()+8);
     return 0;
 }
+DEFINE_HOOK(0x471D35, SF_MindControlRestoreCapDeny, 7) {
+    HexRuntime::mindControlRestoreCapacity(R->ESP()+8);
+    return 0;
+}
+// CaptureUnit releases all nodes natively only when MaxControlNodes==1. With a
+// raised capacity (MultiTargetAdd), release only the oldest node on manual replacement.
 DEFINE_HOOK(0x471D81, SF_EpsilonMindControlReplaceOldest, 6) {
     auto* mgr=R->EBX<CaptureManagerClass*>();
     auto* owner=mgr?mgr->Owner:nullptr;
@@ -1097,15 +1116,18 @@ DEFINE_HOOK(0x471D81, SF_EpsilonMindControlReplaceOldest, 6) {
     }
     return 0;
 }
-// The native MindControl pip scale takes its total from the weapon Damage
-// field. Use the per-instance capacity instead so card upgrades are visible.
+// DrawPipScalePips reads its loop total from [esp+0x14] (stored at 0x70A0AB);
+// EBX is reused as the drawing x offset after 0x70A0B5. Update both slots.
 DEFINE_HOOK(0x70A0B5, SF_EpsilonMindControlPips, 7) {
     auto* unit=R->EBP<TechnoClass*>();
     auto* type=R->EAX<TechnoTypeClass*>();
     if(type && static_cast<unsigned>(type->PipScale)==5 && unit && unit->CaptureManager) {
         auto& mgr=*unit->CaptureManager;
-        if(!mgr.InfiniteMindControl && mgr.MaxControlNodes>R->EBX<int>())
+        if(unit->Owner && unit->Owner->Type && unit->Owner->Type->SideIndex==2 &&
+           !mgr.InfiniteMindControl && mgr.MaxControlNodes>0) {
             R->EBX(mgr.MaxControlNodes);
+            R->Stack<int>(0x14,mgr.MaxControlNodes);
+        }
     }
     return 0;
 }

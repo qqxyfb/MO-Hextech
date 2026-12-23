@@ -1887,6 +1887,7 @@ void activateScenario() {
     eagleReloads.clear(); arrivals.clear(); erasedVisuals.clear(); freezeLight={}; tanyaCharges.clear();
     erasedUnits.clear(); secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
+    mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
     pendingAllied.clear(); recalls.clear(); alliedSeats={};
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
@@ -2067,11 +2068,6 @@ bool receiveDraft(void* ptr) {
                 }
                 if(power && power->Type && std::string_view(power->Type->ID)=="ZephyrBeaconSpecial" &&
                    alliedSeats[seat].has("HX_FC_V1P_11")) watchZephyr(seat,place.Location);
-                if(power && power->Type && (std::string_view(power->Type->ID)=="HXOmegaBlast" ||
-                   std::string_view(power->Type->ID)=="HXOmegaStorm")) {
-                    alliedPower(power,&place.Location);
-                    return true;
-                }
                 alliedPower(power,&place.Location);
             }
             break;
@@ -2334,11 +2330,19 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
        cardLicense(seat,t)) {
         auto* house=gHouses[seat];
         int owned=0,queued=0;
-        if(t->BuildLimit>0 && t->BuildLimit<INT_MAX) {
-            for(auto* u:TechnoClass::Array)
-                if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo) ++owned;
+        const int limit=buildLimit(house,t,t->BuildLimit);
+        if(limit>0 && limit<INT_MAX) {
+            // Transported or absorbed Yuri still occupies his slot. A factory's
+            // unplaced object has neither flag and is counted by CountTotal below.
+            const bool yuri=model=="YURIX";
+            for(auto* u:TechnoClass::Array) {
+                if(!u || u->Owner!=house || !u->IsAlive || u->GetTechnoType()!=t) continue;
+                if(!u->InLimbo || (yuri && (u->Transporter || u->Absorbed))) ++owned;
+            }
             for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
-            if(owned+(processing?0:queued)>=buildLimit(house,t,t->BuildLimit)) return -1;
+            // Count factory queue as well so rapid clicks cannot queue several
+            // limit-1 heroes before the first one leaves the production factory.
+            if(owned+queued>=limit) return -1;
         }
         return 1;
     }
@@ -2554,7 +2558,12 @@ int buildLimit(const void* owner,void* ptr,int base) {
     if(gDriver && gCatalog) {
         const int bonus=gDriver->current().buildLimitBonus(hex::House(seat),type->ID,
             hex::productTraits(categoryOf(type),productTags(seat,type)));
-        if(bonus>0 && base>=0 && base<INT_MAX-bonus) base+=bonus;
+        if(bonus>0) {
+            if(base>0 && base<INT_MAX-bonus) base+=bonus;
+            // Native unlimited units load BuildLimit as INT_MAX; a positive
+            // BuildLimitAdd on license-unlocked models sets their build cap (YURIX=1).
+            else if(base==INT_MAX && hex::epsilon::license(model)) base=bonus;
+        }
     }
     if(gBehemothBonus[seat] && (hex::runtime::epic(type->ID) || hex::runtime::hero(type->ID))
        && base>0 && base<INT_MAX-gBehemothBonus[seat])
@@ -2565,6 +2574,67 @@ int buildLimit(const void* owner,void* ptr,int base) {
            b->Factory==AbstractType::AircraftType || b->Helipad) return 1;
     }
     return base;
+}
+
+// Ares owns CanCapture from 0x471C96 onward and returns directly to 0x471D2E/0x471D35,
+// so inner hooks at 0x471D19 never run. Boost MaxControlNodes only for the duration
+// of that call and restore it from both exits, preserving every native/Ares check.
+namespace {
+struct CaptureCapacity {
+    CaptureManagerClass* manager;
+    int original;
+    unsigned entryStack;
+};
+std::vector<CaptureCapacity> gMindControlCapSaved;
+bool epCyborgArmorOf(TechnoTypeClass* type) {
+    if(!type) return false;
+    auto* cybo=InfantryTypeClass::Find("CYBO");
+    return cybo && type->Armor==cybo->Armor;
+}
+}
+
+int mindControlCanCapture(void* mgrPtr,void* targetPtr,unsigned entryStack) {
+    auto* mgr=static_cast<CaptureManagerClass*>(mgrPtr);
+    auto* target=static_cast<TechnoClass*>(targetPtr);
+    if(gState!=State::Active || !gDriver || !gCatalog || !mgr || !target || !mgr->Owner) return 0;
+    if((target->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None) return 0;
+    auto* owner=mgr->Owner->Owner;
+    if(!owner) return 0;
+    if(gMindControlCapSaved.size()>=64) return 0;
+    if(epModel(mgr->Owner)=="YURIX" && alliedFor(owner).has("HX_EP_YURI_01")) {
+        const bool building=target->WhatAmI()==AbstractType::Building;
+        const bool cyborg=target->WhatAmI()==AbstractType::Infantry && epCyborgArmorOf(target->GetTechnoType());
+        if(building || cyborg) {
+            auto* type=target->GetTechnoType();
+            bool wall=false;
+            if(building && static_cast<BuildingClass*>(target)->Type)
+                wall=static_cast<BuildingClass*>(target)->Type->Wall;
+            if(!type || wall || type->ImmuneToPsionics || !target->IsAlive ||
+               target==mgr->Owner || !target->Owner || target->Owner==owner ||
+               owner->IsAlliedWith(target->Owner) || target->IsMindControlled() || target->MindControlledByHouse)
+                return 0;
+            return 1;
+        }
+    }
+    if(!mgr->InfiniteMindControl && mgr->MaxControlNodes>1 &&
+       mgr->ControlNodes.Count>=mgr->MaxControlNodes && owner->Type && owner->Type->SideIndex==2) {
+        gMindControlCapSaved.push_back({mgr,mgr->MaxControlNodes,entryStack});
+        mgr->MaxControlNodes=mgr->ControlNodes.Count+1;
+    }
+    return 0;
+}
+
+void mindControlRestoreCapacity(unsigned entryStack) {
+    // A nested eligibility query that did not change capacity must not pop
+    // a surrounding query's saved limit.
+    if(gMindControlCapSaved.empty() || gMindControlCapSaved.back().entryStack!=entryStack) return;
+    const auto saved=gMindControlCapSaved.back();
+    gMindControlCapSaved.pop_back();
+    saved.manager->MaxControlNodes=saved.original;
+}
+
+void mindControlResetCapacity() {
+    gMindControlCapSaved.clear();
 }
 bool ammoActive() {
     if(gState!=State::Active) return false;
@@ -2936,10 +3006,28 @@ void* alliedMount(void* ptr,int slot) {
     const std::string_view id=type->ID;
     if(id=="HEPH" && a.has("HX_EH_HADES_01")) {
         const bool elite=u->Veterancy.IsElite();
+        auto* gun=WeaponTypeClass::Find(slot%2?(elite?"MegalaserAAE":"MegalaserAA"):(elite?"MegalaserE":"Megalaser"));
+        if(!gun || !gun->Projectile) return nullptr;
         auto& mount=gUnitMods[u->UniqueID].epsilon.mounts[slot%2];
         mount=type->GetWeapon(slot,elite);
-        mount.WeaponType=elite?WeaponTypeClass::Find(slot%2?"MegalaserAAE":"MegalaserE"):nullptr;
-        if(!mount.WeaponType) mount.WeaponType=WeaponTypeClass::Find(slot%2?"MegalaserAA":"Megalaser");
+        mount.WeaponType=gun;
+        return &mount;
+    }
+    if(id=="YURIX" && slot==0 && a.has("HX_EP_YURI_01")) {
+        auto* gun=WeaponTypeClass::Find("HXSuperMindControlYurix");
+        if(!gun || !gun->Projectile || !gun->Warhead || !gun->Warhead->MindControl) return nullptr;
+        auto& mount=gUnitMods[u->UniqueID].epsilon.mounts[0];
+        mount=type->GetWeapon(0,u->Veterancy.IsElite());
+        mount.WeaponType=gun;
+        return &mount;
+    }
+    if(id=="DEVO" && slot==0 && a.has("HX_EH_COLOSSUS_04")) {
+        const bool elite=u->Veterancy.IsElite();
+        auto* gun=WeaponTypeClass::Find(elite?"HXColossusCannonE":"HXColossusCannon");
+        if(!gun || !gun->Projectile) return nullptr;
+        auto& mount=gUnitMods[u->UniqueID].epsilon.mounts[0];
+        mount=type->GetWeapon(0,elite);
+        mount.WeaponType=gun;
         return &mount;
     }
     if(slot>=6) return nullptr;
@@ -3171,7 +3259,7 @@ void alliedPower(void* ptr,const void* target) {
         if(sw->IsSuspended) sw->IsSuspended=false;
     }
     if(!sw->IsPresent || !sw->IsReady || sw->IsSuspended ||
-       (sw->IsOneTime && !id.starts_with("HXOmega") && !(id=="ZephyrBeaconSpecial" && foehnHouses[seat].beaconGranted))) return;
+       (sw->IsOneTime && hex::epsilon::omegaSlot(id)<0 && !(id=="ZephyrBeaconSpecial" && foehnHouses[seat].beaconGranted))) return;
     if(id=="ChronoSphereSpecial" || id=="ChronoliftSpecial") {
         a.source=*static_cast<const CellStruct*>(target);
         a.warpKind=id=="ChronoSphereSpecial"?1:2;

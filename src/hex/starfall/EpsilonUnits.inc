@@ -71,6 +71,7 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
         const bool enemy=opponents(gHouses[z.h],u->Owner);
         switch(z.kind) {
         case EpsilonWorld::Magnetic:
+            // The field spares allies. Enemy card holders also have personal immunity.
             if(enemy && (vehicle || inf) && !u->IsInAir() && around(cell,z.cell,4) && !a.has("HX_EP_FIELD_01"))
                 if(auto* wh=WarheadTypeClass::Find("MagnetShiftWH"))
                     magnetic=MapClass::GetTotalDamage(10000,wh,u->GetTechnoType()->Armor,0)!=0;
@@ -123,7 +124,7 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
         }
         m.shieldAnim=0;m.shields={};m.beast=m.fortress=false;m.master=0;m.hunt=m.hide=m.rage=0;
         m.volley=m.extra=m.boost=m.stolen=m.vortex=false;
-        m.ambush=m.guard=m.rocket=m.barrage=m.exposed=m.field=0;
+        m.ambush=m.guard=m.rocket=m.barrage=m.exposed=m.field=0;m.stormEnd=0;
     }
     m.owner=h;
     if(!usable(u)) return;
@@ -234,6 +235,8 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
     if(epBeast(id) && !m.initialized) epMutation(u,h,now);
     epControl(u,h,id,m,now);
     epFields(u,h,id,m,stats,now);
+    if(m.stormEnd>now && id=="LIBRA" && !m.clone)
+        mods.rootedUntil=std::max(mods.rootedUntil,m.stormEnd);
     m.ammo=u->Ammo;m.initialized=true;
     if(stats.speedBP>speedBefore) stats.speedBP=std::min(std::max(speedBefore,16000),stats.speedBP);
     if(stats.firepowerBP>fireBefore) stats.firepowerBP=std::min(std::max(fireBefore,20000),stats.firepowerBP);

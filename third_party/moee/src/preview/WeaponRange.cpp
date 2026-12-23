@@ -435,7 +435,7 @@ static WRInfo WR_Resolve(void* u)
 {
     WRInfo r;
     void* type;
-    int w, elite, idx;
+    int w, elite, idx, nativeOk;
     void* ws;
     void* wt;
     int j;
@@ -451,76 +451,79 @@ static WRInfo WR_Resolve(void* u)
     if (!type) return r;
     WR_EliteIndex(u, &elite, &idx);   /* 失败即 0/0 退化 */
     if (idx < 0 || idx > 17) idx = 0;
+    nativeOk = 0;
     ws = elite ? FN_WR_ELITEWEAPON(type, idx) : FN_WR_WEAPON(type, idx);
-    if (!ws || !IsPlausiblePtr(ws)) return r;
-    wt = *(void***)ws;
-    if (!wt || !IsPlausiblePtr(wt)) return r;
-    /* Range 偏移: 缓存命中先验活, 否则投票。 */
-    if (g_WrRangeOff != WR_OFF_NONE && !WR_PairSane(wt, g_WrRangeOff))
-        g_WrRangeOff = WR_OFF_NONE;
-    if (g_WrRangeOff == WR_OFF_NONE)
+    wt = (ws && IsPlausiblePtr(ws)) ? *(void***)ws : 0;
+    if (wt && IsPlausiblePtr(wt))
     {
-        void* wts[4];
-        int n;
-        n = WR_CollectWT(type, wts);
-        if (n <= 0) return r;
-        g_WrRangeOff = WR_FindRangeOff(wts, n);
-        if (g_WrRangeOff == WR_OFF_NONE) return r;
-        if (!g_WrLoggedOff)
+        /* Range 偏移: 缓存命中先验活, 否则投票。 */
+        if (g_WrRangeOff != WR_OFF_NONE && !WR_PairSane(wt, g_WrRangeOff))
+            g_WrRangeOff = WR_OFF_NONE;
+        if (g_WrRangeOff == WR_OFF_NONE)
         {
-            char buf[64], b1[16];
-            unsigned q = 0;
-            g_WrLoggedOff = 1;
-            q = AppendCStr(buf, q, "wrange: rangeOff=", sizeof(buf));
-            UtoA((unsigned)g_WrRangeOff, b1);
-            q = AppendCStr(buf, q, b1, sizeof(buf));
-            (void)q;
-            LogLine(buf);
+            void* wts[4];
+            int n;
+            n = WR_CollectWT(type, wts);
+            if (n > 0) g_WrRangeOff = WR_FindRangeOff(wts, n);
+            if (g_WrRangeOff != WR_OFF_NONE && !g_WrLoggedOff)
+            {
+                char buf[64], b1[16];
+                unsigned q = 0;
+                g_WrLoggedOff = 1;
+                q = AppendCStr(buf, q, "wrange: rangeOff=", sizeof(buf));
+                UtoA((unsigned)g_WrRangeOff, b1);
+                q = AppendCStr(buf, q, b1, sizeof(buf));
+                (void)q;
+                LogLine(buf);
+            }
+        }
+        if (g_WrRangeOff != WR_OFF_NONE)
+        {
+            int rr = *(int*)((char*)wt + g_WrRangeOff);
+            int mr = *(int*)((char*)wt + g_WrRangeOff + 4);
+            if (rr >= 256 && rr <= 40 * 256)
+            {
+                r.range = rr;
+                r.minRange = (mr >= 0 && mr <= rr) ? mr : 0;
+                /* 地面圈=当前武器; 空中圈=下标 0/1 里第一个可对空者 */
+                r.thCur = WR_Threats(wt);
+                if ((r.thCur & WR_THREAT_AIR) != 0) r.aaRange = r.range;
+                else
+                {
+                    for (j = 0; j < 2; j++)
+                    {
+                        void* wsj;
+                        void* wtj;
+                        int rj;
+                        if (j == idx) continue;
+                        wsj = elite ? FN_WR_ELITEWEAPON(type, j) : FN_WR_WEAPON(type, j);
+                        if (!wsj || !IsPlausiblePtr(wsj)) continue;
+                        wtj = *(void***)wsj;
+                        if (!wtj || !IsPlausiblePtr(wtj)) continue;
+                        if (WR_LowDamage(wtj, g_WrRangeOff)) continue;
+                        if (WR_DummyName(wtj)) continue;
+                        if (!WR_CanAir(wtj)) continue;
+                        if (!WR_PairSane(wtj, g_WrRangeOff)) continue;
+                        rj = *(int*)((char*)wtj + g_WrRangeOff);
+                        if (rj < 256 || rj > 40 * 256) continue;
+                        r.aaRange = rj;
+                        break;
+                    }
+                }
+                if (r.aaRange >= 256) r.aaRange += WR_AirBonus(type);
+                nativeOk = 1;
+            }
         }
     }
-    r.range = *(int*)((char*)wt + g_WrRangeOff);
-    r.minRange = *(int*)((char*)wt + g_WrRangeOff + 4);
-    if (r.range < 256 || r.range > 40 * 256) return r;
-    if (r.minRange < 0 || r.minRange > r.range) r.minRange = 0;
-    /* 地面圈=当前武器; 空中圈=下标 0/1 里第一个可对空者
-     * (占位扫描器按名 + 低伤害跳过)。 */
-    r.thCur = WR_Threats(wt);
-    if ((r.thCur & WR_THREAT_AIR) != 0) r.aaRange = r.range;
-    else
-    {
-        for (j = 0; j < 2; j++)
-        {
-            void* wsj;
-            void* wtj;
-            int rj;
-            if (j == idx) continue;
-            wsj = elite ? FN_WR_ELITEWEAPON(type, j) : FN_WR_WEAPON(type, j);
-            if (!wsj || !IsPlausiblePtr(wsj)) continue;
-            wtj = *(void***)wsj;
-            if (!wtj || !IsPlausiblePtr(wtj)) continue;
-            if (WR_LowDamage(wtj, g_WrRangeOff)) continue;
-            if (WR_DummyName(wtj)) continue;
-            if (!WR_CanAir(wtj)) continue;
-            if (!WR_PairSane(wtj, g_WrRangeOff)) continue;
-            rj = *(int*)((char*)wtj + g_WrRangeOff);
-            if (rj < 256 || rj > 40 * 256) continue;
-            r.aaRange = rj;
-            break;
-        }
-    }
-    /* 空中圈 = 对空武器射程 + 本类型 AirRangeBonus (地面圈不加)。 */
-    if (r.aaRange >= 256) r.aaRange += WR_AirBonus(type);
+    /* 始终向核心查询射程：原生 Weapon 槽为空（如部分战役/特殊解锁单位）
+     * 时也可由 displayRanges 提供射程；无覆盖时保持原生读数不变。 */
     if (const auto* api = HexDisplay())
     {
         if (hxdisplay::compatible(api) && api->size >= offsetof(hxdisplay::Api, shield) && api->ranges)
             api->ranges(u, &r.range, &r.aaRange);
     }
-    /* 部署圈: 仅 DeployFire 单位 (门控 +0x6AC; 单字节读无对齐要求,
-     * 不得用 IsPlausiblePtr guard)。
-     * 部署用哪把严格按 DeployFireWeapon (+0x6A8): 0=主, 1=副, 缺键默认 1
-     * (YURI/DESO/GGI 均无此键且部署都用副; 自爆类显式填 0 用主)。
-     * 所选不可用 (空/占位) 则顺延另一槽; 半径 = 弹头 CellSpread
-     * (原地生效按落点杀伤), 读不到回落武器 Range; 与蓝圈同半径不画。 */
+    /* 部署圈: 仅 DeployFire 单位, 半径取弹头 CellSpread (回落武器 Range)。 */
+    if (g_WrRangeOff != WR_OFF_NONE)
     {
         void* wsd;
         void* wtd;
@@ -567,15 +570,13 @@ static WRInfo WR_Resolve(void* u)
     r.sensRange = sensC * 256;
     r.disRange = disC * 256;
     if (!OU_GetCoords(u, &r.center)) return r;
-    /* 圆心统一取地表投影 (含桥面), 不考虑自身高度; 对空圈绘制时再按配置抬高。 */
     {
         int gz;
         if (OU_SurfaceZAt(r.center.X, r.center.Y, r.center.Z, &gz))
             r.center.Z = gz;
     }
-    r.ok = 1;
-    /* 诊断 (每把新武器一行, 远测用)。 */
-    if (wt != s_WrLogWt)
+    r.ok = (nativeOk || r.range >= 256 || r.aaRange >= 256) ? 1 : 0;
+    if (wt && wt != s_WrLogWt)
     {
         char buf[224], b1[16], b2[16], b3[16], b4[16], b5[16];
         char tid[24], wid[24];

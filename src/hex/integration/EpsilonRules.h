@@ -12,6 +12,22 @@ inline bool card(std::string_view id) {
     return id.rfind("HX_E_",0)==0 || id.rfind("HX_EP_",0)==0 ||
            id.rfind("HX_ES_",0)==0 || id.rfind("HX_EH_",0)==0;
 }
+inline int omegaSlot(std::string_view id) {
+    return id=="HXOmegaBlast"?0:id=="HXOmegaStorm"?1:-1;
+}
+// One sidebar slot per power. Prefer a ready Libra, then the shortest wait.
+// Break ties by synchronized object ID, independent of enumeration order.
+struct OmegaChoice {
+    Key caster=0;
+    Frame due=0;
+    void consider(Key id,Frame readyAt,Frame now) {
+        const Frame next=readyAt>now?readyAt:0;
+        if(!caster || next<due || (next==due && id<caster)) {
+            caster=id;
+            due=next;
+        }
+    }
+};
 inline bool adept(std::string_view id) {return id=="YURI" || id=="YURIPR";}
 inline bool controller(std::string_view id) {return id=="YURIPR" || id=="MIND" || id=="YAPSYT";}
 inline bool tower(std::string_view id) {return id=="YAHADE" || id=="YARAIL";}

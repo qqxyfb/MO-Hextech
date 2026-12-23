@@ -261,7 +261,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         grantCard(c.house, id, c, facts, out);
     } else {
         if (!c.targets.empty() || (c.targetX == -1) != (c.targetY == -1)) return Result::Invalid;
-        activateTactic(c.house, id, c.targetX, c.targetY, out);
+        activateTactic(c.house, id);
     }
     p.queue.pop_front();
     p.offer = {};

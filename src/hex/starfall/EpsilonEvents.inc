@@ -66,8 +66,6 @@ static void epDelayed(hex::Frame now) {
         if(auto* anim=MapClass::SelectDamageAnimation(x.damage,wh,ground->LandType,point))
             GameCreate<AnimClass>(anim,point);
     }
-    auto brutes=std::move(w.brutes);w.brutes.clear();
-    for(auto& [h,cell]:brutes) giftUnit(gHouses[h],InfantryTypeClass::Find("BRUTE"),cell,nullptr);
     auto bugs=std::move(w.spawns);w.spawns.clear();
     for(auto& x:bugs) if(auto* type=InfantryTypeClass::Find("KAOS")) {
         nearby(x.cell,6,[&](CellStruct xy){
@@ -126,7 +124,19 @@ static void epZones(hex::Frame now) {
     }
     std::erase_if(w.dominations,[&](auto& x){return now-x.start>(x.fired?5:600);});
     for(auto& z:w.zones) {
-        if(z.kind==EpsilonWorld::Magnetic && (z.end-now)%30==0) cardFlash(z.cell,"TELEMAG",30);
+        if(z.kind!=EpsilonWorld::Magnetic || now<z.nextVisual) continue;
+        auto* ground=MapClass::Instance.TryGetCellAt(z.cell);
+        if(!ground) continue;
+        // A death can occur after this tick's zone pass. Start on the first
+        // actual visit and repeat only the animation every 30 frames.
+        const bool first=z.nextVisual==0;
+        z.nextVisual=now+30;
+        const auto at=ground->GetCoordsWithBridge();
+        if(auto* fx=AnimTypeClass::Find("MAGKILL")) GameCreate<AnimClass>(fx,at);
+        if(first) {
+            const int snd=VocClass::FindIndex("MagnetronAttack");
+            if(snd>=0 && snd<VocClass::Array.Count) VocClass::PlayAt(snd,at);
+        }
     }
 }
 static void epsilonTick(hex::Frame now) {
@@ -202,8 +212,5 @@ static void epsilonTick(hex::Frame now) {
         }
         t->UnInit();
     }
-    for(int h=0;h<int(gHouses.size());++h) {
-        epKineticBarrier(h);
-        epPowers(h,now);
-    }
+    for(int h=0;h<int(gHouses.size());++h) epPowers(h,now);
 }

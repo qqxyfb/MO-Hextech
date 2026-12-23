@@ -1,16 +1,3 @@
-static void epKineticBarrier(int h) {
-    if(!alliedSeats[h].has("HX_E_GENE_09")) return;
-    auto* owner=gHouses[h];
-    auto* type=SuperWeaponTypeClass::Find("KineticBarrierSpecial");
-    if(!owner || !type) return;
-    auto* sw=owner->Supers.GetItemOrDefault(type->ArrayIndex);
-    if(!sw || sw->Type!=type || sw->IsPresent) return;
-    if(!sw->Grant(false,false,false)) return;
-    if(owner->IsCurrentPlayer()) {
-        SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
-        SidebarClass::Instance.RepaintSidebar(1);
-    }
-}
 static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame now) {
     const auto& a=alliedSeats[h];
     auto* owner=gHouses[h];
@@ -19,31 +6,31 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
         epsilonWorld.dominations.push_back({h,center,now,0});
         return;
     }
-    if(id=="HXOmegaBlast" || id=="HXOmegaStorm") {
-        const bool storm=id=="HXOmegaStorm";
-        const int slot=storm?1:0;
+    if(const int slot=hex::epsilon::omegaSlot(id);slot>=0) {
+        if(!a.has("HX_EP_LIBRA_05")) return;
         const auto& p=ep("HX_EP_LIBRA_05");
-        TechnoClass* caster=nullptr;
-        for(auto key:epsilonWorld.seats[h].libras) {
-            auto* t=findLive(key);
-            if(!usable(t) || t->Owner!=owner || epModel(t)!="LIBRA" ||
-               gUnitMods[key].epsilon.clone || gUnitMods[key].epsilon.omega[slot]>now) continue;
-            if(!caster || key<caster->UniqueID) caster=t;
-        }
-        if(!caster) return;
-        gUnitMods[caster->UniqueID].epsilon.omega[slot]=now+(storm?p.v2:p.v1);
+        const bool storm=slot==1;
+        const auto key=epsilonWorld.seats[h].omega[slot].caster;
+        auto* caster=key?findLive(key):nullptr;
+        if(!caster || caster->Owner!=owner || epModel(caster)!="LIBRA") return;
+        auto& state=gUnitMods[key].epsilon;
+        if(state.clone || state.omegaReady[slot]>now) return;
+        state.omegaReady[slot]=now+std::max(1,storm?p.v2:p.v1);
         const auto cell=caster->GetMapCoords();
         auto* ground=MapClass::Instance.TryGetCellAt(cell);
         const auto at=ground?ground->GetCoordsWithBridge():caster->GetCenterCoords();
         if(storm) {
+            const int dur=std::max(1,p.v3);
             if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
                 auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
                 anim->Owner=owner;anim->SetOwnerObject(caster);
-                epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,cell,now+150,caster->UniqueID,anim->UniqueID});
+                epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,cell,now+dur,caster->UniqueID,anim->UniqueID});
             }
+            // Real Libra only: immobilized and takes reduced damage for the storm duration.
+            gUnitMods[caster->UniqueID].epsilon.stormEnd=now+dur;
         } else {
             if(auto* fx=AnimTypeClass::Find("OMGARING2")) {
-                auto* anim=GameCreate<AnimClass>(fx,at,0,255);
+                auto* anim=GameCreate<AnimClass>(fx,at);
                 anim->Owner=owner;anim->SetOwnerObject(caster);
             }
             const int sound=VocClass::FindIndex("YuriDeploy");
@@ -137,26 +124,48 @@ static int epDominate(CellStruct cell,HouseClass* owner,WarheadTypeClass* native
 static void epPowers(int h,hex::Frame now) {
     auto& seat=epsilonWorld.seats[h];
     auto* owner=gHouses[h];
-    const auto& a=alliedSeats[h];
-    if(!a.has("HX_EP_LIBRA_05")) return;
+    const bool unlocked=alliedSeats[h].has("HX_EP_LIBRA_05");
+    if(!unlocked && !seat.omega[0].caster && !seat.omega[1].caster) return;
     for(int i=0;i<2;++i) {
         auto* type=SuperWeaponTypeClass::Find(i?"HXOmegaStorm":"HXOmegaBlast");
         if(!type) continue;
         auto* sw=owner->Supers.GetItemOrDefault(type->ArrayIndex);
-        if(!sw) continue;
-        if(seat.libras.empty()) {
-            if(sw->IsPresent) sw->Lose();
+        if(!sw || sw->Type!=type) continue;
+        auto& previous=seat.omega[i];
+        hex::epsilon::OmegaChoice choice;
+        if(unlocked) for(auto key:seat.libras) {
+            const auto it=gUnitMods.find(key);
+            if(it!=gUnitMods.end() && !it->second.epsilon.clone)
+                choice.consider(key,it->second.epsilon.omegaReady[i],now);
+        }
+        if(!choice.caster) {
+            previous={};
+            if(sw->IsPresent) {
+                sw->Lose();
+                if(owner->IsCurrentPlayer()) SidebarClass::Instance.RepaintSidebar(1);
+            }
             continue;
         }
-        if(!sw->IsPresent) {
-            if(!sw->Grant(false,false,false)) continue;
-            if(owner->IsCurrentPlayer()) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
+        // As for ZephyrBeaconSpecial, there is no granting building. A regular
+        // grant is revoked on the next native house availability check.
+        const bool grant=!sw->IsPresent;
+        if(grant && !sw->Grant(true,false,false)) continue;
+        const bool changed=choice.caster!=previous.caster || choice.due!=previous.due;
+        previous=choice;
+        if(!grant && !changed) continue;
+        if(sw->IsSuspended) sw->SetOnHold(false);
+        const bool ready=choice.due==0;
+        // Let the native timer run between casts. Rebind only when a one-shot
+        // is granted again, the selected caster changes or the charge matures.
+        if(grant || sw->IsReady!=ready || !ready) {
+            sw->SetCharge(ready?100:0);
+            sw->SetReadiness(ready);
+            if(!ready) sw->RechargeTimer.Start(int(choice.due-now));
         }
-        hex::Frame ready=now+type->RechargeTime;
-        for(auto id:seat.libras) ready=std::min(ready,gUnitMods[id].epsilon.omega[i]);
-        int left=int(std::max<hex::Frame>(0,ready-now));
-        if(sw->IsReady!=(left==0)) {sw->SetCharge(left?0:100);sw->SetReadiness(!left);}
-        if(sw->RechargeTimer.GetTimeLeft()!=left) sw->RechargeTimer.Start(left);
+        if(owner->IsCurrentPlayer()) {
+            if(grant) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);
+            SidebarClass::Instance.RepaintSidebar(1);
+        }
     }
 }
 static void epManifest(AircraftClass* plane,int h,EpsilonUnit& state) {

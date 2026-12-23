@@ -26,7 +26,7 @@ E_GENE_03 BRUTE,SAVG FirepowerBP=11500
 E_GENE_04 VENOM HealthBP=12500 BuildTimeBP=8000 Value=7500
 E_GENE_07 NACLON PriceBP=5000 BuildTimeBP=5000
 E_GENE_08 NACLON Value=25
-E_GENE_09 NACLON BuildLimitAdd=1 PowerIds=KineticBarrierSpecial
+E_GENE_09 NACLON BuildLimitAdd=1
 E_GENE_10 BRUTE,SAVG HealthBP=12500
 E_GENE_11 BRUTE,SAVG Value=40
 E_TOX_01 VIRUS,DUNE HealthBP=12500 Value=2000
@@ -79,9 +79,9 @@ EP_LIBRA_01 LIBRA,LIBRC HealthBP=12500 PowerIds=LibraCloneSpecial PowerPriceBP=8
 EP_LIBRA_02 - PowerIds=LibraCloneSpecial PowerCooldownBP=7000 PowerCountAdd=3 Value=50 Value2=1800
 EP_LIBRA_03 LIBRC HealthBP=15000 FirepowerBP=15000 Value=6 Value2=20
 EP_LIBRA_04 LIBRA BuildTimeBP=7500 HealthBP=12500 Value=6 Value2=1800
-EP_LIBRA_05 LIBRA FirepowerBP=12000 Value=450 Value2=4500
+EP_LIBRA_05 LIBRA FirepowerBP=12000 Value=900 Value2=2700 Value3=150 Value4=80
 EP_FIELD_01 - Value=150
-EP_YURI_01 YURIX UnlockModels=YURIX BuildTimeBP=165
+EP_YURI_01 YURIX UnlockModels=YURIX BuildTimeBP=165 BuildLimitAdd=1
 ES_TNK_01 QTNK PriceBP=8000 BuildTimeBP=8000
 ES_TNK_02 QTNK FirepowerBP=11000 DeathRefundBP=1000
 ES_TNK_03 QTNK BuildTimeBP=8500 HealthBP=12500 Value=13000 Value2=225
@@ -132,7 +132,7 @@ EH_LARIN_02 ASSN ReloadBP=8000 Value=12500 Value2=8000 Value3=450
 EH_LARIN_03 ASSN HealthBP=14000
 EH_LARIN_04 ASSN FirepowerBP=12500 Value=4000 Value2=150 Value3=10 Value4=5
 EH_BARRIER_01 - PowerIds=KineticBarrierSpecial PowerCooldownBP=7500 Value=25 Value2=720
-EH_HADES_01 HEPH UnlockModels=HEPH Value=4000 Value2=1350 Value3=10 Value4=4000
+EH_HADES_01 HEPH UnlockModels=HEPH Value=3000 Value2=3600 Value3=10 Value4=4000 SpeedBP=6667
 """
 
 

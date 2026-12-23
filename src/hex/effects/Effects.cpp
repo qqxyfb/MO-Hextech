@@ -391,7 +391,7 @@ static int tacticValue(const Id& code,int tier) {
     return 0;
 }
 
-void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY, Report& out) {
+void CardSession::activateTactic(House h, const Id& id) {
     auto& p = players_[h];
     p.previousTactic.clear();
     // 补位战术可重复获取：按当前令牌品质累计 X，具体效果由运行时按席位查询。

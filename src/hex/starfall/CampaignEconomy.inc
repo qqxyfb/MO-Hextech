@@ -166,11 +166,15 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     }
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
         if(hex::epsilon::license(id)) {
-            bool factory=false,tech=id!="RHAD";
+            bool factory=false,tech=id!="YURIX" && id!="RHAD";
             for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
                 factory|=std::string_view(b->Type->ID)==(id=="HEPH"?"YAWEAP":"YABRCK");
                 if(std::string_view(b->Type->ID)=="YATECH")
-                    for(auto* upgrade:b->Upgrades) tech|=upgrade && std::string_view(upgrade->ID)=="YACVLT";
+                    for(auto* upgrade:b->Upgrades) if(upgrade) {
+                        const std::string_view plug=upgrade->ID;
+                        tech|=(id=="YURIX" && plug=="YAPVLT") ||
+                            (id=="RHAD" && plug=="YACVLT");
+                    }
             }
             return factory && tech;
         }

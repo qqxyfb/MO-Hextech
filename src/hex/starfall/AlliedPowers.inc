@@ -713,7 +713,8 @@ static void processPowers(hex::Frame now) {
     for(const auto& cast:casts) {
         for(auto* sw:gHouses[cast.seat]->Supers)
             if(sw && sw->Type && sw->Type->ArrayIndex==cast.index &&
-               ((sw->IsPresent && !sw->IsReady) || std::string_view(sw->Type->ID).starts_with("HXOmega"))) {
+               ((sw->IsPresent && !sw->IsReady) ||
+                (!sw->IsPresent && hex::epsilon::omegaSlot(sw->Type->ID)>=0))) {
                 log("power committed "+std::string(sw->Type->ID)+" seat="+std::to_string(cast.seat));
                 applyAlliedPower(cast,sw,now);break;
             }

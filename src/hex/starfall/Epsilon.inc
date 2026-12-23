@@ -98,6 +98,14 @@ static void epsilonCloneExit(BuildingClass* b,TechnoClass* u) {
     m.clone=true;
     const auto& a=alliedFor(b->Owner);
     if(a.has("HX_E_GENE_08")) epShield(u,hex::epsilon::Clone,ep("HX_E_GENE_08").v1);
+    if(a.has("HX_E_GENE_09")) {
+        // KineticBarrierWH has CellSpread=3; direct damage keeps its native
+        // AttachEffect on the exiting infantry without affecting nearby units.
+        if(auto* wh=WarheadTypeClass::Find("KineticBarrierWH")) {
+            int damage=1;
+            u->ReceiveDamage(&damage,0,wh,nullptr,false,false,b->Owner);
+        }
+    }
 }
 #include "EpsilonNative.inc"
 #include "EpsilonCombat.inc"

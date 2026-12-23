@@ -17,7 +17,8 @@ struct EpsilonUnit {
     Tick nextBurst=0,nextGuard=0,guard=0,rocket=0,swift=0,barrage=0,slowReady=0;
     bool vortex=false,haze=false;
     Tick garrison=0,shotBonus=0,grounded=0,airReload=0,cloakUntil=0,ambush=0,attackAt=0;
-    Tick omega[2]{};
+    Tick stormEnd=0;
+    std::array<Tick,2> omegaReady{};
     int release=-1,recipient=-1;
     struct Mark { Tick air=0,oxidized=0,dissolve=0,ruin=0; };
     std::array<Mark,8> marks{};
@@ -28,16 +29,20 @@ struct EpsilonWorld {
     using Tick=hex::Frame;
     bool active=false;
     std::set<hex::Key> charged;
-    std::vector<std::pair<int,CellStruct>> brutes;
     struct Seat {
         int licenses=0,limits=0;
         std::vector<Tick> wings;
         int lastRaid=-1;
+        std::array<hex::epsilon::OmegaChoice,2> omega{};
         std::vector<hex::Key> emitters,fleet,libras;
     };
     std::array<Seat,8> seats;
     enum Kind { Magnetic, Vortex, Nightmare, Suppression, Storm };
-    struct Zone { Kind kind;int h;CellStruct cell;Tick end;hex::Key excluded=0,animation=0; };
+    struct Zone {
+        Kind kind;int h;CellStruct cell;Tick end;
+        hex::Key excluded=0,animation=0;
+        Tick nextVisual=0;
+    };
     struct Spawn { int h;CellStruct cell;Tick life;bool larva=false,explode=false; };
     struct Mutation { int h;CellStruct cell;Tick end;hex::Key shooter;bool mine; };
     struct Blast { int h;CellStruct cell;hex::Key source;const char* wh;int damage; };

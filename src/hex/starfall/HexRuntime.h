@@ -19,6 +19,10 @@ int reverseLicense(const void* owner,void* type,bool processing);
 bool licensed(const void* owner,void* type);
 bool hideHealth(const void* unit);
 int buildLimit(const void* owner,void* type,int base);
+// Returns 0 for normal CanCapture flow, 1 for an explicitly allowed Yurix capture.
+int mindControlCanCapture(void* captureManager,void* target,unsigned entryStack);
+void mindControlRestoreCapacity(unsigned entryStack);
+void mindControlResetCapacity();
 bool ammoActive();
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner=nullptr);
 bool engineerCaptureBlocked(const void* actor,const void* building);

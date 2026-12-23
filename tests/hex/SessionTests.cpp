@@ -2270,8 +2270,29 @@ void sovietSuite() {
     CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
     CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==826);
     CHECK(catalog.at("HX_E_GENE_08").name=="英雄复制" && catalog.at("HX_E_GENE_09").name=="记忆继承");
-    CHECK(catalog.at("HX_E_GENE_09").powerIds==std::vector<Id>{"KineticBarrierSpecial"});
+    CHECK(catalog.at("HX_E_GENE_09").powerIds.empty() && catalog.at("HX_E_GENE_09").buildLimitAdd==1);
     CHECK(catalog.at("HX_EP_TNK_02").base.v3==450);
+    CHECK(catalog.at("HX_EP_YURI_01").buildLimitAdd==1 && catalog.at("HX_EP_YURI_01").unlockModels==std::vector<Id>{"YURIX"});
+    CHECK(catalog.at("HX_EH_HADES_01").base.v1==3000 && catalog.at("HX_EH_HADES_01").base.v2==3600 &&
+          catalog.at("HX_EH_HADES_01").base.v3==10 && catalog.at("HX_EH_HADES_01").base.v4==4000 &&
+          catalog.at("HX_EH_HADES_01").speedBP==6667 && catalog.at("HX_EH_HADES_01").speedFlat==0);
+    CHECK(catalog.at("HX_EP_LIBRA_05").base.v1==900 && catalog.at("HX_EP_LIBRA_05").base.v2==2700);
+    CHECK(catalog.at("HX_EP_LIBRA_05").base.v3==150 && catalog.at("HX_EP_LIBRA_05").base.v4==80);
+    CHECK(epsilon::omegaSlot("HXOmegaBlast")==0 && epsilon::omegaSlot("HXOmegaStorm")==1);
+    CHECK(epsilon::omegaSlot("HXOmegaWH")==-1);
+    {
+        epsilon::OmegaChoice blast,storm;
+        blast.consider(17,1300,400);
+        blast.consider(23,0,400);
+        storm.consider(23,3100,400);
+        storm.consider(17,2200,400);
+        CHECK(blast.caster==23 && blast.due==0);
+        CHECK(storm.caster==17 && storm.due==2200);
+        epsilon::OmegaChoice ready;
+        ready.consider(23,0,1300);
+        ready.consider(17,1300,1300);
+        CHECK(ready.caster==17 && ready.due==0);
+    }
     CHECK(catalog.at("HX_USR_VOLK_03").firepowerBP==10000 &&
           catalog.at("HX_USR_VOLK_03").base.v2==20000 &&
           catalog.at("HX_USR_VOLK_03").base.v3==5000);

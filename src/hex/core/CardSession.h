@@ -327,7 +327,7 @@ private:
     void repairHand(HouseState&, const Facts* = nullptr);
     Result execute(const Intent&, const std::vector<Facts>&, Report&);
     void grantCard(House, const Id&, const Intent&, const Facts&, Report&);
-    void activateTactic(House, const Id&, int targetX, int targetY, Report&);
+    void activateTactic(House, const Id&);
     bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
     bool canRemove(const HouseState&, const Grant&) const;
     bool revocable(Effect) const;

@@ -6,20 +6,25 @@ static bool epsilonSpecial(const char* id,bool storm) {
         auto* ini=GameCreate<CCINIClass>();
         auto put=[&](const char* k,const char* v){ini->WriteString(id,k,v);};
         put("Name",storm?"Omega Storm":"Omega Blast");
-        put("Type","GenericWarhead");put("Action","None");put("Cursor","Illusion");
-        put("SW.Warhead",storm?"DummyWH":"HXOmegaWH");put("SW.Damage",storm?"0":"5");
+        // Action=None makes a sidebar click emit SpecialPlace immediately with no target cursor.
+        // Launch's native GenericWarhead payload is inert; epsilonPower delivers the real effect on Libra.
+        put("Type","GenericWarhead");put("Action","None");
+        put("SW.Warhead","DummyWH");put("SW.Damage","0");
         put("SidebarPCX",storm?"psysicon.pcx":"psybicon.pcx");
-        put("SW.Designators","LIBRA");put("IsPowered","no");put("ShowTimer","no");
-        put("DisableableFromShell","no");put("SW.FireIntoShroud","no");
-        put("RechargeTime",storm?"5":".5");put("Range",storm?"0":"3.5");put("SW.UseAITargeting","yes");
-        put("SW.CreateRadarEvent","no");put("SW.AITargeting","Offensive");
-        if(!storm) {put("SW.Animation","OMGARING2");put("SW.Sound","YuriDeploy");}
+        // Action=None sends a placeholder cell. No designator or visibility
+        // test belongs there. The synced caster is validated at commitment.
+        put("IsPowered","no");put("ShowTimer","no");
+        put("DisableableFromShell","no");put("SW.FireIntoShroud","yes");
+        put("RechargeTime",storm?"3":"1");put("Range","0");
+        put("SW.CreateRadarEvent","no");put("SW.AITargeting","None");
         using Make=SuperWeaponTypeClass* (__thiscall*)(void*,const char*);
         type=reinterpret_cast<Make>(0x6CE5B0)(YRMemory::AllocateChecked(sizeof(SuperWeaponTypeClass)),id);
         bool ok=type->LoadFromINI(ini);
         GameDelete(ini);
         if(!ok) return false;
     }
+    const auto& p=ep("HX_EP_LIBRA_05");
+    type->RechargeTime=storm?std::max(1,p.v2):std::max(1,p.v1);
     type->UIName=storm?L"终极风暴":L"终结冲击";
     for(auto* h:HouseClass::Array) if(h && h->Supers.Count==type->ArrayIndex) {
         using Make=SuperClass* (__thiscall*)(void*,SuperWeaponTypeClass*,HouseClass*);
@@ -28,6 +33,45 @@ static bool epsilonSpecial(const char* id,bool storm) {
     }
     for(auto* h:gHouses) if(!h->Supers.GetItemOrDefault(type->ArrayIndex)) return false;
     return true;
+}
+
+// Clone a live merged MO rules section through INI so Ares extensions and Versus
+// overrides carry over without sharing or mutating the native instance.
+// MO's merged rules CCINIClass pointer lives at global 0x887048 (MOEE ADDR_INI_RULES).
+// CCINIClass::INI_RA2MD (0x8870C0) is the settings INI (Intro/Options/Video), not rules:
+// reading it yields 0 keys and LoadFromINI still returns true with Projectile/Warhead
+// left null, which crashes native weapon threat lookups (0x772A90).
+template<class T>
+static T* epCloneType(const char* dstId,const char* srcId,const char* srcSection,
+    std::initializer_list<std::pair<const char*,std::string>> overrides={}) {
+    auto* srcType=T::Find(srcId);
+    if(!srcType) return nullptr;
+    if(auto* existing=T::Find(dstId)) return existing;
+    auto* srcIni=*reinterpret_cast<CCINIClass**>(0x887048u);
+    if(!srcIni) return nullptr;
+    const int keys=srcIni->GetKeyCount(srcSection);
+    if(keys<=0) return nullptr;
+    auto* ini=GameCreate<CCINIClass>();
+    char value[1024];
+    int copied=0;
+    for(int i=0;i<keys;++i) {
+        const char* key=srcIni->GetKeyName(srcSection,i);
+        if(!key || !*key) continue;
+        srcIni->ReadString(srcSection,key,"",value,sizeof(value));
+        ini->WriteString(dstId,key,value);
+        ++copied;
+    }
+    for(const auto& [key,val]:overrides) ini->WriteString(dstId,key,val.c_str());
+    if(copied<=0) {GameDelete(ini);return nullptr;}
+    auto* type=T::FindOrAllocate(dstId);
+    const bool ok=type && type->LoadFromINI(ini);
+    GameDelete(ini);
+    if(!ok || !type) return nullptr;
+    if constexpr(std::is_same_v<T,WeaponTypeClass>) {
+        // Never expose a half-loaded weapon whose Projectile or Warhead is null.
+        if(!type->Projectile || !type->Warhead) return nullptr;
+    }
+    return type;
 }
 
 // Scope changes to the native instance update. Restore even if the object was
@@ -117,6 +161,30 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     for(auto* id:{"HX_E_STL_02","HX_E_STL_03"}) requireWarheads(id,{"StealthGeneratorWH","StealthHazequadWH"});
     requireWarheads("HX_E_BLD_02",{"RegenWH","WonderWH"});
     requireWarheads("HX_EP_FIELD_01",{"MagnetShiftWH","MagnetShift2WH"});
+    if(!AnimTypeClass::Find("MAGKILL")) failed.insert("HX_EP_FIELD_01");
+    if(sovietEnabled("HX_EH_COLOSSUS_04")) {
+        // Rahn's native conversion: killing warhead InfDeath=9 (Mutate) plays Rules->InfantryMutate
+        // (GENDEATH, Report=GeneticMutatorActivate) whose MakeInfantry=0 spawns AnimToInfantry[0]=BRUTE.
+        auto* wh=epCloneType<WarheadTypeClass>("HXColossusMutateWH","ColossusWH","ColossusWH",{{"InfDeath","9"}});
+        auto* gun=epCloneType<WeaponTypeClass>("HXColossusCannon","ColossusCannon","ColossusCannon",
+            {{"Warhead","HXColossusMutateWH"}});
+        auto* gunE=epCloneType<WeaponTypeClass>("HXColossusCannonE","ColossusCannonE","ColossusCannonE",
+            {{"Warhead","HXColossusMutateWH"}});
+        if(!AnimTypeClass::Find("GENDEATH") || !InfantryTypeClass::Find("BRUTE") || !wh ||
+           !gun || gun->Warhead!=wh || !gun->Projectile || !gunE || gunE->Warhead!=wh || !gunE->Projectile)
+            failed.insert("HX_EH_COLOSSUS_04");
+    }
+    if(sovietEnabled("HX_EP_YURI_01")) {
+        // Yurix keeps native single-target capacity (1), can capture buildings and cyborg-armor units.
+        auto* wh=epCloneType<WarheadTypeClass>("HXControllerYurix","ControllerBuilding","ControllerBuilding",
+            {{"Versus.cyborg","100%"}});
+        auto* gun=epCloneType<WeaponTypeClass>("HXSuperMindControlYurix","SuperMindControl","SuperMindControl",
+            {{"Warhead","HXControllerYurix"}});
+        if(!wh || !wh->MindControl || !gun || gun->Warhead!=wh || !gun->Projectile)
+            failed.insert("HX_EP_YURI_01");
+    }
+    if(sovietEnabled("HX_E_GENE_09") && !WarheadTypeClass::Find("KineticBarrierWH"))
+        failed.insert("HX_E_GENE_09");
     requireWarheads("HX_EP_GRAV_02",{"RepulsorWH"});
     requireWarheads("HX_ES_BURA_03",{"PlagueWH","SpiderBombWH"});
     requireWarheads("HX_ES_SERUM_01",{"Gas","VirusGas"});
