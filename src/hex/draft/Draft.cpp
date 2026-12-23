@@ -154,6 +154,20 @@ int poolTier(const Card& c) {
     if (c.pool.rfind("Faction:", 0) == 0) return 2;    // 阵营通用
     return 1;                                           // 通用
 }
+struct DraftWeights {
+    unsigned successor, nonSuccessor;
+    unsigned universal, faction, subfaction;
+};
+// 按令牌来源选择分层权重；未列出的来源保持默认 后置3:非后置2、通用1:阵营2:专属3。
+DraftWeights draftWeights(Source source) {
+    switch(source) {
+    case Source::Initial: return {3, 2, 1, 1, 1};
+    case Source::Buy1: case Source::Buy2: case Source::Buy3:
+        return {1, 1, 1, 1, 1};
+    case Source::Relief: return {1, 2, 3, 2, 1};
+    default: return {3, 2, 1, 2, 3};
+    }
+}
 } // namespace
 
 void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
@@ -173,11 +187,15 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
         if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
         pool.push_back(&c);
     }
+    const DraftWeights weights = draftWeights(token.source);
+    auto tierWeightOf=[&](int tier) {
+        return tier==1?weights.universal:tier==2?weights.faction:weights.subfaction;
+    };
     for (auto& choice : offer.choices) {
         if (!choice.empty()) continue;
         const bool early = token.source == Source::Initial &&
             std::any_of(pool.begin(),pool.end(),[](auto c){return c->early;});
-        // 分层抽签：先 后置卡3 : 非后置卡2，再 专属3 : 阵营通用2 : 通用1，档位内均分。
+        // 分层抽签：先按来源权重选 后置卡/非后置卡，再按来源权重选 通用/阵营通用/专属，档位内均分。
         std::array<std::array<std::vector<const Card*>,4>,2> buckets{};
         for (const Card* c : pool) {
             if (early && !c->early && c->pool == "Universal") continue;
@@ -188,17 +206,18 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
         };
         if (nonEmpty(0) || nonEmpty(1)) {
             int group = 0;
-            if (nonEmpty(0) && nonEmpty(1)) group = draw(5) < 3 ? 1 : 0;
+            if (nonEmpty(0) && nonEmpty(1))
+                group = draw(weights.successor + weights.nonSuccessor) < weights.successor ? 1 : 0;
             else group = nonEmpty(1) ? 1 : 0;
             unsigned tierWeight = 0;
             for (int tier = 1; tier <= 3; ++tier)
-                if (!buckets[group][tier].empty()) tierWeight += unsigned(tier);
+                if (!buckets[group][tier].empty()) tierWeight += tierWeightOf(tier);
             unsigned roll = draw(tierWeight);
             int tier = 1;
             unsigned cumulative = 0;
             for (int candidate = 3; candidate >= 1; --candidate) {
                 if (buckets[group][candidate].empty()) continue;
-                cumulative += unsigned(candidate);
+                cumulative += tierWeightOf(candidate);
                 if (roll < cumulative) { tier = candidate; break; }
             }
             const auto& bucket = buckets[group][tier];

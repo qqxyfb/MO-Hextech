@@ -506,7 +506,7 @@ void draft() {
         CHECK(card.step({cardPick}).results[0].second == Result::Invalid);
         CHECK(card.state().queue.size() == 1 && card.state().grants.empty());
     }
-    { // 分层概率：无后置卡时 专属3 : 阵营通用2 : 通用1，与卡数无关
+    { // 初始选卡：通用1 : 阵营通用1 : 专属1，与卡数无关
         std::string text;
         for (int i=0;i<10;++i) text += "[HX_T_E"+std::to_string(i)+"]\nName=E"+std::to_string(i)+"\nRarity=Common\nPool=SubFaction:USA\nEffect=Data\n";
         for (int i=0;i<5;++i) text += "[HX_T_F"+std::to_string(i)+"]\nName=F"+std::to_string(i)+"\nRarity=Common\nPool=Faction:Allied\nEffect=Data\n";
@@ -522,26 +522,119 @@ void draft() {
             else if (card.pool.rfind("Faction:",0)==0) ++f;
             else ++s;
         }
-        CHECK(u>400 && u<600 && f>850 && f<1150 && s>1350 && s<1650);
+        CHECK(u>850 && u<1150 && f>850 && f<1150 && s>850 && s<1150);
     }
-    { // 分层概率：后置卡3 : 非后置卡2（均为同档位）
+    { // 其他来源保持默认：通用1 : 阵营通用2 : 专属3
         auto cat=parse(
-            "[HX_T_A]\nName=A\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
-            "[HX_T_B]\nName=B\nRarity=Common\nPool=Universal\nEffect=Data\nPrereq=HX_T_A\n"
+            "[HX_T_X]\nName=X\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_U]\nName=U\nRarity=Common\nPool=Universal\nEffect=Data\n"
+            "[HX_T_F]\nName=F\nRarity=Common\nPool=Faction:Allied\nEffect=Data\n"
+            "[HX_T_S]\nName=S\nRarity=Common\nPool=SubFaction:USA\nEffect=Data\n");
+        int u=0,f=0,s=0;
+        for (Key seed=1; seed<=1200; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,cat);
+            initPick(sample,"HX_T_X");
+            sample.act(Operation::Test,0);
+            sample.open();
+            const auto& card=cat.at(sample.state().offer.choices.front());
+            if (card.pool=="Universal") ++u;
+            else if (card.pool.rfind("Faction:",0)==0) ++f;
+            else ++s;
+        }
+        CHECK(u>150 && u<250 && f>340 && f<460 && s>540 && s<660);
+    }
+    { // 购买：已有前置1 : 非前置1，且通用1 : 阵营通用1 : 专属1
+        auto groupCat=parse(
+            "[HX_T_X]\nName=X\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_B]\nName=B\nRarity=Common\nPool=Universal\nEffect=Data\nPrereq=HX_T_X\n"
             "[HX_T_C]\nName=C\nRarity=Common\nPool=Universal\nEffect=Data\n"
             "[HX_T_D]\nName=D\nRarity=Common\nPool=Universal\nEffect=Data\n"
             "[HX_T_E]\nName=E\nRarity=Common\nPool=Universal\nEffect=Data\n");
         int succ=0;
-        for (Key seed=1; seed<=2000; ++seed) {
+        for (Key seed=1; seed<=1200; ++seed) {
             Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
-            Game sample(m,cat);
-            initPick(sample,"HX_T_A");
+            Game sample(m,groupCat);
+            initPick(sample,"HX_T_X");
             sample.facts[0].nodes[0]=true;
             sample.act(Operation::Buy,1);
             sample.open();
             if (sample.state().offer.choices.front()=="HX_T_B") ++succ;
         }
-        CHECK(succ>1050 && succ<1350);
+        CHECK(succ>540 && succ<660);
+        auto tierCat=parse(
+            "[HX_T_X]\nName=X\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_U]\nName=U\nRarity=Common\nPool=Universal\nEffect=Data\n"
+            "[HX_T_F]\nName=F\nRarity=Common\nPool=Faction:Allied\nEffect=Data\n"
+            "[HX_T_S]\nName=S\nRarity=Common\nPool=SubFaction:USA\nEffect=Data\n");
+        int u=0,f=0,s=0;
+        for (Key seed=1; seed<=1200; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,tierCat);
+            initPick(sample,"HX_T_X");
+            sample.facts[0].nodes[0]=true;
+            sample.act(Operation::Buy,1);
+            sample.open();
+            const auto& card=tierCat.at(sample.state().offer.choices.front());
+            if (card.pool=="Universal") ++u;
+            else if (card.pool.rfind("Faction:",0)==0) ++f;
+            else ++s;
+        }
+        CHECK(u>340 && u<460 && f>340 && f<460 && s>340 && s<460);
+    }
+    { // 翻盘馈赠：已有前置1 : 非前置2，且通用3 : 阵营通用2 : 专属1
+        auto groupCat=parse(
+            "[HX_T_X]\nName=X\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_B]\nName=B\nRarity=Rare\nPool=Universal\nEffect=Data\nPrereq=HX_T_X\n"
+            "[HX_T_C]\nName=C\nRarity=Rare\nPool=Universal\nEffect=Data\n"
+            "[HX_T_D]\nName=D\nRarity=Rare\nPool=Universal\nEffect=Data\n"
+            "[HX_T_E]\nName=E\nRarity=Rare\nPool=Universal\nEffect=Data\n");
+        int succ=0;
+        for (Key seed=1; seed<=1200; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,groupCat);
+            initPick(sample,"HX_T_X");
+            reliefToken(sample);
+            sample.open();
+            if (sample.state().offer.choices.front()=="HX_T_B") ++succ;
+        }
+        CHECK(succ>340 && succ<460);
+        auto tierCat=parse(
+            "[HX_T_X]\nName=X\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_U]\nName=U\nRarity=Rare\nPool=Universal\nEffect=Data\n"
+            "[HX_T_F]\nName=F\nRarity=Rare\nPool=Faction:Allied\nEffect=Data\n"
+            "[HX_T_S]\nName=S\nRarity=Rare\nPool=SubFaction:USA\nEffect=Data\n");
+        int u=0,f=0,s=0;
+        for (Key seed=1; seed<=1200; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,tierCat);
+            initPick(sample,"HX_T_X");
+            reliefToken(sample);
+            sample.open();
+            const auto& card=tierCat.at(sample.state().offer.choices.front());
+            if (card.pool=="Universal") ++u;
+            else if (card.pool.rfind("Faction:",0)==0) ++f;
+            else ++s;
+        }
+        CHECK(u>540 && u<660 && f>340 && f<460 && s>150 && s<250);
+    }
+    { // 其他来源默认：已有前置3 : 非前置2
+        auto cat=parse(
+            "[HX_T_X]\nName=X\nRarity=Common\nPool=Universal\nEffect=Data\nEarly=1\n"
+            "[HX_T_B]\nName=B\nRarity=Common\nPool=Universal\nEffect=Data\nPrereq=HX_T_X\n"
+            "[HX_T_C]\nName=C\nRarity=Common\nPool=Universal\nEffect=Data\n"
+            "[HX_T_D]\nName=D\nRarity=Common\nPool=Universal\nEffect=Data\n"
+            "[HX_T_E]\nName=E\nRarity=Common\nPool=Universal\nEffect=Data\n");
+        int succ=0;
+        for (Key seed=1; seed<=1200; ++seed) {
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game sample(m,cat);
+            initPick(sample,"HX_T_X");
+            sample.act(Operation::Test,0);
+            sample.open();
+            if (sample.state().offer.choices.front()=="HX_T_B") ++succ;
+        }
+        CHECK(succ>660 && succ<780);
     }
 }
 void effects() {
