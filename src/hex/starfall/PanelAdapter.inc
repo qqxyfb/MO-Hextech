@@ -69,6 +69,12 @@ static void drawUnitFeedback(hex::Frame now) {
     auto arrow=[&](const char* name,Point2D at) {
         auto* anim=AnimTypeClass::Find(name);
         auto* shp=anim?anim->GetImage():nullptr;
+        if(!shp && anim) {
+            static std::map<const AnimTypeClass*,SHPStruct*> lazy;
+            auto it=lazy.find(anim);
+            if(it==lazy.end()) it=lazy.emplace(anim,anim->LoadImage()).first;
+            shp=it->second;
+        }
         auto* image=shp?shp->GetData():nullptr;
         if(!image || !image->Frames || !FileSystem::ANIM_PAL) return;
         TacticalClass::Instance->RegisterDirtyArea({at.X-image->Width/2,at.Y-image->Height/2,image->Width,image->Height},false);

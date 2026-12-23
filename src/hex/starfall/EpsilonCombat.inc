@@ -346,8 +346,8 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
     if(k=="DEVO" && inf && a.has("HX_EH_COLOSSUS_04")) epsilonWorld.brutes.emplace_back(h,cell);
     if(epBeast(k) && wh!="GeneburstWH" && wh!="SpiderBombWH" && wh!="HXPsiDeath") {
         if(inf && a.has("HX_E_GENE_01")) epHeal(killer,ep("HX_E_GENE_01").v1);
-        if(inf && a.has("HX_E_GENE_03")) epBlast(h,cell,source,"GeneburstWH",100);
-        if(inf && a.has("HX_E_GENE_10")) epBlast(h,cell,source,"SpiderBombWH",30);
-        if((inf || v->WhatAmI()==AbstractType::Unit) && a.has("HX_E_GENE_11")) epBlast(h,cell,source,"HXPsiDeath",20);
+        if(inf && a.has("HX_E_GENE_03")) epBlast(h,cell,source,"GeneburstWH",20);
+        if(inf && a.has("HX_E_GENE_10")) epBlast(h,cell,source,"SpiderBombWH",25);
+        if((inf || v->WhatAmI()==AbstractType::Unit) && a.has("HX_E_GENE_11")) epBlast(h,cell,source,"HXPsiDeath",30);
     }
 }

@@ -130,7 +130,8 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
         else if(a.has("HX_A_DEF_10")) {chain=2;chainPercent=70;}
         else if(a.has("HX_A_DEF_01")) chain=1;
     }
-    if((id=="AHVYBOT" && a.has("HX_PA_ROB_21")) || (id=="KTNK" && a.has("HX_PA_ART_21"))) radius=256;
+    if(id=="AHVYBOT" && a.has("HX_PA_ROB_21")) radius=256;
+    if(id=="KTNK" && a.has("HX_PA_ART_21")) radius=384;
     if(u->Transporter && u->Transporter->GetTechnoType() &&
        std::string_view(u->Transporter->GetTechnoType()->ID)=="BFRT" &&
        alliedFor(u->Transporter->Owner).has("HX_PA_ARM_21")) radius=256;

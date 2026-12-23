@@ -536,6 +536,16 @@ DEFINE_HOOK(0x483D9E,HX_TideGatePassability,6) {
         return 0x483DCD;
     return 0;
 }
+// Power-outage bypass: native HouseClass_UpdateSuperWeaponsOwned re-suspends
+// powered superweapons every tick, so clear it at the actual CanFire query.
+DEFINE_HOOK(0x6CC360,HX_PowerBypassCanFire,5) {
+    auto* sw=R->ECX<SuperClass*>();
+    if(sw && sw->IsSuspended && HexRuntime::powerBypass(sw)) {
+        sw->SetOnHold(false);
+        if(sw->IsSuspended) sw->IsSuspended=false;
+    }
+    return 0;
+}
 // AreaDamage's two Rocker paths converge at the next object.
 DEFINE_HOOK(0x489C48,HX_IronRocker,9) {
     return HexRuntime::stopGravity(R->ESI<TechnoClass*>(),R->Base<WarheadTypeClass*>(0xC))?0x489E44:0;

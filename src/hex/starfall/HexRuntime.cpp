@@ -75,6 +75,7 @@
 #include <AircraftTypeClass.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -2452,6 +2453,25 @@ bool tideGatePass(void* moverPtr,void* wallOwnerPtr) {
     if(mover->Owner!=wall && !mover->Owner->IsAlliedWith(wall) && !wall->IsAlliedWith(mover->Owner)) return false;
     return tideGateOpen(mover->Owner);
 }
+bool powerBypass(void* superPtr) {
+    auto* sw=static_cast<SuperClass*>(superPtr);
+    if(gState!=State::Active || !gDriver || !gCatalog || !sw || !sw->Type || !sw->Owner || !sw->Owner->HasLowPower())
+        return false;
+    const int h=seatOf(sw->Owner);
+    if(h<0) return false;
+    const auto& a=alliedSeats[h];
+    const std::string_view id=sw->Type->ID;
+    if(a.has("HX_A_CHR_04") &&
+       (id=="ChronoliftSpecial" || id=="WarpMinersSpecial" || id=="KingsnakesSpecial" || id=="PaladinAidSpecial")) {
+        for(auto* b:sw->Owner->Buildings)
+            if(operational(b) && b->Type && std::string_view(b->Type->ID)=="GACLAB") return true;
+    }
+    if(a.has("HX_S_NUK_02") && gCatalog->all().count("HX_S_NUK_02")) {
+        const auto& ids=gCatalog->at("HX_S_NUK_02").powerIds;
+        if(std::find(ids.begin(),ids.end(),sw->Type->ID)!=ids.end()) return true;
+    }
+    return false;
+}
 bool reactorBonus(const void* ptr) {
     auto* owner=static_cast<const HouseClass*>(ptr);
     return gState==State::Active && alliedFor(owner).has("HX_S_NUK_01");
@@ -2726,6 +2746,28 @@ void prepareShot(void* unit,void* projectile) {
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID,weapon=b->WeaponType->ID;
+    // The second Xifeng salvo is launched at the target center, while the
+    // native first projectile keeps the engine's elevation solution. Give the
+    // first projectile the same center-aimed velocity when the card is held.
+    if(id=="HOWI" && a.has("HX_PA_ART_22") && b->Target && b->Type && b->WeaponType) {
+        const auto origin=b->GetCoords();
+        const auto destination=b->Target->GetCenterCoords();
+        const double dx=double(destination.X)-origin.X,dy=double(destination.Y)-origin.Y,dz=double(destination.Z)-origin.Z;
+        BulletVelocity velocity{};
+        if(b->Type->Arcing) {
+            const double horizontal=std::hypot(dx,dy);
+            if(horizontal>0) {
+                const double gravity=std::max(1,RulesClass::Instance->Gravity);
+                const double flight=std::sqrt(horizontal/gravity)*(b->WeaponType->Lobber?2.0:1.0);
+                if(flight>0) velocity={dx/flight,dy/flight,dz/flight+0.5*gravity*flight};
+            }
+        } else {
+            const double length=std::sqrt(dx*dx+dy*dy+dz*dz);
+            const double speed=std::max(1,b->Speed);
+            if(length>0) velocity={dx*speed/length,dy*speed/length,dz*speed/length};
+        }
+        if(velocity.X!=0 || velocity.Y!=0 || velocity.Z!=0) b->Velocity=velocity;
+    }
     if(epsilonWorld.active) epsilonShot(u,b,id,weapon,a);
     if(id=="MORALES" && a.has("HX_LC_MORA_03"))
         gUnitMods[u->UniqueID].soviet.rifleShot=weapon=="SuperSniper" || weapon=="SuperSniperE";
@@ -3055,6 +3097,10 @@ void alliedPower(void* ptr,const void* target) {
         }
         a.warpKind=0;
         return;
+    }
+    if(sw->IsSuspended && powerBypass(sw)) {
+        sw->SetOnHold(false);
+        if(sw->IsSuspended) sw->IsSuspended=false;
     }
     if(!sw->IsPresent || !sw->IsReady || sw->IsSuspended ||
        (sw->IsOneTime && !id.starts_with("HXOmega") && !(id=="ZephyrBeaconSpecial" && foehnHouses[seat].beaconGranted))) return;

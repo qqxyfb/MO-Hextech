@@ -68,7 +68,7 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
                    b->WeaponType->RadLevel,0,"RadSite",u->UniqueID);
     if(id=="EMPR" && a.has("HX_CN_NUWA_03"))
         sovietZone(h,center,SovietZone::Nuwa,2,120,0,b->WH->ID,u->UniqueID);
-    if(id=="YUNRU" && w=="YunruEMP" && target) {
+    if(id=="YUNRU" && (w=="YunruEMP" || std::string_view(b->WH->ID)=="EMPYunru")) {
         const bool quake=a.has("HX_CN_YUN_03");
         const int duration=(360+45*int(a.has("HX_CN_YUN_01")))/(quake?2:1);
         if(quake) {
@@ -82,11 +82,11 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
         if(quake || a.has("HX_CN_YUN_01") || a.has("HX_CN_YUN_02") || a.has("HX_CN_YUN_04")) {
             // Only targets that are actually paralyzed may receive the defense penalty.
             auto affect=[&](TechnoClass* t,int frames) {
-                if(!sovietEMP(t,frames)) return;
+                if(!t || !sovietEMP(t,frames)) return;
                 if(a.has("HX_CN_YUN_02")) addStatus(t,h,"vulnerable",11500,frames);
                 if(a.has("HX_CN_YUN_04")) gUnitMods[t->UniqueID].soviet.slowAfter=gDriver->current().frame()+frames;
             };
-            if(a.has("HX_CN_YUN_04")) for(auto* other:TechnoClass::Array)
+            if(target && a.has("HX_CN_YUN_04")) for(auto* other:TechnoClass::Array)
                 if(other!=target && usable(other) && opponents(u->Owner,other->Owner) && !other->IsInAir() &&
                    !around(center,other->GetMapCoords(),2) && u->IsCloseEnough(other,0)) {
                     affect(other,duration/2);cardFlash(other->GetMapCoords(),"MATRIX");break;

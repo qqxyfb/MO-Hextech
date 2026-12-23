@@ -82,8 +82,6 @@ static void fireSeal(TechnoClass* host,hex::Frame now) {
     auto* mount=host->GetWeapon(4);
     auto* w=mount?mount->WeaponType:nullptr;
     if(!w || !std::string_view(w->ID).starts_with("CRMP5") || !host->IsCloseEnough(aim,4)) return;
-    const auto error=host->GetFireError(aim,4,false);
-    if(error!=FireError::OK && error!=FireError::REARM) return;
     const auto timer=host->RearmTimer;
     const int burst=host->CurrentBurstIndex,charge=host->ChargeTurretDelay,ammo=host->Ammo;
     const auto power=host->FirepowerMultiplier;
@@ -91,15 +89,16 @@ static void fireSeal(TechnoClass* host,hex::Frame now) {
     host->RearmTimer.Start(0);
     host->FirepowerMultiplier=power*0.5;
     firingSeal=host;
-    host->Fire(aim,4);
+    auto* shot=host->Fire(aim,4);
     firingSeal=nullptr;
     host->FirepowerMultiplier=power;
-    m.sealBurst=host->CurrentBurstIndex;
-    m.sealReady=now+std::max(1,host->RearmTimer.GetTimeLeft());
+    if(shot) m.sealBurst=host->CurrentBurstIndex;
+    const int delay=std::max(1,host->RearmTimer.GetTimeLeft());
     host->RearmTimer=timer;
     host->CurrentBurstIndex=burst;
     host->ChargeTurretDelay=charge;
     host->Ammo=ammo;
+    m.sealReady=now+(shot?delay:15);
 }
 // Temporal is updated by its TARGET. The owner slot is consulted by Fire
 // (which would otherwise release the primary) and by pointer invalidation.
