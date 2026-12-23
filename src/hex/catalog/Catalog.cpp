@@ -132,7 +132,7 @@ Catalog Catalog::parse(std::istream& ini) {
             "PowerIds","PowerPriceBP","PowerCooldownBP","PowerDurationBP",
             "PowerRangeAdd","PowerCountAdd","PowerChargesAdd",
             "DamageDealtBP","DamageTakenBP","DeathRefundBP","SuppressDeathEffects","NoCorpse",
-            "Replaces","UnlockModels","BuildLimitAdd","ReloadBP","RangeAdd","SplashAdd",
+            "Replaces","UnlockModels","UnlockCards","BuildLimitAdd","ReloadBP","RangeAdd","SplashAdd",
             "MultiTargetAdd","PassengerSlotsAdd","PassengerWeaponBP","MoveFire","SimultaneousFire",
             "AuraRadius","AuraSpeedBP","AuraFirepowerBP","AuraDamageTakenBP","AuraDamageDealtBP",
             "AuraModels","ExcludeAuraModels","AuraTags","ExcludeAuraTags",
@@ -228,6 +228,7 @@ Catalog Catalog::parse(std::istream& ini) {
         c.replaces = refs(f["Replaces"]);
         if (c.replaces.empty() && !c.evolves.empty()) c.replaces.push_back(c.evolves);
         c.unlockModels = refs(f["UnlockModels"]);
+        c.unlockCards = refs(f["UnlockCards"]);
         if (f.count("BuildLimitAdd")) c.buildLimitAdd = number("BuildLimitAdd", f.at("BuildLimitAdd"));
         if (c.buildLimitAdd < -9 || c.buildLimitAdd > 9)
             throw std::invalid_argument("Invalid BuildLimitAdd " + c.id);

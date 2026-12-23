@@ -8,7 +8,7 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
     if (c.deferred) return false;
     if(c.id=="HX_F_V1C_25" && (p.extensionBuilt || p.miteDeliveries>=5)) return false;
     if (!sideAllows(c.effect, p.side)) return false;
-    if (!poolAllows(p, c)) return false;
+    if (!poolAllows(p, c) && !poolGranted(p, c)) return false;
     auto has = [&](const Id& id) {
         return std::any_of(p.grants.begin(),p.grants.end(),[&](const Grant& g){return g.card == id;});
     };
@@ -81,6 +81,18 @@ bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
         if (p.subfaction=="USA" || p.subfaction=="EU" || p.subfaction=="Pacific")
             return (p.side<0 || p.side==0) && (p.faction.empty() || p.faction=="Allied");
         return true;
+    }
+    return false;
+}
+
+// 跨阵营选卡授权：只放宽普通抽牌的阵营池限制，前置与互斥仍由 legal() 判定；
+// 自由选择会忽略前置，因此不走这里，避免绕过解锁卡的前置链。
+bool CardSession::poolGranted(const HouseState& p,const Card& c) const {
+    if(!rules_) return false;
+    for(const auto& g:p.grants) {
+        if(!rules_->all().count(g.card)) continue;
+        const auto& o=rules_->at(g.card);
+        if(std::find(o.unlockCards.begin(),o.unlockCards.end(),c.id)!=o.unlockCards.end()) return true;
     }
     return false;
 }

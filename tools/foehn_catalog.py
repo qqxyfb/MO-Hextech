@@ -13,6 +13,12 @@ F C22 FASONI,FAGUAR,FARAIL RangeAdd=1
 F C23 FAFILDS,FACONFS PriceBP=6000
 F P02 - ActiveSkill=ReverseSync ActiveCooldown=900
 F C26 SYNC,SYNC_N SpeedBP=13000 PowerIds=ReconSortieSpecial PowerCooldownBP=6000
+F C27 ADOG,DOG,ENGINEER,SENGINEER,FENGINEER UnlockModels=ADOG,DOG PriceBP=5000 BuildTimeBP=5000
+F C28 KNIGHT,COVE PriceBP=8000 HealthBP=11000
+F R18 KNIGHT,COVE BuildTimeBP=7000
+F R19 BUZZ,COND PriceBP=8000
+F P12 YUNRU,RHAD,TANY UnlockModels=YUNRU,RHAD,TANY HealthBP=12500 UnlockCards=HX_CN_YUN_01,HX_CN_YUN_02,HX_CN_YUN_03,HX_CN_YUN_04,HX_US_INF_01
+F P13 BUZZ,COND FirepowerBP=12000 BuildTimeBP=8000
 FH C01 CYCL PriceBP=7500 BuildTimeBP=7500
 FH C04 SIBFIN,SICALI RangeAdd=1
 FH C08 CYCL,MEGA DamageTakenBP=8000
@@ -23,12 +29,15 @@ FH P01 FAAREN HealthBP=20000
 FC C04 ZORB,ZORB_N ReloadBP=7500
 FC C07 VIPER SpeedBP=12500
 FC C09 EUREKA HealthBP=11500
+FC C10 ROADR,ROADR2 HealthBP=12000 SpeedBP=11000
 FC R01 DRACOD HealthBP=15000
 FC R06 VIPER BuildTimeBP=8500
 FC R07 FADROP HealthBP=15000 PowerIds=KnightfallSpecial PowerPriceBP=6000
 FC R09 EUREKA PriceBP=7500 BuildTimeBP=7500
+FC R10 ROADR,ROADR2 PriceBP=8500 BuildTimeBP=8500 ReloadBP=7000
 FC P06 FADROP HealthBP=15000
 FC P08 HARB HealthBP=20000 PowerIds=HarbingerSpecial PowerChargesAdd=2
+FC P12 ROADR,ROADR2 HealthBP=12000 SplashAdd=1
 FL C01 ROACH FirepowerBP=11500
 FL C03 BANE,BANE_N HealthBP=12500
 FL C05 PROME SpeedFlat=1
@@ -49,7 +58,7 @@ def render():
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==96 and len(names)==96
+    assert len(rows)==106 and len(names)==106
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')

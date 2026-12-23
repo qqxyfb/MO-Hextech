@@ -184,6 +184,23 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
             }
             return factory && (id=="NANRCT" || tech);
         }
+        if(id=="YUNRU" || id=="RHAD" || id=="TANY") {
+            bool barracks=false,extension=false;
+            for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
+                const std::string_view model=b->Type->ID;
+                barracks|=model=="FABARR";
+                extension|=model=="FACYBR_B" || model=="FACLDP_B" || model=="FANANO_B";
+                for(auto* upgrade:b->Upgrades) if(upgrade) {
+                    const std::string_view up=upgrade->ID;
+                    extension|=up=="FACYBR_B" || up=="FACLDP_B" || up=="FANANO_B";
+                }
+            }
+            return barracks && extension;
+        }
+        if(id=="ADOG" || id=="DOG") {
+            for(auto* b:gHouses[seat]->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="FABARR") return true;
+            return false;
+        }
         // The license bypasses native prerequisites. Still require the actual Allied factory.
         if(hex::runtime::alliedLicenseTank(id)) {
             for(auto* b:gHouses[seat]->Buildings)

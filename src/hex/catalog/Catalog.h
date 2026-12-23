@@ -96,6 +96,7 @@ struct Card {
     // P1 能力层：显式替换 / 生产许可 / 建造上限 / 武器与载员
     std::vector<Id> replaces;       // 显式替换的卡 ID（默认沿用 EvolveFrom）
     std::vector<Id> unlockModels;   // 解锁生产权限的型号列表
+    std::vector<Id> unlockCards;    // 持卡后可在普通抽牌中选择的跨阵营卡 ID
     int buildLimitAdd = 0;          // 指定型号建造上限增加
     int reloadBP = 10000;           // 装填时间倍率（基点，越小越快）
     int weaponRangeAdd = 0;         // 射程增加（格）

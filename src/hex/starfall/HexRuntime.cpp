@@ -197,6 +197,7 @@ struct FoehnUnit {
     hex::Frame repairReady=0,repairUntil=0,exitUntil=0,ambushUntil=0,lastMove=0,pulseReady=0;
     hex::Key vehicle=0,target=0,shot=0;
     int seat=-1,distance=0,px=0,py=0;
+    int knightAura=0,coveAura=0;
     bool paid=false,inside=false,melee=false,gharial=false,exited=false,together=false,stable=false,guarded=false;
     std::array<hex::Frame,8> marks{};
 };
@@ -240,7 +241,7 @@ struct FoehnHouse {
     bool diverDue=false;
     hex::Key diverReserved=0;
     bool reverseGranted=false,beaconGranted=false,freeSpin=false,spinSpent=false,spinGiven=false,route=false;
-    int spinLeft=0;
+    int spinLeft=0,licenses=0;
     std::set<hex::Key> endpoints;
     CellStruct start{},finish{};
     bool deployed=false;
@@ -3199,6 +3200,7 @@ int alliedSpread(void* projectile,int percent) {
         const std::string_view model=b->Owner->GetTechnoType()->ID,wh=b->WH->ID;
         int extra=0;
         if(model=="GOTTER" && wh.starts_with("GotterBomb") && a.has("HX_EH_ILK_02")) extra+=gCatalog->at("HX_EH_ILK_02").splashAdd;
+        if((model=="ROADR" || model=="ROADR2") && a.has("HX_FC_V1P_12")) extra+=gCatalog->at("HX_FC_V1P_12").splashAdd;
         if(a.has("HX_FL_V1R_08") && (wh=="MadMineWH" || wh=="MadMine2WH" || wh=="BoidBlitzWH")) ++extra;
         if(model=="HTNK" && wh.starts_with("TeslaAP") && a.has("HX_USR_RHINO_01"))
             return int(50.0/b->WH->CellSpread+0.5);

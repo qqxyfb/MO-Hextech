@@ -17,8 +17,9 @@ static int foehnRange(const TechnoClass* u,std::string_view id,int range,const A
         if(guideTarget(u,u->Target))
             return std::max(0,256*256-range);
     }
-    if((id=="COVE" && a.has("HX_F_V1C_03")) || (id=="SHRAY" && a.has("HX_FH_V1C_07")) ||
-       (id=="CONF" && a.has("HX_FH_V1C_09"))) return 384;
+    if(id=="COVE" && a.has("HX_F_V1C_03"))
+        return 384+(a.has("HX_F_V1R_18")?512:0);
+    if((id=="SHRAY" && a.has("HX_FH_V1C_07")) || (id=="CONF" && a.has("HX_FH_V1C_09"))) return 384;
     // Range queries can precede Target assignment. Resolve the actual mount
     // from the unmodified range (including elite/map overrides).
     auto mount=[&](int slot) {
@@ -44,6 +45,7 @@ static int foehnRange(const TechnoClass* u,std::string_view id,int range,const A
         }
         if(aa && air<0 && !u->Target) return gold+512;
     }
+    if((id=="KINGS" || id=="COVE") && a.has("HX_F_V1R_18")) return gold+512;
     return gold;
 }
 #include "FoehnEvents.inc"
@@ -62,12 +64,51 @@ static void refreshGateCells(HouseClass* owner,bool open) {
         if(open==blocked) reinterpret_cast<void(__thiscall*)(CellClass*)>(0x483C80)(cell);
     }
 }
+// 纳米云与静滞立场复用女猎手/秃鹫部署的原生动画与弹头。
+static void foehnStasisField(HouseClass* owner,CellStruct base) {
+    static constexpr const char* anims[]={"STUNN1","STUNN2","STUNN3"};
+    static constexpr int offsets[5][2]={{0,0},{1,0},{-1,0},{0,1},{0,-1}};
+    for(int i=0;i<5;++i) {
+        auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(base.X+offsets[i][0]),short(base.Y+offsets[i][1])});
+        if(!cell) continue;
+        auto* type=AnimTypeClass::Find(anims[i%3]);
+        if(!type) continue;
+        if(auto* anim=GameCreate<AnimClass>(type,cell->GetCoordsWithBridge())) anim->Owner=owner;
+    }
+}
+// 焚风解锁的盟军/苏军军犬与三英雄：沿用原生英雄许可方式，按席位授予工厂路由与侧栏图标。
+static void foehnLicenses(int h) {
+    if(h<0 || h>=int(gHouses.size())) return;
+    auto* owner=gHouses[h];
+    if(!owner || !owner->Type || owner->Type->SideIndex!=3) return;
+    auto& st=foehnHouses[h];
+    int bits=0,bit=1;
+    for(auto* id:{"ADOG","DOG","YUNRU","RHAD","TANY"}) {
+        auto* type=TechnoTypeClass::Find(id);
+        if(type && cardLicense(h,type)) {
+            bits|=bit;
+            if(!(st.licenses&bit)) {
+                if(auto* factory=BuildingTypeClass::Find("FABARR"))
+                    type->OwnerFlags|=factory->OwnerFlags;
+                if(owner->IsCurrentPlayer()) {
+                    const auto kind=type->WhatAmI();
+                    const int index=kind==AbstractType::UnitType?UnitTypeClass::Array.FindItemIndex(static_cast<UnitTypeClass*>(type)):
+                        InfantryTypeClass::Array.FindItemIndex(static_cast<InfantryTypeClass*>(type));
+                    if(index>=0 && SidebarClass::Instance.AddCameo(kind,index)) SidebarClass::Instance.RepaintSidebar(1);
+                }
+            }
+        }
+        bit<<=1;
+    }
+    if(bits!=st.licenses) {st.licenses=bits;owner->RecheckTechTree=true;}
+}
 static void foehnTick(hex::Frame now) {
     for(int h=0;h<int(gHouses.size());++h) {
         auto* owner=gHouses[h];
         if(!owner->Type || owner->Type->SideIndex!=3) continue;
         auto& state=foehnHouses[h];
         const auto& cards=alliedSeats[h];
+        foehnLicenses(h);
         if(cards.has("HX_FL_V1P_09")) {
             std::vector<hex::Key> captured;
             for(auto* u:UnitClass::Array) if(usable(u) && u->OriginallyOwnedByHouse==owner && u->MindControlledBy &&
@@ -292,6 +333,7 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
     if(id=="URAGAN" && a.has("HX_FL_V1P_11")) stats.healthBP=std::min(stats.healthBP,20000);
     if(m.seat>=0 && m.seat!=h) m={};
     m.seat=h;
+    m.knightAura=m.coveAura=0;
     m.shields.expire(now);
     if(!a.has("HX_FH_V1P_01")) {m.arena=0;m.shields.layers[Arena]={};}
     if(!a.has("HX_F_V1R_15")) m.shields.layers[Hunter]={};
@@ -309,6 +351,21 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
     }
     if(!usable(u)) return;
     foehnFields(u,h,id,m,stats,now);
+    if((id=="KINGS" || id=="RAIL") && a.has("HX_F_V1C_28")) stats.firepowerBP+=500;
+    if((id=="KNIGHT" || id=="RAIL") && a.has("HX_F_V1R_18")) stats.speedBP+=3000;
+    if(a.has("HX_F_V1P_11") && (id=="KNIGHT" || id=="KINGS" || id=="COVE" || id=="RAIL")) {
+        const bool knight=id=="KNIGHT" || id=="KINGS";
+        int layers=0;
+        for(auto* other:TechnoClass::Array) {
+            if(!usable(other) || other==u || other->Owner!=u->Owner || other->Transporter) continue;
+            const std::string_view model=other->GetTechnoType()->ID;
+            const bool match=knight?(model=="KNIGHT" || model=="KINGS"):(model=="COVE" || model=="RAIL");
+            if(match && around(u->GetMapCoords(),other->GetMapCoords(),6)) ++layers;
+        }
+        layers=std::min(layers,10);
+        if(knight) m.knightAura=layers;
+        else {m.coveAura=layers;stats.firepowerBP+=layers*500;}
+    }
     auto maxHP=[&]{return UnitHealth::read(u).maximum;};
     if(m.vehicle) {
         auto* car=findLive(m.vehicle);
@@ -533,6 +590,19 @@ static void foehnKill(TechnoClass* k,TechnoClass* v) {
             foehnHouses[seatOf(v->Owner)].reveal.push_back({v->GetCenterCoords(),now+120});
         return;
     }
+    if(const std::string_view killer=k->GetTechnoType()->ID; killer=="BUZZ" || killer=="COND") {
+        const auto& cards=alliedFor(k->Owner);
+        const auto kind=v->WhatAmI();
+        if(cards.has("HX_F_V1R_19") && kind==AbstractType::Infantry) {
+            if(auto* type=AnimTypeClass::Find("HUNTHEAL")) {
+                auto* cell=MapClass::Instance.TryGetCellAt(v->GetMapCoords());
+                if(auto* anim=GameCreate<AnimClass>(type,cell?cell->GetCoordsWithBridge():v->GetCenterCoords()))
+                    anim->Owner=k->Owner;
+            }
+        }
+        if(cards.has("HX_F_V1P_13") && kind!=AbstractType::Building)
+            foehnStasisField(k->Owner,v->GetMapCoords());
+    }
     if(!foehnCombat(v)) return;
     const auto& a=alliedFor(k->Owner);
     const std::string_view id=k->GetTechnoType()->ID;
@@ -603,6 +673,8 @@ static int foehnDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTypeC
     auto& victim=gUnitMods[to->UniqueID].foehn;
     const std::string_view target=to->GetTechnoType()->ID;
     const auto& defend=alliedFor(to->Owner);
+    if((target=="KNIGHT" || target=="KINGS") && defend.has("HX_F_V1P_11") && victim.knightAura>0)
+        amount=std::max(1,amount*(100-5*victim.knightAura)/100);
     if((victim.exitUntil>now && defend.has("HX_F_V1C_07")) ||
        (victim.together && (target=="SIBFIN" || target=="SICALI") && defend.has("HX_FH_V1C_04")))
         amount=std::max(1,amount*3/4);
@@ -635,6 +707,8 @@ static int foehnDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTypeC
     const int h=seatOf(from->Owner);
     if(h<0) return amount;
     auto& m=gUnitMods[from->UniqueID].foehn;
+    if((id=="ROADR" || id=="ROADR2") && a.has("HX_FC_V1P_12") && to->WhatAmI()==AbstractType::Unit)
+        sovietEMP(to,30);
     if(to->WhatAmI()==AbstractType::Building) {
         if(victim.recon[h]>now && a.has("HX_F_V1C_26")) amount=amount*135/100;
         if(id=="BANE_N" && a.has("HX_FL_V1C_03")) amount=amount*5/4;

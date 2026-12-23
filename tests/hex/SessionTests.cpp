@@ -187,10 +187,10 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==539);
+    CHECK(catalog.all().size()==549);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==190 && count[1]==172 && count[2]==177);
+    CHECK(count[0]==193 && count[1]==175 && count[2]==181);
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -1762,7 +1762,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==539);
+    CHECK(enabled==549);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1969,8 +1969,8 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
-    CHECK(pools["Faction:Foehn"]==28 && pools["SubFaction:Guild1"]==23);
-    CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==24);
+    CHECK(pools["Faction:Foehn"]==35 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["SubFaction:Guild2"]==24 && pools["SubFaction:Guild3"]==24);
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
     const Id cyclops="HX_FH_V1C_01";
@@ -2030,6 +2030,34 @@ void foehnSuite() {
         Game denied(m,defs);
         denied.step();denied.open();
         CHECK(!denied.has(cyclops));
+    }
+    CHECK((catalog.at("HX_F_V1C_27").unlockModels==std::vector<Id>{"ADOG","DOG"}));
+    CHECK((catalog.at("HX_F_V1P_12").unlockCards==std::vector<Id>{"HX_CN_YUN_01","HX_CN_YUN_02","HX_CN_YUN_03","HX_CN_YUN_04","HX_US_INF_01"}));
+    CHECK((catalog.at("HX_F_V1C_28").target.models==std::vector<Id>{"KNIGHT","COVE"}));
+    CHECK(catalog.at("HX_F_V1C_27").priceBP==5000 && catalog.at("HX_F_V1C_27").buildTimeBP==5000);
+    CHECK(catalog.at("HX_F_V1R_18").buildTimeBP==7000 && catalog.at("HX_F_V1P_12").healthBP==12500);
+    CHECK(catalog.at("HX_FC_V1R_10").reloadBP==7000 && catalog.at("HX_FC_V1P_12").splashAdd==1);
+    {
+        Match fm; fm.factions={"Foehn"}; fm.sides={3}; fm.subfactions={"Guild1"};
+        std::string cardsText;
+        for(auto id:{"HX_F_V1P_12","HX_CN_YUN_01","HX_CN_YUN_02","HX_CN_YUN_03","HX_CN_YUN_04","HX_US_INF_01"}) cardsText+=section(id);
+        auto rarity=cardsText.find("Rarity=Prismatic");
+        CHECK(rarity!=Id::npos);
+        cardsText.replace(rarity,sizeof("Rarity=Prismatic")-1,"Rarity=Common");
+        auto unlocked=parse(cardsText);
+        Game denied(fm,unlocked);
+        denied.step(); denied.open();
+        CHECK(!denied.has("HX_CN_YUN_01") && !denied.has("HX_US_INF_01"));
+        Game g(fm,unlocked);
+        initPick(g,"HX_F_V1P_12");
+        g.until(TimeBeatFrames[1]); g.open();
+        CHECK(g.has("HX_CN_YUN_01") && g.has("HX_US_INF_01"));
+        g.pick("HX_CN_YUN_01");
+        reliefToken(g); g.open();
+        CHECK(g.has("HX_CN_YUN_02"));
+        g.pick("HX_CN_YUN_02");
+        buyTier(g,3); g.open();
+        CHECK(g.has("HX_CN_YUN_03") && g.has("HX_CN_YUN_04"));
     }
 }
 void sovietSuite() {
