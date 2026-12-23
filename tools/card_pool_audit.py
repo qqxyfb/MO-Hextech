@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (190, 172, 177))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (193, 175, 181))), 'tier counts')
     return cards
 
 
@@ -236,7 +236,7 @@ for group, members in (
             require(not legal(a, {b}) and not legal(b, {a}), group)
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
-foehn_tiers = {'F': (15, 9, 5), 'FH': (8, 8, 7), 'FC': (7, 7, 7), 'FL': (8, 7, 8)}
+foehn_tiers = {'F': (17, 11, 8), 'FH': (8, 8, 7), 'FC': (8, 8, 8), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
