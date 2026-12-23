@@ -1139,7 +1139,7 @@ void general() {
         CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_STR_24");
         CHECK(catalog.at("HX_U_STR_24").rarity==Rarity::Prismatic);
     }
-    { // 万象摹本：复制任意玩家未持有的卡，本卡不计入手牌，复制卡无视前置
+    { // 万象摹本：复制任意玩家未持有的卡，本卡不入手、不计入卡片上限，复制卡无视前置
         Game g({},subset({"HX_U_ECO_04","HX_U_ARM_11","HX_U_DRF_10","HX_U_STR_03","HX_U_STR_25"}));
         initPick(g,"HX_U_ECO_04");
         g.facts[0].copyable={"HX_U_ECO_04","HX_U_DRF_10","HX_U_STR_03","HX_U_STR_03","HX_U_STR_25"};

@@ -246,7 +246,7 @@ static void dispatchEvents(hex::Frame now) {
             log("license "+e.kind+" house="+std::to_string(e.house)+" type="+e.subject+" count="+std::to_string(e.count));
             const auto* name=state.models.at(e.subject)->name;
             if(e.house==gLocal)
-                gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":" ×"+std::to_string(e.count));
+                gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":"（无限生产）");
         } else if(e.kind=="ActiveSkill") {
             if(e.subject=="TimeFreeze") startFreeze(gHouses[e.house],now);
             if(e.subject=="ReverseSync") reverseSquad(e.house,e.x,e.y);
