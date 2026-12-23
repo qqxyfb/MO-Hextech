@@ -17,6 +17,7 @@ bool reactorBonus(const void* owner);
 int adjustDrain(int drain,void* owner,void* building);
 int reverseLicense(const void* owner,void* type,bool processing);
 bool licensed(const void* owner,void* type);
+bool hideHealth(const void* unit);
 int buildLimit(const void* owner,void* type,int base);
 bool ammoActive();
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner=nullptr);

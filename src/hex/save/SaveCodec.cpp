@@ -11,7 +11,7 @@ Key checksum(const std::string& s) {
     return value;
 }
 bool tactic(const Id& code) {
-    return code.size()==3 && code[0]=='B' && code[1]=='0' && code[2]>='1' && code[2]<='8';
+    return code.size()==3 && code[0]=='B' && code[1]=='0' && code[2]>='1' && code[2]<='5';
 }
 void writeOffer(std::ostringstream& s, const Offer& o) {
     s << o.version << ' ' << o.choices.size();
@@ -68,6 +68,7 @@ std::string CardSession::save() const {
         const auto& p=players_[i];
         if(p.miteGiftGranted) s<<"MG "<<i<<'\n';
         if(p.extensionBuilt || p.miteDeliveries) s<<"F "<<i<<' '<<p.extensionBuilt<<' '<<p.miteDeliveries<<'\n';
+        for(const auto& [code,value]:p.tactics) s<<"T "<<i<<' '<<code<<' '<<value<<'\n';
     }
     const auto body = s.str();
     return body + "#" + std::to_string(checksum(body));
@@ -146,6 +147,12 @@ bool CardSession::restore(const std::string& bytes) {
             tmp.players_[seat].miteDeliveries=n;
             continue;
         }
+        if(marker=="T") {
+            Id code;
+            if(!(s>>seat>>code>>n) || seat>=houses || !tactic(code) || n<=0 || n>100000 ||
+               !tmp.players_[seat].tactics.emplace(code,n).second) return false;
+            continue;
+        }
         if(marker!="M" || !(s>>seat>>id>>n) || seat>=houses || !id || n<=0 ||
            !tmp.players_[seat].fullLoads.emplace(id,n).second) return false;
     }
@@ -162,6 +169,8 @@ bool CardSession::validState() const {
     for (const auto& p : players_) {
         if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 64 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
+        for(const auto& [code,value]:p.tactics)
+            if(!tactic(code) || value<=0 || value>100000) return false;
         sent += p.sent;
         received += p.received;
         for (auto start : p.since) if (start < -1 || start > frame_) return false;

@@ -33,7 +33,7 @@ def read_tables():
             require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (193, 175, 181))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (194, 176, 181))), 'tier counts')
     return cards
 
 
@@ -127,21 +127,20 @@ PATTERNS = [('造价|价格|资金|售价|现金|收入|收益|赏金|返还|回
 
 def fill(tier, available, width, old=()):
     """Stable order suffices for testing capacity after all gameplay filters."""
-    target = width
     fresh = sorted(set(available) - set(old))
-    hand = fresh[:target]
-    reserve = [code + '-' + tier for code in tactics if code + '-' + tier not in old]
-    hand.extend(reserve[:width - len(hand)])
-    require(len(set(hand)) == len(hand) == width, hand)
-    require(set(hand).isdisjoint(old), 'repeat')
-    require(len(set(hand) & set(fresh)) == min(len(fresh), target), 'reserve used too soon')
+    hand = fresh[:width]
+    reserve = [code + '-' + tier for code in tactics]
+    while len(hand) < width:
+        hand.append(reserve[(len(hand) - len(fresh)) % len(reserve)])
+    require(len(hand) == width, hand)
+    require(len(set(hand) & set(fresh)) == min(len(fresh), width), 'reserve used too soon')
     return hand
 
 
 universal, = DOCS.glob('11_*.md')
 tactics = re.findall(r'^\|(B\d\d)\|[^|]+\|[^|]+\|[1-9]\d*\|[1-9]\d*\|[1-9]\d*\|$',
                      universal.read_text('utf-8').replace(' ', ''), re.M)
-require(len(tactics) == len(set(tactics)) == 8, tactics)
+require(len(tactics) == len(set(tactics)) == 5, tactics)
 require(not re.search(r'^\s*Upgrade\w*\s*=', (DOCS.parent / 'config' / 'HEXCore.ini').read_text('utf-8'), re.M),
         'upgrade fields are removed from card config')
 checks = 0
@@ -159,8 +158,11 @@ for tier in 'CRP':
             for retained in range(width + 1):
                 # Partial repair retains the still-legal slots, even if all remaining real cards vanish.
                 kept = hand[:retained]
-                repaired = kept + [c + '-' + tier for c in tactics if c + '-' + tier not in kept][:width-retained]
-                require(len(set(repaired)) == width, repaired)
+                repaired = kept[:]
+                reserve = [c + '-' + tier for c in tactics]
+                while len(repaired) < width:
+                    repaired.append(reserve[len(repaired) % len(reserve)])
+                require(len(repaired) == width, repaired)
                 checks += 1
 
 print('cards, links, OR, exclusions, reserve checks:',

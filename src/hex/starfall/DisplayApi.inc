@@ -3,7 +3,7 @@ static int32_t __cdecl displayHealth(void* object,hxdisplay::Health* out) noexce
     if(!object || !out || gState!=State::Active || !gDriver) return 0;
     auto* unit=static_cast<TechnoClass*>(object);
     const auto* pool=UnitHealth::find(unit->UniqueID);
-    if(!pool || unit->Health<=0) return 0;
+    if(!pool || unit->Health<=0 || hideHealth(unit)) return 0;
     *out={pool->current,pool->maximum,pool->base};
     if(traceEnabled && gDisplaySamples<12 &&
        (gLastDisplay.current!=out->current || gLastDisplay.maximum!=out->maximum)) {
@@ -107,7 +107,13 @@ static int32_t __cdecl displaySupport(void* ptr,int32_t amount,int32_t* left) no
     }
     return supportAmount(type,HouseClass::CurrentPlayer,amount);
 }
+static int32_t __cdecl displayHealthVisible(void* object) noexcept {
+    if(!object || gState!=State::Active || !gDriver) return 1;
+    auto* unit=static_cast<TechnoClass*>(object);
+    if(!unit || !unit->Owner || !unit->GetTechnoType() || unit->Health<=0) return 1;
+    return hideHealth(unit)?0:1;
+}
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible};
     return &api;
 }

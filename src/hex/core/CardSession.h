@@ -80,6 +80,7 @@ struct HouseState {
     std::vector<Grant> grants;
     std::vector<Frame> debtExpiry;
     Id previousTactic;
+    std::map<Id,int> tactics;          // 补位战术累计数值：B01~B05 -> X 总和
     // 通用卡架构扩展状态
     bool chosenUsed = false;          // 天选之子：每局一次
     bool cardCopyUsed = false;        // 万象摹本：每局一次，本卡不进入手牌

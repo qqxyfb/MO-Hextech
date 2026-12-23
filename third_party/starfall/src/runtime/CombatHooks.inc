@@ -1142,3 +1142,9 @@ void clearCompletedVolleys() {
         if(it!=volleyWeapons.end() && (!alive(unit) || (unit->CurrentBurstIndex==0 && it->second.frame!=frame))) volleyWeapons.erase(it);
     }
 }
+// 伪装大师：敌方视角隐藏持卡者单位/建筑的原生血条（函数入口 5 字节后直接 ret 0xc）。
+DEFINE_HOOK(0x6F64A0,HX_HideHealthBar,5) {
+    auto* unit=R->ECX<TechnoClass*>();
+    if(unit && HexRuntime::hideHealth(unit)) return 0x70AD9B;
+    return 0;
+}

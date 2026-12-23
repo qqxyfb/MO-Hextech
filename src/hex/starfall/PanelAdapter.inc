@@ -461,6 +461,10 @@ void drawPanel() {
             const auto label=std::wstring(house->UIName,wcsnlen_s(house->UIName,20));
             ResearchText::draw(label.c_str(),p.x+46,mid,ink,14,l.labelWidth-84,surface);
             text(p.x+l.labelWidth-36,mid,34,13,muted,i==gLocal?"自己":house->IsHumanPlayer?"玩家":"AI");
+            if(i!=gLocal && alliedSeats[i].has("HX_U_INT_02")) {
+                text(p.x+l.labelWidth+6,mid,160,13,muted,"已隐藏");
+                continue;
+            }
             if(items.empty()) text(p.x+l.labelWidth+6,mid,160,13,muted,"尚未选择");
             for(size_t j=0;j<columns && page*columns+j<items.size();++j) {
                 const auto& item=items[page*columns+j];

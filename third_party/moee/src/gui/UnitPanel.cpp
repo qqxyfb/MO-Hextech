@@ -1323,8 +1323,18 @@ static int Up_Shield(void* obj, int* seconds)
     return points > 0 ? points : 0;
 }
 
+static int Up_HealthVisible(void* o)
+{
+    return hxdisplay::healthVisible(HexDisplay(), o) ? 1 : 0;
+}
+
 static int Up_Health(void* o, void* type, int* current, int* maximum)
 {
+    if (!Up_HealthVisible(o)) {
+        *current = 0;
+        *maximum = 0;
+        return 0;
+    }
     hxdisplay::Health hp{};
     if (hxdisplay::read(HexDisplay(), o, hp)) {
         *current = hp.current;
@@ -3153,6 +3163,7 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
 
     Up_DrawCellBg(base, pitch, W, H, x, y);
     if (!e || !e->obj || !e->type) return;
+    if (!Up_HealthVisible(e->obj)) return;
     adv = g_G->adv;
     int seconds = 0;
     const int shield = Up_Shield(e->obj, &seconds);

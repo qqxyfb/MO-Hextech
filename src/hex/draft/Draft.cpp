@@ -204,26 +204,15 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
             const auto& bucket = buckets[group][tier];
             choice = bucket[draw(unsigned(bucket.size()))]->id;
         } else {
-            std::vector<std::pair<Id,unsigned>> weights;
-            unsigned total = 0;
-            for (int i = 1; i <= 8; ++i) {
+            // 补位战术仅在无可选正式卡时补足该格；可跨手重复获取，同手保持不重复。
+            std::vector<Id> choices;
+            for (int i = 1; i <= 5; ++i) {
                 Id id = "B0" + std::to_string(i) + "-" + "CRP"[unsigned(token.rarity)];
-                if (excluded.count(id)) continue;
-                total += id.substr(0,3) == p.previousTactic ? 1u : 2u;
-                weights.emplace_back(id,total);
+                if (std::find(offer.choices.begin(),offer.choices.end(),id)==offer.choices.end())
+                    choices.push_back(id);
             }
-            // On a four-slot alternate reroll all eight tactics may be blocked.
-            // Reuse saved-page tactics only after exhausting fresh ones.
-            if (!total && p.altActive) {
-                for (const auto& id:p.savedOffer.choices) {
-                    if (id.size()!=5 || id[0]!='B' ||
-                        std::find(offer.choices.begin(),offer.choices.end(),id)!=offer.choices.end()) continue;
-                    weights.emplace_back(id,++total);
-                }
-            }
-            if (!total) throw std::logic_error("Reserve invariant broken");
-            unsigned roll = draw(total);
-            choice = std::find_if(weights.begin(),weights.end(),[&](const auto& w){return roll < w.second;})->first;
+            if (choices.empty()) throw std::logic_error("Reserve invariant broken");
+            choice = choices[draw(unsigned(choices.size()))];
         }
         excluded.insert(choice);
         pool.erase(std::remove_if(pool.begin(),pool.end(),[&](auto c){return c->id == choice;}),pool.end());

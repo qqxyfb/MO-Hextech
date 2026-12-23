@@ -280,6 +280,7 @@ struct UnitMods {
     hex::runtime::StatusArrows arrows;
     bool painted=false,weakened=false,shieldInitialized=false;
     hex::Frame paintStart=0,paintEnd=0,rootedUntil=0,noHeal=0,regen=0,immune=0;
+    hex::Frame tacticHealReady=0,tacticHealNext=0;
     int warp=0,fraction=0,rounds=4;
     hex::runtime::CharonClip clip;
     bool clipActive=false;
@@ -310,6 +311,13 @@ int seatOf(const HouseClass* house) {
     for (size_t i = 0; i < gHouses.size(); ++i)
         if (gHouses[i] == house) return int(i);
     return -1;
+}
+
+static int tacticBonus(int seat,std::string_view code) {
+    if(seat<0 || seat>=8 || !gDriver) return 0;
+    const auto& tactics=gDriver->current().view(hex::House(seat)).tactics;
+    const auto it=tactics.find(std::string(code));
+    return it==tactics.end()?0:it->second;
 }
 
 bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
@@ -1136,6 +1144,7 @@ void applyStatsToEngine() {
     for(size_t h=0;h<gHouses.size();++h) {
         auto& active=alliedSeats[h].cards;
         active.clear();
+        if(!session.view(hex::House(h)).tactics.empty()) gCombatMods=true;
         for(const auto& g:session.view(hex::House(h)).grants) {
             if(g.card.compare(0,5,"HX_U_")!=0) active.insert(g.card);
             const auto& card=gCatalog->at(g.card);
@@ -1315,6 +1324,10 @@ void applyStatsToEngine() {
                     " totalBP="+std::to_string(stats.speedBP));
         }
         // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
+        if(category==hex::Category::Defense) {
+            const int bonus=tacticBonus(mapped,"B05");
+            if(bonus>0) stats.healthBP += bonus*100;
+        }
         const int baseStrength=std::string_view(type->ID)=="HEPH" && alliedSeats[mapped].has("HX_EH_HADES_01")?
             ep("HX_EH_HADES_01").v1:mods.campaign?1500:strength;
         const int targetMax = std::string_view(type->ID)=="NADIST" && alliedSeats[mapped].has("HX_USR_ANTI_01")
@@ -1344,6 +1357,30 @@ void applyStatsToEngine() {
                 log("health type=" + std::string(type->ID ? type->ID : "?") + " unit=" + std::to_string(unit->UniqueID) +
                     " max=" + std::to_string(oldMax) + "->" + std::to_string(targetMax) +
                     " current=" + std::to_string(scaled));
+            }
+        }
+        // 补位战术 B04：己方步兵低于半血立即回复 X% 最大生命，每单位 120 秒一次。
+        if(category==hex::Category::Infantry) {
+            const int heal=tacticBonus(mapped,"B04");
+            if(heal>0) {
+                const auto hp=UnitHealth::read(unit);
+                if(hp.current*2<hp.maximum && session.frame()>=mods.tacticHealReady) {
+                    healBy(unit,std::max(1,hp.maximum*heal/100));
+                    mods.tacticHealReady=session.frame()+120*hex::TicksPerSecond;
+                }
+            }
+        }
+        // 补位战术 B02：非建筑单位脱战 30 秒后每 30 秒回复 X% 最大生命，受击重置。
+        if(unit->WhatAmI()!=AbstractType::Building) {
+            const int heal=tacticBonus(mapped,"B02");
+            if(heal>0) {
+                const auto now=session.frame();
+                if(!mods.tacticHealNext) mods.tacticHealNext=now+30*hex::TicksPerSecond;
+                if(now>=mods.tacticHealNext) {
+                    const auto hp=UnitHealth::read(unit);
+                    if(hp.current<hp.maximum) healBy(unit,std::max(1,hp.maximum*heal/100));
+                    mods.tacticHealNext=now+30*hex::TicksPerSecond;
+                }
             }
         }
         // 火力与移速：原生单位倍率字段（与 Starfall 被动属性修饰同一入口）
@@ -2191,7 +2228,8 @@ void onFrame() {
                 applyRadar(driverFrame);
                 for(const auto& command:commands) {
                     const auto seat=command.house;
-                    if(seat<gHouses.size() && command.op==hex::Operation::Pick)
+                    if(seat<gHouses.size() && command.op==hex::Operation::Pick &&
+                       !(int(seat)!=int(gLocal) && alliedSeats[seat].has("HX_U_INT_02")))
                         gPicked[seat]=hex::ui::picked(gDriver->current().view(seat),*gCatalog,gTactics[seat]);
                 }
                 traceProduction(static_cast<int>(driverFrame));
@@ -2264,6 +2302,20 @@ void onMainLoop() {
     }
 }
 
+
+bool hideHealth(const void* ptr) {
+    if(gState!=State::Active || !gDriver || !ptr) return false;
+    auto* unit=static_cast<const TechnoClass*>(ptr);
+    if(!unit || !unit->Owner || !unit->GetTechnoType()) return false;
+    HouseClass* viewer=nullptr;
+    const int local=int(gLocal);
+    if(local>=0 && local<int(gHouses.size())) viewer=gHouses[local];
+    if(!viewer) viewer=HouseClass::CurrentPlayer;
+    if(!viewer || unit->Owner==viewer || unit->Owner->IsAlliedWith(viewer) || viewer->IsAlliedWith(unit->Owner))
+        return false;
+    const int seat=seatOf(unit->Owner);
+    return seat>=0 && seat<8 && alliedSeats[seat].has("HX_U_INT_10");
+}
 
 #include "hex/starfall/DisplayApi.inc"
 #include "hex/starfall/ProductionTooltip.inc"
@@ -2561,6 +2613,9 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
            alliedFor(from->Owner).has("HX_FH_V1P_06")) amount=std::max(200,amount);
     }
     if(defender<0) return amount;
+    // 补位战术 B02：受击中断脱战计时，30 秒后重新开始每 30 秒回复。
+    if(gDriver && to->WhatAmI()!=AbstractType::Building && tacticBonus(defender,"B02")>0)
+        gUnitMods[to->UniqueID].tacticHealNext=gDriver->current().frame()+30*hex::TicksPerSecond;
     if(gDriver && warhead) {
         const std::string_view wh=static_cast<WarheadTypeClass*>(warhead)->ID;
         if(wh=="FirestormWH") {
@@ -2614,6 +2669,18 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
                 if(cw.passengerWeaponBP!=10000)
                     damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*cw.passengerWeaponBP+5000)/10000,1,INT_MAX));
             }
+        }
+    }
+    // 补位战术 B01/B03：己方载具对载具、步兵对步兵伤害增加 X%。
+    if(damage>0 && from && from->Owner && from->GetTechnoType() && to->Owner && to->GetTechnoType() &&
+       opponents(from->Owner,to->Owner)) {
+        const int attacker=seatOf(from->Owner);
+        if(attacker>=0) {
+            const auto ac=categoryOf(from->GetTechnoType()),dc=categoryOf(to->GetTechnoType());
+            const int bonus=ac==hex::Category::Vehicle && dc==hex::Category::Vehicle?tacticBonus(attacker,"B01"):
+                ac==hex::Category::Infantry && dc==hex::Category::Infantry?tacticBonus(attacker,"B03"):0;
+            if(bonus>0)
+                damage=int(std::clamp<std::int64_t>((std::int64_t)damage*(100+bonus)/100,1,INT_MAX));
         }
     }
     if(auto it=gUnitMods.find(to->UniqueID);it!=gUnitMods.end()) {

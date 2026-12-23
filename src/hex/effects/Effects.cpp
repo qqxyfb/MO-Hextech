@@ -384,15 +384,21 @@ WeaponStats CardSession::weapon(House h,const Id& model,const std::vector<Id>& t
     return out;
 }
 
+static int tacticValue(const Id& code,int tier) {
+    if(code=="B01" || code=="B03") return 5*(tier+1);   // 5/10/15
+    if(code=="B02") return 4*(tier+1);                  // 4/8/12
+    if(code=="B04" || code=="B05") return 10*(tier+1);  // 10/20/30
+    return 0;
+}
+
 void CardSession::activateTactic(House h, const Id& id, int targetX, int targetY, Report& out) {
     auto& p = players_[h];
     p.previousTactic.clear();
-    // 11 §6.2：八种内置战术三档时长（游戏秒）
-    const int sector = id[2] - '1';
-    const int tier = int(p.queue.front().rarity);
-    out.recon.push_back({h,-1,6,(tier+1)*5*15,-1,-1});
-    out.recon.push_back({h,sector,7,reconSeconds(sector, Rarity(tier))*15,targetX,targetY});
-    p.previousTactic = id.substr(0,3);
+    // 补位战术可重复获取：按当前令牌品质累计 X，具体效果由运行时按席位查询。
+    const Id code = id.substr(0,3);
+    const int tier = p.queue.empty() ? 0 : int(p.queue.front().rarity);
+    const int value = tacticValue(code,tier);
+    if(value>0) p.tactics[code] += value;
 }
 
 void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Facts& facts, Report& out) {

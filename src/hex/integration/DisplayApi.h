@@ -27,6 +27,8 @@ struct Api {
     int32_t (HX_DISPLAY_CALL *shield)(void*,int32_t*)=nullptr;
     // Signed Ares amount. A nonnegative remaining time denotes local reverse targeting.
     int32_t (HX_DISPLAY_CALL *support)(void*,int32_t,int32_t*)=nullptr;
+    // Optional: 0 hides the object's health from the local viewer (伪装大师).
+    int32_t (HX_DISPLAY_CALL *healthVisible)(void*)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -56,6 +58,10 @@ inline int seconds(const Api* api,void* type,int frames) {
         if (result>=0) return result;
     }
     return frames/15;
+}
+inline bool healthVisible(const Api* api,void* unit) {
+    if (!unit || !compatible(api) || api->size<offsetof(Api,healthVisible) || !api->healthVisible) return true;
+    return api->healthVisible(unit)!=0;
 }
 }
 #undef HX_DISPLAY_CALL

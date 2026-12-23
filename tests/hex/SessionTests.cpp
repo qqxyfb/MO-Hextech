@@ -187,10 +187,12 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==549);
+    CHECK(catalog.all().size()==551);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==193 && count[1]==175 && count[2]==181);
+    CHECK(count[0]==194 && count[1]==176 && count[2]==181);
+    CHECK(catalog.at("HX_U_INT_02").rarity==Rarity::Common && catalog.at("HX_U_INT_10").rarity==Rarity::Rare);
+    CHECK(!catalog.at("HX_U_INT_02").summary.empty() && !catalog.at("HX_U_INT_10").summary.empty());
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_STR_13").all.size()==1 && catalog.at("HX_U_STR_13").all[0]=="HX_U_UNI_11");
     CHECK(catalog.at("HX_U_ECO_04").base.v1==1500);
@@ -437,13 +439,16 @@ void draft() {
         auto old=g.state().offer.choices;
         CHECK(old.size()==4 && std::set<Id>(old.begin(),old.end()).size()==4);
         g.act(Operation::Reroll);
-        for (const auto& id:old) CHECK(!g.has(id) && id.back()=='P');
+        for (const auto& id:old) CHECK(isTactic(id) && id.back()=='P');
+        CHECK(g.state().offer.choices.size()==4 &&
+              std::set<Id>(g.state().offer.choices.begin(),g.state().offer.choices.end()).size()==4);
     }
     g.act(Operation::Reroll,0,Result::Used);
     auto outdated=g.step({{0,20,Operation::Pick,g.state().queue.front().id,1,0}});
     CHECK(outdated.results[0].second==Result::Stale);
+    const Id tacticPicked=g.state().offer.choices[0];
     auto report=g.act(Operation::Pick);
-    CHECK(report.recon.size()==2 && report.recon[0].frames==225 && g.state().grants.size()==1);
+    CHECK(report.recon.empty() && g.state().tactics.count(tacticPicked.substr(0,3)) && g.state().grants.size()==1);
     Game armor({},subset({"HX_U_ECO_04","HX_U_ARM_10","HX_U_ARM_11","HX_U_UNI_11"}));
     initPick(armor,"HX_U_ECO_04");
     reliefToken(armor);
@@ -454,25 +459,45 @@ void draft() {
     armor.until(TimeBeatFrames[2]);
     armor.open();
     CHECK(!armor.has("HX_U_ARM_11") && !armor.has("HX_U_UNI_11"));
-    { // R06: 侦察补位目标地格、普通卡禁止携带目标
-        Game recon({}, subset({"HX_U_PRO_10"}));
-        recon.step(); recon.open();
-        CHECK(recon.has("B01-C"));
-        const auto& st = recon.state();
-        Intent pick{0, st.lastSequence+1, Operation::Pick, st.queue.front().id, st.offer.version, 0};
-        pick.targetX = 10; pick.targetY = 12;
-        auto r = recon.step({pick});
-        CHECK(r.results[0].second == Result::Ok && r.recon.size() == 2);
-        CHECK(r.recon[0].sector == -1 && r.recon[0].radius == 6 && r.recon[0].x == -1 && r.recon[0].y == -1);
-        CHECK(r.recon[1].sector == 0 && r.recon[1].radius == 7 && r.recon[1].x == 10 && r.recon[1].y == 12);
-        CHECK(r.recon[1].frames == 35 * 15);
-        Game partial({}, subset({"HX_U_PRO_10"}));
+    { // 补位战术：无合法正式卡时出现，可重复获取并累计 X，存档往返
+        auto valueOf=[](const Id& code,int tier) {
+            if(code=="B01" || code=="B03") return 5*(tier+1);
+            if(code=="B02") return 4*(tier+1);
+            if(code=="B04" || code=="B05") return 10*(tier+1);
+            return 0;
+        };
+        Game tactics({}, subset({"HX_U_STR_01"}));
+        tactics.step(); tactics.open();
+        CHECK(tactics.state().offer.choices.size()==3);
+        for(const auto& id:tactics.state().offer.choices) CHECK(isTactic(id) && id.back()=='C');
+        const Id first=tactics.state().offer.choices[0];
+        tactics.pick(first);
+        CHECK(tactics.state().tactics.size()==1 &&
+              tactics.state().tactics.at(first.substr(0,3))==valueOf(first.substr(0,3),0));
+        reliefToken(tactics); tactics.open();
+        for(const auto& id:tactics.state().offer.choices)
+            CHECK(id.size()==5 && id[0]=='B' && id.back()=='R');
+        const Id second=tactics.state().offer.choices[0];
+        tactics.pick(second);
+        const auto expected=[&](const Id& code) {
+            int total=0;
+            if(first.substr(0,3)==code) total+=valueOf(code,0);
+            if(second.substr(0,3)==code) total+=valueOf(code,1);
+            return total;
+        };
+        for(const auto& [code,total]:tactics.state().tactics) CHECK(total==expected(code));
+        CHECK(tactics.state().tactics.size()==(first.substr(0,3)==second.substr(0,3)?1u:2u));
+        const auto saved=tactics.session.save();
+        Game restored({}, subset({"HX_U_STR_01"}));
+        CHECK(restored.session.restore(saved) && restored.session.save()==saved);
+        CHECK(restored.state().tactics==tactics.state().tactics);
+        Game partial({}, subset({"HX_U_STR_01"}));
         partial.step(); partial.open();
         const auto& ps = partial.state();
         Intent bad{0, ps.lastSequence+1, Operation::Pick, ps.queue.front().id, ps.offer.version, 0};
         bad.targetX = 1;
         CHECK(partial.step({bad}).results[0].second == Result::Invalid);
-        CHECK(partial.state().queue.size() == 1 && partial.state().grants.empty());
+        CHECK(partial.state().queue.size() == 1 && partial.state().tactics.empty());
         Game card({}, subset({"HX_U_ECO_04"}));
         card.step(); card.open();
         const auto& cs = card.state();
@@ -1225,7 +1250,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==319+124+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==321+124+foehn);
     unsigned epCount=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -1762,7 +1787,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==549);
+    CHECK(enabled==551);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -1884,7 +1909,8 @@ void universalRuntime() {
             g.act(Operation::Reroll);
             const auto& cur=g.state().offer.choices;
             CHECK(std::set<Id>(cur.begin(),cur.end()).size()==4);
-            for(auto& id:prev) CHECK(!g.has(id));
+            for(auto& id:prev) if(!isTactic(id)) CHECK(!g.has(id));
+            for(auto& id:cur) CHECK(isTactic(id));
         }
         g.act(Operation::Return);
         for(auto& id:orig) if(id!="HX_U_STR_21") CHECK(g.has(id));
@@ -2243,7 +2269,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==307+124+extra);
+    CHECK(checked==309+124+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
