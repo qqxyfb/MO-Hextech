@@ -49,6 +49,19 @@ static int foehnRange(const TechnoClass* u,std::string_view id,int range,const A
 #include "FoehnEvents.inc"
 #include "FoehnInfantry.inc"
 #include "FoehnSupport.inc"
+// The native blast wall marks its cell impassable for everyone. A Tide Gate
+// owner keeps the cell walkable for pathfinding; enemy movement is still
+// rejected by the unit/infantry wall checks. Refresh only on state mismatch.
+static void refreshGateCells(HouseClass* owner,bool open) {
+    if(!owner || !owner->FirestormActive) return;
+    for(auto* b:owner->Buildings) {
+        if(!operational(b) || !b->Type || std::string_view(b->Type->ID)!="FABTRC") continue;
+        auto* cell=MapClass::Instance.TryGetCellAt(b->GetMapCoords());
+        if(!cell) continue;
+        const bool blocked=cell->Passability==PassabilityType::Impassable;
+        if(open==blocked) reinterpret_cast<void(__thiscall*)(CellClass*)>(0x483C80)(cell);
+    }
+}
 static void foehnTick(hex::Frame now) {
     for(int h=0;h<int(gHouses.size());++h) {
         auto* owner=gHouses[h];
@@ -73,6 +86,7 @@ static void foehnTick(hex::Frame now) {
         }
         if(cards.has("HX_FL_V1R_02")) repairCloud(owner,now);
         foehnEvents(h,state,cards,now);
+        refreshGateCells(owner,cards.has("HX_F_V1R_17"));
         foehnLanding(h,cards,now);
         foehnRecruits(owner,state,now);
         foehnTracker(h,state,cards,now);
@@ -445,8 +459,9 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
         auto covered=[&](const auto& cells) {
             return std::any_of(cells.begin(),cells.end(),[&](auto pos){return around(pos,u->GetMapCoords(),6);});
         };
-        if(covered(foehnHouses[h].moving)) stats.speedBP+=3500;
+        if(covered(foehnHouses[h].moving)) {stats.speedBP+=3500;mods.arrows.speedUp=true;}
         m.guarded=covered(foehnHouses[h].stationary);
+        if(m.guarded) mods.arrows.armorUp=true;
     }
     if(aircraft(id)) {
         if(m.airRepairLock>now+600 && u->IsInAir()) healBy(u,1);
@@ -482,7 +497,7 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
         }
         if(u->IsInAir() && a.has("HX_FC_V1R_05") &&
            within(7,[](auto t){return t=="HURR";})) {
-            if(a.has("HX_FC_V1R_05") && (id=="BUZZ" || id=="COND" || id=="VIPER")) stats.firepowerBP+=2500;
+            if(a.has("HX_FC_V1R_05") && (id=="BUZZ" || id=="COND" || id=="VIPER" || id=="DRACOD")) stats.firepowerBP+=2500;
 
         }
         if(repair) healBy(u,std::max(1,maxHP()/20));
@@ -610,7 +625,6 @@ static int foehnDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTypeC
     const std::string_view id=from->GetTechnoType()->ID;
     const std::string_view warhead=wh?wh->ID:"";
     if((id=="D_KNIGHT" || id=="D_COVE") && a.has("HX_F_V1C_19")) return 0;
-    if(from->Owner==to->Owner && warhead=="FirestormWH" && a.has("HX_F_V1R_17")) return 0;
     if(!opponents(from->Owner,to->Owner)) {
         if((id=="MAD" || id=="MADAI") && a.has("HX_FH_V1P_08") && madWarhead(warhead) &&
            (from->Owner==to->Owner || from->Owner->IsAlliedWith(to->Owner))) return 0;

@@ -24,6 +24,8 @@ bool engineerCaptureBlocked(const void* actor,const void* building);
 bool spyInfiltrationBlocked(const void* actor,const void* building);
 void cancelCaptureEntry(void* actor);
 bool crushBlocked(const void* victim,const void* crusher);
+bool tideGateOpen(void* wallOwner);
+bool tideGatePass(void* mover,void* wallOwner);
 bool damagePipelineActive();
 void onBuildingProduced(void* building);
 int adjustWeaponReload(const void* unit,int frames);

@@ -1,6 +1,36 @@
 // The effect of EMP and psychedelic warheads is applied after detonation.
 // Confirm the native transition on a later tick before awarding a proc.
+// Stun/Turmoil grid segments fire once at an intruder. Trigger from both the
+// shot callback (the reliable building fire path) and the detonation warhead
+// fallback, resolving the segment around the impact when the bullet owner is
+// unavailable. Same-kind status merges by max, so both paths never stack.
+static void foehnGridWarning(TechnoClass* source,const CoordStruct* at) {
+    if(gState!=State::Active || !gDriver) return;
+    BuildingClass* grid=nullptr;
+    if(source && source->WhatAmI()==AbstractType::Building && source->GetTechnoType()) {
+        const std::string_view id=source->GetTechnoType()->ID;
+        if(id=="FAFILD" || id=="FACONF") grid=static_cast<BuildingClass*>(source);
+    }
+    if(!grid && at) {
+        const auto cell=CellClass::Coord2Cell(*at);
+        for(auto* b:BuildingClass::Array) {
+            if(!usable(b) || !b->Type) continue;
+            const std::string_view id=b->Type->ID;
+            if((id=="FAFILD" || id=="FACONF") && around(b->GetMapCoords(),cell,2)) {grid=b;break;}
+        }
+    }
+    if(!grid || !grid->Owner) return;
+    const int h=seatOf(grid->Owner);
+    if(h<0 || !alliedSeats[h].has("HX_F_V1C_23")) return;
+    for(auto* t:TechnoClass::Array)
+        if(usable(t) && t->Owner==grid->Owner && !t->IsInAir() && t->WhatAmI()!=AbstractType::Building &&
+           around(t->GetMapCoords(),grid->GetMapCoords(),6)) addStatus(t,h,"firepower",12000,225);
+}
 static void foehnImpact(BulletClass* b,const CoordStruct& pos) {
+    if(b && b->WH) {
+        const std::string_view w=b->WH->ID;
+        if(w=="StunGridWH" || w=="ConfusionWH") foehnGridWarning(b->Owner,&pos);
+    }
     auto* u=b->Owner;
     if(!u || !u->Owner || !u->GetTechnoType() || !b->WH || erasedSource(u)) return;
     int h=seatOf(u->Owner);
@@ -20,12 +50,6 @@ static void foehnImpact(BulletClass* b,const CoordStruct& pos) {
         for(auto* t:InfantryClass::Array) if(usable(t) && t!=b->Target && opponents(u->Owner,t->Owner) &&
             around(t->GetMapCoords(),center,2)) wave.hits.push_back({t->UniqueID,b->Health,false});
         if(!wave.hits.empty()) secondaryHits.push_back(std::move(wave));
-    }
-    if(a.has("HX_F_V1C_23") && ((id=="FAFILD" && wh=="StunGridWH") ||
-       (id=="FACONF" && wh=="ConfusionWH"))) {
-        for(auto* t:TechnoClass::Array)
-            if(usable(t) && t->Owner==u->Owner && !t->IsInAir() && t->WhatAmI()!=AbstractType::Building &&
-               around(t->GetMapCoords(),u->GetMapCoords(),6)) addStatus(t,h,"firepower",12000,120);
     }
     if(wh=="SpinGeneratorWH" && a.has("HX_F_V1C_13") && id=="FASPIN") {
         for(auto* t:UnitClass::Array) if(usable(t) && t->Owner==u->Owner && !t->Transporter &&

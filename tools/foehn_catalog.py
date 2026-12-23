@@ -41,6 +41,8 @@ FL P12 URAGAN HealthBP=7500
 """
 data={key(a,b):(['TargetModels='+model] if model!='-' else [])+fields
       for a,b,model,*fields in (s.split() for s in mods.splitlines() if s)}
+# Last Bastion-exclusive card whose historical ID keeps the shared F prefix.
+POOL={'HX_F_V1C_18':'SubFaction:Guild3'}
 def render():
     rows=[]
     for line in next((ROOT/'docs').glob('15_*.md')).read_text('utf8').splitlines():
@@ -52,7 +54,7 @@ def render():
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')
         rarity={'C':'Common','R':'Rare','P':'Prismatic'}[tier[-1]]
-        faction={'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool]
+        faction=POOL.get(id,{'F':'Faction:Foehn','FH':'SubFaction:Guild1','FC':'SubFaction:Guild2','FL':'SubFaction:Guild3'}[pool])
         ls=[f'[{id}]','Name='+name,'Summary='+text,'Rarity='+rarity,'Pool='+faction,'Effect=Data']
         if relation.startswith('前置（任选）←'):
             rhs=re.split('[（；]',relation.split('←',1)[1])[0].strip()

@@ -502,6 +502,40 @@ DEFINE_HOOK(0x73A750,HX_UnitBoard,6) {
 DEFINE_HOOK(0x73DB8B,HX_AssaultUnload,6) {
     return HexRuntime::assaultTransport(R->ESI<TechnoClass*>())?0x73DB95:0;
 }
+// Tide Gate: the card holder's ground units pass their own active blast wall.
+// Ares replaces the original Firestorm.Wall flag checks at 0x73F7B0, 0x51BD4C,
+// 0x51C4C8 and 0x483D94, so hook the native branches it returns to instead.
+DEFINE_HOOK(0x73F7BA,HX_TideGateUnit,6) {
+    auto* building=R->ESI<BuildingClass*>();
+    auto* mover=R->EBX<TechnoClass*>();
+    if(building && building->Owner && building->Owner->FirestormActive &&
+       HexRuntime::tideGatePass(mover,building->Owner))
+        return 0x73FA87;
+    return 0;
+}
+DEFINE_HOOK(0x51BD56,HX_TideGateInfantry,6) {
+    auto* building=R->EDI<BuildingClass*>();
+    auto* mover=R->ESI<TechnoClass*>();
+    if(building && building->Owner && building->Owner->FirestormActive &&
+       HexRuntime::tideGatePass(mover,building->Owner))
+        return 0x51BD7D;
+    return 0;
+}
+DEFINE_HOOK(0x51C4D2,HX_TideGateInfantryCell,6) {
+    auto* building=R->ESI<BuildingClass*>();
+    auto* mover=R->EBP<TechnoClass*>();
+    if(building && building->Owner && building->Owner->FirestormActive &&
+       HexRuntime::tideGatePass(mover,building->Owner))
+        return 0x51C70F;
+    return 0;
+}
+DEFINE_HOOK(0x483D9E,HX_TideGatePassability,6) {
+    auto* building=R->ESI<BuildingClass*>();
+    if(building && building->Owner && building->Owner->FirestormActive &&
+       HexRuntime::tideGateOpen(building->Owner))
+        return 0x483DCD;
+    return 0;
+}
 // AreaDamage's two Rocker paths converge at the next object.
 DEFINE_HOOK(0x489C48,HX_IronRocker,9) {
     return HexRuntime::stopGravity(R->ESI<TechnoClass*>(),R->Base<WarheadTypeClass*>(0xC))?0x489E44:0;

@@ -878,7 +878,11 @@ static void handleProduced(TechnoClass* unit) {
                 auto* passenger=InfantryTypeClass::Find(model.c_str());
                 if(auto* rider=passenger?static_cast<FootClass*>(passenger->CreateObject(unit->Owner)):nullptr) {
                     rider->SetLocation(unit->GetCenterCoords());
-                    rider->Transporter=reactor;
+                    // Mirror native InfantryAbsorb (InfantryClass::Mission_Enter):
+                    // mark the rider absorbed and leave Transporter null. A
+                    // building reference here would dangle after the reactor is
+                    // sold or destroyed and crash the ejected unit's update.
+                    rider->Absorbed=true;
                     reactor->Passengers.AddPassenger(rider);
                 }
             }
@@ -2437,6 +2441,17 @@ bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
     if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
     return ownsEffect(victim->Owner,hex::Effect::CrushImmunity);
 }
+bool tideGateOpen(void* ownerPtr) {
+    auto* owner=static_cast<HouseClass*>(ownerPtr);
+    return gState==State::Active && owner && alliedFor(owner).has("HX_F_V1R_17");
+}
+bool tideGatePass(void* moverPtr,void* wallOwnerPtr) {
+    auto* mover=static_cast<TechnoClass*>(moverPtr);
+    auto* wall=static_cast<HouseClass*>(wallOwnerPtr);
+    if(gState!=State::Active || !mover || !mover->Owner || !wall) return false;
+    if(mover->Owner!=wall && !mover->Owner->IsAlliedWith(wall) && !wall->IsAlliedWith(mover->Owner)) return false;
+    return tideGateOpen(mover->Owner);
+}
 bool reactorBonus(const void* ptr) {
     auto* owner=static_cast<const HouseClass*>(ptr);
     return gState==State::Active && alliedFor(owner).has("HX_S_NUK_01");
@@ -2525,6 +2540,14 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
            alliedFor(from->Owner).has("HX_FH_V1P_06")) amount=std::max(200,amount);
     }
     if(defender<0) return amount;
+    if(gDriver && warhead) {
+        const std::string_view wh=static_cast<WarheadTypeClass*>(warhead)->ID;
+        if(wh=="FirestormWH") {
+            auto* wallHouse=static_cast<HouseClass*>(owner);
+            if((!wallHouse || wallHouse==to->Owner || wallHouse->IsAlliedWith(to->Owner) || to->Owner->IsAlliedWith(wallHouse)) &&
+               alliedFor(to->Owner).has("HX_F_V1R_17")) return 0;
+        }
+    }
     if(epsilonWorld.active) amount=epsilonDamage(from,to,amount,static_cast<WarheadTypeClass*>(warhead),static_cast<HouseClass*>(owner));
     if(!amount) return 0;
     amount=sovietDamage(from,to,amount,static_cast<WarheadTypeClass*>(warhead));
@@ -3076,6 +3099,7 @@ void shotCommitted(void* ptr) {
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID;
+    if((id=="FAFILD" || id=="FACONF") && a.has("HX_F_V1C_23")) foehnGridWarning(u,nullptr);
     auto& m=gUnitMods[u->UniqueID];
     if(epsilonWorld.active) epsilonFired(u,id,a,m.epsilon);
     if(id=="MORALES" && m.soviet.rifleShot && a.has("HX_LC_MORA_03")) {

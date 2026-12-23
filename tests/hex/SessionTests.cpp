@@ -1969,8 +1969,8 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
-    CHECK(pools["Faction:Foehn"]==29 && pools["SubFaction:Guild1"]==23);
-    CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==23);
+    CHECK(pools["Faction:Foehn"]==28 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["SubFaction:Guild2"]==21 && pools["SubFaction:Guild3"]==24);
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
     const Id cyclops="HX_FH_V1C_01";

@@ -248,6 +248,25 @@ void drawPanel() {
             auto* shp=anim?anim->GetImage():nullptr;
             if(shp) sprite(pos,shp->GetData(),FileSystem::ANIM_PAL,tick);
         };
+        // Forward corridor: draw the blasticade ground airflow along the line
+        // between the two linked spin towers. Local drawing only, no anim objects.
+        for(int h=0;h<int(gHouses.size());++h) {
+            const auto& state=foehnHouses[h];
+            if(!state.route || !alliedSeats[h].has("HX_F_V1P_04")) continue;
+            int x0=state.start.X,y0=state.start.Y;
+            const int x1=state.finish.X,y1=state.finish.Y;
+            const int dx=std::abs(x1-x0),sx=x0<x1?1:-1;
+            const int dy=-std::abs(y1-y0),sy=y0<y1?1:-1;
+            int err=dx+dy;
+            const int tick=int(now/2);
+            for(;;) {
+                animate(CellStruct{short(x0),short(y0)},"FSGRND",tick);
+                if(x0==x1 && y0==y1) break;
+                const int e2=2*err;
+                if(e2>=dy) {err+=dy;x0+=sx;}
+                if(e2<=dx) {err+=dx;y0+=sy;}
+            }
+        }
         // Maverick2 -> BEAGAP -> CRYEXPB -> IceCloud1 -> IceCloudD1.
         // Read the original FCLOUD1 / FCLOUD1D images and timing, without
         // spawning a second damaging IceCloudWH on top of the card effects.
