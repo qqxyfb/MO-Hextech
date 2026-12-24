@@ -92,11 +92,15 @@ inline Face cardFace(const Card& c) {
     if(!b) throw std::logic_error("Unbound offer");
     return {c.id,c.name,c.summary.empty()?runtime::describe(*b,c.base):c.summary,b->icon,c.rarity};
 }
-inline Face reconFace(const Id& id,Rarity tier) {
-    static const char* names[]={"北","东北","东","东南","南","西南","西","西北"};
-    const int sector=id.at(2)-'1';
-    return {id,std::string(names[sector])+"向侦察",
-        "探查该方向 7 格区域，持续 "+std::to_string(reconSeconds(sector,tier))+" 秒。","侦",tier};
+inline Face tacticFace(const Id& id,Rarity tier) {
+    const int t=std::clamp(int(tier),0,2);
+    const std::string code=id.substr(0,3);
+    if(code=="B01") return {id,"坦克杀手","己方载具对载具的伤害增加 "+std::to_string(5*(t+1))+"%。","坦",tier};
+    if(code=="B02") return {id,"战地休整","脱战 30 秒后每 30 秒恢复 "+std::to_string(4*(t+1))+"% 最大生命，受击中断。","整",tier};
+    if(code=="B03") return {id,"步兵克星","己方步兵对步兵的伤害增加 "+std::to_string(5*(t+1))+"%。","步",tier};
+    if(code=="B04") return {id,"紧急包扎","己方步兵低于半血时立即恢复 "+std::to_string(10*(t+1))+"% 最大生命，每单位 120 秒一次。","包",tier};
+    if(code=="B05") return {id,"防御工程","防御建筑血量增加 "+std::to_string(10*(t+1))+"%。","防",tier};
+    return {id,"补位战术","补位战术效果。","补",tier};
 }
 struct Picked {Face face; Frame when;};
 // A public projection of committed cards only. Never expose another seat's hand or finances.
@@ -170,7 +174,7 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             }
             v.cards.push_back(cardFace(c));
         } else {
-            v.cards.push_back(reconFace(id,p.queue.front().rarity));
+            v.cards.push_back(tacticFace(id,p.queue.front().rarity));
         }
     }
     return v;

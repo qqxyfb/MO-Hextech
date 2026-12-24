@@ -1645,7 +1645,7 @@ struct EngineWorldPort final : hex::WorldPort {
                     else log(std::string(gHouses[intent.house]->IsHumanPlayer?"peer":"AI")+" pick house="+std::to_string(intent.house)+" id="+id+
                         " source="+std::to_string(int(before.queue.front().source))+" frame="+std::to_string(frame));
                     if(!gCatalog->all().count(id))
-                        gTactics[intent.house].push_back({hex::ui::reconFace(id,before.queue.front().rarity),frame});
+                        gTactics[intent.house].push_back({hex::ui::tacticFace(id,before.queue.front().rarity),frame});
                 }
             }
             if (intent.house == gLocal) {

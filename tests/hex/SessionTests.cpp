@@ -506,6 +506,20 @@ void draft() {
         CHECK(card.step({cardPick}).results[0].second == Result::Invalid);
         CHECK(card.state().queue.size() == 1 && card.state().grants.empty());
     }
+    { // 补位战术卡面：显示新名称与对应品质 X 数值，不再显示方向侦察
+        Match m; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+        auto defs=subset({"HX_U_STR_01"});
+        Game faceGame(m,defs); faceGame.step(); faceGame.open();
+        const auto v=ui::present(faceGame.session,defs,0,100000);
+        const std::set<std::string> expected={"坦克杀手","战地休整","步兵克星","紧急包扎","防御工程"};
+        CHECK(v.cards.size()==3);
+        for(const auto& f:v.cards) {
+            CHECK(expected.count(f.title) && f.summary.find("侦察")==std::string::npos);
+        }
+        CHECK(ui::tacticFace("B02-C",Rarity::Common).summary.find("4%")!=std::string::npos);
+        CHECK(ui::tacticFace("B04-P",Rarity::Prismatic).summary.find("30%")!=std::string::npos);
+        CHECK(ui::tacticFace("B05-R",Rarity::Rare).summary.find("20%")!=std::string::npos);
+    }
     { // 初始选卡：通用1 : 阵营通用1 : 专属1，与卡数无关
         std::string text;
         for (int i=0;i<10;++i) text += "[HX_T_E"+std::to_string(i)+"]\nName=E"+std::to_string(i)+"\nRarity=Common\nPool=SubFaction:USA\nEffect=Data\n";
@@ -1826,8 +1840,9 @@ void panelSuite() {
     const auto committed=ui::picked(filtered.state(),defs,{});
     CHECK(committed.size()==1 && committed.front().face.id==v.cards[1].id);
     CHECK(ui::picked(filtered.session.view(1),defs,{}).empty());
-    const auto withScout=ui::picked(filtered.state(),defs,{{ui::reconFace("B01-C",Rarity::Common),999}});
-    CHECK(withScout.size()==2 && withScout.front().face.title=="北向侦察");
+    const auto withScout=ui::picked(filtered.state(),defs,{{ui::tacticFace("B01-C",Rarity::Common),999}});
+    CHECK(withScout.size()==2 && withScout.front().face.title=="坦克杀手" &&
+          withScout.front().face.summary.find("5%")!=std::string::npos);
     panel.visible=true;
     panel.select(v,2);
     ui::Notice cue;
