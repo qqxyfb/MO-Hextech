@@ -85,6 +85,8 @@ void applyParam(Params& p, const std::string& key, int value) {
     else if (key == "Value2") p.v2 = value;
     else if (key == "Value3") p.v3 = value;
     else if (key == "Value4") p.v4 = value;
+    else if (key == "Value5") p.v5 = value;
+    else if (key == "Value6") p.v6 = value;
 }
 } // namespace
 
@@ -126,7 +128,7 @@ Catalog Catalog::parse(std::istream& ini) {
         hash(c.id);
         static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
             "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom","Summary",
-            "Value","Value2","Value3","Value4",
+            "Value","Value2","Value3","Value4","Value5","Value6",
             "TargetModels","ExcludeModels","TargetTags","ExcludeTags",
             "SourceModels","ExcludeSourceModels","SourceTags","ExcludeSourceTags",
             "PowerIds","PowerPriceBP","PowerCooldownBP","PowerDurationBP",
@@ -191,7 +193,7 @@ Catalog Catalog::parse(std::istream& ini) {
         c.exclude = refs(f["Exclude"]);
         c.evolves = f["EvolveFrom"];
         c.base = defaultsFor(c.effect);
-        for (int i = 1; i <= 4; ++i) {
+        for (int i = 1; i <= 6; ++i) {
             const std::string key = i == 1 ? "Value" : "Value" + std::to_string(i);
             if (f.count(key)) applyParam(c.base, key, number(key, f.at(key)));
         }

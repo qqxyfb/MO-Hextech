@@ -97,16 +97,68 @@ static void epDelayed(hex::Frame now) {
 }
 static void epZones(hex::Frame now) {
     auto& w=epsilonWorld;
-    std::erase_if(w.zones,[&](auto& z){
-        if(z.kind==EpsilonWorld::Storm) {
-            auto* caster=findLive(z.excluded);
-            if(now<z.end && caster && caster->Owner==gHouses[z.h]) return false;
-            for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==z.animation) {
-                fx->TimeToDie=true;break;
-            }
-            return true;
+    auto stormZoneActive=[&](const EpsilonWorld::Zone& z) {
+        auto* caster=findLive(z.excluded);
+        const auto it=gUnitMods.find(z.excluded);
+        return now<z.end && caster && caster->Owner==gHouses[z.h] && it!=gUnitMods.end() &&
+            hex::epsilon::omegaStormHolding(it->second.epsilon.clone,usable(caster),now,it->second.epsilon.stormEnd);
+    };
+    // Per-cast trailer lifecycle: claim newly seen LIBRALIGHTX2 trailers once into a
+    // storm zone's own ID list. Nearest anchor wins, ties by fixed zone order, so
+    // close storms never steal or delete each other's trailers.
+    std::vector<int> stormIdx;
+    std::vector<CoordStruct> stormAnchor;
+    for(int i=0;i<int(w.zones.size());++i) {
+        const auto& z=w.zones[i];
+        if(z.kind!=EpsilonWorld::Storm) continue;
+        stormIdx.push_back(i);
+        CoordStruct anchor{};
+        bool haveMain=false;
+        for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==z.animation) {
+            anchor=fx->GetCoords();haveMain=true;break;
         }
-        return now>=z.end;
+        if(!haveMain) {
+            if(auto* caster=findLive(z.excluded)) anchor=caster->GetCenterCoords();
+            else if(auto* ground=MapClass::Instance.TryGetCellAt(z.cell)) anchor=ground->GetCoordsWithBridge();
+        }
+        stormAnchor.push_back(anchor);
+    }
+    std::set<hex::Key> claimedTrailers;
+    for(const auto& z:w.zones) for(auto key:z.extraAnims) claimedTrailers.insert(key);
+    auto* stormTrail=AnimTypeClass::Find("LIBRALIGHTX2");
+    if(stormTrail && !stormIdx.empty()) {
+        for(auto* fx:AnimClass::Array) {
+            if(!fx || fx->Type!=stormTrail || claimedTrailers.count(fx->UniqueID)) continue;
+            const auto p=fx->GetCoords();
+            std::vector<int> dist2(stormIdx.size(),-1);
+            for(std::size_t k=0;k<stormIdx.size();++k) {
+                const int dx=p.X-stormAnchor[k].X,dy=p.Y-stormAnchor[k].Y;
+                if(std::abs(dx)<=1024 && std::abs(dy)<=1024) dist2[k]=dx*dx+dy*dy;
+            }
+            const int best=hex::epsilon::stormTrailerZone(dist2,1024*1024);
+            if(best>=0) {
+                w.zones[stormIdx[best]].extraAnims.push_back(fx->UniqueID);
+                claimedTrailers.insert(fx->UniqueID);
+            }
+        }
+    }
+    // Unified expiry cleanup strictly by recorded UniqueID. Does not require caster
+    // or Owner to still exist; also clears stormEnd so lock/DR release same frame.
+    std::set<hex::Key> animsToKill;
+    for(const auto& z:w.zones) {
+        const bool ended=z.kind==EpsilonWorld::Storm ? !stormZoneActive(z) : now>=z.end;
+        if(!ended) continue;
+        if(z.kind==EpsilonWorld::Storm) {
+            const auto it=gUnitMods.find(z.excluded);
+            if(it!=gUnitMods.end()) it->second.epsilon.stormEnd=0;
+        }
+        if(z.animation) animsToKill.insert(z.animation);
+        for(auto key:z.extraAnims) animsToKill.insert(key);
+    }
+    for(auto key:animsToKill)
+        for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==key) {fx->UnInit();break;}
+    std::erase_if(w.zones,[&](const auto& z){
+        return z.kind==EpsilonWorld::Storm ? !stormZoneActive(z) : now>=z.end;
     });
     std::erase_if(w.mutations,[&](auto& x){return now>x.end;});
     std::erase_if(w.hits,[&](auto& x){return now-x.first.second>450;});
@@ -124,18 +176,38 @@ static void epZones(hex::Frame now) {
     }
     std::erase_if(w.dominations,[&](auto& x){return now-x.start>(x.fired?5:600);});
     for(auto& z:w.zones) {
+        if(z.kind!=EpsilonWorld::Storm) continue;
+        auto* caster=findLive(z.excluded);
+        if(!caster || !usable(caster)) continue;
+        const auto pos=caster->GetCenterCoords();
+        bool found=false;
+        for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==z.animation) {
+            found=true;fx->SetLocation(pos);break;
+        }
+        if(!found) if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
+            auto* anim=GameCreate<AnimClass>(fx,pos,0,255);
+            if(anim) {
+                anim->Owner=gHouses[z.h];anim->SetOwnerObject(caster);
+                z.animation=anim->UniqueID;
+            }
+        }
+    }
+    for(auto& z:w.zones) {
         if(z.kind!=EpsilonWorld::Magnetic || now<z.nextVisual) continue;
         auto* ground=MapClass::Instance.TryGetCellAt(z.cell);
         if(!ground) continue;
-        // A death can occur after this tick's zone pass. Start on the first
-        // actual visit and repeat only the animation every 30 frames.
-        const bool first=z.nextVisual==0;
-        z.nextVisual=now+30;
-        const auto at=ground->GetCoordsWithBridge();
-        if(auto* fx=AnimTypeClass::Find("MAGKILL")) GameCreate<AnimClass>(fx,at);
-        if(first) {
-            const int snd=VocClass::FindIndex("MagnetronAttack");
-            if(snd>=0 && snd<VocClass::Array.Count) VocClass::PlayAt(snd,at);
+        // Native MagnetShift (MagnetShiftSpecial's MAGNET_1 weapon) has ROF=30,
+        // Anim=MSHIFT and Warhead=MagnetShiftWH. Spawn MSHIFT on its 30-frame cadence
+        // at ground position; IDs are tracked for expiry UnInit. MSHIFT carries
+        // native Report=MagnetShiftAttack and no Damage/Warhead of its own.
+        const int interval=std::max(1,ep("HX_EP_FIELD_01").v2>0?ep("HX_EP_FIELD_01").v2:30);
+        z.nextVisual=now+interval;
+        if(auto* fx=AnimTypeClass::Find("MSHIFT")) {
+            auto* anim=GameCreate<AnimClass>(fx,ground->GetCoordsWithBridge());
+            if(anim) {
+                anim->Owner=gHouses[z.h];
+                z.extraAnims.push_back(anim->UniqueID);
+            }
         }
     }
 }

@@ -7,6 +7,26 @@ static TechnoClass* epOmegaCaster(int h,int slot,hex::Frame now) {
     auto* caster=findLive(key);
     return caster && caster->Owner==gHouses[h] && epModel(caster)=="LIBRA"?caster:nullptr;
 }
+// Shared deterministic target selection used both by the pre-consumption
+// SpecialPlace check and by actual epsilonPower delivery.
+static std::vector<hex::Key> epOmegaBlastTargets(TechnoClass* caster,int h,WarheadTypeClass* wh) {
+    if(!caster || !wh || h<0 || h>=int(gHouses.size()) || !gHouses[h]) return {};
+    auto* owner=gHouses[h];
+    const auto& p=ep("HX_EP_LIBRA_05");
+    const int range=std::max(1,p.v5>0?p.v5:16);
+    const int count=std::max(1,p.v6>0?p.v6:5);
+    const auto cell=caster->GetMapCoords();
+    std::vector<std::pair<int,hex::Key>> candidates;
+    for(auto* t:TechnoClass::Array) {
+        if(!usable(t) || !epGround(t) || !opponents(owner,t->Owner) ||
+           !t->GetTechnoType()->LegalTarget || t->CloakState!=CloakState::Uncloaked) continue;
+        const auto tcell=t->GetMapCoords();
+        if(!around(cell,tcell,range) ||
+           MapClass::GetTotalDamage(10000,wh,t->GetTechnoType()->Armor,0)<=0) continue;
+        candidates.emplace_back(epDistance(cell,tcell),t->UniqueID);
+    }
+    return hex::epsilon::omegaTargets(std::move(candidates),count);
+}
 static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame now) {
     const auto& a=alliedSeats[h];
     auto* owner=gHouses[h];
@@ -21,28 +41,45 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
         const auto& p=ep("HX_EP_LIBRA_05");
         const bool storm=slot==1;
         auto& state=gUnitMods[caster->UniqueID].epsilon;
-        state.omegaReady[slot]=now+std::max(1,storm?p.v2:p.v1);
-        const auto cell=caster->GetMapCoords();
-        auto* ground=MapClass::Instance.TryGetCellAt(cell);
-        const auto at=ground?ground->GetCoordsWithBridge():caster->GetCenterCoords();
         if(storm) {
             const int dur=std::max(1,p.v3);
+            state.omegaReady[slot]=now+std::max(1,p.v2);
             // Arm the caster before creating an animation that can deal damage.
             state.stormEnd=now+dur;
+            hex::Key animId=0;
             if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
                 auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
-                anim->Owner=owner;anim->SetOwnerObject(caster);
-                epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,cell,now+dur,caster->UniqueID,anim->UniqueID});
+                if(anim) {
+                    anim->Owner=owner;anim->SetOwnerObject(caster);
+                    animId=anim->UniqueID;
+                }
             }
+            epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,caster->GetMapCoords(),now+dur,caster->UniqueID,animId});
         } else {
-            if(auto* fx=AnimTypeClass::Find("OMGARING2")) {
-                auto* anim=GameCreate<AnimClass>(fx,at);
-                anim->Owner=owner;anim->SetOwnerObject(caster);
+            auto* wh=WarheadTypeClass::Find("HXOmegaWH");
+            const auto targets=epOmegaBlastTargets(caster,h,wh);
+            // Fallback guard only; normal no-target casts are swallowed in SpecialPlace.
+            if(targets.empty() || !wh) return;
+            state.omegaReady[slot]=now+std::max(1,p.v1);
+            auto* ring=AnimTypeClass::Find("OMGARING2");
+            const auto cell=caster->GetMapCoords();
+            auto* casterGround=MapClass::Instance.TryGetCellAt(cell);
+            const auto casterPoint=casterGround?casterGround->GetCoordsWithBridge():caster->GetCenterCoords();
+            const auto casterKey=caster->UniqueID;
+            for(auto key:targets) {
+                auto* target=findLive(key);
+                if(!usable(target) || !opponents(owner,target->Owner)) continue;
+                auto* ground=MapClass::Instance.TryGetCellAt(target->GetMapCoords());
+                const auto at=ground?ground->GetCoordsWithBridge():target->GetCenterCoords();
+                if(ring) {
+                    auto* anim=GameCreate<AnimClass>(ring,at);
+                    if(anim) anim->Owner=owner;
+                }
+                int damage=5; // Native E24 WarheadSpecial1 SW.Damage; ReceiveDamage applies Verses.
+                target->ReceiveDamage(&damage,0,wh,findLive(casterKey),false,false,owner);
             }
             const int sound=VocClass::FindIndex("YuriDeploy");
-            if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,at);
-            if(auto* wh=WarheadTypeClass::Find("HXOmegaWH"))
-                MapClass::DamageArea(at,5,nullptr,wh,false,owner);
+            if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,casterPoint);
         }
         return;
     }
@@ -156,15 +193,22 @@ static void epPowers(int h,hex::Frame now) {
         if(grant && !sw->Grant(true,false,false)) continue;
         const bool changed=choice.caster!=previous.caster || choice.due!=previous.due;
         previous=choice;
-        if(!grant && !changed) continue;
-        if(sw->IsSuspended) sw->SetOnHold(false);
         const bool ready=choice.due==0;
-        // Let the native timer run between casts. Rebind only when a one-shot
-        // is granted again, the selected caster changes or the charge matures.
-        if(grant || sw->IsReady!=ready || !ready) {
-            sw->SetCharge(ready?100:0);
-            sw->SetReadiness(ready);
-            if(!ready) sw->RechargeTimer.Start(int(choice.due-now));
+        // ClickFire (0x6CBA83) and Ares SuperClass_ClickFire require RechargeTimer
+        // StartTime >= 0; RechargeTimer.Stop() sets -1 and makes ready icons unfireable.
+        const bool timerStopped=!sw->RechargeTimer.IsTicking();
+        if(!grant && !changed && sw->IsReady==ready && !timerStopped) continue;
+        if(sw->IsSuspended) sw->SetOnHold(false);
+        if(grant || sw->IsReady!=ready || timerStopped || !ready) {
+            if(ready) {
+                sw->RechargeTimer.Start(0);
+                sw->SetCharge(100);
+                sw->SetReadiness(true);
+            } else {
+                sw->SetCharge(0);
+                sw->SetReadiness(false);
+                sw->RechargeTimer.Start(std::max(1,int(choice.due-now)));
+            }
         }
         if(owner->IsCurrentPlayer()) {
             if(grant) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);

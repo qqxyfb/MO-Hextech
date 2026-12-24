@@ -26,8 +26,9 @@ static int unlockCardValue(const char* card,int slot,int fallback) {
 static int unlockFixedFrames(TechnoTypeClass* type) {
     if(!type) return 0;
     const std::string_view id=type->ID;
-    if(id==kCloneDnoa) return unlockCardValue("HX_E_GENE_12",2,1050);
+    if(id==kCloneDnoa) return unlockCardValue("HX_E_GENE_12",2,600);
     if(id==kCloneYarock) return unlockCardValue("HX_E_BLD_04",2,900);
+    if(id==kCloneGrav) return unlockCardValue("HX_E_BLD_04",3,450);
     if(id==kCloneStatue) return unlockCardValue("HX_E_BLD_05",2,900);
     return 0;
 }
@@ -110,14 +111,15 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
     if(!dnoa) {failed.insert("HX_E_GENE_12");ok=false;}
 
     auto* yard=cloneUnlockIni<BuildingTypeClass>(kCloneYarock,"YAROCK",{
-        {"Image","YAROCK"},{"TechLevel","11"},{"Prerequisite",""},{"Cost",std::to_string(unlockCardValue("HX_E_BLD_04",1,2000))},
+        {"Image","YAROCK"},{"TechLevel","11"},{"Prerequisite",""},{"Cost",std::to_string(unlockCardValue("HX_E_BLD_04",1,1000))},
         {"BuildCat","Tech"},{"IsBaseDefense","no"}});
     if(yard) inheritFactoryOwners(yard,"YACNST");
     auto* lunr=cloneUnlockIni<InfantryTypeClass>(kCloneLunr,"LUNR",{
         {"Image","LUNR"},{"TechLevel","11"},{"Prerequisite",""}});
     if(lunr) inheritFactoryOwners(lunr,"YABRCK");
     auto* grav=cloneUnlockIni<UnitTypeClass>(kCloneGrav,"GRAV",{
-        {"Image","GRAV"},{"TechLevel","11"},{"Prerequisite",""}});
+        {"Image","GRAV"},{"TechLevel","11"},{"Prerequisite",""},{"BuildTimeMultiplier","1.0"},
+        {"Cost",std::to_string(unlockCardValue("HX_E_BLD_04",4,800))}});
     if(grav) inheritFactoryOwners(grav,"YAWEAP");
     if(!yard || !lunr || !grav) {failed.insert("HX_E_BLD_04");ok=false;}
 

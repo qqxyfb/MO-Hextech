@@ -164,7 +164,7 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     requireWarheads("HX_E_STL_01",{"StealthGeneratorWH","StealthHazequadWH"});
     requireWarheads("HX_E_BLD_02",{"RegenWH","WonderWH"});
     requireWarheads("HX_EP_FIELD_01",{"MagnetShiftWH","MagnetShift2WH"});
-    if(!AnimTypeClass::Find("MAGKILL")) failed.insert("HX_EP_FIELD_01");
+    if(!AnimTypeClass::Find("MSHIFT") || !AnimTypeClass::Find("TELEMAG")) failed.insert("HX_EP_FIELD_01");
     if(sovietEnabled("HX_EH_COLOSSUS_04")) {
         // Rahn's native conversion: killing warhead InfDeath=9 (Mutate) plays Rules->InfantryMutate
         // (GENDEATH, Report=GeneticMutatorActivate) whose MakeInfantry=0 spawns AnimToInfantry[0]=BRUTE.
@@ -223,11 +223,20 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     if(!AnimTypeClass::Find("IRKLSHLD")) failed.insert("HX_EH_ILK_01");
     if(sovietEnabled("HX_EP_LIBRA_05") &&
        (!sovietDefinition<WarheadTypeClass>("HXOmegaWH",{
-           {"Verses","1000%,1000%,1000%,1%,1%,1%,0%,0%,0%,1%,0%"},{"CellSpread","3.5"},
-           {"EMP.Duration","240"},{"EMP.Cap","240"},{"EMP.Sparkles","EMP_FX01"},{"Rocker","yes"},
-           {"InfDeath","6"},{"PsychicDamage","yes"},{"Ripple.Radius","20"},{"AffectsAllies","no"},
-           {"Versus.sieg","1%"},{"Versus.tany","0%"},{"Versus.armory","1%"},{"Versus.defense","1%"}}) ||
-        !AnimTypeClass::Find("LIBRALIGHT2") || !epsilonSpecial("HXOmegaBlast",false) ||
+           {"Rocker","yes"},{"Verses","1000%,1000%,1000%,1%,1%,1%,0%,0%,0%,1%,0%"},
+           {"EMP.Cap","240"},{"InfDeath","6"},{"CellSpread","3.5"},{"Versus.sieg","1%"},{"Versus.tany","0%"},
+           {"EMP.Duration","240"},{"EMP.Sparkles","EMP_FX01"},{"Versus.f_jet","0%"},{"AffectsAllies","no"},
+           {"PsychicDamage","yes"},{"Ripple.Radius","20"},{"Versus.armory","1%"},{"Versus.f_dybb","0%"},
+           {"Versus.f_harb","0%"},{"Versus.f_hero","0%"},{"Versus.f_hurr","0%"},{"Versus.f_rock","0%"},
+           {"Versus.f_shad","0%"},{"Versus.f_thor","0%"},{"Versus.defense","1%"},{"Versus.f_cryoc","0%"},
+           {"Versus.f_diver","0%"},{"Versus.f_heavy","0%"},{"Versus.f_light","0%"},{"Versus.f_quetz","0%"},
+           {"Versus.f_spawn","0%"},{"Versus.f_widow","0%"},{"Versus.s_siren","-1%"},{"Versus.armory_b","0%"},
+           {"Versus.f_gotter","0%"},{"Versus.f_medium","0%"},{"Versus.f_mothra","0%"},{"Versus.f_seizer","0%"},
+           {"Versus.f_shrike","0%"},{"Versus.defense_b","1%"},{"AttachEffect.Duration","240"},
+           {"AttachEffect.Animation","AE-X-D"},{"AttachEffect.ForceDecloak","yes"},{"AttachEffect.ArmorMultiplier","0.1"}}) ||
+        !AnimTypeClass::Find("LIBRALIGHT2") || !AnimTypeClass::Find("LIBRALIGHTX2") ||
+        !AnimTypeClass::Find("OMGARING2") || !AnimTypeClass::Find("AE-X-D") ||
+        !epsilonSpecial("HXOmegaBlast",false) ||
         !epsilonSpecial("HXOmegaStorm",true))) failed.insert("HX_EP_LIBRA_05");
     if(sovietEnabled("HX_E_MIND_11") && !sovietDefinition<WarheadTypeClass>("HXShockWH",{
         {"Verses","100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%"},

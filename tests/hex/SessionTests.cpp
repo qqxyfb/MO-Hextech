@@ -192,7 +192,7 @@ void catalogSuite() {
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
     CHECK(count[0]==192 && count[1]==176 && count[2]==186);
     {
-        for(int total : {900,1050}) {
+        for(int total : {900,1050,600,450}) {
             int budgetSum=0,timerSum=0;
             for(int s=0;s<54;++s) {
                 budgetSum+=hex::runtime::fixedStepBudget(total,s);
@@ -201,16 +201,45 @@ void catalogSuite() {
             CHECK(budgetSum==total && timerSum+54==total);
         }
         hex::epsilon::StillClock clock;
-        for(int i=0;i<449;++i) CHECK(clock.step(false,450,75)==0);
-        CHECK(!clock.active && clock.step(false,450,75)==1 && clock.active);
-        // Non-movement tasks (mining/repair/deploy/heal represented by moved=false)
-        // do not cancel an already active card stealth or reset move progress.
-        for(int i=0;i<74;++i) {CHECK(clock.step(true,450,75)==0);CHECK(clock.step(false,450,75)==0);}
-        for(int i=0;i<74;++i) CHECK(clock.step(true,450,75)==0);
-        CHECK(clock.active && clock.step(true,450,75)==-1 && !clock.active);
-        for(int i=0;i<449;++i) CHECK(clock.step(false,450,75)==0);
-        CHECK(clock.step(false,450,75)==1);
+        // 450 actual non-displacement frames enter in exactly 450 ticks (no grace penalty).
+        for(int i=0;i<449;++i) CHECK(clock.step(false,450,75,6)==0);
+        CHECK(!clock.active && clock.step(false,450,75,6)==1 && clock.active);
+        // Infantry step pattern (1 XY move frame + 2 stationary frames, pause <= grace)
+        // advances one continuous episode every tick and ends at frame 75.
+        for(int i=0;i<74;++i) CHECK(clock.step(i%3==0,450,75,6)==0);
+        CHECK(clock.active && clock.step(false,450,75,6)==-1 && !clock.active);
+        // Re-enter, then walk 30 frames and stop long enough to break the episode:
+        // partial moving progress must not carry into a later walk.
+        for(int i=0;i<449;++i) clock.step(false,450,75,6);
+        CHECK(clock.step(false,450,75,6)==1 && clock.active);
+        for(int i=0;i<30;++i) CHECK(clock.step(true,450,75,6)==0);
+        for(int i=0;i<8;++i) CHECK(clock.step(false,450,75,6)==0);
+        for(int i=0;i<74;++i) CHECK(clock.step(true,450,75,6)==0);
+        CHECK(clock.active && clock.step(true,450,75,6)==-1 && !clock.active);
+        // Mining/repair/blocked with zero displacement (moved=false) always accumulate stillness.
+        for(int i=0;i<449;++i) CHECK(clock.step(false,450,75,6)==0);
+        CHECK(clock.step(false,450,75,6)==1 && clock.active);
         clock.reset();
+        const unsigned long ares=0x10000000UL;
+        CHECK(!hex::epsilon::stillUncloakClearsSource(false,0x52071CUL,ares));
+        for(unsigned long ra:{0x418358UL,0x41862FUL,0x44B28FUL,0x52071CUL,0x737049UL,ares+0x5CE01UL})
+            CHECK(hex::epsilon::stillUncloakClearsSource(true,ra,ares));
+        CHECK(!hex::epsilon::stillUncloakClearsSource(true,0x51A61EUL,ares));
+        CHECK(!hex::epsilon::stillUncloakClearsSource(true,0x70385AUL,ares));
+        CHECK(!hex::epsilon::stillUncloakClearsSource(true,0x6FBA39UL,ares));
+        CHECK(!hex::epsilon::stillUncloakClearsSource(true,ares+0x586C6UL,ares));
+        CHECK(!hex::epsilon::stillUncloakClearsSource(true,ares+0x5CE01UL,0));
+        CHECK(hex::epsilon::stormTrailerZone({100,40,40},1000)==1);
+        CHECK(hex::epsilon::stormTrailerZone({-1,2000,50},1000)==2);
+        CHECK(hex::epsilon::stormTrailerZone({-1,2000},1000)==-1);
+        const auto picked=hex::epsilon::omegaTargets({{40,9},{10,30},{10,20},{5,50}},2);
+        CHECK(picked==std::vector<hex::Key>({50,20}));
+        CHECK(hex::epsilon::omegaTargets({{10,1},{5,2}},5)==std::vector<hex::Key>({2,1}));
+        CHECK(hex::epsilon::omegaTargets({{10,1}},0).empty());
+        CHECK(hex::epsilon::omegaStormHolding(false,true,149,150));
+        CHECK(!hex::epsilon::omegaStormHolding(false,true,150,150));
+        CHECK(!hex::epsilon::omegaStormHolding(true,true,149,150));
+        CHECK(!hex::epsilon::omegaStormHolding(false,false,149,150));
     }
     {
         const auto shares=hex::epsilon::mindShares(50,3);
@@ -227,7 +256,7 @@ void catalogSuite() {
     CHECK(catalog.at("HX_U_STR_03").all.size()==1 && catalog.at("HX_U_STR_03").all[0]=="HX_U_ARM_11");
     CHECK(catalog.at("HX_U_STR_16").groups.size()==1 && catalog.at("HX_U_STR_16").groups[0]=="DraftCapstone");
     CHECK(catalog.at("HX_U_ECO_02").early && !catalog.at("HX_U_STR_01").early);
-    for (auto suffix : {"Effect=Blitz","Unknown=Value","Prereq=HX_U_A","BranchOf=HX_U_MISSING",
+    for (auto suffix : {"Effect=Blitz","Unknown=Value","Value5=abc","Value7=1","Prereq=HX_U_A","BranchOf=HX_U_MISSING",
                         "Weight=0","EvolveFrom=HX_U_A","[HX_U_A]","Value=abc","MaxStack=0",
                         "Pool=Alien","Deferred=x","Exclude=HX_U_MISSING","Upgrade=100"}) {
         bool failed=false;
@@ -2332,12 +2361,20 @@ void sovietSuite() {
         CHECK(catalog.at(id).rarity==Rarity::Prismatic && catalog.at(id).all.empty() && catalog.at(id).any.empty());
     }
     CHECK(catalog.at("HX_E_GENE_12").unlockModels==std::vector<Id>{"HXDNOA"} && catalog.at("HX_E_GENE_12").buildLimitAdd==0 &&
-          catalog.at("HX_E_GENE_12").base.v1==800 && catalog.at("HX_E_GENE_12").base.v2==1050 &&
+          catalog.at("HX_E_GENE_12").base.v1==800 && catalog.at("HX_E_GENE_12").base.v2==600 &&
           catalog.at("HX_E_GENE_12").base.v3==1500 && catalog.at("HX_E_GENE_12").base.v4==100 &&
-          catalog.at("HX_E_GENE_12").summary.find("合成缸")!=std::string::npos);
+          catalog.at("HX_E_GENE_12").summary.find("合成缸")!=std::string::npos &&
+          catalog.at("HX_E_GENE_12").summary.find("40 秒")!=std::string::npos);
     CHECK(catalog.at("HX_E_BLD_04").rarity==Rarity::Rare && catalog.at("HX_E_BLD_04").all.empty() &&
           catalog.at("HX_E_BLD_04").unlockModels==std::vector<Id>({"HXYAROCK","HXLUNR","HXGRAV"}) &&
-          catalog.at("HX_E_BLD_04").base.v1==2000 && catalog.at("HX_E_BLD_04").base.v2==900);
+          catalog.at("HX_E_BLD_04").base.v1==1000 && catalog.at("HX_E_BLD_04").base.v2==900 &&
+          catalog.at("HX_E_BLD_04").base.v3==450 && catalog.at("HX_E_BLD_04").base.v4==800 &&
+          catalog.at("HX_E_BLD_04").summary.find("$1000")!=std::string::npos &&
+          catalog.at("HX_E_BLD_04").summary.find("$800")!=std::string::npos &&
+          catalog.at("HX_E_BLD_04").summary.find("30 秒")!=std::string::npos);
+    CHECK(catalog.at("HX_E_STL_11").base.v1==450 && catalog.at("HX_E_STL_11").base.v2==75 &&
+          catalog.at("HX_E_STL_11").base.v3==6);
+    CHECK(catalog.at("HX_EP_FIELD_01").base.v1==150 && catalog.at("HX_EP_FIELD_01").base.v2==30);
     CHECK(catalog.at("HX_E_BLD_05").rarity==Rarity::Prismatic && catalog.at("HX_E_BLD_05").all.empty() &&
           catalog.at("HX_E_BLD_05").unlockModels==std::vector<Id>{"HXCAE02"} &&
           catalog.at("HX_E_BLD_05").buildLimitAdd==4 &&
@@ -2366,6 +2403,7 @@ void sovietSuite() {
           catalog.at("HX_EH_HADES_01").speedBP==6667 && catalog.at("HX_EH_HADES_01").speedFlat==0);
     CHECK(catalog.at("HX_EP_LIBRA_05").base.v1==900 && catalog.at("HX_EP_LIBRA_05").base.v2==2700);
     CHECK(catalog.at("HX_EP_LIBRA_05").base.v3==150 && catalog.at("HX_EP_LIBRA_05").base.v4==80);
+    CHECK(catalog.at("HX_EP_LIBRA_05").base.v5==16 && catalog.at("HX_EP_LIBRA_05").base.v6==5);
     CHECK(epsilon::omegaSlot("HXOmegaBlast")==0 && epsilon::omegaSlot("HXOmegaStorm")==1);
     CHECK(epsilon::omegaSlot("HXOmegaWH")==-1);
     {

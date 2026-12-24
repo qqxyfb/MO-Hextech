@@ -59,20 +59,23 @@ static void epStillStealth(TechnoClass* u,int h,EpsilonUnit& m,hex::Frame) {
     const auto pos=u->GetCoords();
     if(!m.stillPosValid) {m.stillPos=pos;m.stillPosValid=true;}
     else {
-        const bool moved=pos.X!=m.stillPos.X || pos.Y!=m.stillPos.Y;
+        // Actual XY displacement only: lingering Destination on blocked/mining/
+        // repairing units must not count as movement. Short step/turn pauses are
+        // tolerated inside StillClock via Value3 grace ticks.
+        const bool xyMoved=pos.X!=m.stillPos.X || pos.Y!=m.stillPos.Y;
         m.stillPos=pos;
         const auto& p=ep("HX_E_STL_11");
-        m.stillClock.step(moved,p.v1,p.v2);
+        m.stillClock.step(xyMoved,p.v1,p.v2,std::max(0,p.v3));
     }
     m.stillCloak=m.stillClock.active;
-    if(m.stillCloak && !u->IsUnderEMP()) {
-        cardCloakableIds.insert(u->UniqueID);
-        if(!epCloaked(u) && u->CloakState!=CloakState::Cloaking) {
-            u->CloakDelayTimer.Start(0);u->Cloak(false);
-        }
-    } else if(!m.cardCloakApplied) {
-        cardCloakableIds.erase(u->UniqueID);
-    }
+}
+
+static void epClearMagnetAnim(EpsilonUnit& m) {
+    if(!m.magnetAnim) return;
+    AnimClass* target=nullptr;
+    for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==m.magnetAnim) {target=fx;break;}
+    m.magnetAnim=0;
+    if(target) target->UnInit();
 }
 
 static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex::Stats& stats,hex::Frame now) {
@@ -114,7 +117,7 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
         switch(z.kind) {
         case EpsilonWorld::Magnetic:
             // The field spares allies. Enemy card holders also have personal immunity.
-            if(enemy && (vehicle || inf) && !u->IsInAir() && around(cell,z.cell,4) && !a.has("HX_EP_FIELD_01"))
+            if(!magnetic && enemy && (vehicle || inf) && !u->IsInAir() && around(cell,z.cell,4) && !a.has("HX_EP_FIELD_01"))
                 if(auto* wh=WarheadTypeClass::Find("MagnetShiftWH"))
                     magnetic=MapClass::GetTotalDamage(10000,wh,u->GetTechnoType()->Armor,0)!=0;
             break;
@@ -135,6 +138,19 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
         }
     }
     if(magnetic) stats.speedBP=hex::epsilon::scale(stats.speedBP,3000);
+    // Native MagnetShiftWH AttachEffect.Animation=TELEMAG visual on affected units.
+    // One tracked looping TELEMAG per unit while affected, UnInit on exit/leave.
+    if(magnetic && !u->IsInAir()) {
+        bool found=false;
+        if(m.magnetAnim) for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==m.magnetAnim) {found=true;break;}
+        if(!found) {
+            m.magnetAnim=0;
+            if(auto* fx=AnimTypeClass::Find("TELEMAG")) {
+                auto* anim=GameCreate<AnimClass>(fx,u->GetCenterCoords(),0,255);
+                if(anim) {anim->Owner=u->Owner;anim->SetOwnerObject(u);m.magnetAnim=anim->UniqueID;}
+            }
+        }
+    } else epClearMagnetAnim(m);
     m.vortex=vortex;
     if(vortex) stats.speedBP=hex::epsilon::scale(stats.speedBP,ep("HX_EP_MAG_03").v2);
     if(night) stats.firepowerBP=hex::epsilon::scale(stats.firepowerBP,ep("HX_EH_NIGHT_03").v4);
@@ -143,19 +159,21 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
         if(now<m.exposed) {cloak=false;u->CloakDelayTimer.Start(int(m.exposed-now));}
         else if(u->RearmTimer.GetTimeLeft()>0) cloak=true;
     }
-    // Use the shared IsCloakable hook rather than writing +0x3D2, because Ares
-    // recomputes that byte from AttachEffects and would cause cloak flicker.
-    if(cloak && !u->IsUnderEMP()) {
+    // Register IsCloakable capability BEFORE calling ShouldNotBeCloaked(), because
+    // native/Ares ShouldNotBeCloaked queries IsCloakable() -> cardCloakableIds.
+    if(cloak) {
         m.cardCloakApplied=true;
         cardCloakableIds.insert(u->UniqueID);
-        if(!epCloaked(u) && u->CloakState!=CloakState::Cloaking) {
+        if(!u->IsUnderEMP() && !u->IsParalyzed() && !u->ShouldNotBeCloaked() &&
+           u->CloakState==CloakState::Uncloaked) {
             u->CloakDelayTimer.Start(0);u->Cloak(false);
         }
     } else if(m.cardCloakApplied) {
         m.cardCloakApplied=false;
         cardCloakableIds.erase(u->UniqueID);
         // Never clear another card field, native cloak or Ares AttachEffect cloak.
-        if(!u->IsCloakable()) u->Uncloak(false);
+        if(!u->IsCloakable() && (u->CloakState==CloakState::Cloaked || u->CloakState==CloakState::Cloaking))
+            u->Uncloak(false);
     }
     m.cloak=epCloaked(u);
 }
@@ -172,12 +190,18 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
             fx->TimeToDie=true;break;
         }
         m.shieldAnim=0;m.shields={};m.beast=m.fortress=false;m.master=0;m.hunt=m.hide=m.rage=0;
-        m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;m.cardCloakApplied=false;
+        // Keep cardCloakApplied for epFields to release cardCloakableIds cleanly below.
+        m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;
+        epClearMagnetAnim(m);
         m.volley=m.extra=m.boost=m.stolen=m.vortex=false;
         m.ambush=m.guard=m.rocket=m.barrage=m.exposed=m.field=0;m.stormEnd=0;
     }
     m.owner=h;
-    if(!usable(u)) {cardCloakableIds.erase(u->UniqueID);m.stillCloak=false;return;}
+    if(!usable(u)) {
+        cardCloakableIds.erase(u->UniqueID);m.cardCloakApplied=false;
+        m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;
+        epClearMagnetAnim(m);return;
+    }
     if(m.landing && !u->HasParachute && !u->IsInAir() && id=="LIBRC" && a.has("HX_EP_LIBRA_02")) {
         epShield(u,Drop,ep("HX_EP_LIBRA_02").v1,ep("HX_EP_LIBRA_02").v2);m.landing=false;
     }

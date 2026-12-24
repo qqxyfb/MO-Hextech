@@ -6,19 +6,29 @@
 #include <vector>
 
 namespace hex::epsilon {
-// Pure frame-based clock for card-provided stillness stealth. Task animations
-// (mining, repairing, deploying, healing) do not affect it; only displacement does.
+// Pure frame-based clock for card-provided stillness stealth. Driven by actual XY
+// displacement only, so blocked units, miners, repair/deploy/heal never count as
+// moving even if a destination lingers. Brief pauses up to graceTicks belong to
+// the same continuous movement episode; stillness itself is counted per frame
+// without displacement so 450 stationary frames always enter in exactly 450 ticks.
 struct StillClock {
-    int still=0, moving=0;
-    bool active=false;
-    void reset() { still=0;moving=0;active=false; }
+    int still=0, moving=0, idle=0;
+    bool inEpisode=false, active=false;
+    void reset() { still=0;moving=0;idle=0;inEpisode=false;active=false; }
     // Returns 1 when this source starts, -1 when it ends, 0 otherwise.
-    int step(bool moved,int enterTicks,int leaveTicks) {
-        enterTicks=std::max(1,enterTicks);leaveTicks=std::max(1,leaveTicks);
-        if(moved) {moving=std::min(leaveTicks,moving+1);still=0;}
-        else {moving=0;still=std::min(enterTicks,still+1);}
-        if(!active && still>=enterTicks) {active=true;still=0;moving=0;return 1;}
-        if(active && moving>=leaveTicks) {active=false;still=moving=0;return -1;}
+    int step(bool moved,int enterTicks,int leaveTicks,int graceTicks=6) {
+        enterTicks=std::max(1,enterTicks);leaveTicks=std::max(1,leaveTicks);graceTicks=std::max(0,graceTicks);
+        if(moved) {
+            if(!inEpisode) moving=0;
+            inEpisode=true;idle=0;still=0;
+        } else {
+            still=std::min(enterTicks,still+1);
+            idle=std::min(graceTicks+1,idle+1);
+            if(idle>graceTicks) {inEpisode=false;moving=0;}
+        }
+        if(inEpisode) moving=std::min(leaveTicks,moving+1);
+        if(!active && still>=enterTicks) {active=true;still=0;moving=0;idle=0;inEpisode=false;return 1;}
+        if(active && moving>=leaveTicks) {active=false;still=0;moving=0;idle=0;inEpisode=false;return -1;}
         return 0;
     }
 };
@@ -64,6 +74,47 @@ struct OmegaChoice {
         }
     }
 };
+// Only clear the card still-stealth source on verified firing-driven Uncloak sites
+// (5 gamemd GetFireError/firing-state call sites + Ares InfantryClass_UpdateFiringState_Uncloak
+// call RVA 0x5CE01). Never block Uncloak itself: native handles movement/adjacency,
+// damage, sonar and state-machine reveals; non-firing uncloaks preserve the source.
+inline bool stillUncloakClearsSource(bool sourceActive,unsigned long returnAddress,unsigned long aresBase) {
+    if(!sourceActive) return false;
+    if(aresBase && returnAddress==aresBase+0x5CE01UL) return true;
+    switch(returnAddress) {
+    case 0x418358UL: case 0x41862FUL: case 0x44B28FUL: case 0x52071CUL: case 0x737049UL:
+        return true;
+    default: return false;
+    }
+}
+// Deterministic per-storm trailer attribution: smallest squared lepton distance
+// wins; ties keep the earliest storm in fixed zone order. -1 = outside radius.
+inline int stormTrailerZone(const std::vector<int>& dist2,int maxDist2) {
+    int best=-1,bestD=maxDist2;
+    for(int i=0;i<int(dist2.size());++i) {
+        const int d=dist2[i];
+        if(d<0 || d>maxDist2) continue;
+        if(best<0 || d<bestD) {best=i;bestD=d;}
+    }
+    return best;
+}
+// Deterministic nearest-first pick, ties by synchronized object ID.
+inline std::vector<Key> omegaTargets(std::vector<std::pair<int,Key>> candidates,int count) {
+    if(count<=0) return {};
+    std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){
+        return a.first!=b.first ? a.first<b.first : a.second<b.second;
+    });
+    if(int(candidates.size())>count) candidates.resize(count);
+    std::vector<Key> out;
+    out.reserve(candidates.size());
+    for(const auto& c:candidates) out.push_back(c.second);
+    return out;
+}
+// Single source of truth for storm lock, damage reduction and visual lifetime:
+// the effect ends on the exact frame the caster can move again.
+inline bool omegaStormHolding(bool clone,bool usableNow,Frame now,Frame stormEnd) {
+    return !clone && usableNow && stormEnd>now;
+}
 inline bool adept(std::string_view id) {return id=="YURI" || id=="YURIPR";}
 inline bool controller(std::string_view id) {return id=="YURIPR" || id=="MIND" || id=="YAPSYT";}
 inline bool tower(std::string_view id) {return id=="YAHADE" || id=="YARAIL";}

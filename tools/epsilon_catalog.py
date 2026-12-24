@@ -27,7 +27,7 @@ E_GENE_03 BRUTE,SAVG FirepowerBP=11500
 E_GENE_04 VENOM HealthBP=12500 BuildTimeBP=8000 Value=7500
 E_GENE_08 NACLON PriceBP=5000 BuildTimeBP=5000 Value=30
 E_GENE_09 NACLON BuildLimitAdd=1
-E_GENE_12 HXDNOA UnlockModels=HXDNOA Value=800 Value2=1050 Value3=1500 Value4=100
+E_GENE_12 HXDNOA UnlockModels=HXDNOA Value=800 Value2=600 Value3=1500 Value4=100
 E_GENE_10 BRUTE,SAVG HealthBP=12500
 E_GENE_11 BRUTE,SAVG Value=40
 E_TOX_01 VIRUS,DUNE HealthBP=12500 Value=2000
@@ -47,11 +47,11 @@ E_STL_08 BLIGHT Value=3 Value2=450 Value3=2
 E_STL_09 DISK HealthBP=12000 Value=2
 E_STL_10 BASIL HealthBP=13000 Value=35 Value2=90
 E_STL_12 DRIL HealthBP=13000 Value=90 Value2=75 Value3=450
-E_STL_11 - Value=450 Value2=75
+E_STL_11 - Value=450 Value2=75 Value3=6
 E_BLD_01 NATBNK,NATBNKK HealthBP=14000 Value=25
 E_BLD_02 - PowerIds=RegenDrugsSpecial,WonderDrugsSpecial PowerCooldownBP=7500 Value=50
 E_BLD_03 SMIN,YAMREF HealthBP=12500
-E_BLD_04 HXYAROCK UnlockModels=HXYAROCK,HXLUNR,HXGRAV Value=2000 Value2=900
+E_BLD_04 HXYAROCK UnlockModels=HXYAROCK,HXLUNR,HXGRAV Value=1000 Value2=900 Value3=450 Value4=800
 E_BLD_05 HXCAE02 UnlockModels=HXCAE02 BuildLimitAdd=4 Value=2000 Value2=900
 E_DEF_01 YAGGUN,YTNK Value=25
 E_DEF_02 - PowerIds=PsychicFlashSpecial PowerPriceBP=5000 PowerCooldownBP=7500 Value=6000
@@ -82,8 +82,8 @@ EP_LIBRA_01 LIBRA,LIBRC HealthBP=12500 PowerIds=LibraCloneSpecial PowerPriceBP=8
 EP_LIBRA_02 - PowerIds=LibraCloneSpecial PowerCooldownBP=7000 PowerCountAdd=3 Value=50 Value2=1800
 EP_LIBRA_03 LIBRC HealthBP=15000 FirepowerBP=15000 Value=6 Value2=20
 EP_LIBRA_04 LIBRA BuildTimeBP=7500 HealthBP=12500 Value=6 Value2=1800
-EP_LIBRA_05 LIBRA FirepowerBP=12000 Value=900 Value2=2700 Value3=150 Value4=80
-EP_FIELD_01 - Value=150
+EP_LIBRA_05 LIBRA FirepowerBP=12000 Value=900 Value2=2700 Value3=150 Value4=80 Value5=16 Value6=5
+EP_FIELD_01 - Value=150 Value2=30
 EP_YURI_01 YURIX UnlockModels=YURIX BuildTimeBP=165 BuildLimitAdd=1
 ES_TNK_01 QTNK PriceBP=8000 BuildTimeBP=8000
 ES_TNK_02 QTNK FirepowerBP=11000 DeathRefundBP=1000

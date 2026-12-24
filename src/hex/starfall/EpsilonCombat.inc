@@ -175,7 +175,7 @@ static void epsilonShot(TechnoClass* u,BulletClass* b,std::string_view id,std::s
 }
 static void epsilonFired(TechnoClass* u,std::string_view id,const AlliedSeat& a,EpsilonUnit& m) {
     const auto now=gDriver->current().frame();
-    if(m.stillCloak || m.stillClock.active) {m.stillCloak=false;m.stillClock.reset();}
+    if(m.stillCloak || m.stillClock.active) {m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;}
     if(id=="KAOS") m.blast=true;
     if(id=="LTNK") {
         if(m.volley && u->Ammo>0) u->RearmTimer.Start(std::max(1,ep("HX_EP_TNK_03").v3/3));

@@ -30,7 +30,7 @@ enum class Effect {
 
 // 通用数值参数：每个 Effect 的字段含义见 docs/11_通用卡片.md 与 Effects.cpp。
 struct Params {
-    int v1 = 0, v2 = 0, v3 = 0, v4 = 0;
+    int v1 = 0, v2 = 0, v3 = 0, v4 = 0, v5 = 0, v6 = 0;
 };
 
 // 通用目标选择器：按具体型号、类别/标签过滤；空选择器匹配全部。

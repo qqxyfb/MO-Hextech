@@ -1266,7 +1266,10 @@ void applyStatsToEngine() {
         if(unit->Owner->Type && unit->Owner->Type->SideIndex==3)
             foehnUnit(unit,mapped,type->ID,stats,mods,session.frame());
         if(epsilonWorld.active) epsilonUnit(unit,mapped,type->ID,stats,mods,session.frame());
-        else epStillStealth(unit,mapped,mods.epsilon,session.frame());
+        else {
+            epStillStealth(unit,mapped,mods.epsilon,session.frame());
+            epFields(unit,mapped,type->ID,mods.epsilon,stats,session.frame());
+        }
         mods.arrows.fireUp|=stats.firepowerBP>beforeFire;
         mods.arrows.fireDown|=stats.firepowerBP<beforeFire;
         int flat=stats.speedFlat,extra=0;
@@ -1453,7 +1456,8 @@ void applyStatsToEngine() {
             }
             // Storm is a self-imposed cast lock, independent of removable roots.
             // Clear existing paths and moves issued mid-cast, after all speed bonuses.
-            if(mods.epsilon.stormEnd>session.frame() && usable(unit) && epModel(unit)=="LIBRA" && !mods.epsilon.clone) {
+            if(hex::epsilon::omegaStormHolding(mods.epsilon.clone,usable(unit),session.frame(),mods.epsilon.stormEnd) &&
+               epModel(unit)=="LIBRA") {
                 if(foot->Destination || (foot->Locomotor && foot->Locomotor->Is_Moving())) {
                     foot->SetDestination(nullptr,true);
                     foot->StopMoving();
@@ -2045,7 +2049,7 @@ bool receiveDraft(void* ptr) {
            (mission==Mission::Move || mission==Mission::QMove || mission==Mission::AttackMove ||
             mission==Mission::Patrol || mission==Mission::Enter)) {
             auto it=gUnitMods.find(actor->UniqueID);
-            if(it!=gUnitMods.end() && it->second.epsilon.stormEnd>gDriver->current().frame()) return true;
+            if(it!=gUnitMods.end() && hex::epsilon::omegaStormHolding(it->second.epsilon.clone,usable(actor),gDriver->current().frame(),it->second.epsilon.stormEnd)) return true;
         }
         if(usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex && mission!=Mission::Attack &&
            (epsilonGrindBlocked(actor,target.As_Techno()) || epsilonGrindBlocked(actor,dest.As_Techno()))) return true;
@@ -2096,6 +2100,10 @@ bool receiveDraft(void* ptr) {
                     if(slot>=0) {
                         auto* caster=epOmegaCaster(seat,slot,gDriver->current().frame());
                         if(!caster || !power->IsPresent || !power->IsReady || power->IsSuspended) return true;
+                        // Pre-consumption check on the synced event before DoList/Launch:
+                        // swallowing here avoids native charge drain, flashes and re-grants.
+                        if(slot==0 && epOmegaBlastTargets(caster,seat,WarheadTypeClass::Find("HXOmegaWH")).empty())
+                            return true;
                         place.Location=caster->GetMapCoords();
                     }
                 }
@@ -3594,16 +3602,28 @@ bool cardCloakable(const void* unit) {
     return u && cardCloakableIds.find(u->UniqueID)!=cardCloakableIds.end();
 }
 void cardStillAttack(void* unit) {
-    clearCardStillSource(static_cast<TechnoClass*>(unit));
+    auto* u=static_cast<TechnoClass*>(unit);
+    if(!u || gState!=State::Active || !gDriver) return;
+    const auto it=gUnitMods.find(u->UniqueID);
+    if(it==gUnitMods.end() || (!it->second.epsilon.stillCloak && !it->second.epsilon.stillClock.active)) return;
+    clearCardStillSource(u);
+    // DecloakToFire=no weapons otherwise remain Cloaked after firing.
+    if(u->CloakState==CloakState::Cloaked || u->CloakState==CloakState::Cloaking)
+        u->Uncloak(false);
 }
 void cardStillUncloak(void* unit,unsigned long returnAddress) {
-    switch(returnAddress) {
-    case 0x418358: case 0x41862F: case 0x52071C:
-    case 0x737049: case 0x51A61E: case 0x741939:
-        clearCardStillSource(static_cast<TechnoClass*>(unit));
-        break;
-    default: break;
-    }
+    if(!unit || gState!=State::Active || !gDriver) return;
+    auto* u=static_cast<TechnoClass*>(unit);
+    const auto it=gUnitMods.find(u->UniqueID);
+    if(it==gUnitMods.end()) return;
+    const auto& m=it->second.epsilon;
+    const bool sourceActive=m.stillCloak || m.stillClock.active;
+    if(!sourceActive) return;
+    unsigned long aresBase=0;
+    if(auto* module=GetModuleHandleA("Ares.dll"))
+        aresBase=static_cast<unsigned long>(reinterpret_cast<uintptr_t>(module));
+    if(hex::epsilon::stillUncloakClearsSource(true,returnAddress,aresBase))
+        clearCardStillSource(u);
 }
 void onMindPaybackInput(void* unit,unsigned long key,void* warhead,void* attacker,void* sourceHouse,unsigned long callerReturn) {
     auto* sourceObj=static_cast<ObjectClass*>(attacker);

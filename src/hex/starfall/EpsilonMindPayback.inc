@@ -75,8 +75,10 @@ static void finishMindPaybackInput(unsigned long key) {
 static void clearCardStillSource(TechnoClass* u) {
     if(!u) return;
     const auto it=gUnitMods.find(u->UniqueID);
-    if(it!=gUnitMods.end()) {it->second.epsilon.stillCloak=false;it->second.epsilon.stillClock.reset();}
-    cardCloakableIds.erase(u->UniqueID);
+    if(it!=gUnitMods.end()) {
+        it->second.epsilon.stillCloak=false;it->second.epsilon.stillClock.reset();
+        it->second.epsilon.stillPosValid=false;
+    }
 }
 static void resolveMindPaybackJobs() {
     mindSnapshots.clear(); // ReceiveDamage is synchronous; none may span frames.

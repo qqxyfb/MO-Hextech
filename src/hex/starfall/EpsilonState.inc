@@ -11,7 +11,7 @@ struct EpsilonUnit {
     bool beast=false,fortress=false,cloak=false,larva=false,wing=false,full=false;
     bool submerged=false,landing=false,manifest=false,clone=false,copy=false,hidden=false;
     bool volley=false,extra=false,boost=false,initialized=false,stolen=false,blast=false;
-    hex::Key master=0,target=0,shieldAnim=0;
+    hex::Key master=0,target=0,shieldAnim=0,magnetAnim=0;
     Tick lastDamage=0,lastFire=-10000,ready=0,relay=0,returnAt=0,expire=0,hide=0;
     Tick exit=0,repair=0,nextHeal=0,nextArmor=0,rage=0,hunt=0,field=0,exposed=0;
     Tick nextBurst=0,nextGuard=0,guard=0,rocket=0,swift=0,barrage=0,slowReady=0;
@@ -48,6 +48,7 @@ struct EpsilonWorld {
         Kind kind;int h;CellStruct cell;Tick end;
         hex::Key excluded=0,animation=0;
         Tick nextVisual=0;
+        std::vector<hex::Key> extraAnims;
     };
     struct Spawn { int h;CellStruct cell;Tick life;bool larva=false,explode=false; };
     struct Mutation { int h;CellStruct cell;Tick end;hex::Key shooter;bool mine; };

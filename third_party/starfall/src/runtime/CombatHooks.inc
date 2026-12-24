@@ -1148,8 +1148,8 @@ DEFINE_HOOK(0x70C5A0, SF_CloakableFlag, 6) {
     if(unit && (cloakableUnits.contains(unit->UniqueID) || HexRuntime::cardCloakable(unit))) {R->AL(1);return 0x70C5AB;}
     return 0;
 }
-// Identify only attack-driven uncloaks so being shot or ForceUncloak does not
-// cancel the card's stationary-stealth source. Bytes verified: 83 EC 0C 56 8B F1.
+// Observer only: native Uncloak always executes with intact stack/prologue.
+// Attack-driven call sites clear card still-stealth first; other reveals keep source.
 DEFINE_HOOK(0x7036C0, SF_CardStillUncloak, 6) {
     HexRuntime::cardStillUncloak(R->ECX<TechnoClass*>(),R->Stack<DWORD>(0));
     return 0;
