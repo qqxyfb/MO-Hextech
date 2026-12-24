@@ -41,31 +41,31 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
         const auto& p=ep("HX_EP_LIBRA_05");
         const bool storm=slot==1;
         auto& state=gUnitMods[caster->UniqueID].epsilon;
+        state.omegaReady[slot]=now+std::max(1,storm?p.v2:p.v1);
+        const auto cell=caster->GetMapCoords();
         if(storm) {
             const int dur=std::max(1,p.v3);
-            state.omegaReady[slot]=now+std::max(1,p.v2);
-            // Arm the caster before creating an animation that can deal damage.
             state.stormEnd=now+dur;
-            hex::Key animId=0;
             if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
                 auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
-                if(anim) {
-                    anim->Owner=owner;anim->SetOwnerObject(caster);
-                    animId=anim->UniqueID;
-                }
+                anim->Owner=owner;anim->SetOwnerObject(caster);
+                epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,cell,now+dur,caster->UniqueID,anim->UniqueID});
             }
-            epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,caster->GetMapCoords(),now+dur,caster->UniqueID,animId});
         } else {
             auto* wh=WarheadTypeClass::Find("HXOmegaWH");
             const auto targets=epOmegaBlastTargets(caster,h,wh);
-            // Fallback guard only; normal no-target casts are swallowed in SpecialPlace.
             if(targets.empty() || !wh) return;
-            state.omegaReady[slot]=now+std::max(1,p.v1);
             auto* ring=AnimTypeClass::Find("OMGARING2");
-            const auto cell=caster->GetMapCoords();
-            auto* casterGround=MapClass::Instance.TryGetCellAt(cell);
-            const auto casterPoint=casterGround?casterGround->GetCoordsWithBridge():caster->GetCenterCoords();
-            const auto casterKey=caster->UniqueID;
+            using ApplyEmpFn=void(__stdcall*)(TechnoClass*,TechnoClass*,void*);
+            static ApplyEmpFn applyEmp=nullptr;
+            static bool empResolved=false;
+            if(!empResolved) {
+                empResolved=true;
+                if(auto* module=GetModuleHandleW(L"Ares.dll"))
+                    applyEmp=reinterpret_cast<ApplyEmpFn>(reinterpret_cast<BYTE*>(module)+0x62320);
+            }
+            void* whExt=*reinterpret_cast<void**>(reinterpret_cast<BYTE*>(wh)+0x1CC);
+            int hits=0;
             for(auto key:targets) {
                 auto* target=findLive(key);
                 if(!usable(target) || !opponents(owner,target->Owner)) continue;
@@ -75,11 +75,18 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
                     auto* anim=GameCreate<AnimClass>(ring,at);
                     if(anim) anim->Owner=owner;
                 }
-                int damage=5; // Native E24 WarheadSpecial1 SW.Damage; ReceiveDamage applies Verses.
-                target->ReceiveDamage(&damage,0,wh,findLive(casterKey),false,false,owner);
+                int damage=100;
+                target->ReceiveDamage(&damage,0,wh,caster,false,false,owner);
+                ++hits;
+                if(applyEmp && whExt && usable(target) && target->WhatAmI()==AbstractType::Unit)
+                    applyEmp(target,caster,whExt);
             }
             const int sound=VocClass::FindIndex("YuriDeploy");
-            if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,casterPoint);
+            if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,caster->GetCenterCoords());
+            if(hits>0 && usable(caster)) {
+                const int perHit=std::max(1,UnitHealth::read(caster).maximum/100);
+                healBy(caster,perHit*hits);
+            }
         }
         return;
     }
@@ -193,22 +200,15 @@ static void epPowers(int h,hex::Frame now) {
         if(grant && !sw->Grant(true,false,false)) continue;
         const bool changed=choice.caster!=previous.caster || choice.due!=previous.due;
         previous=choice;
-        const bool ready=choice.due==0;
-        // ClickFire (0x6CBA83) and Ares SuperClass_ClickFire require RechargeTimer
-        // StartTime >= 0; RechargeTimer.Stop() sets -1 and makes ready icons unfireable.
-        const bool timerStopped=!sw->RechargeTimer.IsTicking();
-        if(!grant && !changed && sw->IsReady==ready && !timerStopped) continue;
+        if(!grant && !changed) continue;
         if(sw->IsSuspended) sw->SetOnHold(false);
-        if(grant || sw->IsReady!=ready || timerStopped || !ready) {
-            if(ready) {
-                sw->RechargeTimer.Start(0);
-                sw->SetCharge(100);
-                sw->SetReadiness(true);
-            } else {
-                sw->SetCharge(0);
-                sw->SetReadiness(false);
-                sw->RechargeTimer.Start(std::max(1,int(choice.due-now)));
-            }
+        const bool ready=choice.due==0;
+        // Let the native timer run between casts. Rebind only when a one-shot
+        // is granted again, the selected caster changes or the charge matures.
+        if(grant || sw->IsReady!=ready || !ready) {
+            sw->SetCharge(ready?100:0);
+            sw->SetReadiness(ready);
+            if(!ready) sw->RechargeTimer.Start(int(choice.due-now));
         }
         if(owner->IsCurrentPlayer()) {
             if(grant) SidebarClass::Instance.AddCameo(AbstractType::Special,type->ArrayIndex);

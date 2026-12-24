@@ -99,9 +99,7 @@ static void epZones(hex::Frame now) {
     auto& w=epsilonWorld;
     auto stormZoneActive=[&](const EpsilonWorld::Zone& z) {
         auto* caster=findLive(z.excluded);
-        const auto it=gUnitMods.find(z.excluded);
-        return now<z.end && caster && caster->Owner==gHouses[z.h] && it!=gUnitMods.end() &&
-            hex::epsilon::omegaStormHolding(it->second.epsilon.clone,usable(caster),now,it->second.epsilon.stormEnd);
+        return now<z.end && caster && caster->Owner==gHouses[z.h];
     };
     // Per-cast trailer lifecycle: claim newly seen LIBRALIGHTX2 trailers once into a
     // storm zone's own ID list. Nearest anchor wins, ties by fixed zone order, so
@@ -175,23 +173,6 @@ static void epZones(hex::Frame now) {
         cast.controlled.clear();
     }
     std::erase_if(w.dominations,[&](auto& x){return now-x.start>(x.fired?5:600);});
-    for(auto& z:w.zones) {
-        if(z.kind!=EpsilonWorld::Storm) continue;
-        auto* caster=findLive(z.excluded);
-        if(!caster || !usable(caster)) continue;
-        const auto pos=caster->GetCenterCoords();
-        bool found=false;
-        for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==z.animation) {
-            found=true;fx->SetLocation(pos);break;
-        }
-        if(!found) if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
-            auto* anim=GameCreate<AnimClass>(fx,pos,0,255);
-            if(anim) {
-                anim->Owner=gHouses[z.h];anim->SetOwnerObject(caster);
-                z.animation=anim->UniqueID;
-            }
-        }
-    }
     for(auto& z:w.zones) {
         if(z.kind!=EpsilonWorld::Magnetic || now<z.nextVisual) continue;
         auto* ground=MapClass::Instance.TryGetCellAt(z.cell);

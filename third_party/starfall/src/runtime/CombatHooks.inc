@@ -35,7 +35,7 @@ DEFINE_HOOK(0x4235D3,SF_PassiveTintBuildingAnim,6) {
 #include "../OrdnanceHooks.inc"
 DEFINE_HOOK(0x466507,SF_ProjectileLaunchScale,6) {
     auto bullet=R->ECX<BulletClass*>();
-    HexRuntime::onLaunch(bullet->UniqueID,bullet->Owner);
+    HexRuntime::onLaunch(bullet->UniqueID,bullet->Owner,bullet);
     HexRuntime::foehnProjectile(bullet);
     if(auto owner=bullet->Owner) {
         if(owner->Owner && ((ActSp::Decoys::enabled() && bullet->IsHoming()) || ActionSequence::warheadScripts.contains(bullet->WH) || ProjectileShield::configured || Piercing::enabled(bullet->Type) ||

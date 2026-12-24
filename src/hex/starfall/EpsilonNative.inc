@@ -223,19 +223,11 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     if(!AnimTypeClass::Find("IRKLSHLD")) failed.insert("HX_EH_ILK_01");
     if(sovietEnabled("HX_EP_LIBRA_05") &&
        (!sovietDefinition<WarheadTypeClass>("HXOmegaWH",{
-           {"Rocker","yes"},{"Verses","1000%,1000%,1000%,1%,1%,1%,0%,0%,0%,1%,0%"},
-           {"EMP.Cap","240"},{"InfDeath","6"},{"CellSpread","3.5"},{"Versus.sieg","1%"},{"Versus.tany","0%"},
-           {"EMP.Duration","240"},{"EMP.Sparkles","EMP_FX01"},{"Versus.f_jet","0%"},{"AffectsAllies","no"},
-           {"PsychicDamage","yes"},{"Ripple.Radius","20"},{"Versus.armory","1%"},{"Versus.f_dybb","0%"},
-           {"Versus.f_harb","0%"},{"Versus.f_hero","0%"},{"Versus.f_hurr","0%"},{"Versus.f_rock","0%"},
-           {"Versus.f_shad","0%"},{"Versus.f_thor","0%"},{"Versus.defense","1%"},{"Versus.f_cryoc","0%"},
-           {"Versus.f_diver","0%"},{"Versus.f_heavy","0%"},{"Versus.f_light","0%"},{"Versus.f_quetz","0%"},
-           {"Versus.f_spawn","0%"},{"Versus.f_widow","0%"},{"Versus.s_siren","-1%"},{"Versus.armory_b","0%"},
-           {"Versus.f_gotter","0%"},{"Versus.f_medium","0%"},{"Versus.f_mothra","0%"},{"Versus.f_seizer","0%"},
-           {"Versus.f_shrike","0%"},{"Versus.defense_b","1%"},{"AttachEffect.Duration","240"},
-           {"AttachEffect.Animation","AE-X-D"},{"AttachEffect.ForceDecloak","yes"},{"AttachEffect.ArmorMultiplier","0.1"}}) ||
+           {"Verses","100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%"},
+           {"CellSpread","3.5"},{"AffectsAllies","no"},
+           {"EMP.Duration","45"},{"EMP.Cap","45"},{"EMP.Sparkles","EMP_FX01"}}) ||
         !AnimTypeClass::Find("LIBRALIGHT2") || !AnimTypeClass::Find("LIBRALIGHTX2") ||
-        !AnimTypeClass::Find("OMGARING2") || !AnimTypeClass::Find("AE-X-D") ||
+        !AnimTypeClass::Find("OMGARING2") ||
         !epsilonSpecial("HXOmegaBlast",false) ||
         !epsilonSpecial("HXOmegaStorm",true))) failed.insert("HX_EP_LIBRA_05");
     if(sovietEnabled("HX_E_MIND_11") && !sovietDefinition<WarheadTypeClass>("HXShockWH",{

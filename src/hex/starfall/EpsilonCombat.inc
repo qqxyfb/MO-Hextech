@@ -193,7 +193,42 @@ static void epsilonFired(TechnoClass* u,std::string_view id,const AlliedSeat& a,
     if(id=="BLIGHT" && m.wing && u->Ammo<=0) m.expire=now+45;
 }
 
-static std::set<hex::Key> crossfireBullets;
+static std::map<hex::Key,hex::Frame> crossfireBullets;
+static TechnoClass* crossfireFirer=nullptr;
+struct CrossfireShotState {
+    TechnoClass* u;
+    CDTimerClass rearm,reload;
+    int chargeDelay,burst,ammo,lastFire;
+    AbstractClass *target,*lastTarget;
+    ParticleSystemClass *railgun,*fireP,*sparkP;
+    TechnoClass* prevFirer;
+    explicit CrossfireShotState(TechnoClass* tower)
+        : u(tower),chargeDelay(tower->ChargeTurretDelay),burst(tower->CurrentBurstIndex),
+          ammo(tower->Ammo),lastFire(tower->LastFireBulletFrame),
+          target(tower->Target),lastTarget(tower->LastTarget),
+          railgun(tower->RailgunParticleSystem),fireP(tower->FireParticleSystem),
+          sparkP(tower->SparkParticleSystem),prevFirer(crossfireFirer) {
+        rearm=tower->RearmTimer;reload=tower->ReloadTimer;
+        u->RailgunParticleSystem=nullptr;
+        u->FireParticleSystem=nullptr;
+        u->SparkParticleSystem=nullptr;
+        crossfireFirer=u;
+    }
+    ~CrossfireShotState() {
+        u->RailgunParticleSystem=railgun;
+        u->FireParticleSystem=fireP;
+        u->SparkParticleSystem=sparkP;
+        u->RearmTimer=rearm;
+        u->ReloadTimer=reload;
+        u->ChargeTurretDelay=chargeDelay;
+        u->CurrentBurstIndex=burst;
+        u->Ammo=ammo;
+        u->LastFireBulletFrame=lastFire;
+        u->Target=target;
+        u->LastTarget=lastTarget;
+        crossfireFirer=prevFirer;
+    }
+};
 static void epsilonImpact(BulletClass* b,const CoordStruct& point) {
     auto* u=b->Owner;
     if(!u || !u->Owner || !b->WH || erasedSource(u)) return;
@@ -247,7 +282,9 @@ static void epsilonImpact(BulletClass* b,const CoordStruct& point) {
         std::erase_if(zones,[&](auto& z){return z.kind==EpsilonWorld::Vortex && z.h==h && z.excluded==target->UniqueID;});
         zones.push_back({EpsilonWorld::Vortex,h,center,now+ep("HX_EP_MAG_03").v4,target->UniqueID});
     }
-    if(hex::epsilon::tower(id) && a.has("HX_E_DEF_03") && !crossfireBullets.count(b->UniqueID)) {
+    std::erase_if(crossfireBullets,[now](const auto& kv){return now-kv.second>600;});
+    const bool crossfireBullet=crossfireBullets.erase(b->UniqueID)>0;
+    if(hex::epsilon::tower(id) && a.has("HX_E_DEF_03") && !crossfireBullet && !crossfireFirer) {
         for(auto* other:u->Owner->Buildings) {
             if(other==u || !operational(other) || other->Deactivated || !other->IsPowerOnline() ||
                !hex::epsilon::tower(epModel(other)) || !target->IsClearlyVisibleTo(other->Owner)) continue;
@@ -260,28 +297,15 @@ static void epsilonImpact(BulletClass* b,const CoordStruct& point) {
             const auto fireError=other->GetFireError(target,slot,false);
             if(fireError!=FireError::OK && fireError!=FireError::FACING &&
                fireError!=FireError::ROTATING && fireError!=FireError::REARM) continue;
-            // Deliver a visible native shot at 70% weapon damage: muzzle anim, report, beam,
-            // and native bullet detonation for warhead Verses/AnimList. Guard recursion by ID.
+            // Native Fire renders the tower's own railgun particle system, laser and muzzle
+            // Anim and detonates its native bullet; the guard restores the tower's own fire
+            // state while onLaunch scales and tags its bullets before they can detonate.
+            {
+                CrossfireShotState shotState(other);
+                other->Fire(target,slot);
+            }
             const auto origin=other->GetCenterCoords();
-            const auto dest=target->GetCenterCoords();
-            for(auto* anim:gun->Anim) if(anim) GameCreate<AnimClass>(anim,origin);
             for(auto snd:gun->Report) if(snd>=0 && snd<VocClass::Array.Count) {VocClass::PlayAt(snd,origin);break;}
-            if(gun->IsLaser) {
-                const bool houseColor=gun->IsHouseColor;
-                const auto color=houseColor?other->Owner->LaserColor:gun->LaserInnerColor;
-                if(auto* laser=GameCreate<LaserDrawClass>(origin,dest,color,gun->LaserOuterColor,
-                    gun->LaserOuterSpread,gun->LaserDuration)) laser->IsHouseColor=houseColor;
-            }
-            const int dmg=std::max(1,int(gun->Damage*other->FirepowerMultiplier*ep("HX_E_DEF_03").v1/100));
-            if(auto* shot=gun->Projectile->CreateBullet(target,other,dmg,gun->Warhead,gun->Speed,gun->Bright)) {
-                shot->SetWeaponType(gun);
-                shot->SetLocation(origin);
-                const auto shotId=shot->UniqueID;
-                crossfireBullets.insert(shotId);
-                shot->Detonate(dest);
-                crossfireBullets.erase(shotId);
-                shot->UnInit();
-            }
             break;
         }
     }

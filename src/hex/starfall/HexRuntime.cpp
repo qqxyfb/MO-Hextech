@@ -2100,10 +2100,6 @@ bool receiveDraft(void* ptr) {
                     if(slot>=0) {
                         auto* caster=epOmegaCaster(seat,slot,gDriver->current().frame());
                         if(!caster || !power->IsPresent || !power->IsReady || power->IsSuspended) return true;
-                        // Pre-consumption check on the synced event before DoList/Launch:
-                        // swallowing here avoids native charge drain, flashes and re-grants.
-                        if(slot==0 && epOmegaBlastTargets(caster,seat,WarheadTypeClass::Find("HXOmegaWH")).empty())
-                            return true;
                         place.Location=caster->GetMapCoords();
                     }
                 }
@@ -3539,8 +3535,14 @@ int extraShots(void* ptr,int slot) {
     if(id=="AERO2" && a.has("HX_US_ARM_24")) return 0;
     return a.has("HX_US_ARM_22")?3:a.has("HX_US_ARM_11")?2:a.has("HX_US_ARM_02")?1:0;
 }
-void onLaunch(unsigned id,void* firer) {
+void onLaunch(unsigned id,void* firer,void* bullet) {
     if(auto shot=cryoSource(firer)) gCryoShots.insert_or_assign(id,*shot);
+    if(crossfireFirer && firer==crossfireFirer && bullet) {
+        auto* b=static_cast<BulletClass*>(bullet);
+        crossfireBullets[b->UniqueID]=gDriver?gDriver->current().frame():0;
+        const int pct=std::max(1,ep("HX_E_DEF_03").v1);
+        if(pct!=100 && b->Health>0) b->Health=std::max(1,hex::epsilon::scale(b->Health,pct*100));
+    }
 }
 void onDetonation(unsigned id,const void* coords) {
     if(gCryoShots.empty()) return;

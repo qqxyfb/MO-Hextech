@@ -70,7 +70,7 @@ void shotCommitted(void* unit);
 int cometShards(void* projectile,int count);
 int alliedSpread(void* projectile,int percent);
 void alliedBlast(void* bullet,const void* coords);
-void onLaunch(unsigned id,void* firer);
+void onLaunch(unsigned id,void* firer,void* bullet=nullptr);
 void onDetonation(unsigned id,const void* coords);
 bool sovietDeploy(void* unit,bool execute);
 bool garrison(void* host,const char* id);
