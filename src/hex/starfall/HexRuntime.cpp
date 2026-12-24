@@ -1433,6 +1433,15 @@ void applyStatsToEngine() {
                 mods.glacialEnd=mods.frozenUntil=mods.rootedUntil=mods.domeUntil=0;
                 foot->SpeedMultiplier=std::max(1.0,foot->SpeedMultiplier);
             }
+            // Storm is a self-imposed cast lock, independent of removable roots.
+            // Clear existing paths and moves issued mid-cast, after all speed bonuses.
+            if(mods.epsilon.stormEnd>session.frame() && usable(unit) && epModel(unit)=="LIBRA" && !mods.epsilon.clone) {
+                if(foot->Destination || (foot->Locomotor && foot->Locomotor->Is_Moving())) {
+                    foot->SetDestination(nullptr,true);
+                    foot->StopMoving();
+                }
+                foot->SpeedMultiplier=0;
+            }
             if(mods.foehn.maintenance) foot->SpeedMultiplier=0;
             mods.speedLast = foot->SpeedMultiplier;
         }
@@ -2011,6 +2020,12 @@ bool receiveDraft(void* ptr) {
         auto& dest=formation?command.MegaMissionF.Destination:command.MegaMission.Destination;
         const auto mission=Mission(formation?command.MegaMissionF.Mission:command.MegaMission.Mission);
         auto* actor=who.As_Techno();
+        if(usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex && epModel(actor)=="LIBRA" &&
+           (mission==Mission::Move || mission==Mission::QMove || mission==Mission::AttackMove ||
+            mission==Mission::Patrol || mission==Mission::Enter)) {
+            auto it=gUnitMods.find(actor->UniqueID);
+            if(it!=gUnitMods.end() && it->second.epsilon.stormEnd>gDriver->current().frame()) return true;
+        }
         if(usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex && mission!=Mission::Attack &&
            (epsilonGrindBlocked(actor,target.As_Techno()) || epsilonGrindBlocked(actor,dest.As_Techno()))) return true;
         if(mission==Mission::Attack && usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex &&
@@ -2049,10 +2064,20 @@ bool receiveDraft(void* ptr) {
     // Observe the synchronized event on every peer and leave execution to the engine.
     if(event && event->Type==EventType::SpecialPlace && gDriver && gState==State::Active) {
         for(auto* house:gHouses) if(house->ArrayIndex==event->HouseIndex) {
-            const auto& place=event->SpecialPlace;
+            auto& place=static_cast<EventClass*>(ptr)->SpecialPlace;
             if(place.ID>=0 && place.ID<house->Supers.Count) {
                 auto* power=house->Supers.Items[place.ID];
                 const auto seat=hex::House(seatOf(house));
+                // Action=None sends an empty cell. Resolve it on every peer before
+                // GenericWarhead checks the map, without entering targeting mode.
+                if(power && power->Type) {
+                    const int slot=hex::epsilon::omegaSlot(power->Type->ID);
+                    if(slot>=0) {
+                        auto* caster=epOmegaCaster(seat,slot,gDriver->current().frame());
+                        if(!caster || !power->IsPresent || !power->IsReady || power->IsSuspended) return true;
+                        place.Location=caster->GetMapCoords();
+                    }
+                }
                 if(power && power->Type && std::string_view(power->Type->ID)=="HXReverseSync") {
                     if(seat==gLocal) requestReverse(place.Location);
                     return true;
@@ -2586,11 +2611,6 @@ struct CaptureCapacity {
     unsigned entryStack;
 };
 std::vector<CaptureCapacity> gMindControlCapSaved;
-bool epCyborgArmorOf(TechnoTypeClass* type) {
-    if(!type) return false;
-    auto* cybo=InfantryTypeClass::Find("CYBO");
-    return cybo && type->Armor==cybo->Armor;
-}
 }
 
 int mindControlCanCapture(void* mgrPtr,void* targetPtr,unsigned entryStack) {
@@ -2602,17 +2622,17 @@ int mindControlCanCapture(void* mgrPtr,void* targetPtr,unsigned entryStack) {
     if(!owner) return 0;
     if(gMindControlCapSaved.size()>=64) return 0;
     if(epModel(mgr->Owner)=="YURIX" && alliedFor(owner).has("HX_EP_YURI_01")) {
+        auto* type=target->GetTechnoType();
+        if(!type || type->ImmuneToPsionics) return -1;
         const bool building=target->WhatAmI()==AbstractType::Building;
-        const bool cyborg=target->WhatAmI()==AbstractType::Infantry && epCyborgArmorOf(target->GetTechnoType());
-        if(building || cyborg) {
-            auto* type=target->GetTechnoType();
-            bool wall=false;
-            if(building && static_cast<BuildingClass*>(target)->Type)
-                wall=static_cast<BuildingClass*>(target)->Type->Wall;
-            if(!type || wall || type->ImmuneToPsionics || !target->IsAlive ||
-               target==mgr->Owner || !target->Owner || target->Owner==owner ||
+        const bool machine=epsilonWorld.yuriGroundArmor.contains(type->Armor);
+        if(building || machine) {
+            if(building && static_cast<BuildingTypeClass*>(type)->Wall) return -1;
+            if(!building && (!epGround(target) || type->Naval || type->ConsideredAircraft || type->BalloonHover))
+                return -1;
+            if(!usable(target) || target==mgr->Owner || target->Owner==owner ||
                owner->IsAlliedWith(target->Owner) || target->IsMindControlled() || target->MindControlledByHouse)
-                return 0;
+                return -1;
             return 1;
         }
     }
@@ -3517,9 +3537,10 @@ int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& dama
     }
     return 100;
 }
-bool magneticImmune(void* ptr,void* warhead) {
+bool epsilonWarheadImmune(void* ptr,void* warhead) {
     if(gState!=State::Active || !ptr || !warhead || !epsilonWorld.active) return false;
     const std::string_view id=static_cast<WarheadTypeClass*>(warhead)->ID;
+    if(id=="LibraLightWH") return epStormImmune(static_cast<TechnoClass*>(ptr));
     return (id=="MagnetShiftWH" || id=="MagnetShift2WH") &&
         alliedFor(static_cast<TechnoClass*>(ptr)->Owner).has("HX_EP_FIELD_01");
 }

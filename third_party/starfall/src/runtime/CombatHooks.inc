@@ -917,7 +917,7 @@ DEFINE_HOOK(0x701CC2,SF_DamageWarheadOwner,6) {
 // Preserve the original sign before Phobos and native damage adjustments.
 // The entry stack address distinguishes nested damage calls.
 DEFINE_HOOK(0x701900,SF_DamageInput,6) {
-    if(HexRuntime::magneticImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC)))
+    if(HexRuntime::epsilonWarheadImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC)))
         if(auto* dummy=WarheadTypeClass::Find("DummyWH")) R->Stack<WarheadTypeClass*>(0xC,dummy);
     if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive()) {
         auto amount=R->Stack<int*>(4);
@@ -1082,8 +1082,8 @@ static bool blockedCaptureTarget(TechnoClass* target) {
 DEFINE_HOOK(0x471C90,SF_MindImmuneCanCapture,6) {
     auto* target=R->Stack<TechnoClass*>(4);
     if(blockedCaptureTarget(target)) return captureDecision(R,false);
-    if(HexRuntime::mindControlCanCapture(R->ECX<CaptureManagerClass*>(),target,R->ESP()))
-        return captureDecision(R,true);
+    const int decision=HexRuntime::mindControlCanCapture(R->ECX<CaptureManagerClass*>(),target,R->ESP());
+    if(decision) return captureDecision(R,decision>0);
     return 0;
 }
 DEFINE_HOOK(0x471D40,SF_MindImmuneCapture,7) {

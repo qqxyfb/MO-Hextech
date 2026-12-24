@@ -24,6 +24,9 @@ static bool epsilonSpecial(const char* id,bool storm) {
         if(!ok) return false;
     }
     const auto& p=ep("HX_EP_LIBRA_05");
+    // Ares rewrites GenericWarhead to SuperWeaponAllowed (127) while loading.
+    // Both the native sidebar and MOEE read the final runtime Action.
+    type->Action=Action::None;
     type->RechargeTime=storm?std::max(1,p.v2):std::max(1,p.v1);
     type->UIName=storm?L"终极风暴":L"终结冲击";
     for(auto* h:HouseClass::Array) if(h && h->Supers.Count==type->ArrayIndex) {
@@ -43,7 +46,7 @@ static bool epsilonSpecial(const char* id,bool storm) {
 // left null, which crashes native weapon threat lookups (0x772A90).
 template<class T>
 static T* epCloneType(const char* dstId,const char* srcId,const char* srcSection,
-    std::initializer_list<std::pair<const char*,std::string>> overrides={}) {
+    const std::vector<std::pair<const char*,std::string>>& overrides={}) {
     auto* srcType=T::Find(srcId);
     if(!srcType) return nullptr;
     if(auto* existing=T::Find(dstId)) return existing;
@@ -175,11 +178,27 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
             failed.insert("HX_EH_COLOSSUS_04");
     }
     if(sovietEnabled("HX_EP_YURI_01")) {
-        // Yurix keeps native single-target capacity (1), can capture buildings and cyborg-armor units.
-        auto* wh=epCloneType<WarheadTypeClass>("HXControllerYurix","ControllerBuilding","ControllerBuilding",
-            {{"Versus.cyborg","100%"}});
+        // Keep ControllerBuilding's building verses, but never inherit permanent
+        // house ownership. Temporary control must go through CaptureManager.
+        std::vector<std::pair<const char*,std::string>> overrides{
+            {"MindControl.Permanent","no"},{"MindControl","yes"}};
+        // Derive the eligibility check and the projectile verses from one list.
+        // ProtectedDriver alone also matches miners, ships and aircraft.
+        static constexpr std::pair<const char*,const char*> ground[]={
+            {"CYBO","Versus.cyborg"},{"CLAIR","Versus.n_clair"},
+            {"DRON","Versus.tdrn"},{"SDRN","Versus.sdrn"},
+            {"ROBO","Versus.r_light"},{"AHVYBOT","Versus.r_heavy"},
+            {"QUAD","Versus.r_haze"},{"TERA","Versus.r_tera"},
+            {"SWPR","Versus.spin_r_light"},{"NMIN","Versus.nmin"},{"ROADR","Versus.roadr"}
+        };
+        epsilonWorld.yuriGroundArmor.clear();
+        for(const auto& [model,versus]:ground) if(auto* unit=TechnoTypeClass::Find(model)) {
+            epsilonWorld.yuriGroundArmor.insert(unit->Armor);
+            overrides.emplace_back(versus,"100%");
+        }
+        auto* wh=epCloneType<WarheadTypeClass>("HXControllerYurix","ControllerBuilding","ControllerBuilding",overrides);
         auto* gun=epCloneType<WeaponTypeClass>("HXSuperMindControlYurix","SuperMindControl","SuperMindControl",
-            {{"Warhead","HXControllerYurix"}});
+            {{"Warhead","HXControllerYurix"},{"Damage","1"},{"InfiniteMindControl","no"}});
         if(!wh || !wh->MindControl || !gun || gun->Warhead!=wh || !gun->Projectile)
             failed.insert("HX_EP_YURI_01");
     }

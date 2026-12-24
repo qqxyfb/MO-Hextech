@@ -1,3 +1,12 @@
+static TechnoClass* epOmegaCaster(int h,int slot,hex::Frame now) {
+    if(!alliedSeats[h].has("HX_EP_LIBRA_05")) return nullptr;
+    const auto key=epsilonWorld.seats[h].omega[slot].caster;
+    const auto it=gUnitMods.find(key);
+    if(!key || it==gUnitMods.end() || it->second.epsilon.clone || it->second.epsilon.omegaReady[slot]>now)
+        return nullptr;
+    auto* caster=findLive(key);
+    return caster && caster->Owner==gHouses[h] && epModel(caster)=="LIBRA"?caster:nullptr;
+}
 static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame now) {
     const auto& a=alliedSeats[h];
     auto* owner=gHouses[h];
@@ -7,27 +16,24 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
         return;
     }
     if(const int slot=hex::epsilon::omegaSlot(id);slot>=0) {
-        if(!a.has("HX_EP_LIBRA_05")) return;
+        auto* caster=epOmegaCaster(h,slot,now);
+        if(!caster) return;
         const auto& p=ep("HX_EP_LIBRA_05");
         const bool storm=slot==1;
-        const auto key=epsilonWorld.seats[h].omega[slot].caster;
-        auto* caster=key?findLive(key):nullptr;
-        if(!caster || caster->Owner!=owner || epModel(caster)!="LIBRA") return;
-        auto& state=gUnitMods[key].epsilon;
-        if(state.clone || state.omegaReady[slot]>now) return;
+        auto& state=gUnitMods[caster->UniqueID].epsilon;
         state.omegaReady[slot]=now+std::max(1,storm?p.v2:p.v1);
         const auto cell=caster->GetMapCoords();
         auto* ground=MapClass::Instance.TryGetCellAt(cell);
         const auto at=ground?ground->GetCoordsWithBridge():caster->GetCenterCoords();
         if(storm) {
             const int dur=std::max(1,p.v3);
+            // Arm the caster before creating an animation that can deal damage.
+            state.stormEnd=now+dur;
             if(auto* fx=AnimTypeClass::Find("LIBRALIGHT2")) {
                 auto* anim=GameCreate<AnimClass>(fx,caster->GetCenterCoords(),0,255);
                 anim->Owner=owner;anim->SetOwnerObject(caster);
                 epsilonWorld.zones.push_back({EpsilonWorld::Storm,h,cell,now+dur,caster->UniqueID,anim->UniqueID});
             }
-            // Real Libra only: immobilized and takes reduced damage for the storm duration.
-            gUnitMods[caster->UniqueID].epsilon.stormEnd=now+dur;
         } else {
             if(auto* fx=AnimTypeClass::Find("OMGARING2")) {
                 auto* anim=GameCreate<AnimClass>(fx,at);

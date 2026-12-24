@@ -9,6 +9,13 @@ static bool epNear(TechnoClass* u,const std::vector<hex::Key>& list,int radius) 
     }
     return false;
 }
+// E24 gives Libra zero verses against both the storm and its damaging trailers.
+// Trailers can outlive the main animation, so immunity must not depend on zones.
+static bool epStormImmune(TechnoClass* target) {
+    if(epModel(target)!="LIBRA" || !alliedFor(target->Owner).has("HX_EP_LIBRA_05")) return false;
+    const auto it=gUnitMods.find(target->UniqueID);
+    return it==gUnitMods.end() || !it->second.epsilon.clone;
+}
 static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTypeClass* warhead,HouseClass* damageOwner) {
     using namespace hex::epsilon;
     const auto now=gDriver->current().frame();
@@ -22,11 +29,7 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
     if(wh=="DominatorWH" || wh=="HXShockWH") for(auto& cast:epsilonWorld.dominations)
         if(cast.building==to->UniqueID && now-cast.start<450) return 0;
     if(wh=="GeneticGasWH" && epBeast(victim) && def.has("HX_E_GENE_03")) return 0;
-    if(wh=="LibraLightWH") {
-        const auto now0=gDriver->current().frame();
-        for(const auto& z:epsilonWorld.zones)
-            if(z.kind==EpsilonWorld::Storm && z.end>now0 && z.excluded==to->UniqueID) return 0;
-    }
+    if(wh=="LibraLightWH" && epStormImmune(to)) return 0;
     if(inf && (wh=="VirusGas" || wh=="Gas")) {
         if(def.has("HX_ES_SERUM_01") || (epBeast(victim) && def.has("HX_E_GENE_10"))) {
             healBy(to,amount);return 0;
@@ -334,24 +337,10 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
             if(cd<=now) {epRage(t,true);cd=now+p.v2;}
         }
     }
-    if(id=="YURIX") {
-        std::vector<std::pair<TechnoClass*,HouseClass*>> saved;
-        if(v->CaptureManager) for(auto* node:v->CaptureManager->ControlNodes)
-            if(node && usable(node->Unit))
-                saved.push_back({node->Unit,node->OriginalOwner?node->OriginalOwner:node->Unit->OriginallyOwnedByHouse});
-        if(v->CaptureManager) v->CaptureManager->FreeAll();
-        auto restore=[&](TechnoClass* t,HouseClass* original) {
-            if(!usable(t) || !original || original==v->Owner || t->Owner!=v->Owner) return;
-            t->MindControlledBy=nullptr;t->MindControlledByAUnit=false;t->MindControlledByHouse=nullptr;
-            if(auto* ring=t->MindControlRingAnim) {ring->TimeToDie=true;t->MindControlRingAnim=nullptr;}
-            t->SetOwningHouse(original,false);
-        };
-        for(auto& [t,original]:saved) restore(t,original);
-        for(auto* t:TechnoClass::Array) if(usable(t) && t!=v && t->Owner==v->Owner &&
-            (t->MindControlledBy==v || (t->MindControlledByHouse==v->Owner &&
-                t->OriginallyOwnedByHouse && t->OriginallyOwnedByHouse!=v->Owner)))
-            restore(t,t->OriginallyOwnedByHouse);
-    }
+    // Only this Yuri's native nodes carry the pre-capture owner. Never revert
+    // permanent captures or another controller's targets from the same house.
+    if(id=="YURIX" && v->CaptureManager && v->CaptureManager->NumControlNodes())
+        v->CaptureManager->FreeAll();
     if(id=="KAOS" && !state.larva && d.has("HX_E_TOX_06") &&
        (state.blast || (state.lastWarhead=="SpiderBombWH" && state.lastDamage==now &&
                         (killer==v || (!killer && state.cause==seat)))))

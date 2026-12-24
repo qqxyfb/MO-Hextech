@@ -20,6 +20,7 @@ bool licensed(const void* owner,void* type);
 bool hideHealth(const void* unit);
 int buildLimit(const void* owner,void* type,int base);
 // Returns 0 for normal CanCapture flow, 1 for an explicitly allowed Yurix capture.
+// Negative denies, positive allows, zero delegates to the native checks.
 int mindControlCanCapture(void* captureManager,void* target,unsigned entryStack);
 void mindControlRestoreCapacity(unsigned entryStack);
 void mindControlResetCapacity();
@@ -69,7 +70,7 @@ void onDetonation(unsigned id,const void* coords);
 bool sovietDeploy(void* unit,bool execute);
 bool garrison(void* host,const char* id);
 int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& damage,void*& replacement);
-bool magneticImmune(void* victim,void* warhead);
+bool epsilonWarheadImmune(void* victim,void* warhead);
 bool blockDominance(void* victim);
 void epsilonHealing(void* target,void* warhead,int amount);
 void ivanSplash(void* bomb,const void* coords,void* warhead,int damage);

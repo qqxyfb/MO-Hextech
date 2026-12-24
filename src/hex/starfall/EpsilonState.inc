@@ -29,6 +29,7 @@ struct EpsilonWorld {
     using Tick=hex::Frame;
     bool active=false;
     std::set<hex::Key> charged;
+    std::set<Armor> yuriGroundArmor;
     struct Seat {
         int licenses=0,limits=0;
         std::vector<Tick> wings;

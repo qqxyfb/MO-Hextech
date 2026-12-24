@@ -1,7 +1,14 @@
 static void epControl(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex::Frame now) {
     using namespace hex::epsilon;
     const auto& a=alliedSeats[h];
-    if(u->CaptureManager && (controller(id) || adept(id))) {
+    if(u->CaptureManager && id=="YURIX" && a.has("HX_EP_YURI_01")) {
+        u->CaptureManager->InfiniteMindControl=false;
+        u->CaptureManager->MaxControlNodes=1;
+        // Keep the native link visible for the full hold, even when deselected.
+        for(auto* node:u->CaptureManager->ControlNodes)
+            if(node && node->Unit && node->Unit->MindControlledBy==u && node->LinkDrawTimer.GetTimeLeft()<=1)
+                node->LinkDrawTimer.Start(std::max(2,RulesClass::Instance->MindControlAttackLineFrames));
+    } else if(u->CaptureManager && (controller(id) || adept(id))) {
         auto* mgr=u->CaptureManager;
         if(m.capacity<0) m.capacity=mgr->MaxControlNodes;
         int cap=m.capacity;
@@ -235,8 +242,6 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
     if(epBeast(id) && !m.initialized) epMutation(u,h,now);
     epControl(u,h,id,m,now);
     epFields(u,h,id,m,stats,now);
-    if(m.stormEnd>now && id=="LIBRA" && !m.clone)
-        mods.rootedUntil=std::max(mods.rootedUntil,m.stormEnd);
     m.ammo=u->Ammo;m.initialized=true;
     if(stats.speedBP>speedBefore) stats.speedBP=std::min(std::max(speedBefore,16000),stats.speedBP);
     if(stats.firepowerBP>fireBefore) stats.firepowerBP=std::min(std::max(fireBefore,20000),stats.firepowerBP);
