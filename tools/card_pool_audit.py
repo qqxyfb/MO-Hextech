@@ -1,6 +1,7 @@
 """Audit the design tables with Python 3.9+. Pass --write to refresh docs/18."""
 from collections import defaultdict, Counter
 from itertools import combinations
+import configparser
 from pathlib import Path
 import csv
 import io
@@ -17,7 +18,12 @@ def require(ok, context):
         raise ValueError(context)
 
 
+deferred_keys = set()
+
+
 def read_tables():
+    global deferred_keys
+    deferred_keys = set()
     cards = {}
     for i in range(11, 16):
         path, = DOCS.glob(f'{i}_*.md')
@@ -33,7 +39,9 @@ def read_tables():
             require(tier and len(row) in (5, 6), (path, line_no))
             require(key not in cards and effect, key)
             cards[key] = (i, line_no, name, relation, effect, tier)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (194, 176, 181))), 'tier counts')
+            if 'Deferred=1' in row[4]:
+                deferred_keys.add(key)
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (192, 176, 186))), 'tier counts')
     return cards
 
 
@@ -101,6 +109,8 @@ def index_text():
     for key, (i, line, name, rel, effect, tier) in cards.items():
         path = chain(key)
         flags = []
+        if key in deferred_keys:
+            flags.append('未实现')
         if '焚风池排除' in rel:
             flags.append('排除焚风')
         if tier == '炫彩' and len(path) == 1:
@@ -141,8 +151,16 @@ universal, = DOCS.glob('11_*.md')
 tactics = re.findall(r'^\|(B\d\d)\|[^|]+\|[^|]+\|[1-9]\d*\|[1-9]\d*\|[1-9]\d*\|$',
                      universal.read_text('utf-8').replace(' ', ''), re.M)
 require(len(tactics) == len(set(tactics)) == 5, tactics)
-require(not re.search(r'^\s*Upgrade\w*\s*=', (DOCS.parent / 'config' / 'HEXCore.ini').read_text('utf-8'), re.M),
+ini_text = (DOCS.parent / 'config' / 'HEXCore.ini').read_text('utf-8')
+require(not re.search(r'^\s*Upgrade\w*\s*=', ini_text, re.M),
         'upgrade fields are removed from card config')
+ini = configparser.ConfigParser(interpolation=None, strict=True, inline_comment_prefixes=(';',))
+ini.optionxform = str
+ini.read_string(ini_text)
+ini_cards = {s for s in ini.sections() if s.startswith('HX_')}
+ini_deferred = {s for s in ini_cards if ini[s].get('Deferred', '0') == '1'}
+require(set(cards) == ini_cards, ('card ID mismatch between docs and INI', sorted(set(cards) ^ ini_cards)))
+require(deferred_keys == ini_deferred, ('Deferred mismatch between docs and INI', sorted(deferred_keys ^ ini_deferred)))
 checks = 0
 for tier in 'CRP':
     for width in (3, 4):
@@ -178,14 +196,14 @@ for group in FACTIONS:
     for sub in subs:
         pool = [k for k, v in cards.items() if k.split('_')[1] in ('U', main, sub)
                 and not (main == 'F' and '焚风池排除' in v[3])]
-        openers = [k for k in pool if cards[k][-1] == '普通' and legal(k, set())]
-        prisms = [k for k in pool if cards[k][-1] == '炫彩' and k not in ('HX_U_STR_11', 'HX_U_STR_21')]
+        openers = [k for k in pool if k not in deferred_keys and cards[k][-1] == '普通' and legal(k, set())]
+        prisms = [k for k in pool if k not in deferred_keys and cards[k][-1] == '炫彩' and k not in ('HX_U_STR_11', 'HX_U_STR_21')]
         first = min(sum(legal(k, {root}) for k in prisms) for root in openers)
         # Ignore unlocks from held cards. Enumerate all triples, including impossible ones,
         # to get a conservative floor for the fourth prismatic offer.
         base = {k for k in prisms if legal(k, set())}
         # Also subtract every possible cross-tier exclusion simultaneously.
-        cross = {p for p in base if any(cards[k][-1] != '炫彩' for k in excluded[p])}
+        cross = {p for p in base if any(k not in deferred_keys and cards[k][-1] != '炫彩' for k in excluded[p])}
         base -= cross
         blocks = {frozenset(base & (excluded[k] | {k})) for k in prisms}
         blocks.add(frozenset())
@@ -213,7 +231,7 @@ for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
 require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
 # Epsilon v1.5 keeps four pools; Headquarters Guard is rebalanced to 10/6/9.
-epsilon_tiers = {'E': (19, 15, 12), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
+epsilon_tiers = {'E': (17, 15, 17), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
 for prefix in FACTIONS[2].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)

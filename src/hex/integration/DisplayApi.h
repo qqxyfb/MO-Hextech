@@ -29,6 +29,8 @@ struct Api {
     int32_t (HX_DISPLAY_CALL *support)(void*,int32_t,int32_t*)=nullptr;
     // Optional: 0 hides the object's health from the local viewer (伪装大师).
     int32_t (HX_DISPLAY_CALL *healthVisible)(void*)=nullptr;
+    // Optional: non-weapon field/aura radius in map cells (0 = none). Appended in V1.
+    int32_t (HX_DISPLAY_CALL *fieldRadius)(void*)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -58,6 +60,11 @@ inline int seconds(const Api* api,void* type,int frames) {
         if (result>=0) return result;
     }
     return frames/15;
+}
+inline int fieldRadius(const Api* api,void* object) {
+    if(!object || !compatible(api) || api->size<=offsetof(Api,fieldRadius) || !api->fieldRadius) return 0;
+    const int value=api->fieldRadius(object);
+    return value>0 && value<=64 ? value : 0;
 }
 inline bool healthVisible(const Api* api,void* unit) {
     if (!unit || !compatible(api) || api->size<offsetof(Api,healthVisible) || !api->healthVisible) return true;

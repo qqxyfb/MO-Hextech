@@ -24,6 +24,11 @@ struct EpsilonUnit {
     std::array<Mark,8> marks{};
     std::string lastWarhead;
     int cause=-1;
+    // Independent stealth source for HX_E_STL_11. Never reuse hide/cloakUntil.
+    hex::epsilon::StillClock stillClock;
+    bool stillCloak=false,cardCloakApplied=false;
+    CoordStruct stillPos{};
+    bool stillPosValid=false;
 };
 struct EpsilonWorld {
     using Tick=hex::Frame;
@@ -57,5 +62,39 @@ struct EpsilonWorld {
     std::vector<std::pair<int,hex::Key>> flights;
     std::map<hex::Key,std::pair<int,hex::Frame>> salvos;
     std::map<std::pair<hex::Key,hex::Frame>,std::pair<hex::Key,int>> hits;
+    struct QuietEmitter { hex::Key key;int h;CellStruct cell;int radius;bool haze; };
+    std::vector<QuietEmitter> quietEmitters;
 };
 static EpsilonWorld epsilonWorld;
+// Rebuilt/updated by frame simulation. Only card-owned sources, never shared type flags.
+static std::set<hex::Key> cardCloakableIds;
+static int gMindPeriodicDepth=0,gMindPaybackDepth=0;
+struct MindPeriodicScope {
+    MindPeriodicScope() { ++gMindPeriodicDepth; }
+    ~MindPeriodicScope() { --gMindPeriodicDepth; }
+};
+struct MindPaybackScope {
+    MindPaybackScope() { ++gMindPaybackDepth; }
+    ~MindPaybackScope() { --gMindPaybackDepth; }
+};
+static std::map<hex::Key,std::pair<hex::Key,int>> fixedStepKeys;
+struct MindPaySnapshot {
+    TechnoClass* victim=nullptr;
+    hex::Key controller=0,source=0;
+    int srcSeat=-1,before=0;
+    std::vector<hex::Key> nodes;
+};
+static std::map<unsigned long,MindPaySnapshot> mindSnapshots;
+struct MindPayJob {
+    hex::Key controller=0,source=0;
+    int srcSeat=-1,amount=0;
+    std::vector<hex::Key> nodes;
+};
+static std::vector<MindPayJob> mindPayJobs;
+static void resetEpsilonExtraState() {
+    cardCloakableIds.clear();
+    fixedStepKeys.clear();
+    mindSnapshots.clear();
+    mindPayJobs.clear();
+    gMindPeriodicDepth=0;gMindPaybackDepth=0;
+}

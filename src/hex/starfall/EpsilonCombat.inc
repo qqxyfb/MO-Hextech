@@ -55,6 +55,15 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
        epNear(to,epsilonWorld.seats[h].fleet,ep("HX_EH_ILK_04").v3)) reduce(ep("HX_EH_ILK_04").v4);
     if(v.vortex) amount=scale(amount,ep("HX_EP_MAG_03").v3);
     if(v.hidden && def.has("HX_E_STL_03")) amount=scale(amount,ep("HX_E_STL_03").v1);
+    // HX_E_STL_01's damage reduction is geometric and friendly, not tied to m.hidden.
+    for(const auto& q:epsilonWorld.quietEmitters) {
+        if(q.h<0 || q.h>=int(gHouses.size()) || !around(to->GetMapCoords(),q.cell,q.radius)) continue;
+        auto* fieldOwner=gHouses[q.h];
+        if(to->Owner==fieldOwner || (to->Owner->IsAlliedWith(fieldOwner) && fieldOwner->IsAlliedWith(to->Owner))) {
+            reduce(ep("HX_E_STL_01").v2);
+            break;
+        }
+    }
     if(amount<=0) return 0;
     const int attacker=seatOf(from?from->Owner:damageOwner);
     if(attacker>=0 && wh.starts_with("GotterBomb") && alliedSeats[attacker].has("HX_EH_ILK_02") &&
@@ -166,6 +175,7 @@ static void epsilonShot(TechnoClass* u,BulletClass* b,std::string_view id,std::s
 }
 static void epsilonFired(TechnoClass* u,std::string_view id,const AlliedSeat& a,EpsilonUnit& m) {
     const auto now=gDriver->current().frame();
+    if(m.stillCloak || m.stillClock.active) {m.stillCloak=false;m.stillClock.reset();}
     if(id=="KAOS") m.blast=true;
     if(id=="LTNK") {
         if(m.volley && u->Ammo>0) u->RearmTimer.Start(std::max(1,ep("HX_EP_TNK_03").v3/3));

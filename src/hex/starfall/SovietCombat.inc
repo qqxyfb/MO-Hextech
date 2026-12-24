@@ -352,7 +352,9 @@ static void sovietTick(hex::Frame now) {
         // here would restart the native flame animation every damage tick.
         if(z.kind==SovietZone::Fragments || z.kind==SovietZone::SmallBomb || z.kind==SovietZone::Blast)
             cardFlash(z.cell,z.kind==SovietZone::Fragments?(z.wh=="V3WH"?"TWLT070B":z.wh=="V3EWH"?"TWLT100B":"MISSANIM"):"BLIMPEXP",22);
-        SecondaryBatch batch{z.seat,z.source,z.wh,{}};
+        const bool dotZone=z.kind==SovietZone::Fire || z.kind==SovietZone::SniperFire ||
+            z.kind==SovietZone::Rad || z.kind==SovietZone::Nuwa;
+        SecondaryBatch batch{z.seat,z.source,z.wh,{},dotZone};
         for(auto* t:TechnoClass::Array) {
             if(!usable(t) || t->IsInAir() || !opponents(owner,t->Owner) || !around(z.cell,t->GetMapCoords(),z.radius)) continue;
             if(z.kind==SovietZone::Smoke) {

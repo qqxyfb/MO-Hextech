@@ -249,6 +249,31 @@ void drawPanel() {
             Game::DrawRadialIndicator(false,true,pos,b->Owner->Color,radius,false,true);
             DSurface::Temp=previous;
         }
+        // HX_E_STL_01 widens native stealth emitters by +2. Suppress the native
+        // weapon-range ring locally and draw the exact field radius for selections.
+        const bool quietRings=gState==State::Active && gLocal<gHouses.size() && alliedSeats[gLocal].has("HX_E_STL_01");
+        auto* riftType=BuildingTypeClass::Find("YARIFT");
+        auto* quadType=BuildingTypeClass::Find("YAQUAD");
+        if(riftType) riftType->HasRadialIndicator=!quietRings;
+        if(quadType) quadType->HasRadialIndicator=!quietRings;
+        if(quietRings) for(auto* b:gHouses[gLocal]->Buildings) {
+            if(!operational(b) || !b->IsSelected || b->Deactivated || !b->Type) continue;
+            const std::string_view id=b->Type->ID;
+            const bool haze=id=="YAQUAD";
+            if(id!="YARIFT" && !haze) continue;
+            auto* wh=WarheadTypeClass::Find(haze?"StealthHazequadWH":"StealthGeneratorWH");
+            if(!wh || wh->CellSpread<=0) continue;
+            const float radius=wh->CellSpread+float(ep("HX_E_STL_01").v1);
+            const auto pos=b->GetCenterCoords();
+            Point2D xy{};
+            if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) continue;
+            const int pad=int(radius)*24+40;
+            TacticalClass::Instance->RegisterDirtyArea({xy.X-pad,xy.Y-pad,2*pad,2*pad},false);
+            auto* previous=DSurface::Temp;
+            DSurface::Temp=DSurface::Composite;
+            Game::DrawRadialIndicator(false,true,pos,b->Owner->Color,radius,false,true);
+            DSurface::Temp=previous;
+        }
         auto animate=[&](CellStruct pos,const char* name,int tick) {
             auto* anim=AnimTypeClass::Find(name);
             auto* shp=anim?anim->GetImage():nullptr;

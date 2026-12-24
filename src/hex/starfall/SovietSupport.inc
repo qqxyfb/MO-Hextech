@@ -127,8 +127,10 @@ static void falloutTick(hex::Frame now) {
     }
     for(const auto& [key,bp]:exposed) if(auto* u=findLive(key.second))
         addStatus(u,key.first,"vulnerable",bp,1);
-    for(auto hit:hits) if(auto* b=findLive(hit.id))
+    for(auto hit:hits) if(auto* b=findLive(hit.id)) {
+        MindPeriodicScope scope;
         b->ReceiveDamage(&hit.amount,0,wh,nullptr,false,false,gHouses[hit.seat]);
+    }
 }
 static void raidApproach(AircraftClass* plane,SovietUnit& state) {
     if(state.approach<=1 || !plane->Target || !plane->Locomotor || plane->Deactivated ||

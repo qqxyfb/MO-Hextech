@@ -160,8 +160,8 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     requireWarheads("HX_E_GENE_03",{"GeneticGasWH","GeneburstWH"});
     requireWarheads("HX_E_GENE_10",{"VirusGas","Gas","SpiderBombWH"});
     requireWarheads("HX_E_TOX_02",{"VirusWH","VirusWHE"});
-    requireWarheads("HX_E_STL_01",{"IllusionWH"});
-    for(auto* id:{"HX_E_STL_02","HX_E_STL_03"}) requireWarheads(id,{"StealthGeneratorWH","StealthHazequadWH"});
+    requireWarheads("HX_E_STL_03",{"StealthGeneratorWH","StealthHazequadWH"});
+    requireWarheads("HX_E_STL_01",{"StealthGeneratorWH","StealthHazequadWH"});
     requireWarheads("HX_E_BLD_02",{"RegenWH","WonderWH"});
     requireWarheads("HX_EP_FIELD_01",{"MagnetShiftWH","MagnetShift2WH"});
     if(!AnimTypeClass::Find("MAGKILL")) failed.insert("HX_EP_FIELD_01");
@@ -202,8 +202,6 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
         if(!wh || !wh->MindControl || !gun || gun->Warhead!=wh || !gun->Projectile)
             failed.insert("HX_EP_YURI_01");
     }
-    if(sovietEnabled("HX_E_GENE_09") && !WarheadTypeClass::Find("KineticBarrierWH"))
-        failed.insert("HX_E_GENE_09");
     requireWarheads("HX_EP_GRAV_02",{"RepulsorWH"});
     requireWarheads("HX_ES_BURA_03",{"PlagueWH","SpiderBombWH"});
     requireWarheads("HX_ES_SERUM_01",{"Gas","VirusGas"});

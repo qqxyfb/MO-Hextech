@@ -170,7 +170,7 @@ static void foehnEvents(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now)
             if(m.pulse>now) return true;
             auto* wh=WarheadTypeClass::Find("RaccoonTankWH");
             if(!wh) return true;
-            SecondaryBatch pulse{h,c.source,wh->ID,{}};
+            SecondaryBatch pulse{h,c.source,wh->ID,{},true};
             for(auto* t:UnitClass::Array) {
                 if(!usable(t) || !opponents(gHouses[h],t->Owner) || t->IsInAir() ||
                    (std::string_view(t->Type->ID)=="PROME" && alliedFor(t->Owner).has("HX_FL_V1P_09")) ||

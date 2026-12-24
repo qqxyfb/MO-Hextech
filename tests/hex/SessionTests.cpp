@@ -187,10 +187,38 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==551);
+    CHECK(catalog.all().size()==554);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==194 && count[1]==176 && count[2]==181);
+    CHECK(count[0]==192 && count[1]==176 && count[2]==186);
+    {
+        for(int total : {900,1050}) {
+            int budgetSum=0,timerSum=0;
+            for(int s=0;s<54;++s) {
+                budgetSum+=hex::runtime::fixedStepBudget(total,s);
+                timerSum+=hex::runtime::fixedStepTimer(total,s);
+            }
+            CHECK(budgetSum==total && timerSum+54==total);
+        }
+        hex::epsilon::StillClock clock;
+        for(int i=0;i<449;++i) CHECK(clock.step(false,450,75)==0);
+        CHECK(!clock.active && clock.step(false,450,75)==1 && clock.active);
+        // Non-movement tasks (mining/repair/deploy/heal represented by moved=false)
+        // do not cancel an already active card stealth or reset move progress.
+        for(int i=0;i<74;++i) {CHECK(clock.step(true,450,75)==0);CHECK(clock.step(false,450,75)==0);}
+        for(int i=0;i<74;++i) CHECK(clock.step(true,450,75)==0);
+        CHECK(clock.active && clock.step(true,450,75)==-1 && !clock.active);
+        for(int i=0;i<449;++i) CHECK(clock.step(false,450,75)==0);
+        CHECK(clock.step(false,450,75)==1);
+        clock.reset();
+    }
+    {
+        const auto shares=hex::epsilon::mindShares(50,3);
+        CHECK(shares==std::vector<int>({17,17,16}));
+        // First 17-point node dies after absorbing 5: 12 transfers; the rest absorb fully.
+        CHECK(hex::epsilon::mindUnabsorbed({17,17,16},{5,17,16},{true,false,false})==12);
+        CHECK(hex::epsilon::mindUnabsorbed({17,17,16},{0,0,0},{true,true,true})==50);
+    }
     CHECK(catalog.at("HX_U_INT_02").rarity==Rarity::Common && catalog.at("HX_U_INT_10").rarity==Rarity::Rare);
     CHECK(!catalog.at("HX_U_INT_02").summary.empty() && !catalog.at("HX_U_INT_10").summary.empty());
     CHECK(catalog.at("HX_U_STR_13").evolves=="HX_U_UNI_11");
@@ -1357,18 +1385,19 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==321+124+foehn);
-    unsigned epCount=0;
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==321+127+foehn);
+    unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
-        CHECK(!c.deferred && net::enabled(c.effect));
+        if(c.deferred) {++epDeferred;continue;}
+        CHECK(net::enabled(c.effect));
         auto packet=net::encode({0,1,Operation::Pick,7,4,1,{id}},&defs);
         net::Sync peer{7,3,3};
         CHECK(packet && peer.accept(1,*packet,HouseState{},&defs));
         CHECK(peer.inbox.front().targets==std::vector<Id>{id});
         CHECK(!peer.accept(1,*packet,HouseState{},&defs));
     }
-    CHECK(epCount==124);
+    CHECK(epCount==127 && epDeferred==0);
     {
         Match m;m.houses=2;m.sides={2,2};m.factions={"Epsilon","Epsilon"};
         m.subfactions={"PsiCorps","ScorpionCell"};
@@ -1895,7 +1924,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==551);
+    CHECK(enabled==554);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -2285,7 +2314,51 @@ void sovietSuite() {
     CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
     CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==826);
     CHECK(catalog.at("HX_E_GENE_08").name=="英雄复制" && catalog.at("HX_E_GENE_09").name=="记忆继承");
-    CHECK(catalog.at("HX_E_GENE_09").powerIds.empty() && catalog.at("HX_E_GENE_09").buildLimitAdd==1);
+    CHECK(catalog.at("HX_E_GENE_08").rarity==Rarity::Prismatic && catalog.at("HX_E_GENE_08").all.empty() &&
+          catalog.at("HX_E_GENE_08").exclude==std::vector<Id>{"HX_E_GENE_09"});
+    CHECK(catalog.at("HX_E_GENE_09").rarity==Rarity::Prismatic && catalog.at("HX_E_GENE_09").all.empty() &&
+          catalog.at("HX_E_GENE_09").powerIds.empty() && catalog.at("HX_E_GENE_09").buildLimitAdd==1 &&
+          catalog.at("HX_E_GENE_09").exclude==std::vector<Id>{"HX_E_GENE_08"});
+    CHECK(!catalog.all().count("HX_E_GENE_07") && !catalog.all().count("HX_E_STL_02"));
+    for(auto* id:{"HX_E_STL_01","HX_E_STL_11","HX_E_GENE_12","HX_E_MIND_12","HX_E_BLD_04","HX_E_BLD_05"})
+        CHECK(!catalog.at(id).deferred && catalog.at(id).pool=="Faction:Epsilon");
+    CHECK(!catalog.at("HX_E_GENE_08").deferred && !catalog.at("HX_E_GENE_09").deferred &&
+          catalog.at("HX_E_GENE_08").base.v1==30 && catalog.at("HX_E_GENE_08").priceBP==5000 &&
+          catalog.at("HX_E_GENE_08").buildTimeBP==5000);
+    CHECK(catalog.at("HX_E_STL_01").name=="静默领域" && catalog.at("HX_E_STL_01").rarity==Rarity::Rare &&
+          catalog.at("HX_E_STL_01").all.empty());
+    CHECK(catalog.at("HX_E_STL_03").all.empty() && !catalog.at("HX_E_STL_03").deferred);
+    for(auto* id:{"HX_E_STL_11","HX_E_GENE_12","HX_E_MIND_12"}) {
+        CHECK(catalog.at(id).rarity==Rarity::Prismatic && catalog.at(id).all.empty() && catalog.at(id).any.empty());
+    }
+    CHECK(catalog.at("HX_E_GENE_12").unlockModels==std::vector<Id>{"HXDNOA"} && catalog.at("HX_E_GENE_12").buildLimitAdd==0 &&
+          catalog.at("HX_E_GENE_12").base.v1==800 && catalog.at("HX_E_GENE_12").base.v2==1050 &&
+          catalog.at("HX_E_GENE_12").base.v3==1500 && catalog.at("HX_E_GENE_12").base.v4==100 &&
+          catalog.at("HX_E_GENE_12").summary.find("合成缸")!=std::string::npos);
+    CHECK(catalog.at("HX_E_BLD_04").rarity==Rarity::Rare && catalog.at("HX_E_BLD_04").all.empty() &&
+          catalog.at("HX_E_BLD_04").unlockModels==std::vector<Id>({"HXYAROCK","HXLUNR","HXGRAV"}) &&
+          catalog.at("HX_E_BLD_04").base.v1==2000 && catalog.at("HX_E_BLD_04").base.v2==900);
+    CHECK(catalog.at("HX_E_BLD_05").rarity==Rarity::Prismatic && catalog.at("HX_E_BLD_05").all.empty() &&
+          catalog.at("HX_E_BLD_05").unlockModels==std::vector<Id>{"HXCAE02"} &&
+          catalog.at("HX_E_BLD_05").buildLimitAdd==4 &&
+          catalog.at("HX_E_BLD_05").base.v1==2000 && catalog.at("HX_E_BLD_05").base.v2==900 &&
+          catalog.at("HX_E_BLD_05").summary.find("防御建筑栏")!=std::string::npos);
+    {
+        Match m; m.houses=1; m.sides={2}; m.factions={"Epsilon"}; m.subfactions={"PsiCorps"};
+        Game a(m,subset({"HX_E_GENE_08","HX_E_GENE_09","HX_U_STR_25"}));
+        prismaticPick(a,"HX_E_GENE_08");
+        a.facts[0].copyable={"HX_E_GENE_09"};
+        CHECK(std::any_of(a.state().grants.begin(),a.state().grants.end(),[](const Grant& x){return x.card=="HX_E_GENE_08";}) &&
+              a.session.choicesFor(0,"HX_U_STR_25",&a.facts[0]).empty());
+        CHECK(a.session.query(0,Category::Building,"NACLON").priceBP==5000 &&
+              a.session.query(0,Category::Building,"NACLON").buildTimeBP==5000);
+        Game b(m,subset({"HX_E_GENE_08","HX_E_GENE_09","HX_U_STR_25"}));
+        prismaticPick(b,"HX_E_GENE_09");
+        b.facts[0].copyable={"HX_E_GENE_08"};
+        CHECK(std::any_of(b.state().grants.begin(),b.state().grants.end(),[](const Grant& x){return x.card=="HX_E_GENE_09";}) &&
+              b.session.choicesFor(0,"HX_U_STR_25",&b.facts[0]).empty());
+        CHECK(b.session.buildLimitBonus(0,"NACLON")==1);
+    }
     CHECK(catalog.at("HX_EP_TNK_02").base.v3==450);
     CHECK(catalog.at("HX_EP_YURI_01").buildLimitAdd==1 && catalog.at("HX_EP_YURI_01").unlockModels==std::vector<Id>{"YURIX"});
     CHECK(catalog.at("HX_EH_HADES_01").base.v1==3000 && catalog.at("HX_EH_HADES_01").base.v2==3600 &&
@@ -2398,7 +2471,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==309+124+extra);
+    CHECK(checked==309+127+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

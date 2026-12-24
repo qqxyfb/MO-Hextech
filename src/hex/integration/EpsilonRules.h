@@ -3,6 +3,42 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <vector>
+
+namespace hex::epsilon {
+// Pure frame-based clock for card-provided stillness stealth. Task animations
+// (mining, repairing, deploying, healing) do not affect it; only displacement does.
+struct StillClock {
+    int still=0, moving=0;
+    bool active=false;
+    void reset() { still=0;moving=0;active=false; }
+    // Returns 1 when this source starts, -1 when it ends, 0 otherwise.
+    int step(bool moved,int enterTicks,int leaveTicks) {
+        enterTicks=std::max(1,enterTicks);leaveTicks=std::max(1,leaveTicks);
+        if(moved) {moving=std::min(leaveTicks,moving+1);still=0;}
+        else {moving=0;still=std::min(enterTicks,still+1);}
+        if(!active && still>=enterTicks) {active=true;still=0;moving=0;return 1;}
+        if(active && moving>=leaveTicks) {active=false;still=moving=0;return -1;}
+        return 0;
+    }
+};
+inline std::vector<int> mindShares(int pool,std::size_t count) {
+    std::vector<int> out(count,0);
+    if(pool<=0 || !count) return out;
+    const int base=pool/int(count),rem=pool%int(count);
+    for(std::size_t i=0;i<count;++i) out[i]=base+(int(i)<rem?1:0);
+    return out;
+}
+inline int mindUnabsorbed(const std::vector<int>& shares,const std::vector<int>& absorbed,const std::vector<bool>& died) {
+    int rest=0;
+    for(std::size_t i=0;i<shares.size();++i) {
+        if(!died[i]) continue;
+        const int lost=std::clamp(i<absorbed.size()?absorbed[i]:0,0,shares[i]);
+        rest+=shares[i]-lost;
+    }
+    return rest;
+}
+} // namespace hex::epsilon
 
 namespace hex::epsilon {
 inline bool country(std::string_view name) {

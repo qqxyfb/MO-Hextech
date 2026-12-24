@@ -20,13 +20,14 @@ E_MIND_08 - PowerIds=RageInductorSpecial PowerCooldownBP=8000 PowerDurationBP=12
 E_MIND_09 - PowerIds=PsychicDominatorSpecial PowerCooldownBP=9000
 E_MIND_10 - PowerIds=PsychicDominatorSpecial PowerRangeAdd=3
 E_MIND_11 - PowerIds=PsychicDominatorSpecial PowerRangeAdd=2 Value=1500
+E_MIND_12 - Value=50
 E_GENE_01 BRUTE,SAVG HealthBP=12000 Value=15
 E_GENE_02 BRUTE PriceBP=7500 BuildTimeBP=7500 SpeedBP=12000
 E_GENE_03 BRUTE,SAVG FirepowerBP=11500
 E_GENE_04 VENOM HealthBP=12500 BuildTimeBP=8000 Value=7500
-E_GENE_07 NACLON PriceBP=5000 BuildTimeBP=5000
-E_GENE_08 NACLON Value=25
+E_GENE_08 NACLON PriceBP=5000 BuildTimeBP=5000 Value=30
 E_GENE_09 NACLON BuildLimitAdd=1
+E_GENE_12 HXDNOA UnlockModels=HXDNOA Value=800 Value2=1050 Value3=1500 Value4=100
 E_GENE_10 BRUTE,SAVG HealthBP=12500
 E_GENE_11 BRUTE,SAVG Value=40
 E_TOX_01 VIRUS,DUNE HealthBP=12500 Value=2000
@@ -36,8 +37,7 @@ E_TOX_04 KAOS HealthBP=13000
 E_TOX_05 KAOS PriceBP=7500 BuildTimeBP=7500 SpeedBP=12500
 E_TOX_06 KAOS HealthBP=11500 Value=2 Value2=150 Value3=50
 E_TOX_07 DUNE Value=25 Value2=75 Value3=40
-E_STL_01 - PowerIds=IllusionSpecial PowerPriceBP=6000 PowerCooldownBP=6000 PowerDurationBP=20000
-E_STL_02 YARIFT,QUAD,YAQUAD HealthBP=15000 PowerDrainBP=0 Value=2 Value2=1500
+E_STL_01 YARIFT,QUAD,YAQUAD HealthBP=15000 PowerIds=IllusionSpecial PowerPriceBP=6000 PowerCooldownBP=6000 Value=2 Value2=10
 E_STL_03 YARIFT,QUAD,YAQUAD Value=8500 Value2=5000 Value3=30
 E_STL_04 YMIN,YMON HealthBP=11500
 E_STL_05 YMIN,YMON SpeedBP=12500 Value=15000
@@ -47,9 +47,12 @@ E_STL_08 BLIGHT Value=3 Value2=450 Value3=2
 E_STL_09 DISK HealthBP=12000 Value=2
 E_STL_10 BASIL HealthBP=13000 Value=35 Value2=90
 E_STL_12 DRIL HealthBP=13000 Value=90 Value2=75 Value3=450
+E_STL_11 - Value=450 Value2=75
 E_BLD_01 NATBNK,NATBNKK HealthBP=14000 Value=25
 E_BLD_02 - PowerIds=RegenDrugsSpecial,WonderDrugsSpecial PowerCooldownBP=7500 Value=50
 E_BLD_03 SMIN,YAMREF HealthBP=12500
+E_BLD_04 HXYAROCK UnlockModels=HXYAROCK,HXLUNR,HXGRAV Value=2000 Value2=900
+E_BLD_05 HXCAE02 UnlockModels=HXCAE02 BuildLimitAdd=4 Value=2000 Value2=900
 E_DEF_01 YAGGUN,YTNK Value=25
 E_DEF_02 - PowerIds=PsychicFlashSpecial PowerPriceBP=5000 PowerCooldownBP=7500 Value=6000
 E_DEF_03 YAHADE,YARAIL PriceBP=7000 BuildTimeBP=7000 Value=70
@@ -161,6 +164,8 @@ def render():
             lines.append(field + "=" + ",".join(names[n.strip()] for n in parents))
         if group := re.search(r"互斥组\s*(\w+)", relation):
             lines.append("ExcludeGroup=" + group[1])
+        for conflict in re.findall(r"(?:互斥[：:]|Exclude)([^）]+)", relation):
+            lines.append("Exclude=" + names[conflict.strip()])
         sections.append("\n".join(lines + mods[key]))
     return "\n\n".join(sections)
 

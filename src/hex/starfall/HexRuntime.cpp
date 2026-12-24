@@ -256,6 +256,7 @@ struct KingsImpact {unsigned frame;int seat;};
 std::vector<KingsImpact> kingsImpacts;
 std::map<unsigned,int> kingsShots;
 #include "EpsilonState.inc"
+#include "UnlockClones.inc"
 struct UnitMods {
     EpsilonUnit epsilon;
     FoehnUnit foehn;
@@ -570,6 +571,8 @@ void closeSession() {
     gActiveRecon.clear();
     gUnitMods.clear();
     epsilonWorld={};
+    resetEpsilonExtraState();
+    unlockCameoMask.fill(0);
     sovietHouses={};
     foehnHouses={};madShots.clear();madImpacts.clear();kingsShots.clear();kingsImpacts.clear();
     clearSoviet();
@@ -959,6 +962,7 @@ static hex::Stats orderStats(int seat,TechnoTypeClass* type) {
     return gDriver->current().query(hex::House(seat),categoryOf(type),type->ID,line>=0 ? &gRuns[seat][line] : nullptr,productTags(seat,type));
 }
 static int timeFactor(int seat,TechnoTypeClass* type,int,int) {
+    if(unlockFixedFrames(type)>0) return 10000;
     if(lineOf(type)>=0) return orderStats(seat,type).buildTimeBP;
     if(type->WhatAmI()!=AbstractType::BuildingType) return 10000;
     const int bp=orderStats(seat,type).buildTimeBP;
@@ -983,6 +987,18 @@ static void applyBuildTime() {
         auto* object=factory->Object;
         auto* type=object->GetTechnoType();
         if(!type || object->Owner!=factory->Owner) continue;
+        if(const int fixed=unlockFixedFrames(type);fixed>0) {
+            // Keep native 54 progress/payment steps; replace only the current step
+            // timer once, without prepay jumps or global buildTimeBP factors.
+            if(stage.Value>=0 && stage.Value<54 && stage.Timer.IsTicking()) {
+                auto it=fixedStepKeys.find(factory->UniqueID);
+                if(it==fixedStepKeys.end() || it->second.first!=object->UniqueID || it->second.second!=stage.Value) {
+                    stage.Timer.TimeLeft=hex::runtime::fixedStepTimer(fixed,stage.Value);
+                    fixedStepKeys[factory->UniqueID]={object->UniqueID,stage.Value};
+                }
+            }
+            continue;
+        }
         const auto order = orderStats(seat,type);
         int bp=lineOf(type)>=0 ? order.buildTimeBP : timeFactor(seat,type,0,0);
         if(std::string_view(type->ID)=="DIVER" && alliedSeats[seat].has("HX_FH_V1C_06")) {
@@ -1160,8 +1176,9 @@ void applyStatsToEngine() {
     updateFreeze(session.frame());
     trackCharges();
     reloadEagles();
-    processPowers(session.frame());
-    sovietTick(session.frame());
+        processPowers(session.frame());
+        resolveMindPaybackJobs();
+        sovietTick(session.frame());
     foehnTick(session.frame());
     epsilonTick(session.frame());
     alliedOrders();
@@ -1249,6 +1266,7 @@ void applyStatsToEngine() {
         if(unit->Owner->Type && unit->Owner->Type->SideIndex==3)
             foehnUnit(unit,mapped,type->ID,stats,mods,session.frame());
         if(epsilonWorld.active) epsilonUnit(unit,mapped,type->ID,stats,mods,session.frame());
+        else epStillStealth(unit,mapped,mods.epsilon,session.frame());
         mods.arrows.fireUp|=stats.firepowerBP>beforeFire;
         mods.arrows.fireDown|=stats.firepowerBP<beforeFire;
         int flat=stats.speedFlat,extra=0;
@@ -1815,6 +1833,7 @@ void activateScenario() {
         if(!id || !UnitTypeClass::Find(id)) mcvReady=false;
     }
     std::set<hex::Id> failed;
+    prepareUnlockClones(failed);
     prepareSovietWeapons(failed);
     prepareEpsilon(failed);
     const bool ares=prepareAres();
@@ -1896,6 +1915,8 @@ void activateScenario() {
     eagleReloads.clear(); arrivals.clear(); erasedVisuals.clear(); freezeLight={}; tanyaCharges.clear();
     erasedUnits.clear(); secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
+    resetEpsilonExtraState();
+    unlockCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
     pendingAllied.clear(); recalls.clear(); alliedSeats={};
@@ -2241,6 +2262,7 @@ void onFrame() {
                 applyStatsToEngine();
                 processAllied(gDriver->current().frame());
                 syncResearch();
+                syncUnlockCameos();
                 for(size_t h=0;h<gHouses.size() && h<8;++h) {
                     gameCards.cash[h]=gHouses[h]->Available_Money();
                     gameCards.spent[h]=gHouses[h]->CreditsSpent;
@@ -2350,6 +2372,18 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
     auto* t=static_cast<TechnoTypeClass*>(ptr);
     if(seat<0 || seat>=8) return 0;
     const std::string_view model=t->ID;
+    if(isUnlockCloneModel(model)) {
+        auto* house=gHouses[seat];
+        if(!cardLicense(seat,t) || !t->FindFactory(true,false,false,house)) return 0;
+        if(model==kCloneStatue) {
+            int owned=0,queued=0;
+            for(auto* u:TechnoClass::Array)
+                if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo) ++owned;
+            for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
+            if(owned+queued>=4) return -1;
+        }
+        return 1;
+    }
     if(sovietHouses[seat].flood && t->WhatAmI()==AbstractType::InfantryType && model!="E2") return -1;
     if((hex::epsilon::license(model) || model=="CYBO" || model=="REZNOV" || model=="KRUKOV" || model=="NANRCT" || model=="GOTTER") &&
        cardLicense(seat,t)) {
@@ -2578,6 +2612,8 @@ int buildLimit(const void* owner,void* ptr,int base) {
     auto* type=static_cast<TechnoTypeClass*>(ptr);
     const auto& cards=alliedSeats[seat];
     const std::string_view model=type->ID;
+    if(model==kCloneStatue) return 4;
+    if(isUnlockCloneModel(model)) return INT_MAX;
     if((model=="GOTTER" && cards.has("HX_EH_ILK_03")) ||
        ((model=="YAMREF" || model=="SMIN") && cards.has("HX_E_BLD_03"))) return INT_MAX;
     if(gDriver && gCatalog) {
@@ -2798,6 +2834,7 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         log("absorbed target="+std::string(to->GetTechnoType()->ID)+" source="+from->GetTechnoType()->ID+
             " raw="+std::to_string(amount)+" shieldRemaining="+std::to_string(gUnitMods[to->UniqueID].shield));
     }
+    if(damage<=0) return 0;
     if(!ammoActive() || !source || !warhead || !from || !from->Owner || to->Owner==from->Owner ||
        from->Owner->IsAlliedWith(to->Owner)) return damage;
     const int seat=seatOf(from->Owner);
@@ -3507,6 +3544,21 @@ void onDetonation(unsigned id,const void* coords) {
 // Resolve the scope at the actual native detonation. Starfall restores
 // CellSpread on every exit including nested area hits.
 int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& damage,void*& replacement) {
+    if(gState==State::Active && gDriver && warhead && point &&
+       std::string_view(static_cast<WarheadTypeClass*>(warhead)->ID)==kDnoaHealWarhead) {
+        auto* wh=static_cast<WarheadTypeClass*>(warhead);
+        auto* house=bomb?static_cast<BombClass*>(bomb)->OwnerHouse:static_cast<HouseClass*>(owner);
+        const auto center=CellClass::Coord2Cell(*static_cast<const CoordStruct*>(point));
+        const int radius=std::max(1,int(wh->CellSpread+0.5f));
+        if(house) for(auto* t:TechnoClass::Array)
+            if(usable(t) && t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)==kCloneDnoa) {
+                if((t->Owner==house || (t->Owner->IsAlliedWith(house) && house->IsAlliedWith(t->Owner))) &&
+                   around(t->GetMapCoords(),center,radius)) healBy(t,100);
+            }
+        replacement=WarheadTypeClass::Find("DummyWH");
+        damage=0;
+        return 100;
+    }
     if(gState!=State::Active || !gDriver || !epsilonWorld.active || !warhead || !point) return 100;
     auto* wh=static_cast<WarheadTypeClass*>(warhead);
     const std::string_view id=wh->ID;
@@ -3536,6 +3588,32 @@ int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& dama
         return int(100.0*p.v1/wh->CellSpread+0.5);
     }
     return 100;
+}
+bool cardCloakable(const void* unit) {
+    const auto* u=static_cast<const TechnoClass*>(unit);
+    return u && cardCloakableIds.find(u->UniqueID)!=cardCloakableIds.end();
+}
+void cardStillAttack(void* unit) {
+    clearCardStillSource(static_cast<TechnoClass*>(unit));
+}
+void cardStillUncloak(void* unit,unsigned long returnAddress) {
+    switch(returnAddress) {
+    case 0x418358: case 0x41862F: case 0x52071C:
+    case 0x737049: case 0x51A61E: case 0x741939:
+        clearCardStillSource(static_cast<TechnoClass*>(unit));
+        break;
+    default: break;
+    }
+}
+void onMindPaybackInput(void* unit,unsigned long key,void* warhead,void* attacker,void* sourceHouse,unsigned long callerReturn) {
+    auto* sourceObj=static_cast<ObjectClass*>(attacker);
+    auto* sourceUnit=sourceObj && (sourceObj->AbstractFlags&AbstractFlags::Techno)!=AbstractFlags::None ?
+        static_cast<TechnoClass*>(sourceObj):nullptr;
+    recordMindPaybackInput(static_cast<TechnoClass*>(unit),key,
+        static_cast<WarheadTypeClass*>(warhead),sourceUnit,static_cast<HouseClass*>(sourceHouse),callerReturn);
+}
+void onMindPaybackResult(unsigned long key) {
+    finishMindPaybackInput(key);
 }
 bool epsilonWarheadImmune(void* ptr,void* warhead) {
     if(gState!=State::Active || !ptr || !warhead || !epsilonWorld.active) return false;

@@ -79,6 +79,7 @@ struct SecondaryBatch {
     hex::Key source;
     hex::Id warhead;
     std::vector<AlliedHit> hits;
+    bool dot=false;
 };
 static std::vector<SecondaryBatch> secondaryHits;
 static TechnoClass* findLive(hex::Key id) {
@@ -235,8 +236,10 @@ static void resolveSecondaryHits() {
                     static_cast<BuildingClass*>(t)->KillOccupants(attacker);
             } else if(hit.amount<0) {
                 if(t->Owner==owner || owner->IsAlliedWith(t->Owner)) healBy(t,-hit.amount);
-            } else if(hit.amount>0 && opponents(owner,t->Owner))
-                t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
+            } else if(hit.amount>0 && opponents(owner,t->Owner)) {
+                if(batch.dot) {MindPeriodicScope scope;t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);}
+                else t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
+            }
         }
     }
 }

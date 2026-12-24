@@ -51,13 +51,37 @@ static void epFortress(TechnoClass* u,EpsilonUnit& m,hex::Frame now) {
     }
 }
 
+static void epStillStealth(TechnoClass* u,int h,EpsilonUnit& m,hex::Frame) {
+    const bool allowed=u && u->Owner && alliedSeats[h].has("HX_E_STL_11") && usable(u) &&
+        (u->WhatAmI()==AbstractType::Infantry || u->WhatAmI()==AbstractType::Unit) &&
+        !u->IsInAir() && u->GetTechnoType() && !u->GetTechnoType()->Naval && !u->Transporter;
+    if(!allowed) {m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;return;}
+    const auto pos=u->GetCoords();
+    if(!m.stillPosValid) {m.stillPos=pos;m.stillPosValid=true;}
+    else {
+        const bool moved=pos.X!=m.stillPos.X || pos.Y!=m.stillPos.Y;
+        m.stillPos=pos;
+        const auto& p=ep("HX_E_STL_11");
+        m.stillClock.step(moved,p.v1,p.v2);
+    }
+    m.stillCloak=m.stillClock.active;
+    if(m.stillCloak && !u->IsUnderEMP()) {
+        cardCloakableIds.insert(u->UniqueID);
+        if(!epCloaked(u) && u->CloakState!=CloakState::Cloaking) {
+            u->CloakDelayTimer.Start(0);u->Cloak(false);
+        }
+    } else if(!m.cardCloakApplied) {
+        cardCloakableIds.erase(u->UniqueID);
+    }
+}
+
 static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex::Stats& stats,hex::Frame now) {
     const auto& a=alliedSeats[h];
     const auto cell=u->GetMapCoords();
     const bool inf=u->WhatAmI()==AbstractType::Infantry,vehicle=u->WhatAmI()==AbstractType::Unit;
     const bool building=u->WhatAmI()==AbstractType::Building;
     const bool defense=building && static_cast<BuildingClass*>(u)->Type->IsBaseDefense;
-    bool cloak=m.hide>now,night=false,vortex=false,magnetic=false;
+    bool cloak=m.hide>now || m.stillCloak,night=false,vortex=false,magnetic=false;
     m.hidden=false;
     for(auto key:epsilonWorld.seats[h].emitters) {
         auto& emitter=gUnitMods[key].epsilon;
@@ -72,7 +96,18 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
             if(wh && MapClass::GetTotalDamage(10000,wh,u->GetTechnoType()->Armor,0)!=0) cloak=m.hidden=true;
         }
     }
-    if(m.hidden && a.has("HX_E_STL_02")) stats.firepowerBP+=ep("HX_E_STL_02").v2;
+    for(const auto& q:epsilonWorld.quietEmitters) {
+        if(!u->Owner || q.h<0 || q.h>=int(gHouses.size())) continue;
+        auto* fieldOwner=gHouses[q.h];
+        const bool friendly=u->Owner==fieldOwner ||
+            (u->Owner->IsAlliedWith(fieldOwner) && fieldOwner->IsAlliedWith(u->Owner));
+        if(!friendly || !around(cell,q.cell,q.radius)) continue;
+        if(defense) continue; // Native stealth generators do not cloak buildings here.
+        if(!building && !u->IsInAir()) {
+            auto* wh=WarheadTypeClass::Find(q.haze?"StealthHazequadWH":"StealthGeneratorWH");
+            if(wh && MapClass::GetTotalDamage(10000,wh,u->GetTechnoType()->Armor,0)!=0) cloak=true;
+        }
+    }
     for(const auto& z:epsilonWorld.zones) {
         if(z.end<=now) continue;
         const bool enemy=opponents(gHouses[z.h],u->Owner);
@@ -108,12 +143,19 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
         if(now<m.exposed) {cloak=false;u->CloakDelayTimer.Start(int(m.exposed-now));}
         else if(u->RearmTimer.GetTimeLeft()>0) cloak=true;
     }
+    // Use the shared IsCloakable hook rather than writing +0x3D2, because Ares
+    // recomputes that byte from AttachEffects and would cause cloak flicker.
     if(cloak && !u->IsUnderEMP()) {
-        if(!u->Cloakable) {m.cloakUntil=now+1;u->Cloakable=true;}
-        if(!epCloaked(u)) {u->CloakDelayTimer.Start(0);u->Cloak(false);}
-    } else if(m.cloakUntil) {
-        m.cloakUntil=0;
-        if(!u->GetTechnoType()->Cloakable) {u->Cloakable=false;u->Uncloak(false);}
+        m.cardCloakApplied=true;
+        cardCloakableIds.insert(u->UniqueID);
+        if(!epCloaked(u) && u->CloakState!=CloakState::Cloaking) {
+            u->CloakDelayTimer.Start(0);u->Cloak(false);
+        }
+    } else if(m.cardCloakApplied) {
+        m.cardCloakApplied=false;
+        cardCloakableIds.erase(u->UniqueID);
+        // Never clear another card field, native cloak or Ares AttachEffect cloak.
+        if(!u->IsCloakable()) u->Uncloak(false);
     }
     m.cloak=epCloaked(u);
 }
@@ -130,11 +172,12 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
             fx->TimeToDie=true;break;
         }
         m.shieldAnim=0;m.shields={};m.beast=m.fortress=false;m.master=0;m.hunt=m.hide=m.rage=0;
+        m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;m.cardCloakApplied=false;
         m.volley=m.extra=m.boost=m.stolen=m.vortex=false;
         m.ambush=m.guard=m.rocket=m.barrage=m.exposed=m.field=0;m.stormEnd=0;
     }
     m.owner=h;
-    if(!usable(u)) return;
+    if(!usable(u)) {cardCloakableIds.erase(u->UniqueID);m.stillCloak=false;return;}
     if(m.landing && !u->HasParachute && !u->IsInAir() && id=="LIBRC" && a.has("HX_EP_LIBRA_02")) {
         epShield(u,Drop,ep("HX_EP_LIBRA_02").v1,ep("HX_EP_LIBRA_02").v2);m.landing=false;
     }
@@ -241,6 +284,7 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
             around(u->GetMapCoords(),b->GetMapCoords(),2)) {m.hide=now+ep("HX_ES_MINE_01").v1;break;}
     if(epBeast(id) && !m.initialized) epMutation(u,h,now);
     epControl(u,h,id,m,now);
+    epStillStealth(u,h,m,now);
     epFields(u,h,id,m,stats,now);
     m.ammo=u->Ammo;m.initialized=true;
     if(stats.speedBP>speedBefore) stats.speedBP=std::min(std::max(speedBefore,16000),stats.speedBP);

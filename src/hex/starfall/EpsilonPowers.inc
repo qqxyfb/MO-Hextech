@@ -60,8 +60,6 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
             return wh && epDistance(center,cell)<=wh->CellSpread*wh->CellSpread &&
                 MapClass::GetTotalDamage(10000,wh,t->GetTechnoType()->Armor,0)!=0;
         };
-        if(id=="IllusionSpecial" && a.has("HX_E_STL_01") && affected("IllusionWH"))
-            gUnitMods[t->UniqueID].epsilon.hide=now+hex::epsilon::scale(750,gDriver->current().queryPower(h,"IllusionSpecial").durationBP);
         if(id=="RageInductorSpecial" && a.has("HX_E_MIND_08") && affected("RageInductorWH")) epRage(t,false,true);
         if(t->WhatAmI()!=AbstractType::Infantry) continue;
         if(id=="KineticBarrierSpecial" && a.has("HX_EH_BARRIER_01") && affected("KineticBarrierWH"))

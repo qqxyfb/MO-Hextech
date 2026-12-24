@@ -22,6 +22,7 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
     try {
         const auto& session=gDriver->current();
         auto* type=static_cast<TechnoTypeClass*>(object);
+        if(const int fixed=unlockFixedFrames(type);fixed>0) return fixed/hex::TicksPerSecond;
         if(std::string_view(type->ID)=="HEPH" && alliedSeats[gLocal].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v2/hex::TicksPerSecond;
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
             session.query(gLocal,hex::Category::Production).buildTimeBP);
@@ -113,7 +114,22 @@ static int32_t __cdecl displayHealthVisible(void* object) noexcept {
     if(!unit || !unit->Owner || !unit->GetTechnoType() || unit->Health<=0) return 1;
     return hideHealth(unit)?0:1;
 }
+static int32_t __cdecl displayFieldRadius(void* object) noexcept {
+    if(!object || gState!=State::Active || !gDriver) return 0;
+    try {
+        auto* u=static_cast<TechnoClass*>(object);
+        if(!u->GetTechnoType()) return 0;
+        const std::string_view id=u->GetTechnoType()->ID;
+        const bool haze=id=="YAQUAD";
+        if(id!="YARIFT" && !haze) return 0;
+        auto* wh=WarheadTypeClass::Find(haze?"StealthHazequadWH":"StealthGeneratorWH");
+        int base=wh?int(wh->CellSpread+0.5f):(haze?7:9);
+        const int h=seatOf(u->Owner);
+        if(h>=0 && alliedSeats[h].has("HX_E_STL_01")) base+=ep("HX_E_STL_01").v1;
+        return base;
+    } catch(...) { return 0; }
+}
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius};
     return &api;
 }

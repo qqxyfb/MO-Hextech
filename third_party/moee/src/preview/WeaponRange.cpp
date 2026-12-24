@@ -702,11 +702,26 @@ void WeaponRange_Draw(void* surf, int w, int h, int pitch)
     u = items[0];
     if (!u || !IsPlausiblePtr(u)) return;
     r = WR_Resolve(u);
-    if (!r.ok) return;
-    locked = OU_SurfLock(surf);
-    if (!locked) return;
-    s_WrLocked = locked; s_WrW = w; s_WrH = h; s_WrPitch = pitch;
-    OU_ViewClip(&s_WrClip, w, h);
+    {
+        int fieldCells = hxdisplay::fieldRadius(HexDisplay(), u);
+        if (!r.ok && fieldCells <= 0) return;
+        locked = OU_SurfLock(surf);
+        if (!locked) return;
+        s_WrLocked = locked; s_WrW = w; s_WrH = h; s_WrPitch = pitch;
+        OU_ViewClip(&s_WrClip, w, h);
+        if (fieldCells > 0)
+        {
+            CoordStruct center;
+            int gz;
+            center.X = center.Y = center.Z = 0;
+            if (OU_GetCoords(u, &center))
+            {
+                if (OU_SurfaceZAt(center.X, center.Y, center.Z, &gz)) center.Z = gz;
+                WR_Circle(center.X, center.Y, center.Z, fieldCells * 256, 180, 100, 255, 230, 0);
+            }
+        }
+        if (r.ok)
+        {
     /* 地面蓝圈 (当前武器) + 最小红圈 (0 不画) + 空中青虚线圈
      * + 隐形探测黄圈 + 间谍识别紫圈 (后两者 0 不画)。 */
     WR_Circle(r.center.X, r.center.Y, r.center.Z, r.range, 64, 128, 255, 230, 0);
@@ -724,6 +739,8 @@ void WeaponRange_Draw(void* surf, int w, int h, int pitch)
         WR_Circle(r.center.X, r.center.Y, r.center.Z, r.sensRange, 255, 215, 0, 230, 0);
     if (r.disRange >= 256)
         WR_Circle(r.center.X, r.center.Y, r.center.Z, r.disRange, 180, 100, 255, 230, 0);
+        }
+    }
     s_WrLocked = 0;
     OU_SurfUnlock(surf);
 }

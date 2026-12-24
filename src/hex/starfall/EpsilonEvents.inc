@@ -27,7 +27,7 @@ static void epLicenses(int h) {
     auto& seat=epsilonWorld.seats[h];
     auto* owner=gHouses[h];
     const int limits=int(a.has("HX_E_BLD_03"))+2*a.has("HX_E_GENE_09")+4*a.has("HX_EH_ILK_03")+
-        8*a.has("HX_E_MIND_02")+16*a.has("HX_E_STL_02");
+        8*a.has("HX_E_MIND_02");
     if(limits!=seat.limits) {
         seat.limits=limits;owner->RecheckPower=true;owner->RecheckTechTree=true;
     }
@@ -148,6 +148,21 @@ static void epsilonTick(hex::Frame now) {
         auto& seat=w.seats[h];seat.emitters.clear();seat.fleet.clear();seat.libras.clear();
         epLicenses(h);
     }
+    // Independent emitters for HX_E_STL_01. Rebuilt for every seat before any
+    // early return so the +2 radius applies to both stealth and friendly reduction.
+    w.quietEmitters.clear();
+    for(auto* u:TechnoClass::Array) {
+        if(!u || u->WhatAmI()!=AbstractType::Building || !usable(u) || u->Deactivated || !u->Owner) continue;
+        const int h=seatOf(u->Owner);
+        if(h<0 || !alliedSeats[h].has("HX_E_STL_01")) continue;
+        auto* b=static_cast<BuildingClass*>(u);
+        if(!operational(b) || !u->IsPowerOnline()) continue;
+        const bool haze=epModel(u)=="YAQUAD";
+        if(epModel(u)!="YARIFT" && !haze) continue;
+        auto* wh=WarheadTypeClass::Find(haze?"StealthHazequadWH":"StealthGeneratorWH");
+        const int base=wh?int(wh->CellSpread+0.5f):(haze?7:9);
+        w.quietEmitters.push_back({u->UniqueID,h,u->GetMapCoords(),base+ep("HX_E_STL_01").v1,haze});
+    }
     if(!w.active) return;
     epDelayed(now);epZones(now);
     std::vector<hex::Key> expired,released,convert,transports;
@@ -180,10 +195,10 @@ static void epsilonTick(hex::Frame now) {
         m.cell=u->GetMapCoords();
         if(id=="LIBRA" && !m.clone) seat.libras.push_back(u->UniqueID);
         if(id=="GOTTER") seat.fleet.push_back(u->UniqueID);
-        if((id=="YARIFT" || id=="YAQUAD") && (a.has("HX_E_STL_02") || a.has("HX_E_STL_03")) &&
+        if((id=="YARIFT" || id=="YAQUAD") && a.has("HX_E_STL_03") &&
            !u->Deactivated && operational(static_cast<BuildingClass*>(u)) && u->IsPowerOnline()) {
             m.haze=id=="YAQUAD";
-            m.radius=(m.haze?7:9)+(a.has("HX_E_STL_02")?ep("HX_E_STL_02").v1:0);
+            m.radius=m.haze?7:9;
             seat.emitters.push_back(u->UniqueID);
         }
         if(id=="YAMREF" && a.has("HX_E_BLD_03") && operational(static_cast<BuildingClass*>(u))) {

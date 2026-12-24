@@ -42,6 +42,15 @@ inline int prepay(int stage,int end,int& balance,Cost cost,Pay pay) {
 }
 // Round cumulative time instead of truncating the discount on every step.
 // The native timer continues to provide the current power-dependent rate.
+// Fixed-length 54-step budgets distribute cumulative rounding exactly.
+inline int fixedStepBudget(int totalFrames,int stage) {
+    if(totalFrames<=0 || stage<0 || stage>=54) return 0;
+    return int(std::int64_t(totalFrames)*(stage+1)/54 - std::int64_t(totalFrames)*stage/54);
+}
+// Called after the first native tick of a fresh step has already elapsed.
+inline int fixedStepTimer(int totalFrames,int stage) {
+    return std::max(1,fixedStepBudget(totalFrames,stage)-1);
+}
 inline int stageDuration(int rate,int stage,int bp) {
     if(rate<=1 || stage<0 || stage>=54 || bp<=0 || bp>=10000) return rate;
     auto elapsed=[&](int steps){return (std::int64_t(rate)*steps*bp+5000)/10000;};

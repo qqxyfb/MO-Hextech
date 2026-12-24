@@ -4,7 +4,7 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（22 项，含 `MO-Hextech/SHA256SUMS`），当前为单一测试包。`config/HEXCore.ini` 共 539 个卡片章节，含通用 62、盟军 129、苏系 128、厄普西隆 124、焚风 96。厄普西隆已接入开发版，尚未测试或出包。联机双方须使用同版配置及协议 8。
+当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（22 项，含 `MO-Hextech/SHA256SUMS`），当前为单一测试包。`config/HEXCore.ini` 共 554 个卡片章节，含通用 64、盟军 129、苏系 128、厄普西隆 127、焚风 106。厄普西隆已接入开发版；本轮新增/合并卡已全部实现并取消 `Deferred` 进入非暂缓设计池，但未实机验收、未出包。联机双方须使用同版配置及协议 8。
 
 ## 安装
 
@@ -45,7 +45,7 @@ AI 协作请先读 [`docs/00_AI开发总览.md`](docs/00_AI开发总览.md)（�
 | [`docs/11_通用卡片.md`](docs/11_通用卡片.md) | 通用卡片 62 张设计与说明 |
 | [`docs/12_盟军篇卡片设计.md`](docs/12_盟军篇卡片设计.md) | 盟军卡片 129 张设计与实现边界 |
 | [`docs/13_苏系篇卡片设计.md`](docs/13_苏系篇卡片设计.md) | 苏系卡片 128 张设计与实现边界 |
-| [`docs/14_厄普西隆篇卡片设计.md`](docs/14_厄普西隆篇卡片设计.md) | 厄普西隆 124 张卡的效果、原生依据及实现 |
+| [`docs/14_厄普西隆篇卡片设计.md`](docs/14_厄普西隆篇卡片设计.md) | 厄普西隆 127 张卡的效果、原生依据及实现（本轮变更卡已全部非暂缓接入） |
 | [`docs/15_焚风篇卡片设计.md`](docs/15_焚风篇卡片设计.md) | 焚风卡片 96 张设计与实现状态 |
 | [`docs/20_项目架构说明.md`](docs/20_项目架构说明.md) | 核心模块、运行时、显示接口、能力层、构建出包与安装还原 |
 | [`docs/21_开发规范与约束.md`](docs/21_开发规范与约束.md) | 原生优先、设计/联机/显示/构建约束、测试与提交规范 |

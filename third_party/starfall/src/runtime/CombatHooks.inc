@@ -1006,6 +1006,8 @@ DEFINE_HOOK(0x5F5505,SF_NativeDamageMaxHealth,6) {
 namespace { std::map<DWORD,int> healthBefore; }
 DEFINE_HOOK(0x701DCC, SF_BeforeDamage, 7) {
     healthBefore[R->ESP()]=UnitHealth::current(R->ESI<TechnoClass*>());
+    HexRuntime::onMindPaybackInput(R->ESI<TechnoClass*>(),R->ESP(),R->Stack<WarheadTypeClass*>(0xD0),
+        R->Stack<ObjectClass*>(0xD4),R->Stack<HouseClass*>(0xE0),R->Stack<DWORD>(0xC4));
     return 0;
 }
 DEFINE_HOOK(0x701DFF, SF_AfterDamage, 7) {
@@ -1030,6 +1032,7 @@ DEFINE_HOOK(0x701DFF, SF_AfterDamage, 7) {
         capture("ondealdamage",attacker,victim,attacker,victim,damage);
         capture("ontakedamage",victim,attacker,attacker,victim,damage);
     }
+    HexRuntime::onMindPaybackResult(R->ESP());
     return 0;
 }
 // Each site reads ObjectTypeClass::Immune into CL. Leave the native type
@@ -1142,7 +1145,18 @@ DEFINE_HOOK(0x53B270,SF_MindImmuneDominator,6) {
 // extensions retain ownership of their own capability, including in saves.
 DEFINE_HOOK(0x70C5A0, SF_CloakableFlag, 6) {
     auto unit=R->ECX<TechnoClass*>();
-    if(unit && cloakableUnits.contains(unit->UniqueID)) {R->AL(1);return 0x70C5AB;}
+    if(unit && (cloakableUnits.contains(unit->UniqueID) || HexRuntime::cardCloakable(unit))) {R->AL(1);return 0x70C5AB;}
+    return 0;
+}
+// Identify only attack-driven uncloaks so being shot or ForceUncloak does not
+// cancel the card's stationary-stealth source. Bytes verified: 83 EC 0C 56 8B F1.
+DEFINE_HOOK(0x7036C0, SF_CardStillUncloak, 6) {
+    HexRuntime::cardStillUncloak(R->ECX<TechnoClass*>(),R->Stack<DWORD>(0));
+    return 0;
+}
+// Fire() entry covers weapons with DecloakToFire=no and direct script calls.
+DEFINE_HOOK(0x6FDD50, SF_CardStillFire, 14) {
+    HexRuntime::cardStillAttack(R->ECX<TechnoClass*>());
     return 0;
 }
 // Run the native mirage update for affected vehicles without changing their shared type.

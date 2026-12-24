@@ -150,7 +150,7 @@ static void launchSeekers(int seat,int count,CellStruct target) {
 static void tickZones(hex::Frame now) {
     for(const auto& field:gCryoFields) if(field.damageDue(now)) {
         const int seat=field.shot.seat;
-        SecondaryBatch batch{seat,0,"CryomineBombWH",{}};
+        SecondaryBatch batch{seat,0,"CryomineBombWH",{},true};
         for(auto* t:TechnoClass::Array) {
             if(!usable(t) || t->IsInAir() || t->WhatAmI()==AbstractType::Building) continue;
             auto p=t->GetMapCoords();
@@ -161,7 +161,7 @@ static void tickZones(hex::Frame now) {
     }
     for(auto it=burns.begin();it!=burns.end();) {
         if(now>it->start && (now-it->start)%15==0) {
-            SecondaryBatch batch{it->seat,0,"MercuryStrikeWH",{}};
+            SecondaryBatch batch{it->seat,0,"MercuryStrikeWH",{},true};
             for(auto* t:TechnoClass::Array) if(usable(t) && opponents(gHouses[it->seat],t->Owner) &&
                 !t->IsInAir() && around(it->center,t->GetMapCoords(),4))
                 batch.hits.push_back({t->UniqueID,15,false});

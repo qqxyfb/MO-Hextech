@@ -147,6 +147,7 @@ static void syncResearch() {
 static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
+    if(isUnlockCloneModel(id)) return unlockCloneLicense(seat,t);
     if(t->TechLevel<0) return false;
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && t->WhatAmI()==AbstractType::AircraftType) {
         const auto& player=gDriver->current().view(hex::House(seat));
@@ -233,6 +234,37 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     for(auto* b:gHouses[seat]->Buildings)
         if(operational(b) && isConstructionYard(b->Type->ID)) return true;
     return false;
+}
+static void syncUnlockCameos() {
+    if(!gDriver || !gCatalog) return;
+    const auto types=unlockCloneTypes();
+    bool limitsChanged=false;
+    for(size_t h=0;h<gHouses.size() && h<8;++h) {
+        auto* owner=gHouses[h];
+        int mask=0;
+        for(size_t i=0;i<types.size();++i) {
+            auto* t=types[i];
+            if(t && cardLicense(int(h),t) && t->FindFactory(true,false,false,owner)) mask|=1<<i;
+        }
+        if(mask==unlockCameoMask[h]) continue;
+        const int added=mask & ~unlockCameoMask[h];
+        unlockCameoMask[h]=mask;
+        owner->RecheckTechTree=true;owner->RecheckPower=true;limitsChanged=true;
+        if(owner->IsCurrentPlayer()) {
+            bool addedCameo=false;
+            for(size_t i=0;i<types.size();++i) if(added & (1<<i)) {
+                auto* t=types[i];
+                const auto kind=t->WhatAmI();
+                int index=-1;
+                if(kind==AbstractType::BuildingType) index=BuildingTypeClass::Array.FindItemIndex(static_cast<BuildingTypeClass*>(t));
+                else if(kind==AbstractType::InfantryType) index=InfantryTypeClass::Array.FindItemIndex(static_cast<InfantryTypeClass*>(t));
+                else if(kind==AbstractType::UnitType) index=UnitTypeClass::Array.FindItemIndex(static_cast<UnitTypeClass*>(t));
+                if(index>=0) addedCameo|=SidebarClass::Instance.AddCameo(kind,index);
+            }
+            if(addedCameo) SidebarClass::Instance.RepaintSidebar(1);
+        }
+    }
+    if(limitsChanged) Research::Detail::installBuildLimitChecks();
 }
 static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
     if(seat<0 || seat>=int(gHouses.size()) || seat>=8) return;
