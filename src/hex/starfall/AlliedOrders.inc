@@ -87,7 +87,7 @@ static void fireSeal(TechnoClass* host,hex::Frame now) {
     const auto power=host->FirepowerMultiplier;
     host->CurrentBurstIndex=m.sealBurst;
     host->RearmTimer.Start(0);
-    host->FirepowerMultiplier=power*0.5;
+    host->FirepowerMultiplier=power*0.75;
     firingSeal=host;
     auto* shot=host->Fire(aim,4);
     firingSeal=nullptr;

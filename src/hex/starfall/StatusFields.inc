@@ -78,8 +78,8 @@ static const UnitEffectMods& effectModsFor(hex::Key id) {
 static void addStatus(TechnoClass* target,int seat,const hex::Id& kind,int valueBP,int duration) {
     if(target && kind=="slow" && target->WhatAmI()==AbstractType::Infantry && target->Owner) {
         int h=seatOf(target->Owner);
-        if(h>=0) for(auto& g:gDriver->current().view(hex::House(h)).grants)
-            if(g.card=="HX_A_INF_10") {duration=(duration+1)/2;break;}
+        if(h>=0 && h<int(gHouses.size())) for(auto& g:gDriver->current().view(hex::House(h)).grants)
+            if(g.card=="HX_A_INF_20") {duration=(duration+1)/2;break;}
     }
     if(!target || !gDriver || kind.empty() || duration<=0 || valueBP<1) return;
     const auto key=std::make_pair(target->UniqueID,kind);

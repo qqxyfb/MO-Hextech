@@ -15,8 +15,10 @@ F P02 - ActiveSkill=ReverseSync ActiveCooldown=900
 F C26 SYNC,SYNC_N SpeedBP=13000 PowerIds=ReconSortieSpecial PowerCooldownBP=6000
 F C27 ADOG,DOG,ENGINEER,SENGINEER,FENGINEER UnlockModels=ADOG,DOG PriceBP=5000 BuildTimeBP=5000
 F C28 KNIGHT,COVE PriceBP=8000 HealthBP=11000
+F C29 KTNK,HOWI,HTK,ARMA UnlockModels=KTNK,HOWI,HTK,ARMA
 F R18 KNIGHT,COVE BuildTimeBP=7000
 F R19 BUZZ,COND PriceBP=8000
+F R20 DESOR,EMPR UnlockModels=DESOR,EMPR
 F P12 YUNRU,RHAD,TANY UnlockModels=YUNRU,RHAD,TANY HealthBP=12500 UnlockCards=HX_CN_YUN_01,HX_CN_YUN_02,HX_CN_YUN_03,HX_CN_YUN_04,HX_US_INF_01
 F P13 BUZZ,COND FirepowerBP=12000 BuildTimeBP=8000
 FH C01 CYCL PriceBP=7500 BuildTimeBP=7500
@@ -58,7 +60,7 @@ def render():
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==106 and len(names)==106
+    assert len(rows)==108 and len(names)==108
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')

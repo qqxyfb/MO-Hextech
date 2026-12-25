@@ -5,6 +5,8 @@ static constexpr const char* kCloneYarock="HXYAROCK";
 static constexpr const char* kCloneLunr="HXLUNR";
 static constexpr const char* kCloneGrav="HXGRAV";
 static constexpr const char* kCloneStatue="HXCAE02";
+static constexpr const char* kCloneShin="HXSHINBT";
+static constexpr const char* kCloneSThor="HXSTHOR";
 static constexpr const char* kDnoaBite="HXTRexBite";
 static constexpr const char* kDnoaInfBite="HXTRexInfBite";
 static constexpr const char* kDnoaAirburst="HXBaneInfBite";
@@ -13,7 +15,8 @@ static constexpr const char* kDnoaHealWarhead="HXDnoaHealWH";
 static constexpr const char* kMindPaybackWH="HXMindCompensateWH";
 
 static bool isUnlockCloneModel(std::string_view id) {
-    return id==kCloneDnoa || id==kCloneYarock || id==kCloneLunr || id==kCloneGrav || id==kCloneStatue;
+    return id==kCloneDnoa || id==kCloneYarock || id==kCloneLunr || id==kCloneGrav || id==kCloneStatue ||
+           id==kCloneShin || id==kCloneSThor;
 }
 static int unlockCardValue(const char* card,int slot,int fallback) {
     if(gCatalog && gCatalog->all().count(card)) {
@@ -30,6 +33,8 @@ static int unlockFixedFrames(TechnoTypeClass* type) {
     if(id==kCloneYarock) return unlockCardValue("HX_E_BLD_04",2,900);
     if(id==kCloneGrav) return unlockCardValue("HX_E_BLD_04",3,450);
     if(id==kCloneStatue) return unlockCardValue("HX_E_BLD_05",2,900);
+    if(id==kCloneShin) return unlockCardValue("HX_PA_ROB_22",2,2700);
+    if(id==kCloneSThor) return unlockCardValue("HX_EU_ARM_24",2,2700);
     return 0;
 }
 
@@ -136,6 +141,123 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
         {"Poison","no"},{"Radiation","no"},{"Parasite","no"},{"Temporal","no"},
         {"PsychicDamage","no"},{"CausesDelayKill","no"}});
     if(!paybackWH) {failed.insert("HX_E_MIND_12");ok=false;}
+
+    // Allied epic unlocks (HX_PA_ROB_22 and HX_EU_ARM_24): dedicated clones and
+    // campaign-range weapons so native SHINBOT and its shared guns stay untouched.
+    const bool shinOn=gCatalog && gCatalog->all().count("HX_PA_ROB_22") && !gCatalog->at("HX_PA_ROB_22").deferred;
+    const bool thorOn=gCatalog && gCatalog->all().count("HX_EU_ARM_24") && !gCatalog->at("HX_EU_ARM_24").deferred;
+    if(shinOn) {
+        auto* b0=cloneUnlockIni<WeaponTypeClass>("HXShinBeam","ShinBeams",{{"Range","7"}});
+        auto* b0e=cloneUnlockIni<WeaponTypeClass>("HXShinBeamE","ShinBeamsE",{{"Range","7"}});
+        auto* m0=cloneUnlockIni<WeaponTypeClass>("HXShinMiss","ShinMissiles",{{"Range","7"}});
+        auto* m0e=cloneUnlockIni<WeaponTypeClass>("HXShinMissE","ShinMissilesE",{{"Range","7"}});
+        auto* g0=cloneUnlockIni<WeaponTypeClass>("HXShinGun","ShinCannons",{{"Range","7.5"}});
+        auto* g0e=cloneUnlockIni<WeaponTypeClass>("HXShinGunE","ShinCannonsE",{{"Range","7.5"}});
+        const std::string shinCost=std::to_string(unlockCardValue("HX_PA_ROB_22",1,3500));
+        UnitTypeClass* shin=nullptr;
+        if(b0 && b0e && m0 && m0e && g0 && g0e) {
+            shin=cloneUnlockIni<UnitTypeClass>(kCloneShin,"SHINBOT",{
+                {"Image","SHINBOT"},{"UIName","NAME:SHINBOT"},{"Armor","r_heavy"},{"ImmuneToEMP","yes"},
+                {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"Trainable","yes"},{"Factory","UnitType"},
+                {"Cost",shinCost},{"BuildTimeMultiplier","1.0"},
+                {"Passengers","2"},{"SizeLimit","2"},{"OpenTopped","yes"},
+                {"Primary","HXShinBeam"},{"ElitePrimary","HXShinBeamE"},
+                {"Weapon1","HXShinBeam"},{"EliteWeapon1","HXShinBeamE"},
+                {"Weapon2","HXShinMiss"},{"EliteWeapon2","HXShinMissE"},
+                {"Weapon3","HXShinMiss"},{"EliteWeapon3","HXShinMissE"},
+                {"Weapon4","HXShinMiss"},{"EliteWeapon4","HXShinMissE"},
+                {"Weapon5","HXShinGun"},{"EliteWeapon5","HXShinGunE"},
+                {"Weapon6","HXShinMiss"},{"EliteWeapon6","HXShinMissE"}});
+        }
+        if(shin) inheritFactoryOwners(shin,"GAWEAP");
+        if(!shin) {failed.insert("HX_PA_ROB_22");ok=false;}
+    }
+    if(thorOn) {
+        auto* gun=WeaponTypeClass::Find("ThorHeavyGun");
+        auto* deathW=WeaponTypeClass::Find("IrkallaDeath");
+        const bool depsOk=gun && gun->Projectile && gun->Warhead && deathW && deathW->Projectile && deathW->Warhead;
+        UnitTypeClass* sthor=nullptr;
+        if(depsOk) {
+            sthor=freshUnlockIni<UnitTypeClass>(kCloneSThor,{
+        {"ROT","10"},
+        {"Name","Super Thor"},
+        {"Size","15"},
+        {"Armor","f_sthor"},
+        {"Image","STHOR"},
+        {"Sight","8"},
+        {"Speed","15"},
+        {"Crewed","no"},
+        {"Points","300"},
+        {"UIName","NAME:THORX"},
+        {"Primary","ThorHeavyGun"},
+        {"Soylent","950"},
+        {"Category","AirPower"},
+        {"DieSound",""},
+        {"PipScale","Passengers"},
+        {"Strength","1200"},
+        {"AuxSound1","Dummy"},
+        {"AuxSound2","Dummy"},
+        {"Crashable","yes"},
+        {"Explosion","UNITEXPL1,UNITEXPL2,UNITEXPL3"},
+        {"Locomotor","{92612C46-F71F-11d1-AC9F-006008055BB5}"},
+        {"MaxDebris","12"},
+        {"MinDebris","8"},
+        {"MoveSound","ThorMoveLoop"},
+        {"SpeedType","Hover"},
+        {"VoiceMove","ThorMove"},
+        {"Bunkerable","no"},
+        {"DamageSelf","no"},
+        {"OpenTopped","yes"},
+        {"PitchAngle","0"},
+        {"PitchSpeed","1.1"},
+        {"DeathWeapon","IrkallaDeath"},
+        {"HoverAttack","yes"},
+        {"SelfHealing","yes"},
+        {"ThreatPosed","60"},
+        {"VoiceAttack","ThorAttackCommand"},
+        {"VoiceSelect","ThorSelect"},
+        {"BalloonHover","yes"},
+        {"ElitePrimary","ThorHeavyGun"},
+        {"JumpJetAccel","10"},
+        {"JumpjetClimb","16"},
+        {"JumpjetCrash","26"},
+        {"JumpjetSpeed","15"},
+        {"MoveToShroud","yes"},
+        {"MovementZone","Fly"},
+        {"Parasiteable","no"},
+        {"CrashingSound","ThorDie"},
+        {"JumpjetHeight","750"},
+        {"VoiceCrashing",""},
+        {"VoiceFeedback",""},
+        {"EliteAbilities","SELF_HEAL,STRONGER,FIREPOWER,ROF"},
+        {"RadarInvisible","no"},
+        {"ImpactLandSound","KirovCrash"},
+        {"JumpjetTurnRate","4"},
+        {"OpportunityFire","yes"},
+        {"ProtectedDriver","yes"},
+        {"ImmuneToPsionics","yes"},
+        {"JumpjetNoWobbles","no"},
+        {"VeteranAbilities","STRONGER,FIREPOWER,SIGHT,FASTER"},
+        {"PreventAttackMove","no"},
+        {"ConsideredAircraft","no"},
+        {"VehicleThief.Allowed","no"},
+        {"AttachEffect.Duration","60"},
+        {"DamageParticleSystems","SparkSys,SmallGreySSys"},
+        {"IsSelectableCombatant","yes"},
+        {"AttachEffect.Animation","TARGETMARK"},
+        {"DeathWeaponDamageModifier",".1"},
+        {"AllowedToStartInMultiplayer","no"},
+        {"Survivor.ElitePassengerChance","0%"},
+        {"Survivor.RookiePassengerChance","0%"},
+        {"Survivor.VeteranPassengerChance","0%"},
+        {"Cost",std::to_string(unlockCardValue("HX_EU_ARM_24",1,3500))},
+        {"BuildTimeMultiplier","1.0"},{"Passengers","10"},{"SizeLimit","2"},{"TechLevel","11"},
+        {"Prerequisite",""},{"BuildLimit","1"},{"Trainable","yes"},{"Factory","UnitType"},
+            });
+        }
+        if(sthor) inheritFactoryOwners(sthor,"GAWEAP");
+        if(!sthor) {failed.insert("HX_EU_ARM_24");ok=false;}
+    }
     return ok;
 }
 
@@ -186,12 +308,17 @@ static bool unlockCloneLicense(int seat,TechnoTypeClass* t) {
     if(id==kCloneStatue)
         return gDriver->current().unlocks(hex::House(seat),t->ID) &&
             (seat<8 && gFrameFacts[seat].nodes[1]);
+    if(id==kCloneShin || id==kCloneSThor)
+        return gDriver->current().unlocks(hex::House(seat),t->ID) &&
+            unlockHasBuilding(house,{"GAWEAP","GAWEAPB"}) && unlockHasBuilding(house,{"GATECH"});
     return false;
 }
 
-static std::array<TechnoTypeClass*,5> unlockCloneTypes() {
+static std::array<TechnoTypeClass*,7> unlockCloneTypes() {
     return {TechnoTypeClass::Find(kCloneDnoa),TechnoTypeClass::Find(kCloneYarock),
         TechnoTypeClass::Find(kCloneLunr),TechnoTypeClass::Find(kCloneGrav),
-        TechnoTypeClass::Find(kCloneStatue)};
+        TechnoTypeClass::Find(kCloneStatue),TechnoTypeClass::Find(kCloneShin),
+        TechnoTypeClass::Find(kCloneSThor)};
 }
 static std::array<int,8> unlockCameoMask{};
+static std::array<unsigned,8> crossLicenseCameoMask{};

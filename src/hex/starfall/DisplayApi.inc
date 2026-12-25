@@ -71,16 +71,19 @@ static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexce
         ((id=="BANE" || id=="BANE_N") &&
          (cards.has("HX_FL_V1C_03") || cards.has("HX_FL_V1R_03") || cards.has("HX_F_V1C_15")));
     bool hades=id=="HEPH" && cards.has("HX_EH_HADES_01");
+    const auto mit=gUnitMods.find(u->UniqueID);
+    bool paladin=id=="PANTHER" && cards.has("HX_EU_INF_22") && mit!=gUnitMods.end() && mit->second.factoryBorn;
     int rangeAdd=0;
     if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]->Type && gHouses[seat]->Type->SideIndex==2)
         rangeAdd=gDriver->current().weapon(hex::House(seat),std::string(id),hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd;
-    if(!foehn && !hades && rangeAdd==0) return;
+    if(!foehn && !hades && !paladin && rangeAdd==0) return;
     if(hades) { *ground=*air=ep("HX_EH_HADES_01").v3*256; return; }
     auto read=[&](int slot,int targetAir,int32_t& result) {
         auto* gun=type->GetWeapon(slot,u->Veterancy.IsElite()).WeaponType;
         if(!gun || gun->Range<=0) return;
-        const int base=rangeAdd==0?gun->Range:
-            int(std::clamp<std::int64_t>(std::int64_t(gun->Range)+std::int64_t(rangeAdd)*256,1,INT_MAX/2));
+        const int baseRange=paladin?hex::runtime::paladinCampaignRange(gun->Range):gun->Range;
+        const int base=rangeAdd==0?baseRange:
+            int(std::clamp<std::int64_t>(std::int64_t(baseRange)+std::int64_t(rangeAdd)*256,1,INT_MAX/2));
         result=base+foehnRange(u,id,gun->Range,cards,gun,targetAir)+(targetAir?type->AirRangeBonus:0);
     };
     read(0,0,*ground);

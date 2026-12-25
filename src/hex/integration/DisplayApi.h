@@ -50,7 +50,7 @@ inline int drain(const Api* api,int native,void* type=nullptr) {
     return adjusted>=0 && adjusted<=native ? adjusted : native;
 }
 inline int estimate(int frames,int bp) {
-    if (frames<=0 || bp<=0 || bp>=10000) return frames/15;
+    if (frames<=0 || bp<=0 || bp==10000) return frames/15;
     const int seconds=int((int64_t(frames)*bp + 75000)/150000);
     return seconds>0 ? seconds : 1;
 }

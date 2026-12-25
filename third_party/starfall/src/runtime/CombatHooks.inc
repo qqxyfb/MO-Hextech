@@ -754,8 +754,8 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
     auto bullet=R->EBX<BulletClass*>();
     applyRandomShot(R->EBP(),unit,bullet);
     auto origin=R->Stack<CoordStruct>(0x44);
-    HexRuntime::prepareShot(unit,bullet);
     const int slotHex=R->Base<int>(12);
+    HexRuntime::prepareShot(unit,bullet,slotHex);
     const int shots=HexRuntime::extraShots(unit,slotHex);
     const int rider=HexRuntime::gunnerSlot(unit);
     const bool salvo=HexRuntime::duplicateSalvo(unit,bullet);
@@ -777,8 +777,10 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
             auto w=mount?mount->WeaponType:nullptr;
             if(w && w->Projectile && w->Warhead && w->Damage && !w->Warhead->Temporal &&
                (w->Damage>0)==(bullet->Health>0) && (bullet->Target->IsInAir()?w->Projectile->AA:w->Projectile->AG) &&
-               unit->IsCloseEnough(bullet->Target,rider))
-                launch(bullet->Target,w,w->Damage/2);
+               unit->IsCloseEnough(bullet->Target,rider)) {
+                if(rider>0 && w->Damage>0) HexRuntime::notePassengerShot(unit,w->Warhead);
+                launch(bullet->Target,w,w->Damage*3/4);
+            }
         }
         if(orb) launch(orb,bullet->WeaponType,HexRuntime::secondaryDamage(unit,bullet));
         if(salvo) launch(bullet->Target,bullet->WeaponType,bullet->Health);

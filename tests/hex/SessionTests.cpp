@@ -189,12 +189,46 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==554);
+    CHECK(catalog.all().size()==558);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==192 && count[1]==176 && count[2]==186);
+    CHECK(count[0]==193 && count[1]==177 && count[2]==188);
+    { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
+        CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
+              catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
+              catalog.at("HX_EU_ARM_24").unlockModels==std::vector<Id>{"HXSTHOR"} &&
+              catalog.at("HX_EU_ARM_24").base.v1==3500 && catalog.at("HX_EU_ARM_24").base.v2==2700);
+        CHECK(!catalog.at("HX_PA_ROB_22").deferred && catalog.at("HX_PA_ROB_22").rarity==Rarity::Prismatic &&
+              catalog.at("HX_PA_ROB_22").pool=="SubFaction:Pacific" &&
+              catalog.at("HX_PA_ROB_22").unlockModels==std::vector<Id>{"HXSHINBT"} &&
+              catalog.at("HX_PA_ROB_22").base.v1==3500 && catalog.at("HX_PA_ROB_22").base.v2==2700);
+        CHECK(!catalog.at("HX_F_V1C_29").deferred && catalog.at("HX_F_V1C_29").rarity==Rarity::Common &&
+              catalog.at("HX_F_V1C_29").pool=="Faction:Foehn" &&
+              catalog.at("HX_F_V1C_29").unlockModels==std::vector<Id>({"KTNK","HOWI","HTK","ARMA"}));
+        CHECK(!catalog.at("HX_F_V1R_20").deferred && catalog.at("HX_F_V1R_20").rarity==Rarity::Rare &&
+              catalog.at("HX_F_V1R_20").pool=="Faction:Foehn" &&
+              catalog.at("HX_F_V1R_20").unlockModels==std::vector<Id>({"DESOR","EMPR"}));
+        CHECK(catalog.at("HX_PA_ROB_22").summary=="解锁史诗单位新型长剑毁灭装甲的建造权限（需要 T3 科技）。");
+        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技）。");
+        for(auto id:{"HX_EU_ARM_24","HX_PA_ROB_22","HX_F_V1C_29","HX_F_V1R_20"}) {
+            const auto& c=catalog.at(id);
+            CHECK(c.effect==Effect::Data && c.all.empty() && c.any.empty() &&
+                  c.summary.find("限造")==std::string::npos);
+        }
+        CHECK(runtime::isFoehnUnlockCrossModel("KTNK") && runtime::isFoehnUnlockCrossModel("EMPR"));
+        CHECK(!runtime::isFoehnUnlockCrossModel("SCAR") && !runtime::isFoehnUnlockCrossModel("ARMAW"));
+        CHECK(std::string_view(runtime::crossFactionUnlockCard("HOWI"))=="HX_F_V1C_29");
+        CHECK(std::string_view(runtime::crossFactionUnlockCard("DESOR"))=="HX_F_V1R_20");
+        CHECK(runtime::crossFactionFactoryBuilding("DESOR","FABARR") && !runtime::crossFactionFactoryBuilding("DESOR","FAWEAP"));
+        CHECK(runtime::crossFactionFactoryBuilding("KTNK","FAWEAP") && !runtime::crossFactionFactoryBuilding("KTNK","GAWEAP"));
+        CHECK(std::string_view(runtime::crossFactionPrimaryFactory("EMPR"))=="FAWEAP");
+        CHECK(runtime::isFoehnExtensionModule("FACYBR_B") && runtime::isFoehnExtensionModule("FACLDP_B") &&
+              runtime::isFoehnExtensionModule("FANANO_B") && !runtime::isFoehnExtensionModule("FACYBR"));
+        CHECK(runtime::isAlliedEpicFactoryBuilding("GAWEAP") && runtime::isAlliedEpicFactoryBuilding("GAWEAPB") &&
+              !runtime::isAlliedEpicFactoryBuilding("FAWEAP"));
+    }
     {
-        for(int total : {900,1050,600,450}) {
+        for(int total : {900,1050,600,450,2700}) {
             int budgetSum=0,timerSum=0;
             for(int s=0;s<54;++s) {
                 budgetSum+=hex::runtime::fixedStepBudget(total,s);
@@ -1416,7 +1450,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==321+127+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==323+127+foehn);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -1730,6 +1764,7 @@ void displaySuite() {
     CHECK(seconds(&api,&pool,260)==2 && seconds(nullptr,&pool,260)==17);
     CHECK(estimate(260,8000)==14 && estimate(54,1000)==1);
     CHECK(estimate(269,10000)==17 && estimate(0,1000)==0);
+    CHECK(estimate(160,14000)==15);
     api.drain=[](int32_t native)->int32_t{return runtime::powerDrain(native,7500);};
     CHECK(drain(&api,100)==75 && drain(&api,-100)==-100);
     api.typedDrain=[](void*,int32_t native)->int32_t{return runtime::powerDrain(native,3750);};
@@ -1779,6 +1814,14 @@ void runtimeSuite() {
     CHECK(runtime::freshStage(4,4,3,1) && runtime::freshStage(9,9,8,1));
     CHECK(!runtime::freshStage(4,4,2,1) && !runtime::freshStage(4,1,0,1));
     CHECK(!runtime::freshStage(4,4,3,4));
+    for(int rate : {2,4,6,10,25,255}) for(int bp : {10001,12000,14000,20000}) {
+        int total=0;
+        for(int step=0;step<54;++step) total+=runtime::stageDuration(rate,step,bp);
+        CHECK(total==runtime::orderFrames(rate,bp));
+    }
+    CHECK(runtime::stageDuration(4,0,10000)==4 && runtime::stageDuration(4,0,14000)==6);
+    CHECK(runtime::freshSlowStage(4,4,3,6) && !runtime::freshSlowStage(4,6,5,6));
+    CHECK(!runtime::freshSlowStage(4,4,2,6) && !runtime::freshSlowStage(4,4,3,4));
     for(int rate=1;rate<=20;++rate) for(int bp:{1,100,1000,2000,3000,7500,8000,9999,10000}) {
         int ticks=0, wallet=1000, remaining=403;
         auto cost=[](int stage,int balance){return balance/(54-stage);};
@@ -1958,7 +2001,7 @@ void universalRuntime() {
         auto face=ui::cardFace(c);
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==554);
+    CHECK(enabled==558);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -2166,7 +2209,7 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
-    CHECK(pools["Faction:Foehn"]==35 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["Faction:Foehn"]==37 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==24 && pools["SubFaction:Guild3"]==24);
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
@@ -2637,7 +2680,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==309+127+extra);
+    CHECK(checked==311+127+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
@@ -2684,10 +2727,53 @@ void cryoSuite() {
     }
 }
 void alliedSuite() {
-    CHECK(runtime::ifvRadius(false,false,false)==0);
-    CHECK(runtime::ifvRadius(true,false,false)==384);
-    CHECK(runtime::ifvRadius(true,true,false)==512);
-    CHECK(runtime::ifvRadius(true,true,true)==640);
+    CHECK(runtime::ifvPassengerDamageBonus(false,false,false)==0);
+    CHECK(runtime::ifvPassengerDamageBonus(true,false,false)==10);
+    CHECK(runtime::ifvPassengerDamageBonus(false,true,false)==20);
+    CHECK(runtime::ifvPassengerDamageBonus(true,true,true)==50);
+    CHECK(runtime::paladinCampaignRange(2176)==1792 && runtime::paladinCampaignRange(2304)==1920);
+    { // 盟军平衡调整：卡面参数、品质与前置、选择器范围锁定
+        CHECK(catalog.at("HX_EU_INF_22").priceBP==14000 && catalog.at("HX_EU_INF_22").buildTimeBP==14000);
+        CHECK(catalog.at("HX_EU_INF_22").speedFlat==0 && catalog.at("HX_EU_INF_22").visionBonus==0);
+        CHECK(catalog.at("HX_US_INF_10").priceBP==9000 && catalog.at("HX_US_INF_10").healthBP==12500);
+        CHECK(catalog.at("HX_US_INF_01").priceBP==7500 && catalog.at("HX_US_INF_01").buildTimeBP==7500 &&
+              catalog.at("HX_US_INF_01").healthBP==12500);
+        CHECK(catalog.at("HX_A_IFV_20").healthBP==12000 && catalog.at("HX_A_IFV_20").simultaneousFire);
+        CHECK(catalog.at("HX_A_IFV_21").passengerWeaponBP==10000 && catalog.at("HX_A_IFV_21").passengerSlotsAdd==1);
+        CHECK(catalog.at("HX_A_IFV_02").target.models==std::vector<Id>({"FV","AMC","TENGU"}));
+        CHECK(catalog.at("HX_A_IFV_11").target.models==std::vector<Id>({"FV","AMC","TENGU"}));
+        CHECK(catalog.at("HX_A_INF_20").rarity==Rarity::Rare && catalog.at("HX_A_INF_10").rarity==Rarity::Prismatic);
+        CHECK(catalog.at("HX_A_INF_20").all==std::vector<Id>{"HX_A_INF_01"});
+        CHECK(catalog.at("HX_A_INF_10").all==std::vector<Id>{"HX_A_INF_20"});
+        CHECK(catalog.at("HX_A_INF_20").target.tags==std::vector<Id>{"infantry"} &&
+              catalog.at("HX_A_INF_20").target.excludeTags.empty());
+        CHECK(catalog.at("HX_A_INF_10").target.tags==std::vector<Id>{"infantry"} &&
+              catalog.at("HX_A_INF_10").target.excludeTags.empty());
+        Match eu; eu.houses=1; eu.sides={0}; eu.factions={"Allied"}; eu.subfactions={"EU"};
+        Match us=eu; us.subfactions={"USA"};
+        ProductTags normalInf, heroInf; heroInf.ace=true;
+        { Game g(eu,subset({"HX_EU_INF_22"})); prismaticPick(g,"HX_EU_INF_22");
+          const auto s=g.session.query(0,Category::Vehicle,"PANTHER");
+          CHECK(s.priceBP==14000 && s.buildTimeBP==14000 && s.healthBP==10000); }
+        { Game g(us,subset({"HX_US_INF_10"})); initPick(g,"HX_US_INF_10");
+          const auto s=g.session.query(0,Category::Infantry,"RIOT");
+          CHECK(s.priceBP==9000 && s.healthBP==12500); }
+        { Game g(us,subset({"HX_US_INF_01"})); initPick(g,"HX_US_INF_01");
+          const auto s=g.session.query(0,Category::Infantry,"TANY");
+          CHECK(s.priceBP==7500 && s.buildTimeBP==7500 && s.healthBP==12500); }
+        { Game g(eu,subset({"HX_A_IFV_20"})); prismaticPick(g,"HX_A_IFV_20");
+          CHECK(g.session.query(0,Category::Vehicle,"FV").healthBP==12000); }
+        { Game g(eu,subset({"HX_A_INF_20"})); rarePick(g,"HX_A_INF_20");
+          const auto e1=g.session.query(0,Category::Infantry,"E1",nullptr,normalInf);
+          const auto tany=g.session.query(0,Category::Infantry,"TANY",nullptr,heroInf);
+          CHECK(e1.healthBP==11500 && e1.firepowerBP==11000 && e1.buildTimeBP==10000);
+          CHECK(tany.healthBP==11500 && tany.firepowerBP==11000 && tany.buildTimeBP==10000); }
+        { Game g(eu,subset({"HX_A_INF_10"})); prismaticPick(g,"HX_A_INF_10");
+          const auto e1=g.session.query(0,Category::Infantry,"E1",nullptr,normalInf);
+          const auto tany=g.session.query(0,Category::Infantry,"TANY",nullptr,heroInf);
+          CHECK(e1.buildTimeBP==7500 && e1.healthBP==10000 && e1.firepowerBP==10000);
+          CHECK(tany.buildTimeBP==7500 && tany.healthBP==10000 && tany.firepowerBP==10000); }
+    }
     // Phase erasure Plan A strict CLEG/Temporal conflict guards:
     // args: warpable, chronoEffective, beingTargeted, isTargetingOthers, warping, inTransport, isCleg, alive
     CHECK(!runtime::phaseTargetEligible(true,true,false,false,false,false,true,true));   // CLEG target never eligible
@@ -2815,7 +2901,6 @@ void alliedSuite() {
         CHECK(g.session.queryPower(0,"ChronoSphereSpecial").durationBP==10000);
     }
     using namespace runtime;
-    CHECK(nearCharge(3,1,3,2) && nearCharge(-1,0,3,2) && !nearCharge(4,1,3,2));
     CHECK(alliedFactoryLicense("PANTHER","GAWEAP",true) && alliedFactoryLicense("PANTHER","GAWEAPB",true));
     CHECK(alliedFactoryLicense("AHVYBOT","GAWEAP",true) && alliedFactoryLicense("AHVYBOT","GAWEAPB",true));
     CHECK(sniperBlock==225);

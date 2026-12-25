@@ -41,7 +41,7 @@ def read_tables():
             cards[key] = (i, line_no, name, relation, effect, tier)
             if 'Deferred=1' in row[4]:
                 deferred_keys.add(key)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (192, 176, 186))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (193, 177, 188))), 'tier counts')
     return cards
 
 
@@ -222,7 +222,7 @@ require(not legal('HX_U_STR_13', set()) and legal('HX_U_STR_13', {'HX_U_UNI_11'}
 require(all(legal('HX_A_IFV_20', {p}) for p in ('HX_A_IFV_10', 'HX_A_IFV_11')), 'OR')
 require(not legal('HX_A_IFV_20', set()), 'missing both')
 # Check Allied tiers and prism route.
-for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 15), (10, 7, 9), (8, 8, 10), (9, 9, 10)]):
+for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 15), (10, 7, 9), (8, 8, 11), (9, 9, 11)]):
     counts = Counter(v[-1] for k, v in cards.items() if k.split('_')[1] == prefix)
     require(tuple(counts[t] for t in TIERS) == expected, (prefix, counts))
 for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
@@ -256,7 +256,7 @@ for group, members in (
             require(not legal(a, {b}) and not legal(b, {a}), group)
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
-foehn_tiers = {'F': (17, 11, 8), 'FH': (8, 8, 7), 'FC': (8, 8, 8), 'FL': (8, 7, 8)}
+foehn_tiers = {'F': (18, 12, 8), 'FH': (8, 8, 7), 'FC': (8, 8, 8), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)

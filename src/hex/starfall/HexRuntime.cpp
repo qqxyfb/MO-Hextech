@@ -270,7 +270,7 @@ struct UnitMods {
     hex::Key erasing=0,secondaryTarget=0;
     int secondaryProgress=0;
     int reloadLeft=0;
-    bool campaign=false;
+    bool campaign=false,factoryBorn=false;
     hex::Frame boostEnd=0,boostNativeEnd=0,glacialEnd=0,glacialNativeEnd=0;
     int glacialTier=0;
     WeaponStruct prism{};
@@ -293,6 +293,7 @@ struct UnitMods {
     double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
 std::map<hex::Key, UnitMods> gUnitMods;
 std::map<hex::Key,hex::runtime::Order> gOrders;
+std::map<std::pair<hex::Key,WarheadTypeClass*>,hex::Frame> passengerShotUntil;
 struct CapturedBase {
     hex::Key id;
     int seat;
@@ -576,7 +577,7 @@ void closeSession() {
     gUnitMods.clear();
     epsilonWorld={};
     resetEpsilonExtraState();
-    unlockCameoMask.fill(0);
+    unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     sovietHouses={};
     foehnHouses={};madShots.clear();madImpacts.clear();kingsShots.clear();kingsImpacts.clear();
     clearSoviet();
@@ -845,6 +846,7 @@ static void handleProduced(TechnoClass* unit) {
     const int seat=seatOf(unit->Owner);
     if(seat<0) return;
     auto* type=unit->GetTechnoType();
+    gUnitMods[unit->UniqueID].factoryBorn=true;
     const auto category=categoryOf(type);
     if(unit->Owner->Type && unit->Owner->Type->SideIndex==3 && gUnitMods[unit->UniqueID].foehn.paid)
         foehnProduced(unit,seat,type->ID);
@@ -1023,7 +1025,7 @@ static void applyBuildTime() {
         }
         if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01") && stage.Rate>0)
             bp=std::max(1,int(std::int64_t(ep("HX_EH_HADES_01").v2)*10000/(stage.Rate*54)));
-        if(bp>=10000 || stage.Rate<=0 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
+        if(bp==10000 || stage.Rate<=0 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
            stage.Timer.TimeLeft!=stage.Rate || stage.Timer.GetTimeLeft()<stage.Rate-1) continue;
         const int start=stage.Value;
         const int end=hex::runtime::prepaidEnd(stage.Rate,start,bp);
@@ -1050,7 +1052,10 @@ static void applyBuildTime() {
                 " paid="+std::to_string(old-factory->Balance)+" balance="+std::to_string(factory->Balance));
         }
         const int duration=hex::runtime::stageDuration(stage.Rate,stage.Value,bp);
-        if(!hex::runtime::freshStage(stage.Rate,stage.Timer.TimeLeft,stage.Timer.GetTimeLeft(),duration)) continue;
+        const bool fresh=bp>10000
+            ? hex::runtime::freshSlowStage(stage.Rate,stage.Timer.TimeLeft,stage.Timer.GetTimeLeft(),duration)
+            : hex::runtime::freshStage(stage.Rate,stage.Timer.TimeLeft,stage.Timer.GetTimeLeft(),duration);
+        if(!fresh) continue;
         stage.Timer.TimeLeft=duration;
         if(auto it=gOrders.find(object->UniqueID);it!=gOrders.end()) ++it->second.adjustedSteps;
         if(traceEnabled && stage.Value%9==0)
@@ -1212,7 +1217,6 @@ void applyStatsToEngine() {
     updateSovietHouses();
     trackCapturedBases();
     updateFreeze(session.frame());
-    trackCharges();
     reloadEagles();
     restorePainterWarheadSwaps();
     processPhaseErasureJobs(session.frame());
@@ -1528,6 +1532,10 @@ void applyStatsToEngine() {
     for(auto it=gOrders.begin();it!=gOrders.end();) {
         if(!seen.count(it->first) && (!it->second.queued || session.frame()-it->second.observed>90))
             it=gOrders.erase(it);
+        else ++it;
+    }
+    for(auto it=passengerShotUntil.begin();it!=passengerShotUntil.end();) {
+        if(it->second<session.frame() || !seen.count(it->first.first)) it=passengerShotUntil.erase(it);
         else ++it;
     }
     for (auto it = gUnitMods.begin(); it != gUnitMods.end(); ) {
@@ -1963,13 +1971,13 @@ void activateScenario() {
     gTracker = std::make_unique<hex::FactsTracker>();
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
-    eagleReloads.clear(); arrivals.clear(); freezeLight={}; tanyaCharges.clear();
+    eagleReloads.clear(); arrivals.clear(); freezeLight={}; passengerShotUntil.clear();
     erasedUnits.clear(); phaseJobs.clear(); phaseTrackedBeams.clear(); phaseTrackedVictims.clear(); phaseTrackedOwners.clear();
     phaseRetireIds.clear(); phaseReplayDamage=false;
     secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
     resetEpsilonExtraState();
-    unlockCameoMask.fill(0);
+    unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
     pendingAllied.clear(); clearRecallFields(); alliedSeats={};
@@ -2430,16 +2438,23 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
     if(isUnlockCloneModel(model)) {
         auto* house=gHouses[seat];
         if(!cardLicense(seat,t) || !t->FindFactory(true,false,false,house)) return 0;
-        if(model==kCloneStatue) {
+        if(model==kCloneStatue || model==kCloneShin || model==kCloneSThor) {
+            const int cap=model==kCloneStatue?4:1;
             int owned=0,queued=0;
             for(auto* u:TechnoClass::Array)
                 if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo) ++owned;
             for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
-            if(owned+queued>=4) return -1;
+            if(owned+queued>=cap) return -1;
         }
         return 1;
     }
     if(sovietHouses[seat].flood && t->WhatAmI()==AbstractType::InfantryType && model!="E2") return -1;
+    if(hex::runtime::isFoehnUnlockCrossModel(model)) {
+        const char* cardId=hex::runtime::crossFactionUnlockCard(model);
+        if(!cardId || !alliedSeats[seat].has(cardId)) return 0;
+        // cardLicense already checks card, native owner bypass, module and factory.
+        return cardLicense(seat,t)?1:-1;
+    }
     if((hex::epsilon::license(model) || model=="CYBO" || model=="REZNOV" || model=="KRUKOV" || model=="NANRCT" || model=="GOTTER") &&
        cardLicense(seat,t)) {
         auto* house=gHouses[seat];
@@ -2572,8 +2587,10 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     if(seat<0 || !type) return range;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
         hex::productTraits(categoryOf(type),productTags(seat,type)));
-    if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22"))
-        range=range<=2176?1792:1920;
+    const auto mit=gUnitMods.find(unit->UniqueID);
+    const bool paladinAce=std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22") &&
+        mit!=gUnitMods.end() && mit->second.factoryBorn;
+    if(paladinAce) range=hex::runtime::paladinCampaignRange(range);
     if(std::string_view(type->ID)=="SREF" && alliedSeats[seat].has("HX_EU_ARM_20")) {
         // Use the loaded tank mount, including map overrides and elite variants.
         auto* gun=type->GetWeapon(size_t(0),unit->Veterancy.IsElite()).WeaponType;
@@ -2595,7 +2612,10 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return false;
     if(std::string_view(type->ID)=="SREF" && alliedSeats[seat].has("HX_EU_ARM_20")) return true;
-    if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22")) return true;
+    if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22")) {
+        const auto mit=gUnitMods.find(unit->UniqueID);
+        if(mit!=gUnitMods.end() && mit->second.factoryBorn) return true;
+    }
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01")) return true;
     if(foehnRange(unit,type->ID,0,alliedSeats[seat])) return true;
     return gDriver->current().weapon(hex::House(seat),type->ID,
@@ -2668,6 +2688,7 @@ int buildLimit(const void* owner,void* ptr,int base) {
     const auto& cards=alliedSeats[seat];
     const std::string_view model=type->ID;
     if(model==kCloneStatue) return 4;
+    if(model==kCloneShin || model==kCloneSThor) return 1;
     if(isUnlockCloneModel(model)) return INT_MAX;
     if((model=="GOTTER" && cards.has("HX_EH_ILK_03")) ||
        ((model=="YAMREF" || model=="SMIN") && cards.has("HX_E_BLD_03"))) return INT_MAX;
@@ -3122,7 +3143,12 @@ bool airSlot(void* unit,void* target) {
     auto* t=static_cast<AbstractClass*>(target);
     return t->IsInAir() && needsAirMissile(u) && WeaponTypeClass::Find("SnakeMissile");
 }
-void prepareShot(void* unit,void* projectile) {
+void notePassengerShot(void* unit,void* warhead) {
+    if(gState!=State::Active || !gDriver || !unit || !warhead) return;
+    auto* u=static_cast<TechnoClass*>(unit);
+    passengerShotUntil[{u->UniqueID,static_cast<WarheadTypeClass*>(warhead)}]=gDriver->current().frame()+600;
+}
+void prepareShot(void* unit,void* projectile,int slot) {
     if(gState!=State::Active || !gDriver || !unit || !projectile) return;
     auto* u=static_cast<TechnoClass*>(unit);
     auto* b=static_cast<BulletClass*>(projectile);
@@ -3227,7 +3253,8 @@ void prepareShot(void* unit,void* projectile) {
             }
         }
     }
-    if(isIFV(id) && b->Health<0 && a.has("HX_A_IFV_21")) b->Health=b->Health*3/2;
+    if(isIFV(id) && b->Health<0 && a.has("HX_A_IFV_21")) b->Health=b->Health*5/4;
+    if(isIFV(id) && slot>0 && u->Passengers.NumPassengers) notePassengerShot(u,b->WH);
     if(id=="SIEG" && weapon.find("ChronoFreeze")==0 && a.has("HX_EU_INF_20")) {
         auto* wh=WarheadTypeClass::Find("ChronoFreezeWH");
         auto* harmless=WarheadTypeClass::Find("DummyWH");
@@ -3953,9 +3980,6 @@ void onDirectBlast(void* firer,const void* coords,void* warhead) {
             if(id=="V3ROCKET" || id=="V3") scudImpact(u,cell->MapCoords,false,warhead==RulesClass::Instance->V3EliteWarhead);
         }
     }
-    if(!tanyaCharges.empty() && coords && warhead &&
-       std::string_view(static_cast<WarheadTypeClass*>(warhead)->ID)=="Super")
-        tanyaBlast(*static_cast<const CoordStruct*>(coords));
     if(auto shot=cryoSource(firer)) addCryo(*shot,coords);
 }
 bool assaultTransport(void* ptr) {
@@ -4059,8 +4083,7 @@ void onCombat(void* victim,void* attacker) {
         }
         const std::string_view id=from->GetTechnoType()->ID;
         const auto& a=alliedFor(from->Owner);
-        if(a.has("HX_A_INF_20") && from->WhatAmI()==AbstractType::Infantry &&
-           gCatalog->at("HX_A_INF_20").target.matches(std::string(id),{})) {
+        if(a.has("HX_A_INF_10") && from->WhatAmI()==AbstractType::Infantry) {
             addStatus(to,seatOf(from->Owner),"slow",8000,45);
             addStatus(to,seatOf(from->Owner),"vulnerable",12500,45);
         }
@@ -4219,6 +4242,10 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
         if(due) stats.priceBP=std::max(1,stats.priceBP/2);
     }
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[mapped].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v4;
+    if(std::string_view(type->ID)==kCloneShin && alliedSeats[mapped].has("HX_PA_ROB_22"))
+        return unlockCardValue("HX_PA_ROB_22",1,3500);
+    if(std::string_view(type->ID)==kCloneSThor && alliedSeats[mapped].has("HX_EU_ARM_24"))
+        return unlockCardValue("HX_EU_ARM_24",1,3500);
     if (stats.priceBP == 10000) return price;
     const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);
     if(mapped==int(gLocal) && type->WhatAmI()==AbstractType::InfantryType &&

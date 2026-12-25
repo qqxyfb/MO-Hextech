@@ -52,7 +52,7 @@ inline int fixedStepTimer(int totalFrames,int stage) {
     return std::max(1,fixedStepBudget(totalFrames,stage)-1);
 }
 inline int stageDuration(int rate,int stage,int bp) {
-    if(rate<=1 || stage<0 || stage>=54 || bp<=0 || bp>=10000) return rate;
+    if(rate<=1 || stage<0 || stage>=54 || bp<=0 || bp==10000) return rate;
     auto elapsed=[&](int steps){return (std::int64_t(rate)*steps*bp+5000)/10000;};
     return std::max(1,int(elapsed(stage+1)-elapsed(stage)));
 }
@@ -60,6 +60,11 @@ inline int stageDuration(int rate,int stage,int bp) {
 // A one-tick step must be allowed to finish on the next engine update.
 inline bool freshStage(int rate,int stored,int left,int duration) {
     return rate>1 && stored==rate && left>=rate-1 && left<=rate && duration>0 && duration<rate;
+}
+// Slowdown counterpart for bp>10000: writing duration>rate changes stored away from rate,
+// so the same step cannot trigger twice. No prepay is needed when steps get longer.
+inline bool freshSlowStage(int rate,int stored,int left,int duration) {
+    return rate>1 && stored==rate && left>=rate-1 && left<=rate && duration>rate;
 }
 // MOEE appends a private-use clock glyph and exactly MM:SS. Never
 // reinterpret a price, power value or an arbitrary localized time.

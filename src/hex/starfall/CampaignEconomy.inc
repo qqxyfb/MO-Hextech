@@ -144,6 +144,14 @@ static void syncResearch() {
     }
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
 }
+static bool foehnExtensionAvailable(HouseClass* owner) {
+    if(!owner) return false;
+    for(auto* b:owner->Buildings) if(operational(b)) {
+        if(b->Type && hex::runtime::isFoehnExtensionModule(b->Type->ID)) return true;
+        for(auto* up:b->Upgrades) if(up && hex::runtime::isFoehnExtensionModule(up->ID)) return true;
+    }
+    return false;
+}
 static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
@@ -218,6 +226,16 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
                 if(operational(b) && std::string_view(b->Type->ID)==(id=="SNIPE"?"GAPILE":"GAWEAP")) return true;
             return false;
         }
+        if(hex::runtime::isFoehnUnlockCrossModel(id)) {
+            const char* cardId=hex::runtime::crossFactionUnlockCard(id);
+            if(!cardId) return false;
+            const auto& grants=gDriver->current().view(hex::House(seat)).grants;
+            if(!std::any_of(grants.begin(),grants.end(),[&](const auto& g){return g.card==cardId;})) return false;
+            if((id=="DESOR" || id=="EMPR") && !foehnExtensionAvailable(gHouses[seat])) return false;
+            for(auto* b:gHouses[seat]->Buildings)
+                if(operational(b) && b->Type && hex::runtime::crossFactionFactoryBuilding(id,b->Type->ID)) return true;
+            return false;
+        }
         return true;
     }
     if(seat>=0 && seat<int(gHouses.size()) && seat<8) {
@@ -234,6 +252,41 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     for(auto* b:gHouses[seat]->Buildings)
         if(operational(b) && isConstructionYard(b->Type->ID)) return true;
     return false;
+}
+static void syncCrossFactionUnlockCameos() {
+    if(!gDriver || !gCatalog) return;
+    static constexpr const char* models[]={"KTNK","HOWI","HTK","ARMA","DESOR","EMPR"};
+    for(size_t h=0;h<gHouses.size() && h<8;++h) {
+        auto* owner=gHouses[h];
+        if(!owner) continue;
+        unsigned mask=0,bit=1;
+        for(const char* id:models) {
+            auto* t=TechnoTypeClass::Find(id);
+            if(t && cardLicense(int(h),t)) mask|=bit;
+            bit<<=1;
+        }
+        if(mask==crossLicenseCameoMask[h]) continue;
+        const unsigned added=mask & ~crossLicenseCameoMask[h];
+        crossLicenseCameoMask[h]=mask;
+        bool repaint=false;
+        bit=1;
+        for(const char* id:models) {
+            auto* t=TechnoTypeClass::Find(id);
+            if(t && (added&bit)) {
+                if(auto* factory=BuildingTypeClass::Find(hex::runtime::crossFactionPrimaryFactory(id)))
+                    t->OwnerFlags|=factory->OwnerFlags;
+                if(owner->IsCurrentPlayer()) {
+                    const auto kind=t->WhatAmI();
+                    const int index=kind==AbstractType::UnitType?UnitTypeClass::Array.FindItemIndex(static_cast<UnitTypeClass*>(t)):
+                        InfantryTypeClass::Array.FindItemIndex(static_cast<InfantryTypeClass*>(t));
+                    if(index>=0 && SidebarClass::Instance.AddCameo(kind,index)) repaint=true;
+                }
+            }
+            bit<<=1;
+        }
+        owner->RecheckTechTree=true;
+        if(repaint) SidebarClass::Instance.RepaintSidebar(1);
+    }
 }
 static void syncUnlockCameos() {
     if(!gDriver || !gCatalog) return;
@@ -265,6 +318,7 @@ static void syncUnlockCameos() {
         }
     }
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
+    syncCrossFactionUnlockCameos();
 }
 static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
     if(seat<0 || seat>=int(gHouses.size()) || seat>=8) return;

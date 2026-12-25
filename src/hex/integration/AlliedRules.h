@@ -8,8 +8,36 @@ inline constexpr int sniperBlock=15*TicksPerSecond;
 inline bool holdTowerVisible(bool targeting,Frame until,Frame now) {
     return targeting || until>now;
 }
-inline int ifvRadius(bool first,bool second,bool ultimate) {
-    return ultimate?640:second?512:first?384:0;
+inline int ifvPassengerDamageBonus(bool first,bool second,bool ultimate) {
+    return (first?10:0)+(second?20:0)+(ultimate?20:0);
+}
+inline int paladinCampaignRange(int range) {
+    return range<=2176?1792:1920;
+}
+inline constexpr const char* kEpicCloneShin="HXSHINBT";
+inline constexpr const char* kEpicCloneSThor="HXSTHOR";
+inline const char* crossFactionUnlockCard(std::string_view model) {
+    if(model=="KTNK" || model=="HOWI" || model=="HTK" || model=="ARMA") return "HX_F_V1C_29";
+    if(model=="DESOR" || model=="EMPR") return "HX_F_V1R_20";
+    return nullptr;
+}
+inline bool isFoehnUnlockCrossModel(std::string_view model) {
+    return crossFactionUnlockCard(model)!=nullptr;
+}
+inline bool crossFactionFactoryBuilding(std::string_view model,std::string_view building) {
+    if(model=="DESOR") return building=="FABARR";
+    if(model=="KTNK" || model=="HOWI" || model=="HTK" || model=="ARMA" || model=="EMPR")
+        return building=="FAWEAP";
+    return false;
+}
+inline const char* crossFactionPrimaryFactory(std::string_view model) {
+    return model=="DESOR" ? "FABARR" : "FAWEAP";
+}
+inline bool isFoehnExtensionModule(std::string_view id) {
+    return id=="FACYBR_B" || id=="FACLDP_B" || id=="FANANO_B";
+}
+inline bool isAlliedEpicFactoryBuilding(std::string_view id) {
+    return id=="GAWEAP" || id=="GAWEAPB";
 }
 // HX_A_CHR_13 Plan A: strict CLEG and Temporal conflict guards.
 // isTargetingOthers covers TemporalImUsing (victim itself currently firing a chrono beam);
@@ -27,9 +55,6 @@ inline bool recallBeneficiary(bool fullHealth,bool mindControlled,bool emp,bool 
 inline bool domeRange(int dx,int dy,int tier) {
     const int r=92+20*tier;
     return 100*(dx*dx+dy*dy)<=r*r;
-}
-inline bool nearCharge(int x,int y,int width,int height) {
-    return x>=-1 && y>=-1 && x<=width && y<=height;
 }
 inline bool alliedAirfield(std::string_view id) { return id=="GAAIRC" || id=="GAHPAD"; }
 inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy) {

@@ -95,10 +95,9 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
             if(m.invertPercent==75) m.weakenedUntil=frame+45;
         }
     }
-    const bool purge=id=="RIOT" && a.has("HX_US_INF_10");
     const bool support=b->Health<0 && ((id=="AMEDIC" && a.has("HX_A_INF_02")) ||
         (isIFV(id) && a.has("HX_A_IFV_12")));
-    if(purge || support) radius=512;
+    if(support) radius=512;
     if(id=="ABRM" && weapon.find("145mm")==0 && (a.has("HX_US_ARM_20") || a.has("HX_US_ARM_21"))) radius=256;
     // TanyaC4WH plants an Ivan bomb. Only its eventual explosion deals splash.
     if(id=="BASS" && a.has("HX_US_ARM_23")) radius=512;
@@ -121,16 +120,11 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     if(u->Transporter && u->Transporter->GetTechnoType() &&
        std::string_view(u->Transporter->GetTechnoType()->ID)=="BFRT" &&
        alliedFor(u->Transporter->Owner).has("HX_PA_ARM_21")) radius=256;
-    if(isIFV(id) && u->Passengers.NumPassengers && !support && b->Health>0) {
-        const bool second=a.has("HX_A_IFV_11"),ultimate=a.has("HX_A_IFV_20");
-        radius=hex::runtime::ifvRadius(a.has("HX_A_IFV_02"),second,ultimate);
-        percent=ultimate?70:second?50:30;
-    }
     if(!radius && !chain) return;
     std::vector<AlliedHit> hits;
     std::vector<std::pair<int,hex::Key>> candidates;
     for(auto* t:TechnoClass::Array) {
-        if(!usable(t) || t==u || (!purge && t==b->Target)) continue;
+        if(!usable(t) || t==u || t==b->Target) continue;
         const auto point=t->GetCenterCoords();
         int x=point.X-pos.X,y=point.Y-pos.Y;
         int limit=chain?1280:radius;
@@ -143,13 +137,7 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
                 hits.push_back({t->UniqueID,b->Health/2,false});
             continue;
         }
-        if(purge && t->WhatAmI()==AbstractType::Building) {
-            auto* house=static_cast<BuildingClass*>(t);
-            if(house->Occupants.Count && house->Occupants.Items[0] &&
-               opponents(u->Owner,house->Occupants.Items[0]->Owner)) hits.push_back({t->UniqueID,0,true});
-            continue;
-        }
-        if(purge || b->Health<=0 || !opponents(u->Owner,t->Owner) || !t->GetTechnoType()->LegalTarget ||
+        if(b->Health<=0 || !opponents(u->Owner,t->Owner) || !t->GetTechnoType()->LegalTarget ||
            (t->IsInAir() ? !b->Type->AA : !b->Type->AG) ||
            MapClass::GetTotalDamage(10000,b->WH,t->GetTechnoType()->Armor,0)<=0) continue;
         if(radius && d<=radius*radius) hits.push_back({t->UniqueID,std::max(1,b->Health*percent/100),false});
@@ -170,41 +158,6 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
         hits.push_back({key,std::max(1,b->Health*chainPercent/100),false});
     }
     if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits)});
-}
-// The plant warhead has zero verses against infantry and armor. Cache the
-// target footprint while attached, and consume it only on a real Super blast.
-struct TanyaCharge {hex::Key source; int seat; CellStruct cell; int w,h; CoordStruct center; int seen;};
-static std::map<hex::Key,TanyaCharge> tanyaCharges;
-static void trackCharges() {
-    const int now=Unsorted::CurrentFrame;
-    std::erase_if(tanyaCharges,[&](const auto& p){return p.second.seen<now-1;});
-    for(auto* b:BuildingClass::Array) {
-        if(!b || !b->AttachedBomb || !b->Type) continue;
-        auto* bomb=b->AttachedBomb;
-        if(!bomb->OwnerHouse || !alliedFor(bomb->OwnerHouse).has("HX_US_INF_01") || !bomb->Owner) continue;
-        auto* u=bomb->Owner;
-        if(!u->GetTechnoType() || std::string_view(u->GetTechnoType()->ID)!="TANY") continue;
-        tanyaCharges[b->UniqueID]={u->UniqueID,seatOf(bomb->OwnerHouse),b->GetMapCoords(),
-            b->Type->GetFoundationWidth(),b->Type->GetFoundationHeight(false),b->GetCenterCoords(),now};
-    }
-}
-static void tanyaBlast(const CoordStruct& pos) {
-    for(auto it=tanyaCharges.begin();it!=tanyaCharges.end();++it) {
-        const auto c=it->second;
-        if(std::abs(c.center.X-pos.X)>256 || std::abs(c.center.Y-pos.Y)>256) continue;
-        const auto victim=it->first;
-        tanyaCharges.erase(it);
-        std::vector<AlliedHit> hits;
-        for(auto* t:TechnoClass::Array) {
-            if(!usable(t) || t->UniqueID==victim || t->IsInAir() || !opponents(gHouses[c.seat],t->Owner)) continue;
-            auto p=t->GetMapCoords();
-            if(hex::runtime::nearCharge(p.X-c.cell.X,p.Y-c.cell.Y,c.w,c.h))
-                hits.push_back({t->UniqueID,1500,false});
-        }
-        log("Tanya C4 splash targets="+std::to_string(hits.size()));
-        if(!hits.empty()) secondaryHits.push_back({c.seat,c.source,"Super",std::move(hits)});
-        return;
-    }
 }
 static void resolveSecondaryHits() {
     auto queued=std::move(secondaryHits);
@@ -238,7 +191,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         if(left>state.reloadLeft && u->Ammo==0) reload.TimeLeft-=left*(id=="SIEG"?30:50)/100;
         state.reloadLeft=reload.GetTimeLeft();
     }
-    if(u->WhatAmI()==AbstractType::Infantry && a.has("HX_A_INF_10")) {
+    if(u->WhatAmI()==AbstractType::Infantry && a.has("HX_A_INF_20")) {
         if(u->BerzerkDurationLeft>state.berserkLeft)
             u->BerzerkDurationLeft=(u->BerzerkDurationLeft+1)/2;
         state.berserkLeft=std::max(0,u->BerzerkDurationLeft);
@@ -279,9 +232,11 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if(id=="PANTHER" && a.has("HX_EU_INF_21") && (!state.shieldInitialized || now>=state.regen)) {
         state.shield=state.shieldMax=150;state.shieldInitialized=true;
     }
-    if(id=="PANTHER" && a.has("HX_EU_INF_22")) {
+    if(id=="PANTHER" && state.factoryBorn && a.has("HX_EU_INF_22")) {
         u->PrimaryFacing.SetROT(6);
         state.campaign=true;
+        stats.speedFlat+=2;
+        stats.visionBonus+=2;
         if(now%std::max(1,RulesClass::Instance->SelfHealUnitFrames)==0) healBy(u,1);
     } else if(state.campaign) {u->PrimaryFacing.SetROT(4);state.campaign=false;}
     if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
@@ -394,8 +349,15 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
         int bonus=0;
         if(id=="GAMERC" && wh && std::string_view(wh->ID)=="MercuryStrikeWH" && a.has("HX_US_SAT_10")) bonus+=25;
         if(hex::runtime::alliedFlier(id) && to->IsInAir() && a.has("HX_A_AIR_01")) bonus+=15;
-        if(id=="PANTHER" && a.has("HX_EU_INF_22") && wh && std::string_view(wh->ID).find("JAGDWH")==0)
+        const auto mit=gUnitMods.find(from->UniqueID);
+        const bool factoryPaladin=mit!=gUnitMods.end() && mit->second.factoryBorn;
+        if(factoryPaladin && id=="PANTHER" && a.has("HX_EU_INF_22") && wh && std::string_view(wh->ID).find("JAGDWH")==0)
             damage=damage*300/180;
+        if(gDriver && isIFV(id) && wh) {
+            const auto pit=passengerShotUntil.find({from->UniqueID,wh});
+            if(pit!=passengerShotUntil.end() && pit->second>=gDriver->current().frame())
+                bonus+=hex::runtime::ifvPassengerDamageBonus(a.has("HX_A_IFV_02"),a.has("HX_A_IFV_11"),a.has("HX_A_IFV_20"));
+        }
         if(d.has("HX_A_AIR_20") && to->IsInAir() && gCatalog->at("HX_A_AIR_20").target.matches(std::string(victim),{})) {
             for(int i=0;i<2;++i) {
                 auto* mount=from->GetWeapon(i);

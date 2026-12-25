@@ -86,7 +86,7 @@ void beforeTooltipDraw(void* data) {
         return;
     }
     const int base=text==gTooltip.shown ? gTooltip.original : displayed;
-    if(base<=0 || bp<=0 || bp>10000) return;
+    if(base<=0 || bp<=0) return;
     // Native estimates have already been rounded down to whole seconds.
     const int seconds=std::max(1,(base*bp+5000)/10000);
     if(displayed!=seconds) hex::runtime::putSeconds(end-5,seconds);
