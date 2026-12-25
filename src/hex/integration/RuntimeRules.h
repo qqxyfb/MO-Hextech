@@ -83,11 +83,11 @@ struct Binding {
     int since=2;
 };
 inline constexpr Binding bindings[] = {
-    {Effect::OrePrice,"矿","矿石价格提高 %1%。",6},
-    {Effect::GlobalPrice,"财","经济收入额外提高 %1%，与矿价乘算。",6},
+    {Effect::OrePrice,"矿","矿石价格 +%1%。",6},
+    {Effect::GlobalPrice,"财","经济收入额外提高 %1%，与矿石价格加成乘算。",6},
     {Effect::DoubleVein,"脉","每辆矿车第 %1 次满载卸矿时，额外获得基础矿值的 %2%。",6},
     {Effect::SupplyCrates,"箱","每 %1 秒主基地旁出现 1–3 个现金箱，每箱 $%2，双方均可拾取。",6},
-    {Effect::FrontlineSupply,"降","每 %1 秒主基地旁出现一个随机单位箱。排除英雄、T4、基地车及渗透科技。",6},
+    {Effect::FrontlineSupply,"降","每 %1 秒主基地旁出现一个随机单位箱（不含英雄、基地车和渗透单位）。",6},
     {Effect::CommandAccel,"钟","支援技能冷却 −%1%，超武与渗透重置的当前周期除外。",6},
     {Effect::SuperweaponResearch,"预","达到 T2 科技可建造支援超武，所有超武建筑建造时间 −%1%。",6},
     {Effect::SuperweaponPrep,"核","达到 T2 科技可建造攻击超武，所有超武建筑耗电 −%1%。",6},
@@ -95,44 +95,44 @@ inline constexpr Binding bindings[] = {
     {Effect::DeathMarch,"爆","载具血量 −15%，死亡 3 秒后对 1.5 格内敌军和中立目标造成死亡载具最大血量 %1% 的伤害。",6},
     {Effect::AirSupremacy,"翔","飞行器价格和建造时间 −%1%。战机死亡有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
     {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
-    {Effect::ReverseEngineering,"逆","随机解锁一种敌方已损失的合法非史诗型号，拥有对应生产设施后可无限生产。",6},
+    {Effect::ReverseEngineering,"逆","随机解锁一种敌方本局损失过的 T3 及以上非史诗单位型号，拥有对应生产设施后可重复生产（仍遵守原生建造上限）。",6},
     {Effect::MirrorProtocol,"镜","复制一张敌方非炫彩持续卡（忽略前置，保留互斥与阵营限制）。",6},
-    {Effect::AntiInfantryAmmo,"靶","对步兵原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
-    {Effect::AntiArmorAmmo,"破","对载具原修正比 >50%、20%–50%、<20% 时，伤害分别为 %1%、%2%、%3%。",5},
+    {Effect::AntiInfantryAmmo,"靶","对步兵攻击时，原伤害修正高于 50%、20%～50%、低于 20% 时，伤害分别为原值的 %1%、%2%、%3%（无原伤害时不加成）。",5},
+    {Effect::AntiArmorAmmo,"破","对载具攻击时，原伤害修正高于 50%、20%～50%、低于 20% 时，伤害分别为原值的 %1%、%2%、%3%（无原伤害时不加成）。",5},
     {Effect::AceProduction,"冠","英雄和史诗单位享受多厂加速。",5},
     {Effect::MedicalProtocol,"医","己方步兵脱战 30 秒后持续恢复血量。",5},
     {Effect::NanoRepair,"纳","现有和新造的载具持续自我修复。",5},
     {Effect::AirSuperiority,"空","战机和空中载具价格 −%1%，建造时间 −%2%，视野 +%3。",5},
     {Effect::TotalMobilization,"众","普通战斗步兵价格和建造时间 −%1%。载具价格上涨 %2%，矿车和基地车除外。",5},
     {Effect::SteelTorrent,"钢","载具价格和建造时间 −%1%，各类生产建筑限 1 座，已有建筑保留。",5},
-    {Effect::WarBehemoth,"兽","每种史诗单位和英雄上限 +%2，史诗单位价格 −%1%。仍需解锁科技。",5},
+    {Effect::WarBehemoth,"兽","每种史诗单位和英雄上限 +%2，史诗单位价格 −%1%。",5},
     {Effect::Allowance,"资","每 10 秒获得 $%1。"},
     {Effect::Discount,"产","载具价格 −%1%。建造时间不变。"},
     {Effect::InfantryDiscount,"训","步兵价格 −%1%。建造时间不变。"},
-    {Effect::InfantryHealth,"兵","步兵最大血量增加 %1%。"},
-    {Effect::VehicleHealth,"甲","载具最大血量增加 %1%。"},
-    {Effect::AircraftHealth,"翼","战机最大血量增加 %1%。",3},
-    {Effect::ProductionTime,"建","兵营、战争工厂、机场与船坞建造时间缩短 %1%。",3},
-    {Effect::EliteConscription,"锐","步兵建造时间缩短 %1%，可晋升步兵出厂至少为老兵。",3},
-    {Effect::DefenseTime,"速","防御建筑、围墙和闸门建造时间缩短 %1%。"},
-    {Effect::Fortify,"防","防御建筑伤害增加 %1%，血量增加 %2%。"},
+    {Effect::InfantryHealth,"兵","步兵最大血量 +%1%。"},
+    {Effect::VehicleHealth,"甲","载具最大血量 +%1%。"},
+    {Effect::AircraftHealth,"翼","战机最大血量 +%1%。",3},
+    {Effect::ProductionTime,"建","兵营、战争工厂、机场与船坞建造时间 −%1%。",3},
+    {Effect::EliteConscription,"锐","步兵建造时间 −%1%，可晋升步兵出厂即为老兵级。",3},
+    {Effect::DefenseTime,"速","防御建筑、围墙和闸门建造时间 −%1%。"},
+    {Effect::Fortify,"防","防御建筑伤害 +%1%、血量 +%2%。"},
     {Effect::StructureHealth,"固","非防御建筑血量 +%1%，建造场除外。"},
     {Effect::RadarNetwork,"图","揭示全图，免疫雷达干扰和黑雾箱。"},
     {Effect::Intuition,"抽","获得 %1 次重抽。此后每手多一个选择。"},
     {Effect::Blitz,"闪","载具移速 +%1%，伤害 +%2%，血量 %3%。"},
     {Effect::Heavy,"重","载具血量 +%1%，移速 %2%。"},
     {Effect::CaptureMCV,"援","在己方基地附近获得一辆其他阵营的基地车。"},
-    {Effect::Bonds,"债","立即获得 $%1。%2 分钟后生产与建造的价格翻倍。"},
+    {Effect::Bonds,"债","立即获得 $%1。%2 分钟后生产与建造的价格翻倍，持续至本局结束。"},
     {Effect::ChosenOne,"选","另看一手炫彩。可返回原页，最终只选一张。"},
     {Effect::FateReforge,"铸","选一张已持有的普通卡，随机替换为另一张未持有的普通卡。",4},
     {Effect::CardRefine,"炼","选一张未持有的普通卡，直接加入手牌。",4},
     {Effect::HexSupply,"补","追加一次普通选牌，不占基础槽。",4},
-    {Effect::Master,"师","立即获得两张随机未持有的普通卡，不占基础槽。",4},
+    {Effect::Master,"师","立即获得两张随机未持有的普通卡（不受前置限制），不占基础槽。",4},
     {Effect::FateAscension,"升","弃一张稀有卡，随机获得一张炫彩卡（忽略前置，保留互斥与阵营限制）。",4},
     {Effect::AllIn,"赌","弃一张普通或稀有卡，随机获得两张同品质卡（忽略前置，保留互斥与阵营限制）。",4},
-    {Effect::LogisticsEngine,"运","采矿车移速 +%1，气垫运输艇移速 +%2%。",4},
+    {Effect::LogisticsEngine,"运","采矿车固定移速 +%1 点，气垫运输艇移速 +%2%。",4},
     {Effect::RapidDeploy,"疾","地面单位出厂后 %2 秒内移速 +%1%。",4},
-    {Effect::PowerSaving,"电","所有建筑耗电降低 %1%，发电量不变。",4},
+    {Effect::PowerSaving,"电","建筑耗电 −%1%（发电量不变）。",4},
     {Effect::Loot,"赏","消灭敌方单位获得其价格的 %1%，建筑为 %2%。",4},
     {Effect::Debt,"血","敌方消灭己方建筑时全军伤害 +%1%，持续 %2 秒，最多 %3 层。",4},
     {Effect::Mantis,"螳","载具死亡时，%2 格内每辆友方载具恢复死亡载具最大血量的 %1%。",4},
@@ -141,7 +141,7 @@ inline constexpr Binding bindings[] = {
     {Effect::StreakCost,"量","同一产线连续生产同型号单位，第 3 个起价格 −%1%。",4},
     {Effect::BatchProduction,"批","连续付费生产 3 辆同型号作战载具，下一辆同型建造时间 −%1%。",4},
     {Effect::CaptureImmunity,"锁","己方建筑永久免疫敌方工程师占领与间谍渗透。",6},
-    {Effect::SuperweaponGrant,"权","立即获得一次随机的支援型与攻击型超级武器使用权。",6},
+    {Effect::SuperweaponGrant,"权","立即随机获得一次支援型和一次攻击型超级武器的使用权（无需超武建筑）。",6},
     {Effect::CyborgUnlock,"械","解锁半机械特种兵的建造，仍需兵营。",6},
     {Effect::CrushImmunity,"稳","己方所有步兵和载具免疫所有碾压。",6},
     {Effect::CardCopy,"摹","复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不入手，不计入卡片上限。",6},
@@ -255,7 +255,11 @@ inline std::string describe(const Binding& b, const Params& p) {
             break;
         default: break;
         }
-        result.replace(at, token.size(), std::to_string(values[i]/divisor));
+        auto num=std::to_string(values[i]/divisor);
+        // Normalize negative sign to the card table's Unicode minus (U+2212).
+        for(size_t pos=num.find('-');pos!=std::string::npos;pos=num.find('-',pos+3))
+            num.replace(pos,1,"\xe2\x88\x92");
+        result.replace(at, token.size(), num);
     }
     if(b.effect==Effect::AceProduction && p.v1>0)
         result+="建造时间再降 "+std::to_string(p.v1/100)+"%。";

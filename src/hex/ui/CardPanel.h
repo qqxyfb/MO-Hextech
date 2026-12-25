@@ -95,11 +95,11 @@ inline Face cardFace(const Card& c) {
 inline Face tacticFace(const Id& id,Rarity tier) {
     const int t=std::clamp(int(tier),0,2);
     const std::string code=id.substr(0,3);
-    if(code=="B01") return {id,"坦克杀手","己方载具对载具的伤害增加 "+std::to_string(5*(t+1))+"%。","坦",tier};
-    if(code=="B02") return {id,"战地休整","脱战 30 秒后每 30 秒恢复 "+std::to_string(4*(t+1))+"% 最大生命，受击中断。","整",tier};
-    if(code=="B03") return {id,"步兵克星","己方步兵对步兵的伤害增加 "+std::to_string(5*(t+1))+"%。","步",tier};
-    if(code=="B04") return {id,"紧急包扎","己方步兵低于半血时立即恢复 "+std::to_string(10*(t+1))+"% 最大生命，每单位 120 秒一次。","包",tier};
-    if(code=="B05") return {id,"防御工程","防御建筑血量增加 "+std::to_string(10*(t+1))+"%。","防",tier};
+    if(code=="B01") return {id,"坦克杀手","己方载具对载具伤害 +"+std::to_string(5*(t+1))+"%。","坦",tier};
+    if(code=="B02") return {id,"战地休整","脱战 30 秒后每 30 秒恢复 "+std::to_string(4*(t+1))+"% 最大血量，受击中断。","整",tier};
+    if(code=="B03") return {id,"步兵克星","己方步兵对步兵伤害 +"+std::to_string(5*(t+1))+"%。","步",tier};
+    if(code=="B04") return {id,"紧急包扎","己方步兵低于半血时立即恢复 "+std::to_string(10*(t+1))+"% 最大血量，每单位 120 秒一次。","包",tier};
+    if(code=="B05") return {id,"防御工程","防御建筑血量 +"+std::to_string(10*(t+1))+"%。","防",tier};
     return {id,"补位战术","补位战术效果。","补",tier};
 }
 struct Picked {Face face; Frame when;};
