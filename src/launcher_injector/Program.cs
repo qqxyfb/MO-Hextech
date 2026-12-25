@@ -97,7 +97,19 @@ internal static class Program
                 WorkingDirectory = gameRoot,
                 UseShellExecute = false,
             };
-            Process shell = Process.Start(psi);
+            Process shell = null;
+            try
+            {
+                shell = Process.Start(psi);
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 740)
+                    Console.WriteLine("ERROR: Windows compatibility settings (AppCompat RUNASADMIN) require administrator rights to start MentalOmegaClient.exe. Right-click MO-Hextech-Play.cmd and choose 'Run as administrator'.");
+                else
+                    Console.WriteLine("ERROR starting MentalOmegaClient.exe: " + ex.Message);
+                return 6;
+            }
             targetPid = WaitForClientDx(shell != null ? shell.Id : 0, gameRoot, 30000);
             if (targetPid == 0)
             {

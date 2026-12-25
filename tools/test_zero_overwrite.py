@@ -151,8 +151,9 @@ def assert_valid_29_zip(bundle, ini_hash):
         # Zero new DLLs in game root: original Syringe.exe FindDLLs("*.dll") must not auto-load Hextech.
         root_dlls = [n for n in names if "/" not in n and n.lower().endswith(".dll")]
         assert root_dlls == [], f"zip must not place any .dll in game root: {root_dlls}"
-        assert "MO-Hextech/Runtime/HEXCore.dll" in names
-        assert "MO-Hextech/Runtime/MOExperience.dll" in names
+        assert "HEXCore.syx" in names
+        assert "MOExperience.syx" in names
+        assert not any(n.startswith("MO-Hextech/Runtime/") for n in names)
         for expected_name in bm.expected_package_paths():
             assert expected_name in names, f"missing {expected_name}"
     return ini_hash

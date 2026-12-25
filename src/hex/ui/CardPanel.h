@@ -86,21 +86,34 @@ inline Layout scoreboard(Rect v,int seats) {
     l.pitch=(w-l.labelWidth-12)/l.columns;
     return l;
 }
-struct Face {Id id; std::string title,summary,icon; Rarity rarity;};
+enum class CardTheme { Universal=0, Allied=1, Soviet=2, Epsilon=3, Foehn=4 };
+inline CardTheme cardThemeOf(const std::string& pool) {
+    if(pool=="Faction:Allied" || pool=="SubFaction:USA" || pool=="SubFaction:EU" || pool=="SubFaction:Pacific")
+        return CardTheme::Allied;
+    if(pool=="Faction:Soviet" || pool=="SubFaction:USSR" || pool=="SubFaction:Latin" || pool=="SubFaction:Chinese")
+        return CardTheme::Soviet;
+    if(pool=="Faction:Epsilon" || pool=="SubFaction:PsiCorps" || pool=="SubFaction:ScorpionCell" ||
+       pool=="SubFaction:Headquaters" || pool=="SubFaction:Headquarters")
+        return CardTheme::Epsilon;
+    if(pool=="Faction:Foehn" || pool=="SubFaction:Guild1" || pool=="SubFaction:Guild2" || pool=="SubFaction:Guild3")
+        return CardTheme::Foehn;
+    return CardTheme::Universal;
+}
+struct Face {Id id; std::string title,summary,icon; Rarity rarity; CardTheme theme=CardTheme::Universal;};
 inline Face cardFace(const Card& c) {
     const auto* b=runtime::binding(c.effect);
     if(!b) throw std::logic_error("Unbound offer");
-    return {c.id,c.name,c.summary.empty()?runtime::describe(*b,c.base):c.summary,b->icon,c.rarity};
+    return {c.id,c.name,c.summary.empty()?runtime::describe(*b,c.base):c.summary,b->icon,c.rarity,cardThemeOf(c.pool)};
 }
 inline Face tacticFace(const Id& id,Rarity tier) {
     const int t=std::clamp(int(tier),0,2);
     const std::string code=id.substr(0,3);
-    if(code=="B01") return {id,"坦克杀手","己方载具对载具伤害 +"+std::to_string(5*(t+1))+"%。","坦",tier};
-    if(code=="B02") return {id,"战地休整","脱战 30 秒后每 30 秒恢复 "+std::to_string(4*(t+1))+"% 最大血量，受击中断。","整",tier};
-    if(code=="B03") return {id,"步兵克星","己方步兵对步兵伤害 +"+std::to_string(5*(t+1))+"%。","步",tier};
-    if(code=="B04") return {id,"紧急包扎","己方步兵低于半血时立即恢复 "+std::to_string(10*(t+1))+"% 最大血量，每单位 120 秒一次。","包",tier};
-    if(code=="B05") return {id,"防御工程","防御建筑血量 +"+std::to_string(10*(t+1))+"%。","防",tier};
-    return {id,"补位战术","补位战术效果。","补",tier};
+    if(code=="B01") return {id,"坦克杀手","己方载具对载具伤害 +"+std::to_string(5*(t+1))+"%。","坦",tier,CardTheme::Universal};
+    if(code=="B02") return {id,"战地休整","脱战 30 秒后每 30 秒恢复 "+std::to_string(4*(t+1))+"% 最大血量，受击中断。","整",tier,CardTheme::Universal};
+    if(code=="B03") return {id,"步兵克星","己方步兵对步兵伤害 +"+std::to_string(5*(t+1))+"%。","步",tier,CardTheme::Universal};
+    if(code=="B04") return {id,"紧急包扎","己方步兵低于半血时立即恢复 "+std::to_string(10*(t+1))+"% 最大血量，每单位 120 秒一次。","包",tier,CardTheme::Universal};
+    if(code=="B05") return {id,"防御工程","防御建筑血量 +"+std::to_string(10*(t+1))+"%。","防",tier,CardTheme::Universal};
+    return {id,"补位战术","补位战术效果。","补",tier,CardTheme::Universal};
 }
 struct Picked {Face face; Frame when;};
 // A public projection of committed cards only. Never expose another seat's hand or finances.

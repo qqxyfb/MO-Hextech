@@ -22,7 +22,6 @@ public static class Runner
         return l.Children.FirstOrDefault(x => x.Name == name);
     }
 
-    static XNATrackbar Track(object lobby, string name) { return (XNATrackbar)Child(lobby, name); }
     static GameLobbyDropDown Drop(object lobby, string name) { return (GameLobbyDropDown)Child(lobby, name); }
     static GameLobbyCheckBox Chk(object lobby, string name) { return (GameLobbyCheckBox)Child(lobby, name); }
 
@@ -56,7 +55,7 @@ public static class Runner
         byte[] defsBefore = File.ReadAllBytes(defsPath);
 
         string skSetPath = Path.Combine(root, "Client", "SkirmishSettings.ini");
-        File.WriteAllText(skSetPath, "[Settings]\r\nMap=old\r\n[GameOptions]\r\nchkShortGame=True\r\nHexBuyRounds=3\r\ncmbHexExtraTimeProxy=7\r\nHexTestMode=True\r\n");
+        File.WriteAllText(skSetPath, "[Settings]\r\nMap=old\r\n[GameOptions]\r\nchkShortGame=True\r\nHexBuyRounds=3\r\ncmbHexExtraTimeProxy=7\r\ncmbHexRerollProxy=9\r\nHexTestMode=True\r\n");
 
         var sharedIni = new IniFile(Path.Combine(root, "GameOptions.ini"));
 
@@ -80,22 +79,24 @@ public static class Runner
         sk.SwitchOn();
 
         Check(sk.DropDowns.Count == 1 && sk.CheckBoxes.Count == 1, "bridge controls do NOT enter native DropDowns/CheckBoxes lists");
-        Check(Track(sk, "trbHexExtraTime").Value == 7 && Track(sk, "trbHexRerolls").Value == 2, "skirmish restores saved slider positions from SkirmishSettings.ini");
+        var exDrop = Drop(sk, "HexExtraTimeCards");
+        var rrDrop = Drop(sk, "HexRerollCount");
+        Check(exDrop.Items.Count == 4 && exDrop.Items[0].Text == "0" && exDrop.Items[1].Text == "3" && exDrop.Items[2].Text == "6" && exDrop.Items[3].Text == "9" &&
+              rrDrop.Items.Count == 6 && rrDrop.Items[0].Text == "0" && rrDrop.Items[5].Text == "10",
+              "choice dropdowns contain exact option lists 0,3,6,9 and 0,2,4,6,8,10");
+        Check(exDrop.SelectedIndex == 2 && rrDrop.SelectedIndex == 4, "legacy slider saved values migrate to nearest dropdown options (7->6, 9->8)");
         Check(Drop(sk, "HexBuyRounds").SelectedIndex == 3 && Chk(sk, "HexTestMode").Checked, "skirmish restores saved buy dropdown and test checkbox");
-        Check(Track(sk, "trbHexExtraTime").ButtonTexture != null &&
-              object.ReferenceEquals(Track(sk, "trbHexExtraTime").ButtonTexture, Rampastring.XNAUI.AssetLoader.LastCreated) &&
-              Rampastring.XNAUI.AssetLoader.LastCreateWidth == 10 && Rampastring.XNAUI.AssetLoader.LastCreateHeight == 22,
-              "slider thumb uses corrected CreateTexture(Color, int, int) to generate 10x22 thumb");
+        Check(Child(sk, "trbHexExtraTime") == null && Child(sk, "lblHexExtraTimeValue") == null, "no trackbar or value label widgets created");
 
-        Track(sk, "trbHexExtraTime").Value = 5;
-        Track(sk, "trbHexRerolls").Value = 8;
+        Drop(sk, "HexExtraTimeCards").SimulateUserSelect(3);
+        Drop(sk, "HexRerollCount").SimulateUserSelect(5);
         Drop(sk, "HexBuyRounds").SimulateUserSelect(2);
         Chk(sk, "HexTestMode").SimulateUserToggle();
         sk.WriteSpawnIni();
 
         var spawnIni = new IniFile(sk.SpawnPath);
-        Check(spawnIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "5" &&
-              spawnIni.GetStringValue("Settings", "HexRerollCount", "") == "8" &&
+        Check(spawnIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "9" &&
+              spawnIni.GetStringValue("Settings", "HexRerollCount", "") == "10" &&
               spawnIni.GetStringValue("Settings", "HexBuyRounds", "") == "2" &&
               spawnIni.GetStringValue("Settings", "HexTestMode", "") == "0", "skirmish WriteSpawnIni writes all four Hex* keys in [Settings]");
         Check(spawnIni.GetStringValue("Settings", "Scenario", "") == "spawnmap.ini" &&
@@ -106,22 +107,42 @@ public static class Runner
         Check(savedIni.GetStringValue("Settings", "Map", "") == "abc123" &&
               savedIni.GetStringValue("GameOptions", "cmbCredits", "") != "" &&
               savedIni.GetStringValue("GameOptions", "chkShortGame", "") == "True", "SaveSettings preserves native skirmish settings keys");
-        Check(savedIni.GetStringValue("GameOptions", "cmbHexExtraTimeProxy", "") == "5" &&
-              savedIni.GetStringValue("GameOptions", "cmbHexRerollProxy", "") == "8" &&
+        Check(savedIni.GetStringValue("GameOptions", "HexExtraTimeCards", "") == "9" &&
+              savedIni.GetStringValue("GameOptions", "HexRerollCount", "") == "10" &&
               savedIni.GetStringValue("GameOptions", "HexBuyRounds", "") == "2" &&
               savedIni.GetStringValue("GameOptions", "HexTestMode", "") == "False", "SaveSettings persists bridge controls under expected keys");
 
         var sk2 = new SkirmishLobby(wm, sharedIni) { SpawnPath = Path.Combine(root, "spawn_sk2.ini"), SkirmishSettingsPath = skSetPath };
         sk2.SwitchOn();
-        Check(Track(sk2, "trbHexExtraTime").Value == 5 && Track(sk2, "trbHexRerolls").Value == 8 &&
+        Check(Drop(sk2, "HexExtraTimeCards").SelectedIndex == 3 && Drop(sk2, "HexRerollCount").SelectedIndex == 5 &&
               Drop(sk2, "HexBuyRounds").SelectedIndex == 2 && !Chk(sk2, "HexTestMode").Checked, "fresh SkirmishLobby restores bridge values round-trip");
 
         Check(File.ReadAllBytes(defsPath).SequenceEqual(defsBefore), "ClientDefinitions.ini on disk never modified");
         var cfgIniField = typeof(ClientCore.ClientConfiguration).GetField("clientDefinitionsIni", BindingFlags.NonPublic | BindingFlags.Instance);
         var memIni = (IniFile)cfgIniField.GetValue(ClientCore.ClientConfiguration.Instance);
         Check(memIni.GetStringValue("Settings", "GameLauncherExecutableName", "") == "SyringeEx.exe" &&
-              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=MO-Hextech\\Runtime\\HEXCore.dll") &&
-              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=MO-Hextech\\Runtime\\MOExperience.dll"), "in-memory launcher config redirected to SyringeEx with -i= Runtime DLLs");
+              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=HEXCore.syx") &&
+              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=MOExperience.syx") &&
+              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=Ares.dll") &&
+              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=cncnet5.dll") &&
+              memIni.GetStringValue("Settings", "ExtraCommandLineParams", "").Contains("-i=cncnet5mo.dll"), "in-memory launcher config redirects to SyringeEx with Ares/cncnet and root .syx plugins");
+
+        ClientCore.ClientConfiguration.Instance.RefreshSettings();
+        string afterReloadExtra = ClientCore.ClientConfiguration.Instance.ExtraExeCommandLineParameters;
+        Check(ClientCore.ClientConfiguration.Instance.GameLauncherExecutableName == "SyringeEx.exe" &&
+              afterReloadExtra.Contains("-i=HEXCore.syx") &&
+              afterReloadExtra.Contains("-i=MOExperience.syx") &&
+              afterReloadExtra.Contains("-i=Ares.dll") &&
+              afterReloadExtra.Contains("--args="),
+              "after RefreshSettings reload from disk, launch property getters still supply -i= args");
+
+        cfgIniField.SetValue(ClientCore.ClientConfiguration.Instance, new IniFile(defsPath));
+        new ClientGUI.GameProcessLogic().StartGameProcess();
+        Check(ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("-i=HEXCore.syx") &&
+              ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("-i=MOExperience.syx") &&
+              ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("-i=Ares.dll") &&
+              ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("--args="),
+              "StartGameProcess prefix writes -i= into even a directly replaced INI field before launch args are built");
 
         var h = new CnCNetGameLobby(wm, sharedIni, true) { SpawnPath = Path.Combine(root, "spawn_cnc_host.ini") };
         h.SwitchOn();
@@ -129,8 +150,8 @@ public static class Runner
         c.SwitchOn();
         Check(h.DropDowns.Count == 0 && c.DropDowns.Count == 0, "CnCNet native DropDowns counts unchanged by bridge");
 
-        Track(h, "trbMpHexExtraTime").Value = 9;
-        Track(h, "trbMpHexRerolls").Value = 10;
+        Drop(h, "mpHexExtraTimeCards").SimulateUserSelect(3);
+        Drop(h, "mpHexRerollCount").SimulateUserSelect(5);
         Drop(h, "mpHexBuyRounds").SimulateUserSelect(4);
         Chk(h, "mpHexTestMode").SimulateUserToggle();
 
@@ -141,15 +162,16 @@ public static class Runner
         string lastHx = hxCtors.Last().Message;
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = lastHx });
         Check(c.NativeCtcpHandledCount == 0, "bridge HXOPT1 CTCP intercepted before native CTCP handlers");
-        Check(Track(c, "trbMpHexExtraTime").Value == 9 && Track(c, "trbMpHexRerolls").Value == 10 &&
+        Check(Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(c, "mpHexRerollCount").SelectedIndex == 5 &&
               Drop(c, "mpHexBuyRounds").SelectedIndex == 4 && Chk(c, "mpHexTestMode").Checked, "CnCNet non-host UI synced from HXOPT1");
-        Check(!Track(c, "trbMpHexExtraTime").InputEnabled && !Drop(c, "mpHexBuyRounds").AllowDropDown &&
+        Check(!Drop(c, "mpHexExtraTimeCards").InputEnabled && !Drop(c, "mpHexExtraTimeCards").AllowDropDown &&
+              !Drop(c, "mpHexBuyRounds").AllowDropDown &&
               !Drop(c, "mpHexBuyRounds").InputEnabled && !Chk(c, "mpHexTestMode").AllowChanges, "CnCNet non-host bridge controls locked");
 
-        Track(c, "trbMpHexExtraTime").Value = 1;
-        Check(Track(c, "trbMpHexExtraTime").Value == 9, "locked non-host trackbar reverts attempted drag to synced proxy value");
+        Drop(c, "mpHexExtraTimeCards").SimulateUserSelect(1);
+        Check(Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3, "locked non-host dropdown ignores selection attempts");
         c.Refresh(false);
-        Check(!Track(c, "trbMpHexExtraTime").InputEnabled && Track(c, "trbMpHexExtraTime").Value == 9, "Refresh keeps non-host bridge controls locked and synced");
+        Check(!Drop(c, "mpHexExtraTimeCards").InputEnabled && Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3, "Refresh keeps non-host bridge controls locked and synced");
 
         h.WriteSpawnIni();
         c.WriteSpawnIni();
@@ -166,7 +188,7 @@ public static class Runner
         Check(c.NativeCtcpHandledCount == 1, "native non-HXOPT1 CTCP messages pass through to native handlers");
 
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "OtherPlayer", Message = "HXOPT1 0;0;0;0" });
-        Check(Track(c, "trbMpHexExtraTime").Value == 9 && c.NativeCtcpHandledCount == 1, "HXOPT1 from non-host sender ignored");
+        Check(Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3 && c.NativeCtcpHandledCount == 1, "HXOPT1 from non-host sender ignored");
 
         var vanillaMixClient = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_mix.ini") };
         vanillaMixClient.SwitchOn();
@@ -182,8 +204,8 @@ public static class Runner
         var lc = new LANGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_lan_client.ini") };
         lc.SwitchOn();
 
-        Track(lh, "trbMpHexExtraTime").Value = 6;
-        Track(lh, "trbMpHexRerolls").Value = 4;
+        Drop(lh, "mpHexExtraTimeCards").SimulateUserSelect(2);
+        Drop(lh, "mpHexRerollCount").SimulateUserSelect(2);
         Drop(lh, "mpHexBuyRounds").SimulateUserSelect(3);
         Chk(lh, "mpHexTestMode").SimulateUserToggle();
         var lanHx = lh.BroadcastedMessages.Where(m => m.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
@@ -197,6 +219,7 @@ public static class Runner
         Check(lcIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "6" &&
               lcIni.GetStringValue("Settings", "HexExtraTimeCards", "") == lhIni.GetStringValue("Settings", "HexExtraTimeCards", "") &&
               lcIni.GetStringValue("Settings", "HexBuyRounds", "") == lhIni.GetStringValue("Settings", "HexBuyRounds", "") &&
+              lcIni.GetStringValue("Settings", "HexRerollCount", "") == "4" &&
               lcIni.GetStringValue("Settings", "HexRerollCount", "") == lhIni.GetStringValue("Settings", "HexRerollCount", "") &&
               lcIni.GetStringValue("Settings", "HexTestMode", "") == lhIni.GetStringValue("Settings", "HexTestMode", ""), "host and non-host LAN spawn.ini four params identical");
         InvokePrivate(lc, "HandleMessageFromServer", "OPTS 1");

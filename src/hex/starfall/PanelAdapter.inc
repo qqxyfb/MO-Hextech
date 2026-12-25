@@ -565,7 +565,7 @@ void drawPanel() {
         const bool hover=r.contains(pointer.X,pointer.Y);
         if(hover) hoverCard=i;
         paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),summary(c).c_str(),
-                  int(c.rarity),i==gPanel.selected,hover);
+                  int(c.rarity),int(c.theme),i==gPanel.selected,hover);
     }
     button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0,cyan);
     if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
@@ -604,7 +604,7 @@ void drawPanel() {
         const auto& r=l.cards[hoverCard];
         const auto& c=gView.cards[hoverCard];
         if(detailTitle!=c.title) {detailTitle=c.title;detailPage=0;}
-        paintCardDetail(r.x,r.y,r.w,r.h,c.title.c_str(),summary(c).c_str(),int(c.rarity),detailPage);
+        paintCardDetail(r.x,r.y,r.w,r.h,c.title.c_str(),summary(c).c_str(),int(c.rarity),int(c.theme),detailPage);
     } else {detailTitle.clear();detailPage=0;}
 }
 

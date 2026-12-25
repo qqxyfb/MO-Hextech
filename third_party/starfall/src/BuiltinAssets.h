@@ -19,7 +19,22 @@ inline constexpr Asset assets[] = {
     {401, "examples/ActSp/AreaAttack.shp"}, {402, "examples/ActSp/AutoBoard.shp"},
     {403, "assets/placement/sfexcl.shp"},
     {501, "assets/status/sfbar.png"}, {502, "assets/status/sfbarfill.png"},
-    {503, "assets/status/sflevel.png"}
+    {503, "assets/status/sflevel.png"},
+    {601, "assets/hexcards/hxframe_universal_common.png"},
+    {602, "assets/hexcards/hxframe_universal_rare.png"},
+    {603, "assets/hexcards/hxframe_universal_prismatic.png"},
+    {604, "assets/hexcards/hxframe_allied_common.png"},
+    {605, "assets/hexcards/hxframe_allied_rare.png"},
+    {606, "assets/hexcards/hxframe_allied_prismatic.png"},
+    {607, "assets/hexcards/hxframe_soviet_common.png"},
+    {608, "assets/hexcards/hxframe_soviet_rare.png"},
+    {609, "assets/hexcards/hxframe_soviet_prismatic.png"},
+    {610, "assets/hexcards/hxframe_epsilon_common.png"},
+    {611, "assets/hexcards/hxframe_epsilon_rare.png"},
+    {612, "assets/hexcards/hxframe_epsilon_prismatic.png"},
+    {613, "assets/hexcards/hxframe_foehn_common.png"},
+    {614, "assets/hexcards/hxframe_foehn_rare.png"},
+    {615, "assets/hexcards/hxframe_foehn_prismatic.png"}
 };
 
 // YR MIX uses CRC32 of the uppercase basename with Westwood's partial-word padding.

@@ -1,6 +1,7 @@
-// Included by ResearchUI.cpp so that card skins and text use the same assets
-// and metrics as the stock research overlay, without touching research state.
-void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint) {
+// Included by ResearchUI.cpp; draws the faction card frames and crisp icon glyphs on the composite surface.
+#include "MountedAsset.h"
+#include <fstream>
+void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint,bool clean) {
     struct Icon {const char* key; const char* pixels;};
     static constexpr Icon atlas[]={
 #include "hex/starfall/IconData.inc"
@@ -12,6 +13,8 @@ void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint) {
        surface->GetBytesPerPixel()!=2) return;
     const int palette[]={0,color(17,43,65),color(49,97,122),tint,color(240,251,255),
                          color(255,200,104),color(240,113,66),color(97,236,175)};
+    const int cleanPalette[]={0,0,0,tint,color(240,248,255),
+                              color(255,210,120),color(232,140,250),color(120,240,205)};
     auto* data=static_cast<BYTE*>(surface->Lock(x,y));
     if(!data) return;
     const int pitch=surface->GetPitch();
@@ -19,7 +22,9 @@ void HexRuntime::paintIcon(int x,int y,int size,const char* key,int tint) {
         auto* out=reinterpret_cast<WORD*>(data+row*pitch);
         for(int col=0;col<size;++col) {
             const int index=pixels[((row*32+16)/size)*32+(col*32+16)/size]-'0';
-            if(index) out[col]=WORD(palette[index]);
+            if(clean) {
+                if(index>=3) out[col]=WORD(cleanPalette[index]);
+            } else if(index) out[col]=WORD(palette[index]);
         }
     }
     surface->Unlock();
@@ -60,7 +65,8 @@ static const std::vector<std::wstring>& cardWrap(const std::wstring& text,int si
         std::wstring line;
         for(size_t i=pos;i<end;) {
             std::wstring next=line;next.push_back(text[i]);
-            if(!line.empty() && ResearchText::maskFor(next.c_str(),size).w>limit) {
+            const bool closingPunct=std::wstring_view(L"，。！？、；：）」】》”’").find(text[i])!=std::wstring_view::npos;
+            if(!line.empty() && !closingPunct && ResearchText::maskFor(next.c_str(),size).w>limit) {
                 lines.push_back(line);line.clear();continue;
             }
             line.swap(next);++i;
@@ -77,9 +83,9 @@ static const std::vector<std::wstring>& cardWrap(const std::wstring& text,int si
 // Shrink the body until the full description fits. Only when even the
 // smallest readable size overflows do we clip and let the hover detail window
 // show the rest.
-static std::vector<std::wstring> cardBody(const std::wstring& text,int width,int available,
+static std::vector<std::wstring> cardBody(const std::wstring& text,int maxWidth,int available,
                                           int& bodySize,int& lineHeight) {
-    const int maxWidth=std::max(24,width-20);
+    maxWidth=std::max(24,maxWidth);
     for(bodySize=15;bodySize>=11;--bodySize) {
         lineHeight=bodySize+4;
         const int maxLines=std::max(1,available/lineHeight);
@@ -96,60 +102,167 @@ static std::vector<std::wstring> cardBody(const std::wstring& text,int width,int
     }
     bodySize=11;lineHeight=15;return {text};
 }
-void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* title,
-                           const char* text,int tier,bool selected,bool hover) {
-    auto* surface=DSurface::Composite;
-    RectangleStruct rect{x,y,w,h};
-    drawCardSkin(rect,surface);
-    const int accent=tier==2?color(253,194,113):tier==1?color(91,209,255):color(200,219,238);
-    auto strip=[&](int px,int py,int width,int height,int tint) {
-        RectangleStruct line{px,py,width,height};surface->FillRect(&line,tint);
-    };
-    const int phase=int((GetTickCount64()/18+x)%144);
-    const int pulse=std::abs(72-phase);
-    const int light=selected?color(90,175+pulse,160+pulse):hover?color(176+pulse,192+pulse/2,240):accent;
-    const int edge=selected?color(88,254,191):hover?color(252,250,220):accent;
-    surface->DrawRect(&rect,edge);
-    for(int side:{0,1}) {
-        strip(x+(side?w-6:4),y+12,2,28,light);
-        strip(x+(side?w-38:10),y+h-7,28,2,light);
+// Decoded built-in frame PNGs (15 entries) and scaled RGB565/alpha buffers keyed by (resource, w, h).
+static std::shared_ptr<const PngImage> hexFrameImage(int resource) {
+    static std::map<int,std::shared_ptr<const PngImage>> cache;
+    if(auto it=cache.find(resource);it!=cache.end() && it->second && !it->second->pixels.empty()) return it->second;
+    // GDI+ must be started explicitly: Starfall's lazy GdiplusStartup lives in loadPng(), which we bypass.
+    static ULONG_PTR gdiplusToken=[] {
+        ULONG_PTR token=0;
+        Gdiplus::GdiplusStartupInput input;
+        Gdiplus::GdiplusStartup(&token,&input,nullptr);
+        return token;
+    }();
+    (void)gdiplusToken;
+    PngImage img{};
+    const auto bytes=Resources::builtinBytes(resource,128*1024*1024);
+    if(bytes.empty() || !decodePngMemory(bytes.data(),bytes.size(),img) || img.pixels.empty()) {
+        static std::set<int> reported;
+        if(reported.insert(resource).second) {
+            std::ofstream out("HEXCore.log",std::ios::app);
+            out<<"HEXCore: card frame PNG unavailable id="<<resource<<" mix_bytes="<<bytes.size()<<" decoded="<<img.pixels.size()<<"\n";
+        }
+        return {};
     }
-    if(selected || hover || tier==2)
-        strip(x+10+(w-46)*phase/144,y+5,26,2,light);
-    if(selected || hover) {
-        RectangleStruct inset{x+3,y+3,w-6,h-6};
-        surface->DrawRect(&inset,edge);
-    }
-    const auto rarity=tier==2?Research::Rarity::Epic:tier==1?Research::Rarity::Rare:Research::Rarity::Common;
-    const int size=std::min(88,h/4);
-    RectangleStruct badge{x+(w-size)/2,y+h/4-size/2,size,size};
-    drawSkin(Slot::ResearchIcon,badge,0,rarity);
-    const int emblem=size*4/5;
-    paintIcon(badge.X+(size-emblem)/2,badge.Y+(size-emblem)/2,emblem,icon,
-              tier==0?color(88,205,238):accent);
-    const int titleY=y+h*43/100;
-    const int wing=std::max(4,(w-104)/2);
-    strip(x+14,titleY+33,wing,1,accent);
-    strip(x+w-14-wing,titleY+33,wing,1,accent);
-    centered(ConfigText::displayText(title),rect,titleY,color(252,251,241),w<162?16:20,surface);
-    centered(tier==2?L"★  炫彩":tier==1?L"◆  稀有":L"●  普通",
-             rect,y+h*43/100+26,accent,14,surface);
-    const int bodyY=titleY+45;
-    const int bottom=y+h-(selected?40:22);
-    int bodySize=15,lineHeight=19;
-    const auto lines=cardBody(ConfigText::displayText(text),w,std::max(16,bottom-bodyY),bodySize,lineHeight);
-    for(size_t line=0;line<lines.size();++line) {
-        const int ly=bodyY+int(line)*lineHeight;
-        if(ly+bodySize>y+h-4) break;
-        centered(lines[line],rect,ly,color(205,224,233),bodySize,surface);
-    }
-    if(selected) centered(L"已选中",rect,y+h-33,edge,14,surface);
+    auto sp=std::make_shared<PngImage>(std::move(img));
+    cache[resource]=sp;
+    return sp;
 }
-void HexRuntime::paintCardDetail(int x,int y,int w,int h,const char* title,const char* text,int tier,int& page) {
+struct HexFrameScaled {
+    const PngImage* source=nullptr;
+    std::vector<WORD> pixels;
+    std::vector<BYTE> alpha;
+};
+static bool drawHexCardFrame(DSurface* surface,RectangleStruct rect,int theme,int tier) {
+    if(!surface || rect.Width<=0 || rect.Height<=0 || surface->GetBytesPerPixel()!=2 ||
+       static_cast<size_t>(rect.Width)*rect.Height>1024*1024) return false;
+    theme=std::clamp(theme,0,4);
+    tier=std::clamp(tier,0,2);
+    const int resource=601+theme*3+tier;
+    auto art=hexFrameImage(resource);
+    if(!art || art->pixels.empty()) return false;
+    const auto key=(static_cast<long long>(resource)<<32) |
+                   (static_cast<long long>(static_cast<unsigned int>(rect.Width))<<16) |
+                   static_cast<unsigned int>(rect.Height);
+    static std::map<long long,HexFrameScaled> cache;
+    auto it=cache.find(key);
+    if(it==cache.end()) {
+        if(cache.size()>=96) cache.clear();
+        it=cache.emplace(key,HexFrameScaled{}).first;
+    }
+    auto& entry=it->second;
+    const int width=rect.Width,height=rect.Height;
+    if(entry.source!=art.get()) {
+        entry.pixels.resize(static_cast<size_t>(width)*height);
+        entry.alpha.resize(entry.pixels.size());
+        for(int py=0;py<height;++py) for(int px=0;px<width;++px) {
+            auto p=&art->pixels[4*((py*art->height/height)*art->width+px*art->width/width)];
+            entry.pixels[py*width+px]=static_cast<WORD>(color(p[2],p[1],p[0]));
+            entry.alpha[py*width+px]=p[3];
+        }
+        entry.source=art.get();
+    }
+    const int left=std::max(0,rect.X),top=std::max(0,rect.Y);
+    const int right=std::min(surface->GetWidth(),rect.X+width),bottom=std::min(surface->GetHeight(),rect.Y+height);
+    if(left>=right || top>=bottom) return true;
+    auto* base=static_cast<BYTE*>(surface->Lock(left,top));
+    if(!base) return false;
+    const int pitch=surface->GetPitch();
+    const int shifts[]={Drawing::RedShiftLeft,Drawing::GreenShiftLeft,Drawing::BlueShiftLeft};
+    const int masks[]={255>>Drawing::RedShiftRight,255>>Drawing::GreenShiftRight,255>>Drawing::BlueShiftRight};
+    for(int py=top;py<bottom;++py) {
+        auto* row=reinterpret_cast<WORD*>(base+(py-top)*pitch);
+        for(int px=left;px<right;++px) {
+            const size_t index=static_cast<size_t>(py-rect.Y)*width+px-rect.X;
+            const int a=entry.alpha[index];
+            if(!a) continue;
+            if(a==255) {row[px-left]=entry.pixels[index];continue;}
+            int result=0;
+            for(int k=0;k<3;++k) {
+                const int fg=(entry.pixels[index]>>shifts[k])&masks[k],bg=(row[px-left]>>shifts[k])&masks[k];
+                result|=((fg*a+bg*(255-a)+127)/255)<<shifts[k];
+            }
+            row[px-left]=static_cast<WORD>(result);
+        }
+    }
+    surface->Unlock();
+    return true;
+}
+static void drawHexCardPolyline(DSurface* surface,const RectangleStruct& r,const int (&offsets)[16],int ink) {
+    Point2D pts[8];
+    for(int i=0;i<8;++i) {
+        pts[i].X=r.X+offsets[i*2]*r.Width/360;
+        pts[i].Y=r.Y+offsets[i*2+1]*r.Height/540;
+    }
+    for(int i=0;i<8;++i) surface->DrawLine(&pts[i],&pts[(i+1)%8],ink);
+}
+static constexpr int hexFrameInnerPoly[16]={36,32,312,32,332,52,332,496,320,508,38,508,28,498,28,40};
+static constexpr int hexFrameInnerPolyInset[16]={40,38,310,38,326,54,326,492,316,502,42,502,34,494,34,44};
+static int hexThemePrimary(int theme) {
+    switch(theme) {
+        case 1: return color(64,162,245);
+        case 2: return color(232,68,58);
+        case 3: return color(180,86,248);
+        case 4: return color(42,214,170);
+        default: return color(226,172,78);
+    }
+}
+static int hexThemeAccent(int theme) {
+    switch(theme) {
+        case 1: return color(126,210,255);
+        case 2: return color(255,130,96);
+        case 3: return color(228,140,255);
+        case 4: return color(128,248,210);
+        default: return color(255,210,118);
+    }
+}
+void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* title,
+                           const char* text,int tier,int theme,bool selected,bool hover) {
+    auto* surface=DSurface::Composite;
+    if(!surface || w<=0 || h<=0) return;
+    tier=std::clamp(tier,0,2);
+    theme=std::clamp(theme,0,4);
+    RectangleStruct rect{x,y,w,h};
+    if(!drawHexCardFrame(surface,rect,theme,tier)) {
+        surface->FillRect(&rect,color(16,21,30));
+        surface->DrawRect(&rect,hexThemePrimary(theme));
+    }
+    const int hi=hexThemeAccent(theme);
+    const int iconSize=std::max(18,int(w*(tier==0?0.20:tier==1?0.225:0.25)));
+    paintIcon(x+w*180/360-iconSize/2,y+h*129/540-iconSize/2,iconSize,icon,hi,true);
+
+    const auto titleText=ConfigText::displayText(title);
+    const RectangleStruct titleBounds{x+w*28/360,y,w*304/360,h};
+    int titleSize=w>=190?20:18;
+    while(titleSize>12 && ResearchText::maskFor(titleText.c_str(),titleSize).w>titleBounds.Width-10) --titleSize;
+    centered(titleText,titleBounds,y+h*258/540,color(242,246,252),titleSize,surface);
+
+    const int bodyPanelY=y+h*306/540,bodyPanelH=h*156/540;
+    const int bodyMaxW=std::max(40,int(w*246/360));
+    int bodySize=15,lineHeight=19;
+    const auto lines=cardBody(ConfigText::displayText(text),bodyMaxW,std::max(16,bodyPanelH-22),bodySize,lineHeight);
+    const int blockH=std::max(1,int(lines.size())*lineHeight-4);
+    const int startY=bodyPanelY+std::max(6,(bodyPanelH-blockH)/2);
+    const RectangleStruct bodyBounds{x+w*36/360,y,w*288/360,h};
+    for(size_t line=0;line<lines.size();++line) {
+        const int ly=startY+int(line)*lineHeight;
+        if(ly+bodySize>bodyPanelY+bodyPanelH-6) break;
+        centered(lines[line],bodyBounds,ly,color(212,224,238),bodySize,surface);
+    }
+
+    if(selected || hover) {
+        drawHexCardPolyline(surface,rect,hexFrameInnerPoly,selected?color(238,248,255):hi);
+        if(selected) drawHexCardPolyline(surface,rect,hexFrameInnerPolyInset,hi);
+    }
+    if(selected)
+        centered(L"已选中",RectangleStruct{x+w*60/360,y,w*240/360,h},y+h*34/540,hi,11,surface);
+}
+void HexRuntime::paintCardDetail(int x,int y,int w,int h,const char* title,const char* text,int tier,int theme,int& page) {
     auto* surface=DSurface::Composite;
     if(!surface || !text) return;
+    theme=std::clamp(theme,0,4);
     const auto& view=DSurface::ViewBounds;
-    const auto accent=tier==2?color(253,194,113):tier==1?color(91,209,255):color(200,219,238);
+    const auto accent=hexThemeAccent(theme);
     const auto wideTitle=ConfigText::displayText(title);
     const auto wideText=ConfigText::displayText(text);
     const int boxW=std::min(std::max(120,view.Width-16),std::clamp(w+130,330,460));
@@ -167,18 +280,18 @@ void HexRuntime::paintCardDetail(int x,int y,int w,int h,const char* title,const
     if(by<view.Y+6) by=y+h+8;
     if(by+boxH>view.Y+view.Height-6) by=std::clamp(y+(h-boxH)/2,view.Y+6,std::max(view.Y+6,view.Y+view.Height-boxH-6));
     RectangleStruct box{bx,by,boxW,boxH};
-    surface->FillRect(&box,color(8,20,33));
+    surface->FillRect(&box,color(12,18,27));
     surface->DrawRect(&box,accent);
     RectangleStruct inner{bx+2,by+2,boxW-4,boxH-4};
-    surface->DrawRect(&inner,color(38,68,88));
+    surface->DrawRect(&inner,color(34,48,66));
     RectangleStruct top{bx+2,by+2,boxW-4,2};
     surface->FillRect(&top,accent);
     ResearchText::draw(wideTitle.c_str(),bx+11,by+8,color(248,250,252),16,boxW-22,surface);
-    std::wstring sub=tier==2?L"★  炫彩  ·  完整说明":tier==1?L"◆  稀有  ·  完整说明":L"●  普通  ·  完整说明";
+    std::wstring sub=tier==2?L"炫彩  ·  完整说明":tier==1?L"稀有  ·  完整说明":L"普通  ·  完整说明";
     if(pages>1) sub+=L"   滚轮翻页  "+std::to_wstring(page+1)+L"/"+std::to_wstring(pages);
     ResearchText::draw(sub.c_str(),bx+11,by+29,accent,12,boxW-22,surface);
     RectangleStruct sep{bx+11,by+47,boxW-22,1};
-    surface->FillRect(&sep,color(42,79,101));
+    surface->FillRect(&sep,color(42,66,88));
     for(size_t i=0;i<lines.size();++i)
         ResearchText::draw(lines[i].c_str(),bx+11,by+54+int(i)*lineH,color(214,230,240),bodySize,boxW-22,surface);
 }

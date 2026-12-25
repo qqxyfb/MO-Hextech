@@ -608,10 +608,30 @@ void draft() {
         CHECK(v.cards.size()==3);
         for(const auto& f:v.cards) {
             CHECK(expected.count(f.title) && f.summary.find("侦察")==std::string::npos);
+            CHECK(f.theme==ui::CardTheme::Universal);
         }
         CHECK(ui::tacticFace("B02-C",Rarity::Common).summary.find("4%")!=std::string::npos);
         CHECK(ui::tacticFace("B04-P",Rarity::Prismatic).summary.find("30%")!=std::string::npos);
         CHECK(ui::tacticFace("B05-R",Rarity::Rare).summary.find("20%")!=std::string::npos);
+        for(const auto* id : {"B01-C","B02-R","B03-C","B04-P","B05-R","unknown"})
+            CHECK(ui::tacticFace(id,Rarity::Common).theme==ui::CardTheme::Universal);
+    }
+    { // 五套阵营卡框风格：主阵营与子阵营 Pool 映射，通用与补位统一 Universal
+        using CT=ui::CardTheme;
+        CHECK(ui::cardThemeOf("Universal")==CT::Universal);
+        for(const auto* p : {"Faction:Allied","SubFaction:USA","SubFaction:EU","SubFaction:Pacific"})
+            CHECK(ui::cardThemeOf(p)==CT::Allied);
+        for(const auto* p : {"Faction:Soviet","SubFaction:USSR","SubFaction:Latin","SubFaction:Chinese"})
+            CHECK(ui::cardThemeOf(p)==CT::Soviet);
+        for(const auto* p : {"Faction:Epsilon","SubFaction:PsiCorps","SubFaction:ScorpionCell","SubFaction:Headquaters"})
+            CHECK(ui::cardThemeOf(p)==CT::Epsilon);
+        for(const auto* p : {"Faction:Foehn","SubFaction:Guild1","SubFaction:Guild2","SubFaction:Guild3"})
+            CHECK(ui::cardThemeOf(p)==CT::Foehn);
+        CHECK(ui::cardThemeOf("SubFaction:Unknown")==CT::Universal);
+        Card uc{}; uc.effect=Effect::OrePrice; uc.pool="SubFaction:Guild2"; uc.rarity=Rarity::Rare;
+        CHECK(ui::cardFace(uc).theme==CT::Foehn);
+        uc.pool="Universal";
+        CHECK(ui::cardFace(uc).theme==CT::Universal);
     }
     { // 初始选卡：通用1 : 阵营通用1 : 专属1，与卡数无关
         std::string text;

@@ -38,17 +38,17 @@ public static class HexBridgeBootstrap
 
 public static class HexBridge
 {
-    private sealed class SliderTriple
+    private sealed class ChoiceSpec
     {
-        public string TrackName, LabelName, ProxyName, SpawnOption, DisplayText;
-        public int Min, Max, DefaultValue;
+        public string DropName, LabelName, LegacyProxyKey, SpawnOption, DisplayText, ItemsCsv, ToolTip;
+        public int[] Values;
+        public int DefaultIndex, DefaultValue;
     }
 
-    private sealed class SliderBinding
+    private sealed class ChoiceBinding
     {
-        public object Lobby, Track, Label, Proxy;
-        public SliderTriple Spec;
-        public bool Syncing;
+        public object Lobby, Drop;
+        public ChoiceSpec Spec;
     }
 
     private sealed class LobbyEntry
@@ -57,12 +57,6 @@ public static class HexBridge
         public bool IsSkirmish;
         public object BuyDrop, TestCb;
         public long LastCustomBroadcastTicks;
-    }
-
-    private sealed class RefComparer : IEqualityComparer<object>
-    {
-        public new bool Equals(object x, object y) { return ReferenceEquals(x, y); }
-        public int GetHashCode(object obj) { return RuntimeHelpers.GetHashCode(obj); }
     }
 
     private const string LobbyTypeNs = "DTAClient.DXGUI.Multiplayer.GameLobby.";
@@ -74,30 +68,32 @@ public static class HexBridge
     private const string IniHexRerollKey = "HexRerollCount";
     private const string IniHexTestKey = "HexTestMode";
 
-    private static readonly SliderTriple[] Triples = new SliderTriple[]
+    private static readonly ChoiceSpec[] Choices = new ChoiceSpec[]
     {
-        new SliderTriple { TrackName = "trbHexExtraTime", LabelName = "lblHexExtraTimeValue",
-                           ProxyName = "cmbHexExtraTimeProxy", SpawnOption = "HexExtraTimeCards",
-                           DisplayText = "额外时间卡", Min = 0, Max = 9, DefaultValue = 0 },
-        new SliderTriple { TrackName = "trbHexRerolls", LabelName = "lblHexRerollsValue",
-                           ProxyName = "cmbHexRerollProxy", SpawnOption = "HexRerollCount",
-                           DisplayText = "重选次数", Min = 0, Max = 10, DefaultValue = 2 },
+        new ChoiceSpec { DropName = "HexExtraTimeCards", LabelName = "lblHexExtraTime",
+                         LegacyProxyKey = "cmbHexExtraTimeProxy", SpawnOption = "HexExtraTimeCards",
+                         DisplayText = "额外时间卡", ItemsCsv = "0,3,6,9",
+                         Values = new int[] { 0, 3, 6, 9 }, DefaultIndex = 0, DefaultValue = 0,
+                         ToolTip = "30:00后额外发放的时间卡张数：0 / 3 / 6 / 9（按普通-稀有-炫彩固定循环，不受升档机动名额限制）" },
+        new ChoiceSpec { DropName = "HexRerollCount", LabelName = "lblHexRerolls",
+                         LegacyProxyKey = "cmbHexRerollProxy", SpawnOption = "HexRerollCount",
+                         DisplayText = "重选次数", ItemsCsv = "0,2,4,6,8,10",
+                         Values = new int[] { 0, 2, 4, 6, 8, 10 }, DefaultIndex = 1, DefaultValue = 2,
+                         ToolTip = "开局初始重抽次数：0 / 2 / 4 / 6 / 8 / 10（海克斯直觉与测试赠送照常叠加）" },
     };
 
-    private static readonly List<SliderBinding> Bindings = new List<SliderBinding>();
+    private static readonly List<ChoiceBinding> Bindings = new List<ChoiceBinding>();
     private static readonly List<LobbyEntry> LobbyEntries = new List<LobbyEntry>();
-    private static readonly HashSet<object> WiredProxies = new HashSet<object>(new RefComparer());
+    private static readonly HashSet<MethodInfo> PatchedLauncherMethods = new HashSet<MethodInfo>();
     private static readonly object SyncLock = new object();
     private static readonly object InitLock = new object();
     private static readonly object LogLock = new object();
     private static string _bridgeDir = "";
-    private static Type _assetLoaderType = null;
-    private static MethodInfo _createTextureMethod = null;
-    private static object _thumbTexture = null;
 
     private static Assembly _harmonyAssembly = null;
     private static int _hooksInstalled = 0;
     private static int _launcherCfgApplied = 0;
+    private static int _launcherGetterHooksInstalled = 0;
     private static bool _applyingRemote = false;
     private static bool _loggedMissingLobbyTypes = false;
     private static bool _warnedLegacyRoot = false;
@@ -114,6 +110,7 @@ public static class HexBridge
         lock (SyncLock)
         {
             EnsureLauncherConfigInMemory();
+            EnsureLauncherGetterHooks();
             ApplyPatches();
         }
 
@@ -128,7 +125,8 @@ public static class HexBridge
         int waitedMs = 0;
         while (waitedMs < 15000 &&
                (Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) == 0 ||
-                Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) == 0))
+                Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) == 0 ||
+                Interlocked.CompareExchange(ref _launcherGetterHooksInstalled, 0, 0) == 0))
         {
             Thread.Sleep(100);
             waitedMs += 100;
@@ -144,7 +142,11 @@ public static class HexBridge
             string n = args.LoadedAssembly != null ? args.LoadedAssembly.GetName().Name : "";
             if (n == "ClientCore")
             {
-                lock (SyncLock) EnsureLauncherConfigInMemory();
+                lock (SyncLock)
+                {
+                    EnsureLauncherConfigInMemory();
+                    EnsureLauncherGetterHooks();
+                }
             }
             else if (n == "DTAClient" || n == "clientdx" || n == "clientogl" || n == "clientxna")
             {
@@ -164,6 +166,7 @@ public static class HexBridge
             lock (SyncLock)
             {
                 EnsureLauncherConfigInMemory();
+                EnsureLauncherGetterHooks();
                 if (Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) == 0) ApplyPatches();
             }
         }
@@ -172,7 +175,8 @@ public static class HexBridge
             Log("RetryTimer error: " + ex.GetType().Name + " " + ex.Message);
         }
         bool done = Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) != 0 &&
-                    Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) != 0;
+                    Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) != 0 &&
+                    Interlocked.CompareExchange(ref _launcherGetterHooksInstalled, 0, 0) != 0;
         bool expired = ++_retryCount > 240; // stop retrying after ~2 minutes of failed attempts
         if (!done && !expired) return;
         if (!done && expired) Log("Stopped background hook retry after timeout.");
@@ -452,12 +456,13 @@ public static class HexBridge
                 bool test = Convert.ToBoolean(GetProp(entry.TestCb, "Checked"));
                 setStr.Invoke(ini, new object[] { "GameOptions", GetProp(entry.BuyDrop, "Name") as string, buy.ToString(CultureInfo.InvariantCulture) });
                 setStr.Invoke(ini, new object[] { "GameOptions", GetProp(entry.TestCb, "Name") as string, test.ToString() });
-                foreach (SliderTriple spec in Triples)
+                foreach (ChoiceSpec spec in Choices)
                 {
-                    SliderBinding b = Bindings.FirstOrDefault(x => ReferenceEquals(x.Lobby, __instance) && x.Spec == spec);
-                    if (b == null) continue;
-                    int idx = Convert.ToInt32(GetProp(b.Proxy, "SelectedIndex"));
-                    setStr.Invoke(ini, new object[] { "GameOptions", spec.ProxyName, Clamp(idx, 0, spec.Max - spec.Min).ToString(CultureInfo.InvariantCulture) });
+                    ChoiceBinding b = Bindings.FirstOrDefault(x => ReferenceEquals(x.Lobby, __instance) && x.Spec == spec);
+                    if (b == null || b.Drop == null) continue;
+                    int idx = Clamp(Convert.ToInt32(GetProp(b.Drop, "SelectedIndex")), 0, spec.Values.Length - 1);
+                    int val = spec.Values[idx];
+                    setStr.Invoke(ini, new object[] { "GameOptions", spec.SpawnOption, val.ToString(CultureInfo.InvariantCulture) });
                 }
                 writeIni.Invoke(ini, new object[0]);
             }
@@ -530,15 +535,15 @@ public static class HexBridge
 
     private static void ReadUiParams(object lobby, out int extra, out int buy, out int rerolls, out bool test)
     {
-        extra = Triples[0].DefaultValue;
+        extra = Choices[0].DefaultValue;
         buy = 1;
-        rerolls = Triples[1].DefaultValue;
+        rerolls = Choices[1].DefaultValue;
         test = false;
-        foreach (SliderBinding b in Bindings)
+        foreach (ChoiceBinding b in Bindings)
         {
-            if (!ReferenceEquals(b.Lobby, lobby) || b.Proxy == null) continue;
-            int val = Convert.ToInt32(GetProp(b.Proxy, "SelectedIndex")) + b.Spec.Min;
-            val = Clamp(val, b.Spec.Min, b.Spec.Max);
+            if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
+            int idx = Clamp(Convert.ToInt32(GetProp(b.Drop, "SelectedIndex")), 0, b.Spec.Values.Length - 1);
+            int val = b.Spec.Values[idx];
             if (b.Spec.SpawnOption == IniHexExtraKey) extra = val;
             else if (b.Spec.SpawnOption == IniHexRerollKey) rerolls = val;
         }
@@ -602,21 +607,18 @@ public static class HexBridge
     {
         object oldSuppress = GetFieldDeep(lobby.GetType(), lobby, "disableGameOptionUpdateBroadcast");
         bool prevApplying = _applyingRemote;
-        var savedSync = new List<KeyValuePair<SliderBinding, bool>>();
         try
         {
             _applyingRemote = true;
             SetFieldDeep(lobby.GetType(), lobby, "disableGameOptionUpdateBroadcast", true);
-            foreach (SliderBinding b in Bindings)
+            foreach (ChoiceBinding b in Bindings)
             {
-                if (!ReferenceEquals(b.Lobby, lobby)) continue;
-                savedSync.Add(new KeyValuePair<SliderBinding, bool>(b, b.Syncing));
-                b.Syncing = true;
+                if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
                 int val = b.Spec.SpawnOption == IniHexExtraKey ? extra : rerolls;
-                int idx = Clamp(val, b.Spec.Min, b.Spec.Max) - b.Spec.Min;
-                SetProp(b.Proxy, "SelectedIndex", idx);
-                SetProp(b.Proxy, "UserSelectedIndex", idx);
-                SetProp(b.Proxy, "HostSelectedIndex", idx);
+                int idx = NearestOptionIndex(b.Spec, val);
+                SetProp(b.Drop, "SelectedIndex", idx);
+                SetProp(b.Drop, "UserSelectedIndex", idx);
+                SetProp(b.Drop, "HostSelectedIndex", idx);
             }
             LobbyEntry entry = FindLobbyEntry(lobby);
             if (entry != null)
@@ -637,14 +639,11 @@ public static class HexBridge
         }
         finally
         {
-            foreach (var kv in savedSync) kv.Key.Syncing = kv.Value;
             if (oldSuppress != null) SetFieldDeep(lobby.GetType(), lobby, "disableGameOptionUpdateBroadcast", oldSuppress);
             else SetFieldDeep(lobby.GetType(), lobby, "disableGameOptionUpdateBroadcast", false);
             _applyingRemote = prevApplying;
         }
         SyncLobbyLocks(lobby);
-        foreach (SliderBinding b in Bindings)
-            if (ReferenceEquals(b.Lobby, lobby)) SyncFromProxy(b);
     }
 
     // ---------- Lobby UI construction ----------
@@ -680,47 +679,174 @@ public static class HexBridge
         return null;
     }
 
+    private static List<Type> GetLoadedTypes(string fullTypeName)
+    {
+        List<Type> found = new List<Type>();
+        foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type t = null;
+            try { t = asm.GetType(fullTypeName, false); } catch { }
+            if (t != null && !found.Contains(t)) found.Add(t);
+        }
+        return found;
+    }
+
     private static void EnsureLauncherConfigInMemory()
     {
         try
         {
-            Type cfgType = FindTypeInLoadedAssembly("ClientCore", "ClientCore.ClientConfiguration");
-            if (cfgType == null) return;
-            PropertyInfo pi = cfgType.GetProperty("Instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-            object inst = pi != null ? pi.GetValue(null, null) : null;
-            object ini = GetFieldDeep(cfgType, inst, "clientDefinitionsIni");
-            if (ini == null) return;
+            List<Type> cfgTypes = GetLoadedTypes("ClientCore.ClientConfiguration");
+            if (cfgTypes.Count == 0) return;
 
-            MethodInfo getStr = FindMethod(ini.GetType(), "GetStringValue", 3);
-            MethodInfo setStr = FindMethod(ini.GetType(), "SetStringValue", 3);
-            if (getStr == null || setStr == null) return;
-
-            string cur = Convert.ToString(getStr.Invoke(ini, new object[] { "Settings", "ExtraCommandLineParams", "" }));
-            Match m = Regex.Match(cur ?? "", @"AFFINITY:(\d+)");
-            string mask = m.Success ? m.Groups[1].Value : "255";
             string gameRoot = GetGameRootPath().TrimEnd('\\', '/');
-            if (Directory.Exists(gameRoot)) Environment.CurrentDirectory = gameRoot;
+            if (gameRoot.Length > 0 && Directory.Exists(gameRoot)) Environment.CurrentDirectory = gameRoot;
 
             if (!_warnedLegacyRoot)
             {
                 _warnedLegacyRoot = true;
-                if (File.Exists(Path.Combine(gameRoot, "HEXCore.dll")) || File.Exists(Path.Combine(gameRoot, "MOExperience.dll")))
+                if (gameRoot.Length > 0 && (File.Exists(Path.Combine(gameRoot, "HEXCore.dll")) || File.Exists(Path.Combine(gameRoot, "MOExperience.dll"))))
                     Log("WARNING: legacy root HEXCore.dll/MOExperience.dll found in game root. Remove old integrated package DLLs and restore ClientDefinitions.ini before using the zero-overwrite bundle, or vanilla Syringe will auto-load the root DLL.");
             }
 
-            setStr.Invoke(ini, new object[] { "Settings", "GameLauncherExecutableName", "SyringeEx.exe" });
-            setStr.Invoke(ini, new object[] { "Settings", "ExtraCommandLineParams",
-                " -i=MO-Hextech\\Runtime\\HEXCore.dll -i=MO-Hextech\\Runtime\\MOExperience.dll --args=\"-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:" + mask + "\" --nodetach" });
-            if (Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) == 0)
+            int applied = 0;
+            BindingFlags sflags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            foreach (Type cfgType in cfgTypes)
+            {
+                PropertyInfo pi = cfgType.GetProperty("Instance", sflags);
+                object inst = pi != null ? pi.GetValue(null, null) : null;
+                object ini = GetFieldDeep(cfgType, inst, "clientDefinitionsIni");
+                if (ini == null) continue;
+
+                MethodInfo getStr = FindMethod(ini.GetType(), "GetStringValue", 3);
+                MethodInfo setStr = FindMethod(ini.GetType(), "SetStringValue", 3);
+                if (getStr == null || setStr == null) continue;
+
+                string cur = Convert.ToString(getStr.Invoke(ini, new object[] { "Settings", "ExtraCommandLineParams", "" }));
+                Match m = Regex.Match(cur ?? "", @"AFFINITY:(\d+)");
+                string mask = m.Success ? m.Groups[1].Value : "255";
+                setStr.Invoke(ini, new object[] { "Settings", "GameLauncherExecutableName", "SyringeEx.exe" });
+                setStr.Invoke(ini, new object[] { "Settings", "ExtraCommandLineParams", LauncherExtraParams(mask) });
+                applied++;
+            }
+            if (applied > 0 && Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) == 0)
             {
                 Interlocked.Exchange(ref _launcherCfgApplied, 1);
-                Log("In-memory launcher config applied: GameLauncherExecutableName=SyringeEx.exe, ExtraCommandLineParams with Runtime -i= entries.");
+                Log("In-memory launcher config applied: GameLauncherExecutableName=SyringeEx.exe, ExtraCommandLineParams with Ares/cncnet + .syx -i= entries (instances=" + applied + ").");
             }
         }
         catch (Exception ex)
         {
             Log("EnsureLauncherConfigInMemory error: " + ex.Message);
         }
+    }
+
+    private static string LauncherExtraParams(string mask)
+    {
+        // SyringeEx with -i= skips the default *.dll scan, so official hook modules (Ares/cncnet) must be listed too.
+        // FindDLLs opens/loads cFileName relative to CWD, so .syx plugin files live in game root (ignored by vanilla *.dll scan).
+        return " -i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll -i=MOExperience.syx -i=HEXCore.syx --args=\"-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:" + mask + "\" --nodetach";
+    }
+
+    // StartGameProcess reads ExtraExeCommandLineParameters into a local before GameProcessStarting, and
+    // RefreshSettings() rebuilds clientDefinitionsIni from disk. Cover all ClientConfiguration copies via
+    // property Postfixes AND hook StartGameProcess entry to write the live INI object right before it reads.
+    private static void EnsureLauncherGetterHooks()
+    {
+        if (_launcherGetterHooksInstalled != 0) return;
+        try
+        {
+            List<Type> cfgTypes = GetLoadedTypes("ClientCore.ClientConfiguration");
+            List<Type> procTypes = GetLoadedTypes("ClientGUI.GameProcessLogic");
+            if (cfgTypes.Count == 0) return;
+            BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+            var harmony = new Harmony("mo.hextech.launcher.panel");
+            var extraPost = new HarmonyMethod(typeof(HexBridge).GetMethod("OnGetExtraExeCommandLineParameters", BindingFlags.Public | BindingFlags.Static));
+            var launcherPost = new HarmonyMethod(typeof(HexBridge).GetMethod("OnGetGameLauncherExecutableName", BindingFlags.Public | BindingFlags.Static));
+            var refreshPost = new HarmonyMethod(typeof(HexBridge).GetMethod("OnRefreshSettings", BindingFlags.Public | BindingFlags.Static));
+            int added = 0;
+
+            foreach (Type cfgType in cfgTypes)
+            {
+                MethodInfo extraGet = cfgType.GetMethod("get_ExtraExeCommandLineParameters", flags);
+                MethodInfo launcherGet = cfgType.GetMethod("get_GameLauncherExecutableName", flags);
+                MethodInfo refresh = cfgType.GetMethod("RefreshSettings", flags);
+                if (extraGet != null && PatchedLauncherMethods.Add(extraGet)) { harmony.Patch(extraGet, null, extraPost, null, null); added++; }
+                if (launcherGet != null && PatchedLauncherMethods.Add(launcherGet)) { harmony.Patch(launcherGet, null, launcherPost, null, null); added++; }
+                if (refresh != null && refresh.GetParameters().Length == 0 && PatchedLauncherMethods.Add(refresh)) { harmony.Patch(refresh, null, refreshPost, null, null); added++; }
+            }
+
+            int procHooked = 0;
+            var startPre = new HarmonyMethod(typeof(HexBridge).GetMethod("OnStartGameProcessPrefix", BindingFlags.Public | BindingFlags.Static));
+            foreach (Type procType in procTypes)
+            {
+                foreach (MethodInfo m in procType.GetMethods(flags | BindingFlags.DeclaredOnly))
+                {
+                    if (m.Name != "StartGameProcess" || m.GetParameters().Length != 0) continue;
+                    if (PatchedLauncherMethods.Add(m)) { harmony.Patch(m, startPre, null, null, null); added++; }
+                    procHooked++;
+                }
+            }
+            if (cfgTypes.Count > 0 && procHooked > 0)
+            {
+                _launcherGetterHooksInstalled = 1;
+                Log("ClientConfiguration launcher getter and GameProcessLogic.StartGameProcess prefix hooks applied (new patches=" + added + ", StartGameProcess targets=" + procHooked + ").");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("EnsureLauncherGetterHooks error: " + ex.Message);
+        }
+    }
+
+    public static void OnStartGameProcessPrefix()
+    {
+        try
+        {
+            lock (SyncLock)
+            {
+                EnsureLauncherConfigInMemory();
+                string sample = "<unread>";
+                foreach (Type cfgType in GetLoadedTypes("ClientCore.ClientConfiguration"))
+                {
+                    PropertyInfo pi = cfgType.GetProperty("Instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    object inst = pi != null ? pi.GetValue(null, null) : null;
+                    PropertyInfo ep = cfgType.GetProperty("ExtraExeCommandLineParameters", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (inst != null && ep != null) { sample = Convert.ToString(ep.GetValue(inst, null)); break; }
+                }
+                Log("StartGameProcess prefix ensured launch params: " + sample);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("OnStartGameProcessPrefix error: " + ex.Message);
+        }
+    }
+
+    public static void OnGetExtraExeCommandLineParameters(ref string __result)
+    {
+        try
+        {
+            string cur = __result ?? "";
+            if (cur.IndexOf("-i=HEXCore.syx", StringComparison.OrdinalIgnoreCase) >= 0) return;
+            string mask = "255";
+            Match m = Regex.Match(cur, @"AFFINITY:(\d+)");
+            if (m.Success) mask = m.Groups[1].Value;
+            __result = LauncherExtraParams(mask);
+        }
+        catch { }
+    }
+
+    public static void OnGetGameLauncherExecutableName(ref string __result)
+    {
+        try { __result = "SyringeEx.exe"; }
+        catch { }
+    }
+
+    public static void OnRefreshSettings()
+    {
+        try { lock (SyncLock) { EnsureLauncherConfigInMemory(); } }
+        catch { }
     }
 
     private static void EnsureLobbyControls(object lobby)
@@ -738,9 +864,8 @@ public static class HexBridge
         Type ddType = clientAsm.GetType(LobbyTypeNs + "GameLobbyDropDown", false);
         Type cbType = clientAsm.GetType(LobbyTypeNs + "GameLobbyCheckBox", false);
         Assembly xnaAsm = FindAssembly("Rampastring.XNAUI");
-        Type trackType = xnaAsm != null ? xnaAsm.GetType("Rampastring.XNAUI.XNAControls.XNATrackbar") : null;
         Type labelType = xnaAsm != null ? xnaAsm.GetType("Rampastring.XNAUI.XNAControls.XNALabel") : null;
-        if (ddType == null || cbType == null || trackType == null || labelType == null)
+        if (ddType == null || cbType == null || labelType == null)
         {
             Log("Control types unavailable for " + lobby.GetType().FullName);
             return;
@@ -808,15 +933,12 @@ public static class HexBridge
         }
         entry.TestCb = cb;
 
-        for (int idx = 0; idx < Triples.Length; idx++)
+        for (int idx = 0; idx < Choices.Length; idx++)
         {
-            SliderTriple spec = Triples[idx];
-            string trackName = isSkirmish ? spec.TrackName : spec.TrackName.Replace("trbHex", "trbMpHex");
-            string labelName = isSkirmish ? spec.LabelName : spec.LabelName.Replace("lblHex", "lblMpHex");
-            string proxyName = isSkirmish ? spec.ProxyName : spec.ProxyName.Replace("cmbHex", "cmbMpHex");
-            string textLabelName = isSkirmish ? ("lblHex" + (idx == 0 ? "ExtraTime" : "Rerolls"))
-                                              : ("lblMpHex" + (idx == 0 ? "ExtraTime" : "Rerolls"));
-            int yTrack = idx == 0 ? 278 : 312;
+            ChoiceSpec spec = Choices[idx];
+            string dropName = isSkirmish ? spec.DropName : spec.DropName.Replace("Hex", "mpHex");
+            string textLabelName = isSkirmish ? spec.LabelName : spec.LabelName.Replace("lblHex", "lblMpHex");
+            int yDrop = idx == 0 ? 278 : 312;
             int yText = idx == 0 ? 280 : 314;
 
             if (!children.ContainsKey(textLabelName))
@@ -825,77 +947,55 @@ public static class HexBridge
                 AddChild(lobby, tl);
             }
 
-            object valueLabel = children.ContainsKey(labelName) ? children[labelName] : null;
-            if (valueLabel == null)
+            object drop = children.ContainsKey(dropName) ? children[dropName] : null;
+            if (drop == null)
             {
-                valueLabel = NewLabel(labelType, wm, labelName,
-                                      spec.DefaultValue.ToString(CultureInfo.InvariantCulture), 964, yText, refFont);
-                AddChild(lobby, valueLabel);
-            }
-
-            object track = children.ContainsKey(trackName) ? children[trackName] : null;
-            if (track == null)
-            {
-                track = Activator.CreateInstance(trackType, new object[] { wm });
-                SetProp(track, "Name", trackName);
-                SetClientRect(track, 884, yTrack, 76, 22);
-                SetProp(track, "MinValue", spec.Min);
-                SetProp(track, "MaxValue", spec.Max);
-                SetProp(track, "Value", spec.DefaultValue);
-                SetProp(track, "BackgroundTexture", LoadTexture(gameOptionsIni, "trackbarbg.png"));
-                AddChild(lobby, track);
-                EnsureThumbTexture(track);
-            }
-
-            object proxy = children.ContainsKey(proxyName) ? children[proxyName] : null;
-            if (proxy == null)
-            {
-                proxy = CreateDropDown(ddType, wm, gameOptionsIni, proxyName, BuildRangeList(spec.Min, spec.Max),
-                                       spec.DefaultValue, spec.SpawnOption, spec.DisplayText,
-                                       -300, -300, 80, 23, false);
+                drop = CreateDropDown(ddType, wm, gameOptionsIni, dropName, spec.ItemsCsv,
+                                      spec.DefaultIndex, spec.SpawnOption, spec.DisplayText,
+                                      884, yDrop, 100, 23, true);
                 if (isSkirmish)
                 {
-                    int savedIdx = ReadSkirmishOptionIndex(proxyName, spec.DefaultValue - spec.Min, 0, spec.Max - spec.Min);
-                    SetProp(proxy, "UserSelectedIndex", savedIdx);
-                    SetProp(proxy, "HostSelectedIndex", savedIdx);
-                    SetProp(proxy, "SelectedIndex", savedIdx);
+                    int savedIdx = ReadSkirmishChoiceIndex(spec);
+                    SetProp(drop, "UserSelectedIndex", savedIdx);
+                    SetProp(drop, "HostSelectedIndex", savedIdx);
+                    SetProp(drop, "SelectedIndex", savedIdx);
                 }
-                AddChild(lobby, proxy);
-                HookNativeLobbyEvent(lobby, proxy, "Dropdown_SelectedIndexChanged", "SelectedIndexChanged");
+                AddChild(lobby, drop);
+                HookNativeLobbyEvent(lobby, drop, "Dropdown_SelectedIndexChanged", "SelectedIndexChanged");
+                SetToolTip(drop, spec.ToolTip);
             }
 
-            if (!WiredProxies.Contains(proxy))
-            {
-                WiredProxies.Add(proxy);
-                var b = new SliderBinding { Lobby = lobby, Track = track, Label = valueLabel, Proxy = proxy, Spec = spec };
-                HookSliderEvents(b);
-                Bindings.Add(b);
-                SyncFromProxy(b);
-            }
+            ChoiceBinding found = Bindings.FirstOrDefault(x => ReferenceEquals(x.Lobby, lobby) && x.Spec == spec);
+            if (found == null)
+                Bindings.Add(new ChoiceBinding { Lobby = lobby, Drop = drop, Spec = spec });
             else
-            {
-                SliderBinding found = Bindings.FirstOrDefault(x => ReferenceEquals(x.Proxy, proxy));
-                if (found != null) SyncFromProxy(found);
-            }
+                found.Drop = drop;
         }
     }
 
     private static void SyncLobbyControlsState(object lobby)
     {
-        // Keep bridge-owned controls aligned with native forced locks and host sync on map/refresh.
         SyncLobbyLocks(lobby);
-        foreach (SliderBinding b in Bindings)
-            if (ReferenceEquals(b.Lobby, lobby)) SyncFromProxy(b);
+        foreach (ChoiceBinding b in Bindings)
+        {
+            if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
+            int idx = Convert.ToInt32(GetProp(b.Drop, "SelectedIndex"));
+            if (idx >= 0 && idx < b.Spec.Values.Length) continue;
+            int def = b.Spec.DefaultIndex;
+            SetProp(b.Drop, "SelectedIndex", def);
+            SetProp(b.Drop, "UserSelectedIndex", def);
+            SetProp(b.Drop, "HostSelectedIndex", def);
+        }
     }
 
     private static void SyncLobbyLocks(object lobby)
     {
         bool editable = IsSkirmishLobby(lobby) || IsLobbyHost(lobby);
-        foreach (SliderBinding b in Bindings)
+        foreach (ChoiceBinding b in Bindings)
         {
-            if (!ReferenceEquals(b.Lobby, lobby)) continue;
-            SetProp(b.Proxy, "InputEnabled", editable);
-            SetProp(b.Proxy, "AllowDropDown", editable);
+            if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
+            SetProp(b.Drop, "InputEnabled", editable);
+            SetProp(b.Drop, "AllowDropDown", editable);
         }
         LobbyEntry entry = FindLobbyEntry(lobby);
         if (entry != null)
@@ -913,11 +1013,28 @@ public static class HexBridge
         }
     }
 
-    private static string BuildRangeList(int min, int max)
+    private static int NearestOptionIndex(ChoiceSpec spec, int value)
     {
-        var parts = new List<string>();
-        for (int i = min; i <= max; i++) parts.Add(i.ToString(CultureInfo.InvariantCulture));
-        return string.Join(",", parts.ToArray());
+        int best = spec.DefaultIndex;
+        int bestDist = int.MaxValue;
+        for (int i = 0; i < spec.Values.Length; i++)
+        {
+            int d = Math.Abs(spec.Values[i] - value);
+            if (d < bestDist) { bestDist = d; best = i; }
+        }
+        return best;
+    }
+
+    private static int ReadSkirmishChoiceIndex(ChoiceSpec spec)
+    {
+        string rawVal = ReadSkirmishRawValue(spec.SpawnOption);
+        int v;
+        if (rawVal != null && int.TryParse(rawVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+            return NearestOptionIndex(spec, v);
+        string rawLegacy = ReadSkirmishRawValue(spec.LegacyProxyKey);
+        if (rawLegacy != null && int.TryParse(rawLegacy, NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+            return NearestOptionIndex(spec, v);
+        return spec.DefaultIndex;
     }
 
     private static object CreateDropDown(Type ddType, object wm, object ini, string name, string items,
@@ -964,19 +1081,6 @@ public static class HexBridge
             else ApplyIniAttr(ctrl, GetProp(ctrl, "GameOptionsIni"), "ToolTip", text);
         }
         catch { }
-    }
-
-    private static object LoadTexture(object ini, string fileName)
-    {
-        try
-        {
-            Type assetLoader = FindTypeInAssembly("Rampastring.XNAUI", "Rampastring.XNAUI.AssetLoader");
-            if (assetLoader == null) return null;
-            MethodInfo m = assetLoader.GetMethods().FirstOrDefault(x =>
-                x.Name == "LoadTexture" && x.IsStatic && x.GetParameters().Length == 1);
-            return m != null ? m.Invoke(null, new object[] { fileName }) : null;
-        }
-        catch { return null; }
     }
 
     private static object NewLabel(Type labelType, object wm, string name, string text, int x, int y, object fontIndex)
@@ -1103,120 +1207,6 @@ public static class HexBridge
         MethodInfo invokeMethod = typeof(MethodInfo).GetMethod("Invoke", new[] { typeof(object), typeof(object[]) });
         var call = Expression.Call(Expression.Constant(mi), invokeMethod, args);
         return Expression.Lambda(delegateType, call, ps).Compile();
-    }
-
-    private static Delegate CreateActionForwarder(Type delegateType, Action body)
-    {
-        var ps = delegateType.GetMethod("Invoke").GetParameters().Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
-        MethodInfo m = typeof(Action).GetMethod("Invoke");
-        var call = Expression.Call(Expression.Constant(body), m, new Expression[0]);
-        return Expression.Lambda(delegateType, call, ps).Compile();
-    }
-
-    private static bool IsDropDownLocked(object dd)
-    {
-        if (dd == null) return false;
-        object allow = GetProp(dd, "AllowDropDown");
-        if (allow is bool && !(bool)allow) return true;
-        object input = GetProp(dd, "InputEnabled");
-        if (input is bool && !(bool)input) return true;
-        return false;
-    }
-
-    private static void HookSliderEvents(SliderBinding b)
-    {
-        object track = b.Track, label = b.Label, proxy = b.Proxy;
-        SliderTriple spec = b.Spec;
-
-        EventInfo trackEv = FindEvent(track.GetType(), "ValueChanged");
-        if (trackEv != null)
-        {
-            EventHandler h = delegate(object s, EventArgs e)
-            {
-                if (b.Syncing) return;
-                try
-                {
-                    if (IsDropDownLocked(proxy))
-                    {
-                        SyncFromProxy(b);
-                        return;
-                    }
-                    b.Syncing = true;
-                    int val = Clamp(Convert.ToInt32(GetProp(track, "Value")), spec.Min, spec.Max);
-                    SetProp(proxy, "SelectedIndex", val - spec.Min);
-                    SetProp(proxy, "UserSelectedIndex", val - spec.Min);
-                    if (label != null) SetProp(label, "Text", val.ToString(CultureInfo.InvariantCulture));
-                }
-                catch { }
-                finally { b.Syncing = false; }
-            };
-            trackEv.AddEventHandler(track, h);
-        }
-
-        EventInfo ddEv = FindEvent(proxy.GetType(), "SelectedIndexChanged");
-        if (ddEv != null)
-        {
-            Action syncAction = delegate { SyncFromProxy(b); };
-            Delegate d = CreateActionForwarder(ddEv.EventHandlerType, syncAction);
-            ddEv.AddEventHandler(proxy, d);
-        }
-    }
-
-    private static void SyncFromProxy(SliderBinding b)
-    {
-        if (b.Syncing || b.Track == null || b.Label == null || b.Proxy == null) return;
-        try
-        {
-            b.Syncing = true;
-            bool locked = IsDropDownLocked(b.Proxy);
-            int idx = Convert.ToInt32(GetProp(b.Proxy, "SelectedIndex"));
-            if (idx < 0) idx = b.Spec.DefaultValue - b.Spec.Min;
-            int val = Clamp(idx + b.Spec.Min, b.Spec.Min, b.Spec.Max);
-            SetProp(b.Track, "Value", val);
-            SetProp(b.Label, "Text", val.ToString(CultureInfo.InvariantCulture));
-            SetProp(b.Track, "InputEnabled", !locked);
-        }
-        catch { }
-        finally { b.Syncing = false; }
-    }
-
-    private static void EnsureThumbTexture(object track)
-    {
-        // Real XNAUI signature is CreateTexture(Color color, int width, int height) (not int,int,Color).
-        // trackbarButton.png is 100x45 and too wide for the 76px track, so generate a 10x22 thumb first.
-        try
-        {
-            if (_thumbTexture == null)
-            {
-                if (_assetLoaderType == null)
-                    _assetLoaderType = FindTypeInAssembly("Rampastring.XNAUI", "Rampastring.XNAUI.AssetLoader");
-                if (_assetLoaderType != null && _createTextureMethod == null)
-                {
-                    _createTextureMethod = _assetLoaderType.GetMethods().FirstOrDefault(m =>
-                    {
-                        if (m.Name != "CreateTexture" || !m.IsStatic) return false;
-                        ParameterInfo[] ps = m.GetParameters();
-                        return ps.Length == 3 && ps[1].ParameterType == typeof(int) && ps[2].ParameterType == typeof(int) &&
-                               ps[0].ParameterType.FullName == "Microsoft.Xna.Framework.Color";
-                    });
-                }
-                if (_createTextureMethod != null)
-                {
-                    Type colorType = _createTextureMethod.GetParameters()[0].ParameterType;
-                    object color = Activator.CreateInstance(colorType, new object[] { 235, 185, 70, 255 });
-                    _thumbTexture = _createTextureMethod.Invoke(null, new[] { color, (object)10, (object)22 });
-                }
-            }
-            if (_thumbTexture != null)
-            {
-                SetProp(track, "ButtonTexture", _thumbTexture);
-                return;
-            }
-        }
-        catch { }
-        // Fallback only if runtime texture creation failed.
-        object tex = LoadTexture(null, "trackbarButton.png");
-        if (tex != null) SetProp(track, "ButtonTexture", tex);
     }
 
     private static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }

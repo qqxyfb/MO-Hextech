@@ -6,7 +6,23 @@ namespace ClientCore
     {
         private static ClientConfiguration _instance = new ClientConfiguration();
         private IniFile clientDefinitionsIni;
+        private string _path;
         public static ClientConfiguration Instance { get { return _instance; } }
+
+        public string ExtraExeCommandLineParameters
+        {
+            get { return clientDefinitionsIni.GetStringValue("Settings", "ExtraCommandLineParams", ""); }
+        }
+
+        public string GameLauncherExecutableName
+        {
+            get { return clientDefinitionsIni.GetStringValue("Settings", "GameLauncherExecutableName", ""); }
+        }
+
+        public void RefreshSettings()
+        {
+            if (_path != null) clientDefinitionsIni = new IniFile(_path);
+        }
 
         public static void InitWithPath(string path)
         {
@@ -15,6 +31,7 @@ namespace ClientCore
         private ClientConfiguration() { }
         private ClientConfiguration(string path)
         {
+            _path = path;
             clientDefinitionsIni = new IniFile(path);
         }
     }
@@ -22,5 +39,23 @@ namespace ClientCore
     public static class ProgramConstants
     {
         public static string GamePath = "";
+    }
+}
+
+namespace ClientGUI
+{
+    using System.Reflection;
+
+    public class GameProcessLogic
+    {
+        public static string LastLaunchArguments = "";
+
+        public void StartGameProcess()
+        {
+            // Read raw INI field like an unpatched consumer would, so the StartGameProcess prefix is exercised directly.
+            var f = typeof(ClientCore.ClientConfiguration).GetField("clientDefinitionsIni", BindingFlags.NonPublic | BindingFlags.Instance);
+            var ini = (IniFile)f.GetValue(ClientCore.ClientConfiguration.Instance);
+            LastLaunchArguments = ini.GetStringValue("Settings", "ExtraCommandLineParams", "");
+        }
     }
 }

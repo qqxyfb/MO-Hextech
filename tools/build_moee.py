@@ -25,15 +25,17 @@ CORE_FILES = (
     "HEXCore.dll", "HEXCore.mix", "HEXCore.ini", "MOExperience.dll", "MOExperience.ini",
     "MOExperienceResources/en-US.ini", "MOExperienceResources/zh-CN.ini",
 )
-# The two Syringe-hook DLLs live in MO-Hextech/Runtime/, NOT game root: Syringe's FindDLLs("*.dll")
-# scans game root, so keeping root free of new DLLs lets unpatched MentalOmegaClient.exe run pure vanilla MO.
-# Bridge in-memory ExtraCommandLineParams passes them explicitly via SyringeEx -i=MO-Hextech\Runtime\... .
+# The two Syringe-hook DLLs are packaged at game root with non-.dll extension (.syx):
+# 1) Syringe.exe FindDLLs("*.dll") never matches *.syx, so vanilla launches stay pure with zero root .dll.
+# 2) SyringeEx -i= disables the default *.dll scan AND FindDLLs opens/loads cFileName relative to CWD,
+#    so subdirectories cannot be used via -i=; the bridge passes -i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll
+#    plus bare root names HEXCore.syx / MOExperience.syx (verified: .syx recognized and LoadLibraryA loads it).
 RUNTIME_DLL_NAMES = ("HEXCore.dll", "MOExperience.dll")
-RUNTIME_ZIP_PREFIX = "MO-Hextech/Runtime/"
+RUNTIME_SYX_NAMES = {"HEXCore.dll": "HEXCore.syx", "MOExperience.dll": "MOExperience.syx"}
 
 
 def core_zip_path(rel):
-    return RUNTIME_ZIP_PREFIX + rel if rel in RUNTIME_DLL_NAMES else rel
+    return RUNTIME_SYX_NAMES.get(rel, rel)
 AUDIO_FILES = ("appear_all", "appear_notify", "select_common", "select_rare", "select_epic", "select_prismatic")
 BRIDGE_NAMES = (
     "HEX.SkirmishBridge.dll",

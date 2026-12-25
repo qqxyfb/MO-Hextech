@@ -19,10 +19,10 @@ if (Get-Process gamemd,MentalOmegaClient,clientdx,clientogl,clientxna,Syringe,Sy
 
 # Exact whitelist of files added by the zero-overwrite bundle. Never touches official MO files.
 $files = @(
-    'MO-Hextech\Runtime\HEXCore.dll',
+    'HEXCore.syx',
     'HEXCore.ini',
     'HEXCore.mix',
-    'MO-Hextech\Runtime\MOExperience.dll',
+    'MOExperience.syx',
     'MOExperience.ini',
     'MOExperienceResources\en-US.ini',
     'MOExperienceResources\zh-CN.ini',
@@ -74,7 +74,6 @@ foreach ($rel in $files) {
 
 # Remove only empty directories; never recursively delete folders containing other user files.
 $dirs = @(
-    'MO-Hextech\Runtime',
     'MO-Hextech\Audio',
     'MO-Hextech\Bridge',
     'MO-Hextech\tools',
