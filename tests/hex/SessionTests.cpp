@@ -1985,16 +1985,32 @@ void panelSuite() {
     auto next=board.nextPage;
     for(int i=0;i<3;++i) panel.click(v,board,next.x,next.y,25);
     CHECK(panel.collection.page==2 && !panel.submit(v,Operation::Buy,1));
+    panel.click(v,board,board.sortToggle.x+2,board.sortToggle.y+2,25);
+    CHECK(panel.collection.sortByRarity && panel.collection.page==0);
+    panel.click(v,board,board.sortToggle.x+2,board.sortToggle.y+2,25);
+    CHECK(!panel.collection.sortByRarity);
     CHECK(!panel.submit(v,Operation::Pick));
+    {
+        std::vector<ui::Picked> pin(3);
+        pin[0].face.rarity=Rarity::Common; pin[0].face.title="c";
+        pin[1].face.rarity=Rarity::Prismatic; pin[1].face.title="p";
+        pin[2].face.rarity=Rarity::Rare; pin[2].face.title="r";
+        auto srt=ui::orderedPicked(pin,true);
+        CHECK(srt.size()==3 && srt[0].face.title=="p" && srt[1].face.title=="r" && srt[2].face.title=="c");
+        auto orig=ui::orderedPicked(pin,false);
+        CHECK(orig[0].face.title=="c" && pin[0].face.rarity==Rarity::Common);
+    }
     panel.click(v,board,board.collection.x,board.collection.y);
     CHECK(!panel.collection.visible && panel.selected==2 && !panel.pending);
     panel.close(); panel.peek(true); panel.peek(false);
     CHECK(!panel.visible && !panel.collection.visible);
+    CHECK(ui::layout({0,0,1920,1080},3).cards[0].w==288 && ui::layout({0,0,1920,1080},4).cards[3].w==288);
     for(auto bounds:{ui::Rect{0,0,480,400},ui::Rect{0,0,857,507},ui::Rect{0,0,1280,720},ui::Rect{48,15,1920,1080}}) {
         for(int seats=1;seats<=8;++seats) {
             const auto table=ui::scoreboard(bounds,seats);
             const auto last=table.slot(seats-1,table.columns-1);
             CHECK(table.columns>=8 && table.prevPage.x+table.prevPage.w<table.nextPage.x);
+            CHECK(table.sortToggle.x>table.panel.x+30 && table.sortToggle.x+table.sortToggle.w<table.prevPage.x);
             CHECK(last.y+last.h<table.detail.y && last.x+last.w<table.panel.x+table.panel.w);
             CHECK(bounds.contains(table.panel.x,table.panel.y));
             CHECK(bounds.contains(table.panel.x+table.panel.w-1,table.panel.y+table.panel.h-1));

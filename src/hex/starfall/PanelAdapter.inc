@@ -168,6 +168,22 @@ void drawPanel() {
     auto text=[&](int x,int y,int width,int size,int tint,const std::string& str){
         ResearchText::draw(ConfigText::displayText(str).c_str(),x,y,tint,size,width,surface);
     };
+    const auto fitWide=[](const std::wstring& s,int size,int maxW) {
+        if(ResearchText::maskFor(s.c_str(),size).w<=maxW) return s;
+        std::wstring t=s;
+        while(!t.empty() && ResearchText::maskFor((t+L"…").c_str(),size).w>maxW) t.pop_back();
+        return t+L"…";
+    };
+    auto textFit=[&](int x,int y,int width,int size,int tint,const std::string& str) {
+        const auto w=fitWide(ConfigText::displayText(str),size,width);
+        ResearchText::draw(w.c_str(),x,y,tint,size,width,surface);
+    };
+    const auto thousands=[](long long v) {
+        const bool neg=v<0; unsigned long long u=neg?-static_cast<unsigned long long>(v):static_cast<unsigned long long>(v);
+        std::string s=std::to_string(u);
+        for(int i=int(s.size())-3;i>0;i-=3) s.insert(size_t(i),",");
+        return (neg?"-":"")+s;
+    };
     auto box=[&](const hex::ui::Rect& r,int fill,int edge){
         RectangleStruct native{r.x,r.y,r.w,r.h};
         surface->FillRect(&native,fill);
@@ -467,15 +483,22 @@ void drawPanel() {
     if(book.visible) {
         const size_t columns=l.columns, pages=std::max<size_t>(1,(longestRow()+columns-1)/columns);
         const size_t page=std::min<size_t>(book.page,pages-1);
-        text(p.x+16,p.y+12,p.w-295,17,gold,compact?"已选强化":"已选强化     /     按住 ~ 键速览");
+        const int titleW=std::max(40,l.sortToggle.x-(p.x+16)-8);
+        textFit(p.x+16,p.y+12,titleW,17,gold,compact?"已选强化":"已选强化     /     按住 ~ 键速览");
+        button(l.sortToggle,book.sortByRarity?"品质优先":"最近优先",true,book.sortByRarity?gold:cyan);
         button(l.prevPage,"‹",page>0);
         button(l.nextPage,"›",page+1<pages);
         center({p.x+p.w-233,p.y+9,36,26},std::to_string(page+1)+"/"+std::to_string(pages),12,ink);
+        const int themeInk[5]={color(255,210,118),color(126,210,255),color(255,130,96),color(228,140,255),color(128,248,210)};
+        std::vector<std::vector<hex::ui::Picked>> orderedRows;
+        orderedRows.reserve(gHouses.size());
         const hex::ui::Picked* focus=nullptr;
         unsigned focused=0;
         for(unsigned i=0;i<gHouses.size();++i) {
             const auto* house=gHouses[i];
             const auto& items=gPicked[i];
+            orderedRows.push_back(hex::ui::orderedPicked(items,book.sortByRarity));
+            const auto& rowItems=orderedRows.back();
             const auto swatch=house->Color;
             const int stripe=color(swatch.R,swatch.G,swatch.B);
             const int y=l.slot(i,0).y, h=l.rowHeight-4;
@@ -490,33 +513,50 @@ void drawPanel() {
                 text(p.x+l.labelWidth+6,mid,160,13,muted,"已隐藏");
                 continue;
             }
-            if(items.empty()) text(p.x+l.labelWidth+6,mid,160,13,muted,"尚未选择");
-            for(size_t j=0;j<columns && page*columns+j<items.size();++j) {
-                const auto& item=items[page*columns+j];
+            if(rowItems.empty()) text(p.x+l.labelWidth+6,mid,160,13,muted,"尚未选择");
+            for(size_t j=0;j<columns && page*columns+j<rowItems.size();++j) {
+                const auto& item=rowItems[page*columns+j];
                 const auto& card=item.face;
                 const auto r=l.slot(i,int(j));
                 const auto accent=tierColor(int(card.rarity));
+                const int tCol=themeInk[std::clamp(int(card.theme),0,4)];
                 const bool hover=r.contains(pointer.X,pointer.Y);
-                if(hover) {focus=&item;focused=i;}
+                if(hover) {focus=&rowItems[page*columns+j];focused=i;}
                 box(r,hover?color(46,80,99):color(18,37,52),hover?ink:color(49,72,88));
-                bar(r.x+2,r.y+r.h-3,r.w-4,2,accent);
-                const int side=std::min(r.w-4,h-5);
-                paintIcon(r.x+(r.w-side)/2,r.y+(h-side)/2-1,side,card.icon.c_str(),hover?ink:accent);
+                bar(r.x+1,r.y+1,4,r.h-2,tCol);
+                bar(r.x+2,r.y+r.h-4,r.w-4,3,accent);
+                // Top-left rarity mark: square / diamond / cross-star.
+                const int gx=r.x+11,gy=r.y+8,gr=tierColor(int(card.rarity));
+                if(int(card.rarity)==0) bar(gx-3,gy-3,6,6,gr);
+                else {
+                    Point2D p0{gx,gy-4},p1{gx+4,gy},p2{gx,gy+4},p3{gx-4,gy};
+                    surface->DrawLine(&p0,&p1,gr);surface->DrawLine(&p1,&p2,gr);surface->DrawLine(&p2,&p3,gr);surface->DrawLine(&p3,&p0,gr);
+                    if(int(card.rarity)==2){Point2D u{gx,gy-6},d{gx,gy+6},lft{gx-6,gy},rt{gx+6,gy};surface->DrawLine(&u,&d,gr);surface->DrawLine(&lft,&rt,gr);}
+                }
+                const int side=std::min(r.w-10,h-9);
+                paintIcon(r.x+(r.w-side)/2+2,r.y+(h-side)/2,side,card.icon.c_str(),hover?ink:accent);
             }
         }
         const auto& d=l.detail;
-        box(d,color(11,26,39),color(42,81,103));
+        box(d,color(13,20,30),color(42,66,88));
+        bar(d.x+12,d.y+1,d.w-24,2,color(58,98,128));
         if(focus) {
             const auto& c=focus->face;
             const auto sec=focus->when/hex::TicksPerSecond;
-            text(d.x+12,d.y+9,d.w-24,16,tierColor(int(c.rarity)),
+            textFit(d.x+12,d.y+8,d.w-24,16,tierColor(int(c.rarity)),
                 "P"+std::to_string(focused+1)+"   "+tierName(int(c.rarity))+"   "+c.title+"     "+
                 std::to_string(sec/60)+":"+(sec%60<10?"0":"")+std::to_string(sec%60));
-            auto desc=ConfigText::displayText(summary(c));
-            const auto chars=size_t((d.w-26)/15);
-            for(int line=0;line<2 && !desc.empty();++line) {
-                ResearchText::draw(desc.substr(0,chars).c_str(),d.x+12,d.y+32+17*line,ink,14,d.w-24,surface);
-                desc.erase(0,chars);
+            const auto desc=ConfigText::displayText(summary(c));
+            std::vector<std::wstring> dl;
+            std::wstring cur;
+            for(size_t ci=0;ci<desc.size();++ci) {
+                if(!cur.empty() && ResearchText::maskFor((cur+desc[ci]).c_str(),14).w>d.w-26) {dl.push_back(cur);cur.clear();}
+                cur.push_back(desc[ci]);
+            }
+            if(!cur.empty() || dl.empty()) dl.push_back(cur);
+            for(int line=0;line<2 && line<int(dl.size());++line) {
+                auto txt=fitWide(dl[line],14,d.w-24);
+                ResearchText::draw(txt.c_str(),d.x+12,d.y+33+17*line,ink,14,d.w-24,surface);
             }
         } else center(d,"悬停查看强化详情     ·     左侧为最近选择     ·     滚轮翻页",14,muted);
         return;
@@ -552,8 +592,27 @@ void drawPanel() {
             "确认后失去所选卡牌，随机获得符合条件的新卡。":"再次点击可取消勾选。");
         return;
     }
-    text(p.x+16,p.y+12,132,compact?16:19,gold,"海克斯  × "+std::to_string(gView.queued));
-    text(p.x+140,p.y+15,p.w-292,14,ink,"$"+std::to_string(gView.balance)+"   重抽 "+std::to_string(gView.rerolls));
+    {
+        // Three compact info capsules (queue / money / rerolls) instead of one crowded line.
+        const std::string capTexts[3]={"海克斯 ×"+std::to_string(gView.queued),"$"+thousands(gView.balance),"重抽 "+std::to_string(gView.rerolls)};
+        int capW[3];
+        int total=0;
+        for(int i=0;i<3;++i){capW[i]=ResearchText::maskFor(ConfigText::displayText(capTexts[i]).c_str(),14).w+20;total+=capW[i];}
+        total+=12;
+        const int avail=l.collection.x-(p.x+14)-12;
+        if(avail>=240 && total<=avail) {
+            int cx=p.x+14;
+            const int fills[3]={color(20,36,50),color(13,25,38),color(13,25,38)};
+            const int edges[3]={color(96,152,192),color(58,114,148),color(58,114,148)};
+            const int inks[3]={gold,ink,cyan};
+            for(int i=0;i<3;++i) {
+                box({cx,p.y+10,capW[i],26},fills[i],edges[i]);
+                bar(cx+2,p.y+14,3,18,i==0?gold:cyan);
+                center({cx,p.y+10,capW[i],26},capTexts[i],14,inks[i]);
+                cx+=capW[i]+6;
+            }
+        } else textFit(p.x+14,p.y+13,std::max(60,avail),compact?13:15,ink,"海克斯 ×"+std::to_string(gView.queued)+"   $"+thousands(gView.balance)+"   重抽 "+std::to_string(gView.rerolls));
+    }
     if(gView.cards.empty()) {
         center({p.x+12,p.y+52,p.w-24,38},gView.queued?"选择一项战场强化":"等待下一次强化",20,ink);
         center({p.x+12,p.y+90,p.w-24,30},mine.empty()?"获得卡片后可在右上角查看":("最近选择   "+mine.front().face.title),14,cyan);
@@ -580,15 +639,11 @@ void drawPanel() {
             i==2?color(57,39,23):i==1?color(12,46,62):color(25,37,51);
         box(r,fill,hover?ink:live?accent:color(44,63,78));
         bar(r.x+3,r.y+2,r.w-6,2,live?accent:color(44,63,78));
-        // A stack of one, two or three miniature cards marks the purchase tier.
-        const int cw=r.h>36?19:12, ch=cw*4/3, cy=r.y+(r.h-ch)/2;
-        for(int k=i;k>=0;--k) {
-            const int cx=r.x+9+4*k;
-            box({cx,cy-2*k,cw,ch},fill,tone);
-            if(k==0) for(int t=-3;t<=3;++t)
-                bar(cx+cw/2-3+std::abs(t),cy+ch/2+t,7-2*std::abs(t),1,tone);
-        }
-        const int offset=r.h>36?39:31;
+        // Miniature new-style card frames (universal frame at each purchase tier) with tier stack backing.
+        const int ch=std::max(20,std::min(r.h-8,38)), cw=std::max(14,ch*2/3), cy=r.y+(r.h-ch)/2, cx0=r.x+9;
+        for(int k=i;k>=1;--k) box({cx0+3*k,cy-2*k,cw,ch},fill,tone);
+        paintMiniFrame(cx0,cy,cw,ch,0,i);
+        const int offset=9+cw+std::max(0,i)*3+8;
         const auto cost="$"+std::to_string(hex::BuyPrices[i]);
         if(r.h>36) {
             center({r.x+offset,r.y+r.h/2-21,r.w-offset,20},std::string(tierName(i))+"  "+cost,14,tone);
@@ -597,7 +652,7 @@ void drawPanel() {
     }
     if(arrival && gView.queued)
         bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
-    text(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
+    textFit(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
         gPanel.selected>=0?"已预选  "+gView.cards[gPanel.selected].title+"    确认后生效":
         gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    悬停卡片查看完整说明    按住 ~ 速览":gPanelStatus);
     if(hoverCard>=0) {

@@ -103,6 +103,7 @@ void beforeTooltipDraw(void* data);
 void drawPanel();
 void paintIcon(int x,int y,int size,const char* key,int tint,bool clean=false);
 void paintFace(int x,int y,int w,int h,const char* icon,const char* name,const char* text,int tier,int theme,bool selected,bool hover);
+void paintMiniFrame(int x,int y,int w,int h,int theme,int tier);
 void paintCardDetail(int x,int y,int w,int h,const char* name,const char* text,int tier,int theme,int& page);
 bool duplicateSalvo(void* unit,void* bullet);
 bool panelMouse(void* window, unsigned msg, unsigned key, long coordinates);

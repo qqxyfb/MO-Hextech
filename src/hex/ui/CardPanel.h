@@ -39,7 +39,7 @@ struct Notice {
     bool bright(std::uint64_t now) const {return last && now<until;}
 };
 struct Layout {
-    Rect panel, tab, close, action, back, confirm, collection, prevPage, nextPage, detail;
+    Rect panel, tab, close, action, back, confirm, collection, prevPage, nextPage, detail, sortToggle;
     int columns=0, pitch=0, rowHeight=0, labelWidth=0;
     Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
     Rect cards[4], buy[3];
@@ -53,7 +53,8 @@ inline Layout layout(Rect v,int count) {
     const int n=std::clamp(count,3,4);
     const int gap=v.w<800?8:14;
     const int extra=count?(v.h>=500?22:0):44;
-    const int width=std::min({228,(v.w-60-gap*(n-1))/n,(v.h-190-(count?extra:0))*2/3});
+    // Max card width raised 228 -> 288 (card 288x432 on 720p/1080p); aspect & viewport bounds stay enforced.
+    const int width=std::max(1,std::min({288,(v.w-60-gap*(n-1))/n,(v.h-190-(count?extra:0))*2/3}));
     const int w=n*width+(n-1)*gap+32, h=164+extra+(count?width*3/2:72);
     const int x=v.x+(v.w-w)/2,y=v.y+(v.h-h)/2;
     l.tab={v.x+v.w-130,v.y+18,116,34};
@@ -81,6 +82,7 @@ inline Layout scoreboard(Rect v,int seats) {
     l.collection={x+w-148,y+9,98,26};
     l.prevPage={x+w-273,y+9,40,26};
     l.nextPage={x+w-197,y+9,40,26};
+    l.sortToggle={l.prevPage.x-102,y+9,94,26};
     l.detail={x+14,y+h-85,w-28,73};
     l.labelWidth=w<620?138:198;
     l.columns=std::min(12,(w-l.labelWidth-12)/35);
@@ -182,12 +184,23 @@ inline std::vector<Picked> picked(const HouseState& p,const Catalog& catalog,std
     std::stable_sort(tactics.begin(),tactics.end(),[](const Picked& a,const Picked& b){return a.when>b.when;});
     return tactics;
 }
+// Display-only ordering for the collection scoreboard; never mutates session/picked state.
+inline std::vector<Picked> orderedPicked(const std::vector<Picked>& items,bool sortByRarity) {
+    if(!sortByRarity) return items;
+    std::vector<Picked> out=items;
+    std::stable_sort(out.begin(),out.end(),[](const Picked& a,const Picked& b) {
+        return static_cast<int>(a.face.rarity)>static_cast<int>(b.face.rarity);
+    });
+    return out;
+}
 struct Collection {
     bool visible=false;
     bool held=false;
+    bool sortByRarity=false;
     unsigned page=0;
     void open() {visible=true;page=0;}
     void click(const Layout& l,int x,int y,size_t cards) {
+        if(l.sortToggle.contains(x,y)) {sortByRarity=!sortByRarity;page=0;return;}
         if(l.prevPage.contains(x,y) && page) --page;
         else if(l.nextPage.contains(x,y) && l.columns>0 && (page+1)*l.columns<cards) ++page;
     }

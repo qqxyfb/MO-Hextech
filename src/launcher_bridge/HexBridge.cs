@@ -55,7 +55,7 @@ public static class HexBridge
     {
         public object Lobby;
         public bool IsSkirmish;
-        public object BuyDrop, TestCb;
+        public object BuyDrop, TestCb, ParamNote;
         public long LastCustomBroadcastTicks;
     }
 
@@ -911,6 +911,7 @@ public static class HexBridge
             }
             AddChild(lobby, buyDrop);
             HookNativeLobbyEvent(lobby, buyDrop, "Dropdown_SelectedIndexChanged", "SelectedIndexChanged");
+            HookParamNoteEvent(buyDrop, lobby, "SelectedIndexChanged");
             SetToolTip(buyDrop, "购买轮次：0=不可购买；1=原版一轮；2~4=买满普通-稀有-炫彩3张算一轮，剩余轮次重置后从普通重新购买");
         }
         entry.BuyDrop = buyDrop;
@@ -929,6 +930,7 @@ public static class HexBridge
             }
             AddChild(lobby, cb);
             HookNativeLobbyEvent(lobby, cb, "ChkBox_CheckedChanged", "CheckedChanged");
+            HookParamNoteEvent(cb, lobby, "CheckedChanged");
             SetToolTip(cb, "开启后本局显示“测试 +30”按钮（每席位限1次，发30张卡并加60次重抽）；联机开启需房主同步、全员一致");
         }
         entry.TestCb = cb;
@@ -962,6 +964,7 @@ public static class HexBridge
                 }
                 AddChild(lobby, drop);
                 HookNativeLobbyEvent(lobby, drop, "Dropdown_SelectedIndexChanged", "SelectedIndexChanged");
+                HookParamNoteEvent(drop, lobby, "SelectedIndexChanged");
                 SetToolTip(drop, spec.ToolTip);
             }
 
@@ -971,6 +974,58 @@ public static class HexBridge
             else
                 found.Drop = drop;
         }
+
+        string noteName = isSkirmish ? "lblHexParamNote" : "lblMpHexParamNote";
+        object note = children.ContainsKey(noteName) ? children[noteName] : null;
+        if (note == null)
+        {
+            note = NewLabel(labelType, wm, noteName, "海克斯扩展参数", 800, 336, refFont);
+            AddChild(lobby, note);
+        }
+        entry.ParamNote = note;
+        RefreshHexParamNote(lobby);
+    }
+
+    private static void HookParamNoteEvent(object ctrl, object lobby, string eventName)
+    {
+        EventInfo ev = FindEvent(ctrl.GetType(), eventName);
+        if (ev == null) return;
+        try
+        {
+            var ps = ev.EventHandlerType.GetMethod("Invoke").GetParameters()
+                .Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
+            MethodInfo target = typeof(HexBridge).GetMethod("OnHexParamNoteEvent", BindingFlags.Public | BindingFlags.Static);
+            var call = Expression.Call(target, new Expression[] { Expression.Constant(lobby, typeof(object)) });
+            Delegate d = Expression.Lambda(ev.EventHandlerType, call, ps).Compile();
+            ev.AddEventHandler(ctrl, d);
+        }
+        catch (Exception ex)
+        {
+            Log("HookParamNoteEvent error: " + ex.Message);
+        }
+    }
+
+    public static void OnHexParamNoteEvent(object lobby)
+    {
+        try { lock (SyncLock) { RefreshHexParamNote(lobby); } }
+        catch { }
+    }
+
+    private static void RefreshHexParamNote(object lobby)
+    {
+        LobbyEntry entry = FindLobbyEntry(lobby);
+        if (entry == null || entry.ParamNote == null) return;
+        int extra, buy, rerolls;
+        bool test;
+        ReadUiParams(lobby, out extra, out buy, out rerolls, out test);
+        bool nonDefault = extra != 0 || buy != 1 || rerolls != 2 || test;
+        bool locked = !(IsSkirmishLobby(lobby) || IsLobbyHost(lobby));
+        string txt;
+        if (nonDefault)
+            txt = locked ? "[!] 房主非默认参数生效中" : "[!] 非默认海克斯参数生效中";
+        else
+            txt = locked ? "海克斯扩展参数（房主同步）" : "海克斯扩展参数";
+        SetProp(entry.ParamNote, "Text", txt);
     }
 
     private static void SyncLobbyControlsState(object lobby)
@@ -991,11 +1046,13 @@ public static class HexBridge
     private static void SyncLobbyLocks(object lobby)
     {
         bool editable = IsSkirmishLobby(lobby) || IsLobbyHost(lobby);
+        const string lockSuffix = "（联机由房主统一设定）";
         foreach (ChoiceBinding b in Bindings)
         {
             if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
             SetProp(b.Drop, "InputEnabled", editable);
             SetProp(b.Drop, "AllowDropDown", editable);
+            SetToolTip(b.Drop, b.Spec.ToolTip + (editable ? "" : lockSuffix));
         }
         LobbyEntry entry = FindLobbyEntry(lobby);
         if (entry != null)
@@ -1004,13 +1061,16 @@ public static class HexBridge
             {
                 SetProp(entry.BuyDrop, "InputEnabled", editable);
                 SetProp(entry.BuyDrop, "AllowDropDown", editable);
+                SetToolTip(entry.BuyDrop, "购买轮次：0=不可购买；1=原版一轮；2~4=买满普通-稀有-炫彩3张算一轮，剩余轮次重置后从普通重新购买" + (editable ? "" : lockSuffix));
             }
             if (entry.TestCb != null)
             {
                 SetProp(entry.TestCb, "AllowChanges", editable);
                 SetProp(entry.TestCb, "InputEnabled", editable);
+                SetToolTip(entry.TestCb, "开启后本局显示“测试 +30”按钮（每席位限1次，发30张卡并加60次重抽）；联机开启需房主同步、全员一致" + (editable ? "" : lockSuffix));
             }
         }
+        RefreshHexParamNote(lobby);
     }
 
     private static int NearestOptionIndex(ChoiceSpec spec, int value)
