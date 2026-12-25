@@ -2013,12 +2013,34 @@ void panelSuite() {
     }
 }
 void universalRuntime() {
+    struct TestIcon {const char* key; const char* pixels;};
+    static constexpr TestIcon iconAtlas[]={
+#include "hex/starfall/IconData.inc"
+    };
+    const auto iconExists=[&](const std::string& icon) {
+        for(const auto& entry:iconAtlas) if(icon==entry.key) return true;
+        return false;
+    };
+    CHECK(iconExists("数") && iconExists("坦") && iconExists("整") && iconExists("步") && iconExists("包") && iconExists("冰"));
+    CHECK(ui::tacticFace("B01-C",Rarity::Common).icon=="坦" &&
+          ui::tacticFace("B02-C",Rarity::Common).icon=="整" &&
+          ui::tacticFace("B03-C",Rarity::Common).icon=="步" &&
+          ui::tacticFace("B04-C",Rarity::Common).icon=="包");
+    {
+        Card dc{}; dc.effect=Effect::Data;
+        dc.visionBonus=2; CHECK(ui::cardIconOf(dc,"数")==std::string("侦"));
+        dc={}; dc.effect=Effect::Data; dc.healthBP=11500; CHECK(ui::cardIconOf(dc,"数")==std::string("血"));
+        dc={}; dc.effect=Effect::Data; dc.priceBP=8000; CHECK(ui::cardIconOf(dc,"数")==std::string("训"));
+        dc={}; dc.effect=Effect::Data; dc.unlockModels={"CLEG"}; CHECK(ui::cardIconOf(dc,"数")==std::string("研"));
+        dc={}; dc.effect=Effect::Data; dc.name="光棱折射"; CHECK(ui::cardIconOf(dc,"数")==std::string("镜"));
+    }
     unsigned enabled=0;
     for(const auto& entry:catalog.all()) {
         const auto& c=entry.second;
         if(!runtime::available(c.effect,true,0)) continue;
         ++enabled;
         auto face=ui::cardFace(c);
+        CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
     CHECK(enabled==558);

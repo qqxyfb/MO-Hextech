@@ -1,5 +1,6 @@
 #pragma once
 #include "hex/integration/RuntimeRules.h"
+#include <initializer_list>
 #include <optional>
 #include <stdexcept>
 
@@ -99,11 +100,70 @@ inline CardTheme cardThemeOf(const std::string& pool) {
         return CardTheme::Foehn;
     return CardTheme::Universal;
 }
+// Presenter-only emblem selection: Data cards (496 of them) would otherwise all share
+// one Effect::Data icon. Choose from explicit Card fields first, then mechanic keywords
+// in the card name, always returning a key present in IconData.
+inline const char* dataCardIcon(const Card& c) {
+    if(!c.unlockCards.empty()) return "抽";
+    if(c.buildLimitAdd!=0) return "冠";
+    if(!c.unlockModels.empty()) return "研";
+    if(!c.completeUpgrade.empty()) return "升";
+    if(!c.completePassengers.empty()) return "援";
+    if(c.radarFull) return "图";
+    if(c.visionBonus!=0) return "侦";
+    if(c.radarImmune) return "预";
+    if(c.cryo.active() || c.cryo.radius>0) return "冰";
+    if(!c.onHitStatus.empty()) return "靶";
+    if(!c.onHitFieldKind.empty() || !c.completeFieldKind.empty()) return "电";
+    if(c.suppressDeathEffects || c.noCorpse) return "魂";
+    if(c.passengerSlotsAdd!=0 || c.passengerWeaponBP!=10000) return "众";
+    if(c.superCooldownBP!=10000) return "核";
+    if(c.power.cooldownBP!=10000 || c.cooldownBP!=10000) return "钟";
+    if(c.power.priceBP!=10000 || c.power.durationBP!=10000 || c.power.rangeAdd!=0 ||
+       c.power.countAdd!=0 || c.power.chargesAdd!=0) return "耀";
+    if(!c.powerIds.empty() || !c.activeSkill.empty()) return "耀";
+    if(c.powerDrainBP!=10000) return "电";
+    if(c.multiTargetAdd!=0 || c.splashAdd!=0) return "爆";
+    if(c.weaponRangeAdd!=0) return "靶";
+    if(c.reloadBP!=10000) return "补";
+    if(c.damageDealtBP!=10000 || c.firepowerBP!=10000)
+        return (c.damageDealtBP>10000 || c.firepowerBP>10000) ? "锐" : "破";
+    if(c.damageTakenBP!=10000) return "甲";
+    if(c.orePriceBP!=10000) return "矿";
+    if(c.incomeBP!=10000 || c.deathRefundBP!=0) return "财";
+    if(c.priceBP!=10000 && c.buildTimeBP!=10000) return "产";
+    if(c.priceBP!=10000) return "训";
+    if(c.buildTimeBP!=10000) return "建";
+    if(c.speedBP!=10000 || c.speedFlat!=0) return "疾";
+    if(c.healthBP!=10000) return c.healthBP>10000 ? "血" : "重";
+    if(c.auraFirepowerBP!=10000 || c.auraSpeedBP!=10000) return "闪";
+    if(c.auraDamageTakenBP!=10000 || c.auraDamageDealtBP!=10000 || c.auraRadius>0) return "电";
+    if(c.veteranUnits || c.completeVeteran) return "冠";
+    const auto hasKw=[&](std::initializer_list<const char*> kws) {
+        for(const char* kw:kws) if(c.name.find(kw)!=std::string::npos) return true;
+        return false;
+    };
+    if(hasKw({"装填","弹匣","弹链","换弹"})) return "补";
+    if(hasKw({"弹射","空降","空投"})) return "降";
+    if(hasKw({"折射","光棱","棱镜"})) return "镜";
+    if(hasKw({"磁爆","雷电","雷暴","电弧"})) return "电";
+    if(hasKw({"铁幕","护盾","动能屏障"})) return "甲";
+    if(hasKw({"隐形","潜行","幻影","伪装"})) return "镜";
+    if(hasKw({"辐射","核子"})) return "核";
+    if(hasKw({"回溯","冷却","充能","急速"})) return "钟";
+    if(hasKw({"载员","乘车","要塞"})) return "众";
+    if(hasKw({"资本","利息","经济","赏金"})) return "财";
+    if(hasKw({"英雄","史诗","传奇","巨兽"})) return "兽";
+    return "选";
+}
+inline const char* cardIconOf(const Card& c,const char* fallbackIcon) {
+    return c.effect==Effect::Data ? dataCardIcon(c) : (fallbackIcon ? fallbackIcon : "选");
+}
 struct Face {Id id; std::string title,summary,icon; Rarity rarity; CardTheme theme=CardTheme::Universal;};
 inline Face cardFace(const Card& c) {
     const auto* b=runtime::binding(c.effect);
     if(!b) throw std::logic_error("Unbound offer");
-    return {c.id,c.name,c.summary.empty()?runtime::describe(*b,c.base):c.summary,b->icon,c.rarity,cardThemeOf(c.pool)};
+    return {c.id,c.name,c.summary.empty()?runtime::describe(*b,c.base):c.summary,cardIconOf(c,b->icon),c.rarity,cardThemeOf(c.pool)};
 }
 inline Face tacticFace(const Id& id,Rarity tier) {
     const int t=std::clamp(int(tier),0,2);

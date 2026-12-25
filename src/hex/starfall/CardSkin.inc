@@ -52,26 +52,59 @@ struct CardWrapKey {
         return text<o.text;
     }
 };
+static bool cardTokenChar(wchar_t ch) {
+    return (ch>=L'0' && ch<=L'9') || ch==L'+' || ch==L'-' || ch==L'−' || ch==L'.' || ch==L'%' || ch==L'×';
+}
+static bool cardClosingPunct(const std::wstring& tok) {
+    return tok.size()==1 && std::wstring_view(L"，。！？、；：）」】》”’").find(tok[0])!=std::wstring_view::npos;
+}
 static const std::vector<std::wstring>& cardWrap(const std::wstring& text,int size,int maxWidth) {
     static std::map<CardWrapKey,std::vector<std::wstring>> cache;
     CardWrapKey key{text,size,maxWidth};
     if(auto it=cache.find(key);it!=cache.end()) return it->second;
-    std::vector<std::wstring> lines;
     const int limit=std::max(8,maxWidth);
+    const int minTailW=std::min(limit/2,size*4);
+    const auto widthOf=[&](const std::vector<std::wstring>& parts) {
+        std::wstring joined;
+        for(const auto& p:parts) joined+=p;
+        return ResearchText::maskFor(joined.c_str(),size).w;
+    };
+    std::vector<std::wstring> lines;
     size_t pos=0;
     while(pos<=text.size()) {
         const size_t newline=text.find(L'\n',pos);
         const size_t end=newline==std::wstring::npos?text.size():newline;
-        std::wstring line;
+        std::vector<std::vector<std::wstring>> paraLines;
+        std::vector<std::wstring> cur;
         for(size_t i=pos;i<end;) {
-            std::wstring next=line;next.push_back(text[i]);
-            const bool closingPunct=std::wstring_view(L"，。！？、；：）」】》”’").find(text[i])!=std::wstring_view::npos;
-            if(!line.empty() && !closingPunct && ResearchText::maskFor(next.c_str(),size).w>limit) {
-                lines.push_back(line);line.clear();continue;
+            size_t j=i+1;
+            if(cardTokenChar(text[i])) while(j<end && cardTokenChar(text[j])) ++j;
+            std::wstring tok=text.substr(i,j-i);
+            i=j;
+            std::vector<std::wstring> cand=cur;
+            cand.push_back(tok);
+            if(!cur.empty() && !cardClosingPunct(tok) && widthOf(cand)>limit) {
+                paraLines.push_back(std::move(cur));
+                cur.clear();
             }
-            line.swap(next);++i;
+            cur.push_back(std::move(tok));
         }
-        lines.push_back(line);
+        paraLines.push_back(std::move(cur));
+
+        // Avoid a tiny orphan tail (e.g. just "%。") by pulling trailing tokens from previous line.
+        if(paraLines.size()>=2) {
+            auto& last=paraLines.back();
+            auto& prev=paraLines[paraLines.size()-2];
+            while(widthOf(last)<minTailW && prev.size()>2) {
+                last.insert(last.begin(),prev.back());
+                prev.pop_back();
+            }
+        }
+        for(const auto& parts:paraLines) {
+            std::wstring joined;
+            for(const auto& p:parts) joined+=p;
+            lines.push_back(std::move(joined));
+        }
         if(newline==std::wstring::npos) break;
         pos=newline+1;
     }
@@ -222,32 +255,33 @@ void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* 
     if(!surface || w<=0 || h<=0) return;
     tier=std::clamp(tier,0,2);
     theme=std::clamp(theme,0,4);
-    RectangleStruct rect{x,y,w,h};
+    const int lift=selected?std::max(3,h*5/270):0;
+    RectangleStruct rect{x,y-lift,w,h};
     if(!drawHexCardFrame(surface,rect,theme,tier)) {
         surface->FillRect(&rect,color(16,21,30));
         surface->DrawRect(&rect,hexThemePrimary(theme));
     }
     const int hi=hexThemeAccent(theme);
     const int iconSize=std::max(18,int(w*(tier==0?0.20:tier==1?0.225:0.25)));
-    paintIcon(x+w*180/360-iconSize/2,y+h*129/540-iconSize/2,iconSize,icon,hi,true);
+    paintIcon(rect.X+w*180/360-iconSize/2,rect.Y+h*129/540-iconSize/2,iconSize,icon,hi,true);
 
     const auto titleText=ConfigText::displayText(title);
-    const RectangleStruct titleBounds{x+w*28/360,y,w*304/360,h};
+    const RectangleStruct titleBounds{rect.X+w*28/360,rect.Y,w*304/360,h};
     int titleSize=w>=190?20:18;
     while(titleSize>12 && ResearchText::maskFor(titleText.c_str(),titleSize).w>titleBounds.Width-10) --titleSize;
-    centered(titleText,titleBounds,y+h*258/540,color(242,246,252),titleSize,surface);
+    centered(titleText,titleBounds,rect.Y+h*258/540,color(242,246,252),titleSize,surface);
 
-    const int bodyPanelY=y+h*306/540,bodyPanelH=h*156/540;
-    const int bodyMaxW=std::max(40,int(w*246/360));
+    const int bodyPanelY=rect.Y+h*306/540,bodyPanelH=h*156/540;
+    const int bodyLeft=rect.X+rect.Width*54/360;
+    const int bodyMaxW=std::max(32,int(w*252/360));
     int bodySize=15,lineHeight=19;
     const auto lines=cardBody(ConfigText::displayText(text),bodyMaxW,std::max(16,bodyPanelH-22),bodySize,lineHeight);
     const int blockH=std::max(1,int(lines.size())*lineHeight-4);
     const int startY=bodyPanelY+std::max(6,(bodyPanelH-blockH)/2);
-    const RectangleStruct bodyBounds{x+w*36/360,y,w*288/360,h};
     for(size_t line=0;line<lines.size();++line) {
         const int ly=startY+int(line)*lineHeight;
         if(ly+bodySize>bodyPanelY+bodyPanelH-6) break;
-        centered(lines[line],bodyBounds,ly,color(212,224,238),bodySize,surface);
+        ResearchText::draw(lines[line].c_str(),bodyLeft,ly,color(214,226,240),bodySize,bodyMaxW,surface);
     }
 
     if(selected || hover) {
@@ -255,7 +289,7 @@ void HexRuntime::paintFace(int x,int y,int w,int h,const char* icon,const char* 
         if(selected) drawHexCardPolyline(surface,rect,hexFrameInnerPolyInset,hi);
     }
     if(selected)
-        centered(L"已选中",RectangleStruct{x+w*60/360,y,w*240/360,h},y+h*34/540,hi,11,surface);
+        centered(L"已选中",RectangleStruct{rect.X+w*60/360,rect.Y,w*240/360,h},rect.Y+h*37/540,hi,11,surface);
 }
 void HexRuntime::paintCardDetail(int x,int y,int w,int h,const char* title,const char* text,int tier,int theme,int& page) {
     auto* surface=DSurface::Composite;
