@@ -93,6 +93,7 @@
 namespace Research::Detail { void installBuildLimitChecks(); }
 namespace Research::Detail::Runtime { bool transformUnit(TechnoClass*,TechnoTypeClass*); }
 namespace HexRuntime {
+void processPhaseErasureJobs(hex::Frame now);
 namespace {
 
 enum class State { Idle, Active, Disabled };
@@ -284,6 +285,7 @@ struct UnitMods {
     hex::Frame tacticHealReady=0,tacticHealNext=0;
     int warp=0,fraction=0,rounds=4;
     hex::runtime::CharonClip clip;
+    hex::runtime::SniperMagazine sniperMag;
     bool clipActive=false;
     int sight=0, x=-1, y=-1;
     double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
@@ -1126,6 +1128,32 @@ static void trackCapturedBases() {
     }
     std::erase_if(capturedBases,[](const auto& b){return b.missing>8;});
 }
+// Temporary SW.Warhead override for a single synchronous SuperClass::Launch call.
+// GenericWarhead applies AttachEffects via Ares BEFORE MapClass::DamageArea, so swapping
+// inside epsilonArea alone would be too late; swap on Launch entry and restore on epilogue.
+struct PainterWarheadSwap { void* extData; WarheadTypeClass* original; };
+static std::vector<PainterWarheadSwap> painterWarheadSwaps;
+static void* painterSuperExtData(SuperWeaponTypeClass* type) {
+    if(!type) return nullptr;
+    const unsigned long ares=reinterpret_cast<unsigned long>(GetModuleHandleW(L"Ares.dll"));
+    if(!ares) return nullptr;
+    using LookupFn=void* (__thiscall*)(void*,const void*);
+    auto lookup=reinterpret_cast<LookupFn>(ares+0x57C70);
+    return lookup(reinterpret_cast<void*>(ares+0xC1C54),type);
+}
+static void restorePainterWarheadSwaps() {
+    for(auto it=painterWarheadSwaps.rbegin();it!=painterWarheadSwaps.rend();++it) {
+        if(it->extData) {
+            auto* slot=reinterpret_cast<WarheadTypeClass**>(static_cast<char*>(it->extData)+0x244);
+            *slot=it->original;
+        }
+    }
+    painterWarheadSwaps.clear();
+}
+static std::map<hex::Key,hex::Key> phaseJobs;                 // victim ID -> killer ID
+static std::map<hex::Key,hex::Frame> phaseTrackedBeams;       // beam UniqueID -> creation frame
+static std::map<hex::Key,hex::Key> phaseTrackedVictims;       // beam UniqueID -> victim UniqueID
+static std::set<hex::Key> phaseRetireIds;                     // beam UniqueIDs queued for safe-point retire
 void applyStatsToEngine() {
     if (!gDriver) return;
     const auto& session = gDriver->current();
@@ -1172,10 +1200,11 @@ void applyStatsToEngine() {
     for(auto& entry:gUnitMods) entry.second.haste=0;
     updateSovietHouses();
     trackCapturedBases();
-    filterExplosions();
     updateFreeze(session.frame());
     trackCharges();
     reloadEagles();
+        restorePainterWarheadSwaps();
+        processPhaseErasureJobs(session.frame());
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
@@ -1840,6 +1869,7 @@ void activateScenario() {
     prepareUnlockClones(failed);
     prepareSovietWeapons(failed);
     prepareEpsilon(failed);
+    prepareAlliedP0(failed);
     const bool ares=prepareAres();
     if(sovietEnabled("HX_S_NUK_07") && (!ares || !installSiloNative() || !prepareSecondNuke()))
         failed.insert("HX_S_NUK_07");
@@ -1916,14 +1946,15 @@ void activateScenario() {
     gTracker = std::make_unique<hex::FactsTracker>();
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
-    eagleReloads.clear(); arrivals.clear(); erasedVisuals.clear(); freezeLight={}; tanyaCharges.clear();
-    erasedUnits.clear(); secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
+    eagleReloads.clear(); arrivals.clear(); freezeLight={}; tanyaCharges.clear();
+    erasedUnits.clear(); phaseJobs.clear(); phaseTrackedBeams.clear(); phaseTrackedVictims.clear(); phaseRetireIds.clear();
+    secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
     resetEpsilonExtraState();
     unlockCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
-    pendingAllied.clear(); recalls.clear(); alliedSeats={};
+    pendingAllied.clear(); clearRecallFields(); alliedSeats={};
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
@@ -2873,42 +2904,119 @@ bool suppressNuclearReactorDeath(void* ptr) {
     return gState==State::Active && gDriver && unit && unit->Owner && unit->GetTechnoType() &&
         std::string_view(unit->GetTechnoType()->ID)=="NANRCT" && alliedFor(unit->Owner).has("HX_S_NUK_02");
 }
-bool phaseErase(void* victim,void* killer) {
-    auto* v=static_cast<TechnoClass*>(victim);
-    auto* k=static_cast<TechnoClass*>(killer);
-    if(erasedSource(v)) return true;
-    if(gState!=State::Active || !gDriver || !v || !k || !opponents(k->Owner,v->Owner) ||
-       !alliedFor(k->Owner).has("HX_A_CHR_13")) return false;
+// Phase erasure (HX_A_CHR_13, Plan A): nullify lethal non-chrono hit, then hand the victim to a
+// genuine engine TemporalClass on a safe frame-end point. Native Temporal::Update (driven by the
+// target's AI via TemporalTargetingMe at 0x414BE7/0x43FD05/0x51BB7A/0x736210) performs native removal.
+
+static bool isPhaseVictimSafe(TechnoClass* v) {
+    if(!usable(v) || !v->GetTechnoType() || !v->Owner) return false;
     auto* type=v->GetTechnoType();
     auto* beam=WarheadTypeClass::Find("ChronoBeam");
-    if(!type || !beam || !type->Warpable || v->Transporter || v->TemporalTargetingMe ||
-       std::string_view(type->ID)=="CLEG") return false;
-    return hex::runtime::phaseEligible(type->ID,type->Warpable,
-        MapClass::GetTotalDamage(10000,beam,type->Armor,0)>0,v->BeingWarpedOut || v->WarpingOut);
+    const bool effective=beam && type->Warpable && MapClass::GetTotalDamage(10000,beam,type->Armor,0)>0;
+    return hex::runtime::phaseTargetEligible(type->Warpable,effective,
+        v->TemporalTargetingMe!=nullptr,v->TemporalImUsing!=nullptr,
+        v->BeingWarpedOut || v->WarpingOut,v->Transporter!=nullptr,
+        std::string_view(type->ID)=="CLEG",usable(v)) && !v->IsIronCurtained();
 }
-// Mirror Temporal::Update's terminal sequence (71A97D..71AAD5) after
-// TechnoClass has confirmed death, before Unit/Building generate debris.
-bool finishPhaseErase(void* victim,void* killer) {
-    auto* v=static_cast<TechnoClass*>(victim);
-    auto* k=static_cast<TechnoClass*>(killer);
-    if(!erasedSource(v)) return false;
-    auto* owner=v->Owner;
-    const bool building=v->WhatAmI()==AbstractType::Building;
-    v->BeingWarpedOut=true;
-    if(building) {
-        auto* b=static_cast<BuildingClass*>(v);
-        if(b->Occupants.Count) b->KillOccupants(nullptr);
-        if(b->BunkerLinkedItem) b->UnloadBunker();
-    } else if(auto* bunker=v->BunkerLinkedItem) {
-        if(bunker->WhatAmI()==AbstractType::Building)
-            static_cast<BuildingClass*>(bunker)->ClearBunker();
-    }
-    if(v->SlaveManager) v->SlaveManager->Killed(k);
-    v->Destroyed(k);
-    v->RegisterDestruction(k);
-    v->UnInit();
-    if(building && owner) owner->RecheckTechTree=true;
+static TechnoClass* phaseLiveTechno(hex::Key id) {
+    if(!id) return nullptr;
+    for(auto* t:TechnoClass::Array)
+        if(t && t->UniqueID==id && usable(t)) return t;
+    return nullptr;
+}
+static TemporalClass* phaseLiveBeam(TemporalClass* candidate) {
+    if(!candidate) return nullptr;
+    for(auto* b:TemporalClass::Array) if(b==candidate) return b;
+    return nullptr;
+}
+static TemporalClass* phaseBeamById(hex::Key id) {
+    for(auto* b:TemporalClass::Array) if(b && b->UniqueID==id) return b;
+    return nullptr;
+}
+// Safe-point only (never inside ReceiveDamage or Temporal::Update): native JustLetGo + native
+// scalar deleting destructor (0x71B1B0 removes this from TemporalClass::Array and frees via 0x7C8B3D).
+// Note: YRpp ~TemporalClass is RX={} (empty), so GameDelete alone must never be used here.
+static void retireNativePhaseBeam(TemporalClass* beam) {
+    if(!phaseLiveBeam(beam)) return;
+    // Never clear a TemporalTargetingMe slot now owned by a different beam.
+    if(beam->Target && beam->Target->TemporalTargetingMe!=beam) beam->Target=nullptr;
+    using JustLetGoFn=void (__thiscall*)(void*);
+    reinterpret_cast<JustLetGoFn>(0x71AD40)(beam);
+    if(!phaseLiveBeam(beam)) return;
+    using ScalarDtorFn=void* (__thiscall*)(void*,unsigned int);
+    reinterpret_cast<ScalarDtorFn>(0x71B1B0)(beam,1u);
+}
+bool phaseEraseIntercept(void* victimPtr,void* attackerPtr,void* whPtr,int damage) {
+    auto* v=static_cast<TechnoClass*>(victimPtr);
+    auto* k=static_cast<TechnoClass*>(attackerPtr);
+    if(gState!=State::Active || !gDriver || !v || !k || !v->Owner || !k->Owner || damage<=0 || damage<v->Health) return false;
+    if(gOnline && !gSync.ready()) return false;
+    if(!opponents(k->Owner,v->Owner)) return false;
+    auto* wh=static_cast<WarheadTypeClass*>(whPtr);
+    const std::string_view whId=wh && wh->ID?wh->ID:"";
+    const std::string_view kid=k->GetTechnoType()&&k->GetTechnoType()->ID?k->GetTechnoType()->ID:"";
+    if(!hex::runtime::phaseKillerEligible(kid=="CLEG",whId=="ChronoBeam",alliedFor(k->Owner).has("HX_A_CHR_13"),true)) return false;
+    if(!isPhaseVictimSafe(v)) return false;
+    // Never queue twice for the same already-erasing victim.
+    if(phaseJobs.count(v->UniqueID)) return true;
+    phaseJobs[v->UniqueID]=k->UniqueID;
+    erasedUnits.insert(v->UniqueID);
+    log("phase erase scheduled victim="+std::to_string(v->UniqueID)+" killer="+std::to_string(k->UniqueID));
     return true;
+}
+bool phaseErase(void* victim,void* killer) {
+    (void)killer;
+    auto* v=static_cast<TechnoClass*>(victim);
+    return v && erasedUnits.count(v->UniqueID)!=0;
+}
+void processPhaseErasureJobs(hex::Frame now) {
+    // 1) Retire beams flagged by skipAuxiliaryStep or timeout (pure safe-point pointer work).
+    for(auto id:phaseRetireIds) retireNativePhaseBeam(phaseBeamById(id));
+    phaseRetireIds.clear();
+    std::vector<hex::Key> stale;
+    for(const auto& [bid,start]:phaseTrackedBeams) {
+        auto* beam=phaseBeamById(bid);
+        if(!beam || !beam->Target || now-start>=60) {
+            retireNativePhaseBeam(beam);
+            auto it=phaseTrackedVictims.find(bid);
+            if(it!=phaseTrackedVictims.end()) {erasedUnits.erase(it->second);phaseTrackedVictims.erase(it);}
+            stale.push_back(bid);
+        }
+    }
+    for(auto id:stale) phaseTrackedBeams.erase(id);
+
+    // 2) Launch scheduled erasures outside native ReceiveDamage and outside any array loop mutation.
+    const auto jobs=phaseJobs;
+    phaseJobs.clear();
+    for(const auto& [vid,kid]:jobs) {
+        auto* victim=phaseLiveTechno(vid);
+        auto* killer=phaseLiveTechno(kid);
+        if(!victim || !killer || !isPhaseVictimSafe(victim) || !killer->Owner || !victim->Owner ||
+           !alliedFor(killer->Owner).has("HX_A_CHR_13")) {
+            erasedUnits.erase(vid);
+            continue;
+        }
+        using AllocFn=void* (__cdecl*)(unsigned int);
+        void* mem=reinterpret_cast<AllocFn>(0x7C8E17)(0x50);
+        if(!mem) {erasedUnits.erase(vid);continue;}
+        using CtorFn=void (__thiscall*)(void*,TechnoClass*);
+        reinterpret_cast<CtorFn>(0x71A4E0)(mem,killer);
+        auto* beam=static_cast<TemporalClass*>(mem);
+        using FireFn=void (__thiscall*)(void*,TechnoClass*);
+        reinterpret_cast<FireFn>(0x71AF20)(beam,victim);
+        if(phaseLiveBeam(beam) && beam->Target==victim && victim->TemporalTargetingMe==beam) {
+            // Native Temporal::Update reduces WarpRemaining by WarpPerStep and executes native erasure on next tick.
+            beam->WarpRemaining=1;
+            phaseTrackedBeams[beam->UniqueID]=now;
+            phaseTrackedVictims[beam->UniqueID]=vid;
+            log("phase temporal launched beam="+std::to_string(beam->UniqueID)+" victim="+std::to_string(vid));
+        } else {
+            // Fire refused (CanWarpTarget or conflict): safely retire unused beam, release marker.
+            retireNativePhaseBeam(beam);
+            erasedUnits.erase(vid);
+            log("phase temporal refused victim="+std::to_string(vid));
+        }
+    }
 }
 static bool needsAirMissile(TechnoClass* u) {
     auto* type=u->GetTechnoType();
@@ -3187,6 +3295,17 @@ static AuxiliaryErase* auxiliaryRecord(TemporalClass* beam) {
 }
 bool skipAuxiliaryStep(void* ptr) {
     auto* beam=static_cast<TemporalClass*>(ptr);
+    if(beam && phaseTrackedBeams.count(beam->UniqueID)) {
+        // Native Temporal::Update dereferences Owner unconditionally at 0x71A860.
+        // Skip (return to the verified 0x71AB0F ret) and retire at safe point if Owner is gone/null.
+        if(!beam->Target || !usable(beam->Target) || beam->Target->TemporalTargetingMe!=beam ||
+           !beam->Owner || !usable(beam->Owner)) {
+            phaseTrackedBeams.erase(beam->UniqueID);
+            phaseRetireIds.insert(beam->UniqueID);
+            return true;
+        }
+        return false; // Run full native Temporal::Update erasure sequence.
+    }
     auto* record=auxiliaryRecord(beam);
     if(!record) return false;
     const auto& cards=alliedFor(beam->Owner->Owner);
@@ -3398,7 +3517,8 @@ void shotCommitted(void* ptr) {
         u->RearmTimer.Start(int(m.clip.ready-now));
     }
     if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
-        u->RearmTimer.Start(hex::runtime::rankInterval(u->RearmTimer.GetTimeLeft(),m.rounds));
+        const int delay=m.sniperMag.afterShot(gDriver->current().frame());
+        u->RearmTimer.Start(std::max(1,delay));
     }
 }
 int cometShards(void* projectile,int count) {
@@ -3554,6 +3674,24 @@ void onDetonation(unsigned id,const void* coords) {
 }
 // Resolve the scope at the actual native detonation. Starfall restores
 // CellSpread on every exit including nested area hits.
+static void beginPainterLaunchSwap(SuperClass* sw) {
+    restorePainterWarheadSwaps(); // Never let an un-restored swap leak into another launch.
+    if(gState!=State::Active || !gDriver || !sw || !sw->Owner || !sw->Type || !sw->Type->ID) return;
+    if(std::string_view(sw->Type->ID)!="TargetPainterSpecial") return;
+    const int h=seatOf(sw->Owner);
+    if(h<0 || h>=8) return;
+    const auto& a=alliedSeats[h];
+    const bool s2=a.has("HX_US_SAT_02"),s11=a.has("HX_US_SAT_11"),s21=a.has("HX_US_SAT_21");
+    if(!s2 && !s11 && !s21) return;
+    auto* clone=WarheadTypeClass::Find(hex::runtime::painterCloneId(hex::runtime::painterSpec(s2,s11,s21)));
+    if(!clone) return;
+    void* ext=painterSuperExtData(sw->Type);
+    if(!ext) return;
+    auto* slot=reinterpret_cast<WarheadTypeClass**>(static_cast<char*>(ext)+0x244);
+    if(!*slot || std::string_view((*slot)->ID)!="TargetPainterWH") return;
+    painterWarheadSwaps.push_back({ext,*slot});
+    *slot=clone;
+}
 int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& damage,void*& replacement) {
     if(gState==State::Active && gDriver && warhead && point &&
        std::string_view(static_cast<WarheadTypeClass*>(warhead)->ID)==kDnoaHealWarhead) {
@@ -3599,6 +3737,12 @@ int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& dama
         return int(100.0*p.v1/wh->CellSpread+0.5);
     }
     return 100;
+}
+void painterLaunchSwap(void* sw) {
+    beginPainterLaunchSwap(static_cast<SuperClass*>(sw));
+}
+void painterLaunchRestore() {
+    restorePainterWarheadSwaps();
 }
 bool cardCloakable(const void* unit) {
     const auto* u=static_cast<const TechnoClass*>(unit);
@@ -3835,20 +3979,9 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     if(!type) return;
     const auto kind=v->WhatAmI();
     const bool building=kind==AbstractType::Building;
-    const bool erased=phaseErase(v,k);
-    if(erased && gCatalog && gDriver) {
-        hex::DeathContext ctx;
-        ctx.building=building;
-        ctx.aircraft=kind==AbstractType::Aircraft;
-        ctx.victimModel=type->ID;
-        ctx.victimCategory=categoryOf(type);
-        ctx.victimTags=productTags(int(victim-gHouses.begin()),type);
-        const int killerSeat=k && k->Owner?seatOf(k->Owner):-1;
-        const auto dm=gDriver->current().death(hex::House(killerSeat),hex::House(victim-gHouses.begin()),ctx);
-        if(dm.suppressDeathEffects || dm.noCorpse)
-            log("death pipeline house="+std::to_string(victim-gHouses.begin())+" type="+std::string(type->ID)+
-                " suppress="+std::to_string(dm.suppressDeathEffects)+" noCorpse="+std::to_string(dm.noCorpse));
-    }
+    // Only victims already scheduled for native phase erasure carry the marker; native Temporal
+    // handles their object teardown. Suppress project death-trigger cards (below) for them.
+    const bool erased=erasedUnits.count(v->UniqueID)!=0;
     const bool combat=k && k!=v && k->Owner && k->Owner!=v->Owner &&
         std::find(gHouses.begin(),gHouses.end(),k->Owner)!=gHouses.end() &&
         !v->Owner->IsAlliedWith(k->Owner) && !k->Owner->IsAlliedWith(v->Owner);
@@ -3865,20 +3998,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         const auto pos=v->GetCenterCoords();
         if(auto shot=cryoSource(v)) addCryo(*shot,&pos);
     }
-    if(erased) {
-        erasedUnits.insert(v->UniqueID);
-        // Resolve the native passenger list before the engine rolls survivors.
-        // Never run the IFV rescue path for an erased carrier.
-        if(kind==AbstractType::Unit && v->Passengers.NumPassengers>0)
-            v->KillPassengers(nullptr);
-        ErasedVisual fx{v->GetCenterCoords(),Unsorted::CurrentFrame,{}};
-        auto* warp=RulesClass::Instance->WarpAway;
-        for(auto* list:{&type->Explosion,&type->DestroyAnim,&type->DebrisAnims})
-            for(auto* anim:*list) if(anim && anim!=warp) fx.effects.insert(anim->ID);
-        if(warp) GameCreate<AnimClass>(warp,fx.center);
-        if(!building && kind!=AbstractType::Unit) erasedVisuals.push_back(std::move(fx));
-        v->IsVisible=false;
-    }
+    if(erased) log("phase erase removal observed id="+std::to_string(v->UniqueID));
     if(!erased && combat && v->Berzerk) foehnRelay(v);
     if(combat && (std::string_view(type->ID)=="BOID" || std::string_view(type->ID)=="FABOID")) {
         auto& state=foehnHouses[seatOf(v->Owner)];

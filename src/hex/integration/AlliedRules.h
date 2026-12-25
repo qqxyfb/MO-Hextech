@@ -11,8 +11,18 @@ inline bool holdTowerVisible(bool targeting,Frame until,Frame now) {
 inline int ifvRadius(bool first,bool second,bool ultimate) {
     return ultimate?640:second?512:first?384:0;
 }
-inline bool phaseEligible(std::string_view id,bool warpable,bool vulnerable,bool inTransit) {
-    return id!="CLEG" && warpable && vulnerable && !inTransit;
+// HX_A_CHR_13 Plan A: strict CLEG and Temporal conflict guards.
+// isTargetingOthers covers TemporalImUsing (victim itself currently firing a chrono beam);
+// beingTargeted covers TemporalTargetingMe (another beam already attached to victim).
+inline bool phaseTargetEligible(bool warpable,bool chronoBeamEffective,bool beingTargeted,bool isTargetingOthers,bool warping,bool inTransport,bool isCleg,bool alive) {
+    return alive && warpable && chronoBeamEffective && !beingTargeted && !isTargetingOthers && !warping && !inTransport && !isCleg;
+}
+inline bool phaseKillerEligible(bool isClegKiller,bool chronoWeaponWarhead,bool hasCard,bool enemyTarget) {
+    return hasCard && enemyTarget && !isClegKiller && !chronoWeaponWarhead;
+}
+// HX_A_CHR_14 A1: a unit benefits when damaged or affected by any controllable status.
+inline bool recallBeneficiary(bool fullHealth,bool mindControlled,bool emp,bool customLocked) {
+    return mindControlled || emp || customLocked || !fullHealth;
 }
 inline bool domeRange(int dx,int dy,int tier) {
     const int r=92+20*tier;
@@ -203,5 +213,67 @@ struct CharonClip {
 inline int rankInterval(int normal,int& remaining) {
     if(!remaining) remaining=4;
     return --remaining?std::min(3,normal):normal;
+}
+// HX_EU_INF_10: dedicated 4-round magazine, independent from kill or reload counters.
+// Burst interval 3 frames (0.2s), passive refill 45 frames (3s), empty-first 60 frames (4s),
+// kill instant +1 round with 45 frames (3s) cooldown.
+struct SniperMagazine {
+    int rounds=4;
+    Frame refillAt=0, killReadyAt=0;
+    bool waitingForRefill=false;
+    static constexpr int capacity=4, burstFrames=3, refillFrames=45, emptyFirstFrames=60, killCooldownFrames=45;
+    void reset() { rounds=capacity;refillAt=killReadyAt=0;waitingForRefill=false; }
+    // Called after a committed shot; returns RearmTimer frames to start.
+    int afterShot(Frame now) {
+        if(rounds>0) --rounds;
+        if(rounds==0) {waitingForRefill=true;refillAt=now+emptyFirstFrames;return emptyFirstFrames;}
+        if(refillAt<=0) refillAt=now+refillFrames;
+        return burstFrames;
+    }
+    // Per-frame tick; returns optional RearmTimer override (-1 leaves current timer alone).
+    int tick(Frame now) {
+        if(rounds<capacity && refillAt<=0) refillAt=now+refillFrames;
+        while(rounds<capacity && refillAt>0 && now>=refillAt) {
+            ++rounds;
+            refillAt=(rounds<capacity)?(refillAt+refillFrames):0;
+        }
+        if(rounds==0) return std::max(1,int(refillAt-now));
+        if(waitingForRefill) {waitingForRefill=false;return burstFrames;}
+        return -1;
+    }
+    // Kill instant reload; does not consume cooldown when magazine is full or on cooldown.
+    bool onKill(Frame now) {
+        if(now<killReadyAt || rounds>=capacity) return false;
+        killReadyAt=now+killCooldownFrames;
+        ++rounds;
+        if(rounds==capacity) refillAt=0;
+        waitingForRefill=false;
+        return true;
+    }
+};
+// HX_US_SAT_02 / 11 / 21 resolved from card flags so launch, area warhead and unit logic agree.
+struct PainterSpec {
+    int radius=4, armorPercent=80, durationFrames=600, decloakFrames=0;
+    bool weakenAttack=false;
+};
+inline PainterSpec painterSpec(bool s2,bool s11,bool s21) {
+    PainterSpec p;
+    const bool area=s11 || s21, stronger=s2 || s21;
+    p.radius=area?3:4;
+    p.armorPercent=stronger?70:80;
+    p.durationFrames=s2?750:600;
+    p.decloakFrames=(s2 || s21)?150:0;
+    p.weakenAttack=area;
+    return p;
+}
+inline const char* painterCloneId(const PainterSpec& p) {
+    if(p.radius==4) return "HXPainterT2WH";
+    if(p.armorPercent==80) return "HXPainterBaseAreaWH";
+    return p.durationFrames==750?"HXPainterArea50WH":"HXPainterArea40WH";
+}
+// YR Mission enum values (GeneralDefinitions.h): Move=2, AttackMove=29, Guard=5, Area_Guard=11.
+// Manual Attack (1) and non-combat missions are left to player orders.
+inline bool mingweiAutoAcquireMission(int mission) {
+    return mission==5 || mission==11 || mission==2 || mission==29;
 }
 }

@@ -212,20 +212,15 @@ DEFINE_HOOK(0x6FCA26,HX_CamoFire,6) {
     return HexRuntime::concealedFire(R->ESI<TechnoClass*>()) ? 0x6FCA5E : 0;
 }
 
-// Base damage has returned NowDead. Return through each class's own
-// epilogue after the native warp removal path, including building cleanup.
-DEFINE_HOOK(0x737D57,HX_PhaseUnit,7) {
-    if(R->EAX<int>()!=int(DamageState::NowDead)) return 0;
-    return HexRuntime::finishPhaseErase(R->ESI<TechnoClass*>(),R->EBX<TechnoClass*>()) ? 0x737D60 : 0;
-}
-DEFINE_HOOK(0x44242A,HX_PhaseBuilding,8) {
-    if(R->EAX<int>()!=int(DamageState::NowDead)) return 0;
-    if(!HexRuntime::finishPhaseErase(R->ESI<TechnoClass*>(),R->EBP<TechnoClass*>())) return 0;
-    R->EDI(int(DamageState::NowDead));
-    return 0x44243A;
-}
+// Legacy HX_PhaseUnit (0x737D57) and HX_PhaseBuilding (0x44242A) early UnInit hooks removed:
+// calling UnInit inside ReceiveDamage left outer callers dereferencing removed objects.
+// Phase erasure now intercepts lethal damage before subtraction and uses native TemporalClass.
 
 // Target-side Temporal::Update. Skip whole steps, never fabricate damage.
+// Verified against Syringe.exe trampoline bytes (pushad/pushfd -> popfd/popa restores entry ESP,
+// non-zero EAX jumps straight to target without executing overwritten instructions). Since this
+// hook sits at Temporal::Update entry (0x71A760), skipping the whole function targets bare ret at
+// 0x71AB0F; jumping to 0x71AB08 here would double-pop unpushed registers and corrupt ESP.
 DEFINE_HOOK(0x71A760,HX_AuxiliaryStep,5) {
     return HexRuntime::skipAuxiliaryStep(R->ECX<void*>()) ? 0x71AB0F : 0;
 }
@@ -978,6 +973,13 @@ DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
             int damage=HexRuntime::adjustDamage(*amount,attacker,victim,R->Stack<WarheadTypeClass*>(0x30),R->Stack<HouseClass*>(0x40));
             if(anyBeforeDealDamage && alive(attacker))
                 damage=adjustPendingDamage("onbeforedealdamage",attacker,victim,attacker,victim,damage);
+            if(damage>0 && HexRuntime::phaseEraseIntercept(victim,attacker,R->Stack<WarheadTypeClass*>(0x30),damage)) {
+                // Zero this lethal hit and exit through the hook's existing zero-damage branch,
+                // so the victim never enters ReceiveDamage's NowDead path.
+                *amount=0;
+                R->ECX(0);
+                return 0x5F545C;
+            }
             if(anyBeforeTakeDamage && damage>0)
                 damage=adjustPendingDamage("onbeforetakedamage",victim,attacker,attacker,victim,damage);
             *amount=damage;

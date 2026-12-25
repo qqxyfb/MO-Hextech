@@ -99,9 +99,9 @@ inline bool ironArea(int x,int y,bool wide) {
     const int limit=wide?2:1;
     return x>=-1 && x<=limit && y>=-1 && y<=limit;
 }
-inline int ironFrames(bool coordination,bool capstone,int durationBP=12500) {
-    const int base=coordination?600*std::clamp(durationBP,10000,50000)/10000:600;
-    return base+(capstone?150:0);
+// Iron Curtain base duration is 600 frames; scale directly by aggregated PowerDurationBP.
+inline int ironFrames(int durationBP=10000) {
+    return int((std::int64_t(600)*std::clamp(durationBP,1,100000)+5000)/10000);
 }
 inline int supportPrice(string_view id) {
     if(id=="TankDropSpecial") return 2400;

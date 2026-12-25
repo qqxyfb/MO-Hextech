@@ -77,6 +77,29 @@ static T* epCloneType(const char* dstId,const char* srcId,const char* srcSection
     return type;
 }
 
+// Prepare Target Painter clone warheads and Recall field visual capability.
+static void prepareAlliedP0(std::set<hex::Id>& failed) {
+    if(!gCatalog) return;
+    auto enabled=[&](const char* id){auto it=gCatalog->all().find(id);return it!=gCatalog->all().end() && !it->second.deferred;};
+    const bool needPainter=enabled("HX_US_SAT_02") || enabled("HX_US_SAT_11") || enabled("HX_US_SAT_21");
+    if(needPainter) {
+        // Ares AttachEffect reads these keys in LoadFromINI. Clone whole warheads and
+        // replace the incoming warhead at DamageArea entry so ArmorMultiplier never double-stacks.
+        const bool base=epCloneType<WarheadTypeClass>("HXPainterBaseAreaWH","TargetPainterWH","TargetPainterWH",
+            {{"AttachEffect.ArmorMultiplier","0.8"},{"AttachEffect.Duration","600"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","yes"}})!=nullptr;
+        const bool t2=epCloneType<WarheadTypeClass>("HXPainterT2WH","TargetPainterWH","TargetPainterWH",
+            {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","750"},{"CellSpread","4"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
+        const bool a50=epCloneType<WarheadTypeClass>("HXPainterArea50WH","TargetPainterWH","TargetPainterWH",
+            {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","750"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
+        const bool a40=epCloneType<WarheadTypeClass>("HXPainterArea40WH","TargetPainterWH","TargetPainterWH",
+            {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","600"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
+        if(!base || !t2 || !a50 || !a40 || !SuperWeaponTypeClass::Find("TargetPainterSpecial"))
+            for(const char* id:{"HX_US_SAT_02","HX_US_SAT_11","HX_US_SAT_21"}) if(enabled(id)) failed.insert(id);
+    }
+    if(enabled("HX_A_CHR_14") && !AnimTypeClass::Find("DRING")) failed.insert("HX_A_CHR_14");
+    if(enabled("HX_A_CHR_13") && !WarheadTypeClass::Find("ChronoBeam")) failed.insert("HX_A_CHR_13");
+}
+
 // Scope changes to the native instance update. Restore even if the object was
 // removed by the update. The type lives until scenario teardown.
 template<class T> struct EpsilonUpdate {

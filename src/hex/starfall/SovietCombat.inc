@@ -127,8 +127,8 @@ static void shieldArea(int seat,CellStruct pos,bool death) {
     const bool wide=!death && a.has("HX_S_IRON_02");
     const bool infantry=!death && a.has("HX_S_IRON_03"), fast=!death && a.has("HX_S_IRON_04");
     const bool coordinated=a.has("HX_S_IRON_01");
-    const int duration=death?45:hex::soviet::ironFrames(coordinated,infantry || fast,
-        coordinated?gCatalog->at("HX_S_IRON_01").power.durationBP:10000);
+    const int duration=death?45:hex::soviet::ironFrames(
+        gDriver->current().queryPower(hex::House(seat),"IronCurtainSpecial").durationBP);
     if(death) cardFlash(pos,"IRONBLST",30);
     for(auto* t:TechnoClass::Array) {
         if(!usable(t) || t->IsInAir() || (t->Owner!=owner && !owner->IsAlliedWith(t->Owner))) continue;

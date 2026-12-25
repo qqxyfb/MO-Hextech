@@ -16,22 +16,7 @@ struct AlliedSeat {
 };
 std::array<AlliedSeat,8> alliedSeats;
 static std::set<hex::Key> erasedUnits;
-struct ErasedVisual { CoordStruct center; int frame; std::set<hex::Id> effects; };
-static std::vector<ErasedVisual> erasedVisuals;
-static void filterExplosions() {
-    const int frame=Unsorted::CurrentFrame;
-    std::erase_if(erasedVisuals,[&](const auto& e){return frame>e.frame+2;});
-    if(erasedVisuals.empty()) return;
-    for(auto* anim:AnimClass::Array) {
-        if(!anim || !anim->Type || anim->Invisible) continue;
-        for(const auto& e:erasedVisuals) {
-            if(!e.effects.count(anim->Type->ID)) continue;
-            const auto p=anim->GetCenterCoords();
-            if(std::abs(p.X-e.center.X)<=128 && std::abs(p.Y-e.center.Y)<=128)
-                anim->Invisible=true;
-        }
-    }
-}
+// Manual explosion hiding removed: native Temporal::Update handles erasure visuals natively.
 static const AlliedSeat& alliedFor(const HouseClass* owner) {
     static const AlliedSeat empty;
     int seat=seatOf(owner);
@@ -299,8 +284,14 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         state.campaign=true;
         if(now%std::max(1,RulesClass::Instance->SelfHealUnitFrames)==0) healBy(u,1);
     } else if(state.campaign) {u->PrimaryFacing.SetROT(4);state.campaign=false;}
+    if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
+        const int delay=state.sniperMag.tick(now);
+        if(delay>=0) u->RearmTimer.Start(std::max(1,delay));
+    } else if(state.sniperMag.rounds!=hex::runtime::SniperMagazine::capacity || state.sniperMag.refillAt!=0 || state.sniperMag.waitingForRefill) {
+        state.sniperMag.reset();
+    }
     if(id=="CHRTNK" && a.has("HX_EU_ARM_02") && (now+u->UniqueID)%10==0 &&
-       (u->CurrentMission==Mission::Guard || u->CurrentMission==Mission::Area_Guard) &&
+       hex::runtime::mingweiAutoAcquireMission(int(u->CurrentMission)) &&
        !u->TemporalImUsing && !u->IsUnderEMP()) {
         TechnoClass* best=nullptr;
         for(auto* t:TechnoClass::Array) {
@@ -454,10 +445,8 @@ static void alliedKill(TechnoClass* k,TechnoClass* v) {
     }
     if(id=="BEAG" && a.has("HX_PA_CRYO_12")) eagleReloads.insert(k->UniqueID);
     if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
-        auto& m=gUnitMods[k->UniqueID];
-        if(m.nextRound<=now && m.rounds<4) {
-            ++m.rounds; m.nextRound=now+45;
-            if(m.rounds==1) k->RearmTimer.Start(1);
-        }
+        auto& mag=gUnitMods[k->UniqueID].sniperMag;
+        if(mag.onKill(now) && k->RearmTimer.GetTimeLeft()>hex::runtime::SniperMagazine::burstFrames)
+            k->RearmTimer.Start(hex::runtime::SniperMagazine::burstFrames);
     }
 }

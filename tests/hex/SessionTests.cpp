@@ -2,6 +2,7 @@
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/CryoFields.h"
+#include "hex/integration/RuntimeRules.h"
 #include "hex/integration/AlliedRules.h"
 #include "hex/integration/SovietRules.h"
 #include "hex/integration/FoehnRules.h"
@@ -2322,7 +2323,7 @@ void sovietSuite() {
         auto shield=iron.session.queryPower(0,"IronCurtainSpecial");
         CHECK(shield.durationBP==12500 && shield.cooldownBP==7500);
     }
-    CHECK(ironFrames(true,false,13000)==780);
+    CHECK(ironFrames(13000)==780);
     Silos pair;
     CHECK(!pair.update(10,20) && !pair.update(10,20) && pair.update(20,0));
     CHECK(!pair.update(20,30) && !pair.update(20,0));
@@ -2381,9 +2382,50 @@ void sovietSuite() {
         CHECK(!hex::epsilon::isMagneticControlWarhead(wh));
     CHECK(catalog.at("HX_U_STR_14").effect==Effect::WarBehemoth && catalog.at("HX_U_STR_14").base.v2==1);
     {
+        using namespace hex::runtime;
+        SniperMagazine mag;
+        // Four rapid shots: 3 shots at 3-frame cadence, 4th empties and waits 60 frames for first round.
+        CHECK(mag.afterShot(100)==3 && mag.afterShot(103)==3 && mag.afterShot(106)==3);
+        CHECK(mag.rounds==1);
+        CHECK(mag.afterShot(109)==60 && mag.rounds==0 && mag.waitingForRefill);
+        CHECK(mag.tick(150)==19 && mag.rounds==0);
+        CHECK(mag.tick(168)>=1 && mag.rounds==0);
+        CHECK(mag.tick(169)==3 && mag.rounds==1 && !mag.waitingForRefill);
+        // Remaining missing rounds refill on 45-frame cadence and stop at capacity.
+        CHECK(mag.tick(169+45)==-1 && mag.rounds==2);
+        CHECK(mag.tick(169+90)==-1 && mag.rounds==3);
+        CHECK(mag.tick(169+135)==-1 && mag.rounds==4 && mag.refillAt==0);
+        // Kill reload adds 1 round immediately, respects 3s cooldown, never wastes cooldown at full mag.
+        SniperMagazine fullMag; const int fullBefore=fullMag.rounds;
+        CHECK(!fullMag.onKill(200) && fullMag.killReadyAt==0 && fullMag.rounds==fullBefore);
+        fullMag.afterShot(200); // 3 rounds left
+        CHECK(fullMag.onKill(201) && fullMag.rounds==4);
+        fullMag.afterShot(202); // 3 rounds left
+        CHECK(!fullMag.onKill(201+44));
+        CHECK(fullMag.onKill(201+45) && fullMag.rounds==4);
+        // All 8 painter card combinations map to a prepared clone with matching spec values.
+        for(int mask=0;mask<8;++mask) {
+            const auto p=painterSpec(mask&1,mask&2,mask&4);
+            const std::string id=painterCloneId(p);
+            if(!(mask&7)) {CHECK(p.radius==4 && !p.weakenAttack);continue;}
+            CHECK((p.radius==3)==bool(mask&6));
+            CHECK(p.durationFrames==(mask&1?750:600));
+            CHECK(p.decloakFrames==((mask&1 || mask&4)?150:0));
+            CHECK(p.weakenAttack==bool(mask&6));
+            if(!(mask&6)) CHECK(id=="HXPainterT2WH" && p.armorPercent==70);
+            else if(p.armorPercent==80) CHECK(id=="HXPainterBaseAreaWH" && p.armorPercent==80 && p.decloakFrames==0);
+            else if(p.durationFrames==750) CHECK(id=="HXPainterArea50WH" && p.armorPercent==70);
+            else CHECK(id=="HXPainterArea40WH" && p.armorPercent==70);
+        }
+        // Mingwei auto-aim: Guard/Area_Guard/Move/AttackMove yes; manual Attack/Capture/Repair no.
+        CHECK(mingweiAutoAcquireMission(5) && mingweiAutoAcquireMission(11) &&
+              mingweiAutoAcquireMission(2) && mingweiAutoAcquireMission(29));
+        CHECK(!mingweiAutoAcquireMission(1) && !mingweiAutoAcquireMission(8) && !mingweiAutoAcquireMission(20));
+    }
+    {
         const std::map<Id,std::string> expectedSummaries={
             {"HX_E_BLD_04","解锁火箭发射平台，建造后可以生产月球飞行兵和力神飞碟。"},
-            {"HX_E_GENE_12","解锁暴龙（需要合成缸），攻击时可恢复周围友方暴龙的生命。"},
+            {"HX_E_GENE_12","解锁暴龙（需要合成缸），攻击时可恢复周围友方暴龙的血量。"},
             {"HX_E_BLD_05","解锁防御建筑尤里雕像（需要 T3 科技，限造 4 座）。"},
             {"HX_EP_YURI_01","解锁英雄单位尤里本尊（需要 T3 科技），同时只能控制 1 个目标，还可控制敌方建筑、半机械步兵和地面无人单位。"},
             {"HX_ES_RASH_01","解锁英雄单位拉什迪（需要 T3 科技）。"},
@@ -2391,7 +2433,7 @@ void sovietSuite() {
             {"HX_E_MIND_05","心灵专家类单位可多控制 1 个目标。"},
             {"HX_EP_LIBRA_05","天秤伤害 +20%，解锁终结冲击和终极风暴。"},
             {"HX_E_STL_11","己方地面单位静止 30 秒后隐形，连续移动 5 秒或攻击时解除。"},
-            {"HX_EP_FIELD_01","己方单位免疫所有磁力效果；己方载具被摧毁时，在原地留下持续 10 秒的减速磁力场。"},
+            {"HX_EP_FIELD_01","己方单位免疫所有磁力效果；己方载具死亡时，在原地留下持续 10 秒的减速磁力场。"},
         };
         for(const auto& [id,text]:expectedSummaries) {
             const auto& s=catalog.at(id).summary;
@@ -2399,7 +2441,17 @@ void sovietSuite() {
             for(auto* bad:{"$","帧","原生","高科","科技前置","自动索敌","同马尔翁","与天秤相同","不限制生产数量","每名天秤均可适用"})
                 CHECK(s.find(bad)==std::string::npos);
         }
-        CHECK(catalog.at("HX_E_STL_01").summary.find("−40%")!=std::string::npos &&
+        // Unified player-card terminology lock-in across INI Summary and template-generated faces.
+    for(const auto& [id,c]:catalog.all()) {
+        const auto* b=hex::runtime::binding(c.effect);
+        const std::string face=c.summary.empty()?(b?hex::runtime::describe(*b,c.base):std::string()):c.summary;
+        for(auto* bad:{"CD","造价","建造价格","费用","生命","训练时间","生产时间","帧","**"," / ","→","高科","建筑死亡","阵亡","击杀","攻击力","火力","攻速","移动速度","我方","友军","减伤","易伤","冷却时间","射速","被毁"}) {
+            if(face.find(bad)!=std::string::npos)
+                std::cerr << "TERM_LOCK_FAIL id=" << id << " bad=" << bad << " face=" << face << "\n";
+            CHECK(face.find(bad)==std::string::npos);
+        }
+    }
+    CHECK(catalog.at("HX_E_STL_01").summary.find("−40%")!=std::string::npos &&
               catalog.at("HX_E_STL_01").summary.find("−10%")!=std::string::npos);
         CHECK(catalog.at("HX_E_MIND_12").summary.find("50%")!=std::string::npos);
         for(auto* id:{"HX_E_MIND_10","HX_EP_CTRL_05","HX_EP_LIBRA_04","HX_EH_LARIN_03"})
@@ -2486,7 +2538,8 @@ void sovietSuite() {
     CHECK(first.trigger(751,false));
     CHECK(second.trigger(1,true) && second.active(225) && !second.active(226));
     CHECK(!second.trigger(600,true));
-    CHECK(ironFrames(false,false)==600 && ironFrames(true,false)==750 && ironFrames(true,true)==900);
+    // B1: duration is base 600 scaled by aggregated PowerDurationBP; two +25% cards multiply to 15625 -> 937.
+    CHECK(ironFrames(10000)==600 && ironFrames(12500)==750 && ironFrames(15625)==938);
     const auto heavy=tanks(true,true,false),rain=tanks(true,false,true),base=tanks(false,false,false);
     CHECK(base.hydra==2 && base.killer==2 && !base.elite);
     CHECK(heavy.hydra==3 && heavy.killer==5 && heavy.tesla==2 && heavy.elite);
@@ -2587,11 +2640,27 @@ void alliedSuite() {
     CHECK(runtime::ifvRadius(true,false,false)==384);
     CHECK(runtime::ifvRadius(true,true,false)==512);
     CHECK(runtime::ifvRadius(true,true,true)==640);
-    CHECK(!runtime::phaseEligible("CLEG",true,true,false));
-    CHECK(!runtime::phaseEligible("MODEV",false,true,false));
-    CHECK(!runtime::phaseEligible("FV",true,false,false));
-    CHECK(!runtime::phaseEligible("FV",true,true,true));
-    CHECK(runtime::phaseEligible("FV",true,true,false));
+    // Phase erasure Plan A strict CLEG/Temporal conflict guards:
+    // args: warpable, chronoEffective, beingTargeted, isTargetingOthers, warping, inTransport, isCleg, alive
+    CHECK(!runtime::phaseTargetEligible(true,true,false,false,false,false,true,true));   // CLEG target never eligible
+    CHECK(!runtime::phaseTargetEligible(true,true,false,true,false,false,false,true));  // target firing its own chrono beam (TemporalImUsing)
+    CHECK(!runtime::phaseTargetEligible(true,true,true,false,false,false,false,true));  // target already locked by chrono beam
+    CHECK(!runtime::phaseTargetEligible(true,true,false,false,true,false,false,true));  // warping/beingWarpedOut
+    CHECK(!runtime::phaseTargetEligible(true,true,false,false,false,true,false,true));  // inside transport
+    CHECK(!runtime::phaseTargetEligible(false,true,false,false,false,false,false,true)); // non-warpable
+    CHECK(!runtime::phaseTargetEligible(true,false,false,false,false,false,false,true)); // ChronoBeam ineffective on armor
+    CHECK(runtime::phaseTargetEligible(true,true,false,false,false,false,false,true));   // ordinary warpable target
+    // Killer guards: no CLEG killer, no ChronoBeam warhead, must hold card and be enemy.
+    CHECK(runtime::phaseKillerEligible(false,false,true,true));
+    CHECK(!runtime::phaseKillerEligible(true,false,true,true));   // CLEG killer
+    CHECK(!runtime::phaseKillerEligible(false,true,true,true));   // chrono weapon warhead
+    CHECK(!runtime::phaseKillerEligible(false,false,false,true)); // no card
+    // Recall A1 beneficiary predicate.
+    CHECK(!runtime::recallBeneficiary(true,false,false,false));
+    CHECK(runtime::recallBeneficiary(false,false,false,false));
+    CHECK(runtime::recallBeneficiary(true,true,false,false));
+    CHECK(runtime::recallBeneficiary(true,false,true,false));
+    CHECK(runtime::recallBeneficiary(true,false,false,true));
     CHECK(catalog.at("HX_A_CHR_23").activeCooldown==10800);
     CHECK(ui::countdown(10800)=="12:00");
     {

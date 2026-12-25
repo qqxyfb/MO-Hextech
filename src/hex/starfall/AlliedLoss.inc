@@ -4,9 +4,26 @@ struct AlliedSpawn {
     hex::Id model;
     bool veteran,elite,boost;
 };
-struct RecallField {int seat; CellStruct cell; hex::Frame until;};
+struct RecallField {int seat; CellStruct cell; hex::Frame until; hex::Frame nextVisual=0; std::vector<hex::Key> anims;};
 static std::vector<AlliedSpawn> pendingAllied;
 static std::vector<RecallField> recalls;
+// Collect first, UnInit after leaving AnimClass::Array; never write TimeToDie.
+static void pruneRecallAnims(RecallField& f,bool destroyAll) {
+    if(f.anims.empty()) return;
+    const std::set<hex::Key> tracked(f.anims.begin(),f.anims.end());
+    std::set<hex::Key> alive;
+    std::vector<AnimClass*> remove;
+    for(auto* anim:AnimClass::Array) {
+        if(!anim || !tracked.count(anim->UniqueID)) continue;
+        if(destroyAll) remove.push_back(anim);else alive.insert(anim->UniqueID);
+    }
+    for(auto* anim:remove) anim->UnInit();
+    f.anims.assign(alive.begin(),alive.end());
+}
+static void clearRecallFields() {
+    for(auto& f:recalls) pruneRecallAnims(f,true);
+    recalls.clear();
+}
 static void alliedLoss(TechnoClass* u,int seat) {
     const auto& a=alliedSeats[seat];
     const std::string_view id=u->GetTechnoType()->ID;
@@ -113,28 +130,60 @@ static void processAllied(hex::Frame now) {
     for(auto it=recalls.begin();it!=recalls.end();) {
         bool used=now>=it->until;
         auto* owner=gHouses[it->seat];
-        if(!used) for(auto* t:TechnoClass::Array) {
-            if(!usable(t) || t->WhatAmI()==AbstractType::Building || !around(it->cell,t->GetMapCoords(),2)) continue;
-            const auto hp=UnitHealth::read(t);
-            const auto state=gUnitMods.find(t->UniqueID);
-            const bool locked=state!=gUnitMods.end() && (state->second.frozenUntil>now ||
-                state->second.rootedUntil>now || state->second.glacialEnd>now || state->second.domeUntil>now);
-            if(!locked && !t->MindControlledBy && !t->EMPLockRemaining && hp.current>=hp.maximum) continue;
-            auto* original=t->MindControlledBy && t->OriginallyOwnedByHouse?t->OriginallyOwnedByHouse:t->Owner;
-            if(original!=owner && !owner->IsAlliedWith(original)) continue;
-            if(t->MindControlledBy && t->MindControlledBy->CaptureManager)
-                t->MindControlledBy->CaptureManager->FreeUnit(t);
-            if(t->EMPLockRemaining) {t->EMPLockRemaining=0;if(t->Deactivated) t->Reactivate();}
-            if(locked) {
-                auto& m=state->second;
-                m.frozenUntil=m.rootedUntil=m.glacialEnd=m.domeUntil=0;
+        if(!used) {
+            // Persistent ground ring while the field lasts, re-laid on a 30-frame cadence
+            // using native DRING (Image=RING1, Flat=true, no Damage/Warhead). Silent ambient.
+            pruneRecallAnims(*it,false);
+            if(now>=it->nextVisual) {
+                it->nextVisual=now+30;
+                auto* fx=AnimTypeClass::Find("DRING");
+                auto* ground=MapClass::Instance.TryGetCellAt(it->cell);
+                if(fx && ground && it->seat>=0 && it->seat<int(gHouses.size())) {
+                    auto* anim=GameCreate<AnimClass>(fx,ground->GetCoordsWithBridge());
+                    if(anim) {
+                        anim->Owner=gHouses[it->seat];anim->IsInert=true;
+                        it->anims.push_back(anim->UniqueID);
+                    }
+                }
             }
-            healBy(t,std::max(1,hp.maximum/4));
-            cardFlash(it->cell,"BCKWRP");
-            cardFlash(t->GetMapCoords(),"BCKWRPFX",32);
-            log("recall consumed target="+std::to_string(t->UniqueID));
-            used=true;break;
+            // A1: collect all qualifying beneficiaries first (deterministic UniqueID order),
+            // apply the effect to all of them, then expire the field once.
+            std::vector<TechnoClass*> targets;
+            for(auto* t:TechnoClass::Array) {
+                if(!usable(t) || t->WhatAmI()==AbstractType::Building || !around(it->cell,t->GetMapCoords(),2)) continue;
+                const auto hp=UnitHealth::read(t);
+                const auto state=gUnitMods.find(t->UniqueID);
+                const bool locked=state!=gUnitMods.end() && (state->second.frozenUntil>now ||
+                    state->second.rootedUntil>now || state->second.glacialEnd>now || state->second.domeUntil>now);
+                const bool full=hp.current>=hp.maximum;
+                if(!hex::runtime::recallBeneficiary(full,t->MindControlledBy!=nullptr,t->EMPLockRemaining!=0,locked)) continue;
+                auto* original=t->MindControlledBy && t->OriginallyOwnedByHouse?t->OriginallyOwnedByHouse:t->Owner;
+                if(original!=owner && !owner->IsAlliedWith(original)) continue;
+                targets.push_back(t);
+            }
+            std::sort(targets.begin(),targets.end(),[](auto* a,auto* b){return a->UniqueID<b->UniqueID;});
+            for(auto* t:targets) {
+                if(!usable(t)) continue;
+                const auto hp=UnitHealth::read(t);
+                if(t->MindControlledBy && t->MindControlledBy->CaptureManager)
+                    t->MindControlledBy->CaptureManager->FreeUnit(t);
+                if(t->EMPLockRemaining) {t->EMPLockRemaining=0;if(t->Deactivated) t->Reactivate();}
+                const auto itState=gUnitMods.find(t->UniqueID);
+                if(itState!=gUnitMods.end()) {
+                    auto& m=itState->second;
+                    m.frozenUntil=m.rootedUntil=m.glacialEnd=m.domeUntil=0;
+                }
+                healBy(t,std::max(1,hp.maximum/4));
+                cardFlash(t->GetMapCoords(),"BCKWRPFX",32);
+                log("recall A1 target="+std::to_string(t->UniqueID));
+            }
+            if(!targets.empty()) {
+                cardFlash(it->cell,"BCKWRP");
+                log("recall A1 consumed count="+std::to_string(targets.size()));
+                used=true;
+            }
         }
-        if(used) it=recalls.erase(it);else ++it;
+        // Clean ambient rings on both expiry and consumption (after trigger flash is spawned).
+        if(used) {pruneRecallAnims(*it,true);it=recalls.erase(it);} else ++it;
     }
 }

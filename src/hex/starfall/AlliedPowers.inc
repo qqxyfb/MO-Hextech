@@ -320,15 +320,15 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     }
     if(id=="TargetPainterSpecial") {
         a.painterUntil=now+300;
-        const bool area=a.has("HX_US_SAT_11") || a.has("HX_US_SAT_21");
-        const bool stronger=a.has("HX_US_SAT_02") || a.has("HX_US_SAT_21");
-        if(area || stronger) for(auto* u:TechnoClass::Array) {
-            if(!usable(u) || !opponents(owner,u->Owner) || !around(cast.cell,u->GetMapCoords(),area?3:4)) continue;
+        const auto spec=hex::runtime::painterSpec(a.has("HX_US_SAT_02"),a.has("HX_US_SAT_11"),a.has("HX_US_SAT_21"));
+        for(auto* u:TechnoClass::Array) {
+            if(!usable(u) || !opponents(owner,u->Owner) || !around(cast.cell,u->GetMapCoords(),spec.radius)) continue;
             auto& state=gUnitMods[u->UniqueID];
             state.paintStart=now;
-            state.paintEnd=now+(a.has("HX_US_SAT_02")?750:600);
-            state.painted=stronger;
-            state.weakened=area;
+            state.paintEnd=now+spec.durationFrames;
+            state.painted=spec.decloakFrames>0;
+            state.weakened=spec.weakenAttack;
+            if(spec.decloakFrames>0) u->Uncloak(false);
         }
     }
     if(id=="ForceShieldSpecial") {

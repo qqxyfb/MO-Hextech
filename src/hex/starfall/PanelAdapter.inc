@@ -661,13 +661,6 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
             if(!selected.empty()) return true;
         }
     }
-    if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='T' &&
-       (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
-       gLocal<gHouses.size() && alliedSeats[gLocal].has("HX_A_CHR_23")) {
-        if(!gPaused && !gPanel.pending && !(coordinates & (1L<<30)))
-            gPanel.pending=hex::Intent{gLocal,gView.sequence,hex::Operation::Activate,0,0,1};
-        return true;
-    }
     if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='H' &&
        (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000)) {
         if(!(coordinates & (1L<<30))) {
