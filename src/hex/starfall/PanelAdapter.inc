@@ -25,7 +25,7 @@ static hex::ui::Rect freezeButton(const hex::ui::Layout& l) {
     return {l.tab.x+l.tab.w-162,l.tab.y+l.tab.h+6,162,25};
 }
 static bool testAvailable() {
-    return !gPanel.visible && !(gDriver->current().view(gLocal).used & hex::TestUsed) && !gNotice.bright(GetTickCount64());
+    return gDriver->current().testMode() && !gPanel.visible && !(gDriver->current().view(gLocal).used & hex::TestUsed) && !gNotice.bright(GetTickCount64());
 }
 // NADRON and CAEXPS share AlphaImage=REPRING. This is a single raw
 // brightness mask (127 is neutral), not an animation using ANIM.PAL.
@@ -592,7 +592,7 @@ void drawPanel() {
         const auto cost="$"+std::to_string(hex::BuyPrices[i]);
         if(r.h>36) {
             center({r.x+offset,r.y+r.h/2-21,r.w-offset,20},std::string(tierName(i))+"  "+cost,14,tone);
-            center({r.x+offset,r.y+r.h/2,r.w-offset,20},live?"购买一次":why,13,live?ink:muted);
+            center({r.x+offset,r.y+r.h/2,r.w-offset,20},live?(gView.buyReadyHint.empty()?"购买一次":gView.buyReadyHint):why,13,live?ink:muted);
         } else center({r.x+offset,r.y,r.w-offset,r.h},std::string(tierName(i))+" "+(live?cost:why),12,tone);
     }
     if(arrival && gView.queued)

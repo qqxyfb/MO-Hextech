@@ -1,6 +1,7 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
+#include "hex/integration/MatchParams.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/AlliedRules.h"
@@ -604,7 +605,7 @@ void draft() {
             "[HX_T_S]\nName=S\nRarity=Common\nPool=SubFaction:USA\nEffect=Data\n");
         int u=0,f=0,s=0;
         for (Key seed=1; seed<=1200; ++seed) {
-            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"}; m.testMode=true;
             Game sample(m,cat);
             initPick(sample,"HX_T_X");
             sample.act(Operation::Test,0);
@@ -699,7 +700,7 @@ void draft() {
             "[HX_T_E]\nName=E\nRarity=Common\nPool=Universal\nEffect=Data\n");
         int succ=0;
         for (Key seed=1; seed<=1200; ++seed) {
-            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Match m; m.seed=seed; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"}; m.testMode=true;
             Game sample(m,cat);
             initPick(sample,"HX_T_X");
             sample.act(Operation::Test,0);
@@ -1584,8 +1585,8 @@ void replayRecording(std::istream& f) {
     if(tag.size()<4 || tag.substr(0,3)!="HXF" || tag.size()>5)
         throw std::runtime_error("bad recording header");
     const int format=std::stoi(tag.substr(3));
-    if(format<1 || format>15) throw std::runtime_error("bad recording format");
-    const bool online=format==9 || format==11 || format==13 || format==15;
+    if(format!=16 && format!=17) throw std::runtime_error("bad recording format");
+    const bool online=format==17;
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -1602,6 +1603,9 @@ void replayRecording(std::istream& f) {
     m.legacyPurchases=format<7;
     if(!m.legacyPurchases) { f>>m.aiMask; CHECK(f); }
     if(format>=12) CHECK(recording::readSeats(f,m));
+    unsigned testFlag=0;
+    if(!(f>>m.extraTimeCards>>m.buyRounds>>m.initialRerolls>>testFlag)) throw std::runtime_error("bad match params header");
+    m.testMode=testFlag!=0;
     CardSession session(defs, m);
     std::string line; int frames = 0; bool matched = false;
     std::vector<Intent> pending;
@@ -2679,7 +2683,8 @@ void alliedSuite() {
         CHECK(g.session.unlocks(0,"AHVYBOT") && !g.session.unlocks(0,"ABRM") && !g.session.unlocks(0,"PANTHER"));
     }
     {
-        Game g;
+        Match mt; mt.testMode=true;
+        Game g(mt);
         g.step();
         g.act(Operation::Test);
         CHECK(g.state().queue.size()==31);
@@ -2689,7 +2694,7 @@ void alliedSuite() {
         CHECK(g.state().queue.size()==31 && net::encode({0,1,Operation::Test,0,0,0}));
         CHECK(!net::valid(Operation::Test,1));
         net::Sync sync; sync.humans=sync.received=1;
-        Game restored;
+        Game restored(mt);
         CHECK(sync.accept(0,*net::encode({0,1,Operation::Test,0,0,0}),restored.state()));
         CHECK(sync.inbox.size()==1 && sync.inbox.front().op==Operation::Test);
         auto bytes=g.session.save();
@@ -3595,6 +3600,299 @@ void replay() {
     }
     CHECK(elevated>0 && elevated<100);
 }
+
+size_t countTokens(const HouseState& s, Source src) {
+    size_t n=0;
+    for(const auto& t:s.queue) if(t.source==src) ++n;
+    return n;
+}
+std::string withSaveChecksum(const std::string& body) {
+    std::uint32_t h=2166136261u;
+    for(unsigned char c:body) h=(h^c)*16777619u;
+    return body+"#"+std::to_string(h);
+}
+void matchParamsSuite() {
+    // A. spawn.ini [Settings] pure parser (defaults, sections, clamp, invalid)
+    {
+        auto parseText=[](const std::string& txt){ std::istringstream in(txt); return parseMatchParamsFromSpawn(in); };
+        auto d=parseText("");
+        CHECK(d.extraTimeCards==0 && d.buyRounds==1 && d.initialRerolls==2 && !d.testMode);
+        d=parseText("[Other1]\nHexBuyRounds=4\nHexTestMode=1\n[Settings]\nHexExtraTimeCards=5\nHexBuyRounds=3\nHexRerollCount=7\nHexTestMode=YES\n");
+        CHECK(d.extraTimeCards==5 && d.buyRounds==3 && d.initialRerolls==7 && d.testMode);
+        d=parseText("[Settings]\nHexExtraTimeCards=99\nHexBuyRounds=-2\nHexRerollCount=11\nHexTestMode=false ; off\n");
+        CHECK(d.extraTimeCards==9 && d.buyRounds==0 && d.initialRerolls==10 && !d.testMode);
+        d=parseText("[Settings]\nHexExtraTimeCards=-1\nHexBuyRounds=99\nHexRerollCount=-3\nHexTestMode=maybe\n");
+        CHECK(d.extraTimeCards==0 && d.buyRounds==4 && d.initialRerolls==0 && !d.testMode);
+        d=parseText("[settings]\nhexbuyrounds = 2xyz\nHexTestMode=0\n");
+        CHECK(d.buyRounds==1 && !d.testMode);
+    }
+
+    // B. P1 Extra time cards 0..9: schedule, cycle rarity, cap, noBases position, symmetry
+    {
+        Match m0; Game g0(m0);
+        g0.until(75*60*TicksPerSecond+900);
+        CHECK(g0.state().extraTimeIssued==0 && countTokens(g0.state(),Source::ExtraTime)==0);
+
+        Match m; m.extraTimeCards=9; Game g(m);
+        g.until(TimeBeatFrames[5]);
+        CHECK(g.state().extraTimeIssued==0 && countTokens(g.state(),Source::ExtraTime)==0);
+        g.until(TimeBeatFrames[5]+ExtraTimeIntervalFrames-1);
+        CHECK(g.state().extraTimeIssued==0);
+        g.until(TimeBeatFrames[5]+ExtraTimeIntervalFrames);
+        CHECK(g.state().extraTimeIssued==1 && countTokens(g.state(),Source::ExtraTime)==1);
+
+        const Frame due[] = {36000,40500,45000,49500,54000,58500,63000,67500};
+        for(int k=0;k<8;++k) {
+            g.until(due[k]);
+            std::vector<Rarity> got;
+            for(const auto& t:g.state().queue) if(t.source==Source::ExtraTime) got.push_back(t.rarity);
+            CHECK(got.size()==size_t(k+2));
+            bool ok=true;
+            for(size_t i=0;i<got.size();++i) {
+                const unsigned j=unsigned(i+1);
+                const Rarity expected=(j%3==1)?Rarity::Common:((j%3==2)?Rarity::Rare:Rarity::Prismatic);
+                if(got[i]!=expected) ok=false;
+            }
+            CHECK(ok && g.state().extraTimeIssued==unsigned(k+2));
+        }
+        g.until(67500+9000);
+        CHECK(g.state().extraTimeIssued==9 && countTokens(g.state(),Source::ExtraTime)==9);
+
+        Match mnb; mnb.extraTimeCards=3; mnb.noBases=true;
+        Game gn(mnb); gn.facts[0].nodes={true,true,true};
+        gn.until(40500);
+        CHECK(gn.state().extraTimeIssued==3 && countTokens(gn.state(),Source::ExtraTime)==3);
+        CHECK(!(gn.state().used & (1u<<unsigned(Source::N1))));
+
+        // Open some queued extra cards, ensure counter is not derived from queue length
+        Game go(m); go.until(45000); go.open(); go.act(Operation::Pick);
+        const unsigned issuedBefore=go.state().extraTimeIssued;
+        go.until(54000);
+        CHECK(go.state().extraTimeIssued==issuedBefore+2);
+
+        // Two sessions with same params stay byte-identical
+        Match ms; ms.extraTimeCards=7; Game ga(ms),gb(ms);
+        ga.until(58500); gb.until(58500);
+        CHECK(ga.session.save()==gb.session.save());
+    }
+
+    // C. P3 initial rerolls 0..10 and stacking with Intuition and Test (Q1=A)
+    {
+        Match m; m.initialRerolls=0; Game g(m);
+        g.step(); g.open();
+        const auto before=g.state().offer.choices;
+        CHECK(g.state().rerolls==0 && ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0]).rerolls==0);
+        g.act(Operation::Reroll,0,Result::Used);
+        CHECK(g.state().offer.choices==before && g.state().rerolls==0);
+
+        Match m10; m10.initialRerolls=10; Game g10(m10);
+        g10.step(); g10.open();
+        CHECK(g10.state().rerolls==10);
+        for(int i=0;i<10;++i) g10.act(Operation::Reroll);
+        CHECK(g10.state().rerolls==0);
+        g10.act(Operation::Reroll,0,Result::Used);
+
+        Match mi; mi.initialRerolls=0;
+        Game gint(mi,subset({"HX_U_DRF_01","HX_U_ECO_04","HX_U_UNI_06"}));
+        initPick(gint,"HX_U_DRF_01");
+        CHECK(gint.state().intuitionGranted==2 && gint.state().rerolls==2);
+
+        Match mt; mt.initialRerolls=10; mt.testMode=true; Game gt(mt);
+        gt.step(); gt.act(Operation::Test);
+        CHECK(gt.state().rerolls==70);
+        auto snap=gt.session.save();
+        Game rt(mt);
+        CHECK(rt.session.restore(snap) && rt.session.save()==snap && rt.state().rerolls==70);
+    }
+
+    // D. P2 buy rounds 0..4 (Q2=A)
+    {
+        Match m0; m0.buyRounds=0; Game g0(m0);
+        g0.act(Operation::Buy,1,Result::Invalid);
+        g0.act(Operation::Buy,2,Result::Invalid);
+        g0.act(Operation::Buy,3,Result::Invalid);
+        CHECK(g0.state().queue.size()==1 && g0.state().buyAfter==0 && g0.facts[0].balance==100000);
+        auto v0=ui::present(g0.session,catalog,0,g0.facts[0].balance,&g0.facts[0]);
+        CHECK(v0.disabled[0]=="不可购买" && v0.disabled[1]=="不可购买" && v0.disabled[2]=="不可购买");
+
+        Match m1; m1.buyRounds=1; Game g1(m1);
+        g1.act(Operation::Buy,1); g1.until(g1.state().buyAfter); g1.act(Operation::Buy,2);
+        g1.until(g1.state().buyAfter); g1.act(Operation::Buy,3);
+        g1.until(g1.state().buyAfter); g1.act(Operation::Buy,1,Result::Used);
+
+        Match m; m.buyRounds=2; Game g(m);
+        g.facts[0].nodes={true,true,true}; g.facts[0].balance=1000000;
+        auto nowBuy=[&](unsigned t,Result exp){
+            const auto& p=g.state();
+            auto out=g.step({{0,p.lastSequence+1,Operation::Buy,0,0,t}});
+            CHECK(out.results.at(0).second==exp);
+        };
+        auto cdBuy=[&](unsigned t,Result exp){
+            if(g.session.frame()<g.state().buyAfter) g.until(g.state().buyAfter);
+            nowBuy(t,exp);
+        };
+        // Sequence & repeat checks
+        nowBuy(2,Result::Sequence);
+        cdBuy(1,Result::Ok);
+        nowBuy(1,Result::Used);
+        nowBuy(3,Result::Sequence);
+        cdBuy(2,Result::Ok);
+        auto mid=ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0]);
+        CHECK(mid.disabled[0]=="已购" && mid.disabled[1]=="已购" && mid.disabled[2]=="60 秒");
+        g.until(g.state().buyAfter);
+        auto midReady=ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0]);
+        CHECK(midReady.buyReadyHint=="第 1/2 轮" && midReady.disabled[2].empty());
+        cdBuy(3,Result::Ok); // completes round 1
+        CHECK(g.state().buyCompletedRounds==1 && g.state().buyRoundProgress==0 && g.state().buyTotalIssued==3);
+        nowBuy(1,Result::Cooldown); // cooldown shared across rounds (Q2 A)
+        cdBuy(1,Result::Ok); cdBuy(2,Result::Ok); cdBuy(3,Result::Ok); // round 2 complete
+        CHECK(g.state().buyCompletedRounds==2 && g.state().buyRoundProgress==0 && g.state().buyTotalIssued==6);
+        nowBuy(1,Result::Used);
+        auto end=ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0]);
+        CHECK(end.disabled[0]=="已购满" && end.disabled[1]=="已购满" && end.disabled[2]=="已购满");
+        CHECK(countTokens(g.state(),Source::BuyRepeat)==6);
+
+        // Tech & funds checks
+        Match m2; m2.buyRounds=2; Game gt(m2);
+        gt.facts[0].nodes={true,true,false};
+        gt.until(0); gt.step({{0,gt.state().lastSequence+1,Operation::Buy,0,0,1}});
+        gt.facts[0].balance=0;
+        gt.until(gt.state().buyAfter);
+        auto nof=gt.step({{0,gt.state().lastSequence+1,Operation::Buy,0,0,2}});
+        CHECK(nof.results.at(0).second==Result::NoFunds);
+        gt.facts[0].balance=100000; gt.facts[0].nodes[1]=false;
+        gt.until(gt.state().buyAfter+1);
+        // buy round progress still 1, next must be tier 2; clear node 1
+        auto nom=gt.step({{0,gt.state().lastSequence+1,Operation::Buy,0,0,2}});
+        CHECK(nom.results.at(0).second==Result::MissingTech);
+
+        // 4 rounds full capacity -> 12 tokens, SaveCodec round-trip with BuyRepeat in queue
+        Match m4; m4.buyRounds=4; Game g4(m4); g4.facts[0].nodes={true,true,true}; g4.facts[0].balance=1000000;
+        for(int r=0;r<4;++r) for(unsigned t=1;t<=3;++t) {
+            if(g4.session.frame()<g4.state().buyAfter) g4.until(g4.state().buyAfter);
+            const auto& p=g4.state();
+            auto out=g4.step({{0,p.lastSequence+1,Operation::Buy,0,0,t}});
+            CHECK(out.results.at(0).second==Result::Ok);
+        }
+        CHECK(g4.state().buyTotalIssued==12 && countTokens(g4.state(),Source::BuyRepeat)==12);
+        Game r4(m4);
+        CHECK(r4.session.restore(g4.session.save()) && r4.session.save()==g4.session.save());
+
+        // buyRounds default struct field check
+        CHECK(Match{}.buyRounds==1 && Match{}.extraTimeCards==0 && Match{}.initialRerolls==2 && !Match{}.testMode);
+    }
+
+    // E. P4 test mode default off, explicit on (Q3 B)
+    {
+        Game def;
+        def.step();
+        const auto q=def.state().queue.size();
+        def.act(Operation::Test,0,Result::Invalid);
+        CHECK(def.state().queue.size()==q && !(def.state().used&TestUsed) && def.state().rerolls==2);
+        def.act(Operation::Test,0,Result::Invalid);
+        Match m; m.testMode=true; Game on(m);
+        on.step(); on.act(Operation::Test);
+        CHECK(on.state().queue.size()==31 && on.state().rerolls==62);
+    }
+
+    // F. Network protocol 9 and signature binding of all 4 params
+    {
+        CHECK(net::protocol==9);
+        Match m; m.houses=2;
+        const Key base=net::signature(m,12345,"S|");
+        { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
+        { Match x=m; x.buyRounds=2; CHECK(net::signature(x,12345,"S|")!=base); }
+        { Match x=m; x.initialRerolls=3; CHECK(net::signature(x,12345,"S|")!=base); }
+        { Match x=m; x.testMode=true; CHECK(net::signature(x,12345,"S|")!=base); }
+
+        Game g;
+        net::Sync good; good.humans=3; good.received=1; good.expected=base;
+        CHECK(good.accept(1,good.greeting(),g.state()) && good.ready() && !good.mismatch);
+
+        net::Sync oldProto; oldProto.humans=3; oldProto.received=1; oldProto.expected=base;
+        auto pkt=oldProto.greeting(); pkt.sequence=8;
+        CHECK(!oldProto.accept(1,pkt,g.state()) && oldProto.mismatch);
+
+        net::Sync badTok; badTok.humans=3; badTok.received=1; badTok.expected=base;
+        auto pkt2=badTok.greeting(); pkt2.token^=1u;
+        CHECK(!badTok.accept(1,pkt2,g.state()) && badTok.mismatch);
+    }
+
+    // G. SaveCodec HX3 params & counters round-trip, restore independence from caller Match, invariant guard
+    {
+        Match m; m.extraTimeCards=4; m.buyRounds=3; m.initialRerolls=6; m.testMode=true;
+        Game g(m); g.facts[0].nodes={true,true,true};
+        g.until(36000); // 2 ExtraTime tokens (Common, Rare) queued
+        const auto& p=g.state();
+        g.step({{0,p.lastSequence+1,Operation::Buy,0,0,1}}); // 1 BuyRepeat queued -> buyTotalIssued=1, progress=1
+        const auto snap=g.session.save();
+        CHECK(snap.find("HX3 ")==0);
+        Match other=m; other.extraTimeCards=1; other.buyRounds=4; other.initialRerolls=1; other.testMode=false;
+        Game r(other);
+        CHECK(r.session.restore(snap) && r.session.save()==snap);
+        CHECK(r.session.matchConfig().extraTimeCards==4 && r.session.matchConfig().buyRounds==3 &&
+              r.session.matchConfig().initialRerolls==6 && r.session.matchConfig().testMode);
+        CHECK(r.state().buyTotalIssued==1 && r.state().extraTimeIssued==2);
+
+        // Tamper buyTotalIssued (token index 10 in player line) and recompute checksum -> restore must reject
+        std::string body = snap.substr(0, snap.rfind('#'));
+        std::istringstream in(body);
+        std::string header, line;
+        std::getline(in, header);
+        std::getline(in, line);
+        std::istringstream pl(line);
+        std::vector<std::string> tok; std::string t;
+        while (pl >> t) tok.push_back(t);
+        CHECK(tok.size() > 10);
+        tok[10] = "9"; // breaks buyTotalIssued == 3*buyCompletedRounds + buyRoundProgress
+        std::ostringstream clean;
+        clean << header << '\n';
+        for (size_t i = 0; i < tok.size(); ++i) { if (i) clean << ' '; clean << tok[i]; }
+        clean << '\n';
+        std::string restLine;
+        while (std::getline(in, restLine)) clean << restLine << '\n';
+        Game bad(m);
+        CHECK(!bad.session.restore(withSaveChecksum(clean.str())));
+    }
+
+    // H. Recording HXF16 / HXF17 round-trip with non-default params (Test, initial rerolls, buy rounds)
+    {
+        for(bool online:{false,true}) {
+            auto defs=catalog;
+            defs.restrictTo([&](const Card& c){return online ? net::enabled(c.effect) : runtime::available(c.effect,true,0);});
+            Match m; m.houses=2; m.sides={0,3}; m.factions={"Allied","Foehn"}; m.subfactions={"USA",""};
+            m.extraTimeCards=2; m.buyRounds=2; m.initialRerolls=0; m.testMode=true;
+            std::stringstream trace;
+            recording::header(trace,online,true,0,m,defs);
+            std::string headerLine;
+            { std::stringstream copy(trace.str()); std::getline(copy,headerLine); CHECK(headerLine.find(online?"HXF17 ":"HXF16 ")==0); }
+            Game g(m,defs);
+            g.facts[0].nodes[0]=true;
+            auto frame=[&](std::vector<Intent> commands) {
+                auto n=g.session.frame()+1;
+                for(const auto& c:commands)
+                    trace<<"C "<<n<<" 1 0 "<<c.sequence<<" "<<int(c.op)<<" "<<c.argument<<" "<<c.token<<" "<<c.version<<" -1 -1 0\n";
+                trace<<"F "<<n<<" 2";
+                for(auto& f:g.facts) {
+                    int nodes=(f.nodes[0]?1:0)|(f.nodes[1]?2:0)|(f.nodes[2]?4:0);
+                    trace<<" 1 -1 "<<f.balance<<" "<<nodes<<" 0"; // active team balance nodes initialBaseKilled
+                    trace<<" 0"; // lossCount=0
+                    trace<<" 0 0 0 0 0 0 0 0"; // kills,income/unload,t4/mirror,copy,fielded/buildable
+                }
+                g.step(commands);
+                trace<<"\nD "<<std::hex<<stateDigest(g.session.save())<<std::dec<<" "<<n<<"\n";
+            };
+            frame({}); // frame 0: Initial token
+            frame({{0,1,Operation::Test,0,0,0}}); // frame 1: Test allowed by recorded testMode=true
+            frame({{0,2,Operation::Open,g.state().queue.front().id, g.state().offer.version}}); // Open uses token/version
+            frame({{0,3,Operation::Reroll,g.state().queue.front().id,g.state().offer.version,0}}); // uses Test-granted reroll
+            frame({{0,4,Operation::Buy,0,0,1}}); // buyRounds=2 -> BuyRepeat token
+            frame({}); frame({});
+            std::stringstream input(trace.str());
+            replayRecording(input);
+        }
+    }
+}
 } // namespace
 
 int main(int argc,char** argv) {
@@ -3623,7 +3921,7 @@ int main(int argc,char** argv) {
         for (const auto& suite:std::map<std::string,void(*)()>{
             {"foehn",foehnSuite},{"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
             {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"capabilities",capabilitiesSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
-            {"save",saveSuite},{"replay",replay},{"integration",integration}}) {
+            {"save",saveSuite},{"replay",replay},{"integration",integration},{"matchparams",matchParamsSuite}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();
             std::cout<<"PASS "<<suite.first<<'\n';

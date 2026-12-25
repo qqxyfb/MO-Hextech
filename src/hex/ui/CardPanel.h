@@ -132,6 +132,7 @@ struct View {
     int cooldown=0;
     std::int64_t balance=0;
     std::array<std::string,3> disabled;
+    std::string buyReadyHint;
     std::vector<Face> cards;
     std::array<TargetList,4> targets;
 };
@@ -142,12 +143,30 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     v.version=p.offer.version; v.alt=p.altActive;
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
     v.cooldown=int(std::max<Frame>(0,p.buyAfter-game.frame())+14)/15;
-    for (unsigned i=0;i<3;++i) {
-        if(p.used & (1u<<(unsigned(Source::Buy1)+i))) v.disabled[i]="已购";
-        else if(i>0 && !(p.used & (1u<<(unsigned(Source::Buy1)+i-1)))) v.disabled[i]=i==1?"需先购买①":"需先购买②";
-        else if(v.cooldown) v.disabled[i]=std::to_string(v.cooldown)+" 秒";
-        else if(!facts || !facts->nodes[i]) v.disabled[i]=i==0?"需要 T2":i==1?"需要 T3":"需要 T3.5";
-        else if(cash<BuyPrices[i]) v.disabled[i]="资金不足";
+    const unsigned buyRounds=game.matchConfig().buyRounds;
+    if (buyRounds == 1) {
+        for (unsigned i=0;i<3;++i) {
+            if(p.used & (1u<<(unsigned(Source::Buy1)+i))) v.disabled[i]="已购";
+            else if(i>0 && !(p.used & (1u<<(unsigned(Source::Buy1)+i-1)))) v.disabled[i]=i==1?"需先购买①":"需先购买②";
+            else if(v.cooldown) v.disabled[i]=std::to_string(v.cooldown)+" 秒";
+            else if(!facts || !facts->nodes[i]) v.disabled[i]=i==0?"需要 T2":i==1?"需要 T3":"需要 T3.5";
+            else if(cash<BuyPrices[i]) v.disabled[i]="资金不足";
+        }
+    } else {
+        const Facts empty{};
+        const Facts& f = facts ? *facts : empty;
+        v.buyReadyHint = "第 " + std::to_string(p.buyCompletedRounds + 1) + "/" + std::to_string(buyRounds) + " 轮";
+        for (unsigned i=0;i<3;++i) {
+            switch (game.validateBuy(h, i+1, f, cash)) {
+            case Result::Ok: v.disabled[i].clear(); break;
+            case Result::Used: v.disabled[i] = p.buyCompletedRounds >= buyRounds ? "已购满" : "已购"; break;
+            case Result::Sequence: v.disabled[i] = i==1 ? "需先购买①" : "需先购买②"; break;
+            case Result::Cooldown: v.disabled[i] = std::to_string(v.cooldown) + " 秒"; break;
+            case Result::MissingTech: v.disabled[i] = i==0 ? "需要 T2" : (i==1 ? "需要 T3" : "需要 T3.5"); break;
+            case Result::NoFunds: v.disabled[i] = "资金不足"; break;
+            default: v.disabled[i] = "不可购买"; break;
+            }
+        }
     }
     if(p.queue.empty()) return v;
     v.token=p.queue.front().id;

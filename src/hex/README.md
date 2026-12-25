@@ -4,7 +4,7 @@
 
 ## 构建和复测
 
-在根目录执行 `.\tools\build_core.cmd`。只运行单组测试可用 `.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini`。可选组为 catalog、timeline、draft、effects、general、draftops、capabilities、worldfacts、save、replay、integration、runtime、panel、standalone。`worldfacts` 带第四个参数时回放实机录制：`.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini HEXCore.facts`（校验每段 `D` 摘要与影子会话一致）。CMake 入口见[根目录说明](../../README.md)。
+在根目录执行 `.\tools\build_core.cmd`（共 20 组全部 PASS 才算通过）。只运行单组测试可用 `.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini`。全部可选组为：foehn、soviet、network、catalog、timeline、draft、effects、general、draftops、universal、standalone、capabilities、worldfacts、display、runtime、panel、save、replay、integration、matchparams（或传 `all`）。`worldfacts` 带第四个参数时回放实机录制：`.\build\hex\hex_tests.exe worldfacts config\HEXCore.ini HEXCore-HX3.facts`（校验每段 `D` 摘要与影子会话一致）。CMake 入口见[根目录说明](../../README.md)。
 
 ## 开发规则
 
@@ -40,7 +40,7 @@ void firstFrame(hex::WorldPort& world) {
 3. 同一模拟帧提交完整命令批次。Buy 的 argument 为 1–3，Gift 使用接收席位，Pick 使用从 0 开始的格号；Open、Gift、Return 引用令牌编号，Pick、Reroll、Return 还须带当前展示版本。`Intent::targets` 供命运重铸（1–2 张）、卡牌精炼（1 张）、命运升格、镜像协议、孤注一掷（各 1 张）指定目标卡；重铸、升格、弃换必须指定合法目标，精炼仅在只能预留时可省略目标。T4 试产的核心命令需指定本家型号。镜像和 T4 尚未放入运行时卡池。`Return` 用于天选之子从新页返回原页。UI 只查看己方数据，引用不能跨帧保留。关闭面板不传命令。
 4. `WorldPort::tryCommit` 原子应用资金差额、区域维修、侦察请求与事件队列，拒绝时必须没有任何副作用。`Report::events` 为需引擎执行的请求：`Crate`/`UnitCrate`（补给箱）、`MCV`（缴获基地车）、`CooldownScale`（超武加速）、`Explode`（死亡行军延时自爆）、`RespawnFighter`（制空霸权）、`GrantT4`（T4 试产）、`ReverseEngineer`（逆向工程）。FrameDriver 只在外部接受后替换会话。重复帧和跳帧均不推进，拒绝的帧可用原输入重试。
 5. `query(house, category, model, run)` 的后两项可选，连续生产需要型号匹配及对应产线的已交付记录。查询 按类别返回 `Stats` 基点倍率：`priceBP/buildTimeBP/healthBP/firepowerBP/speedBP/powerDrainBP/cooldownBP/superCooldownBP/orePriceBP/incomeBP`、`speedFlat`、`visionBonus`、`buildLimitBonus` 及能力标记（`radarFull/radarImmune/veteranInfantry/infantryRegen/vehicleNanoRepair/t2SupportSW/t2OffensiveSW/heroEpicMultiFactory/productionLimitOne/rapidDeployBP/rapidDeployFrames`）。类别为 Infantry、Vehicle、Aircraft、Building（非防御非建造场）、Defense、Production（兵营/重工/机场/船坞）、Superweapon、Harvester、Amphibious、MCV、Epic、Hero、Other。减免与涨价按 10 §14 连乘并封顶（造价 −60%、工时剩余最低 1 基点且整单至少 1 帧、冷却 −65%、伤害/生命 +100%、移速 +60%）；`ammoBP(vsInfantry, originalBP)` 计算反步兵弹/穿甲弹芯分档倍率。原生侧负责保存订单实付、按比例重算当前生命和执行修复。始终在同一原生基值上应用一次。
-6. `save` 仅保存会话（格式 HX2）并附带版本、规则指纹与校验值。原生资金、单位和输入队列由调用方在同一提交边界保存。载入时先在新 CardSession 上调用 restore，成功后再交给 FrameDriver。摘要用于意外损坏检测，不能作为防作弊机制。
+6. `save` 仅保存会话（格式 `HX3`，包含大厅四参数 `extraTimeCards/buyRounds/initialRerolls/testMode` 与每席位 `extraTimeIssued/buyCompletedRounds/buyRoundProgress/buyTotalIssued` 计数）并附带规则指纹，外层封装附校验值。不兼容旧 `HX2` 快照。原生资金、单位和输入队列由调用方在同一提交边界保存。载入时先在新 CardSession 上调用 restore，成功后再交给 FrameDriver。摘要用于意外损坏检测，不能作为防作弊机制。
 
 ## 首版范围
 
@@ -50,6 +50,7 @@ void firstFrame(hex::WorldPort& world) {
 - 选牌卡（直觉/重铸/精炼/补给/大师/升格/镜像/孤注/天选）在核心内闭环：额外令牌、换页/返回、目标校验与撤销依赖检查。引擎只需按 `Report::events` 与 `Stats` 落地。
 - 游戏侧通过 [RuntimeRules.h](integration/RuntimeRules.h) 登记处理器，未绑定效果不发牌。卡面只读取 [CardPanel.h](ui/CardPanel.h) 的视图。确认时携带席位、令牌、展示版本与序号，拒绝后保留原手。默认快捷键为 Ctrl+Alt+H。
 - [FactsTracker](world/FactsTracker.cpp) 将对象快照转换为席位事实。N1 使用主阵营统一 T2（[TechNodes.h](integration/TechNodes.h)：盟军空军指挥部 `GAAIRC`，苏军 `NARADR`，厄普西隆 `YAPSIS`，焚风 `FACLDP`），卡片解锁与购买①共用。时间节拍为 8:00 / 14:00 / 20:00 / 25:00 / 30:00（7200 / 12600 / 18000 / 22500 / 27000 帧）；时间③ 20:00 10% 升稀有，时间④ 25:00 与购买②各 10% 升炫彩并共用同一机动名额（上限 4 炫彩）。[HexRuntime](starfall/HexRuntime.cpp) 通过 FrameDriver 和 WorldPort 提交资金、基地车、区域维修与侦察。其他未接入事件在提交前拒绝。生产时间按原生 54 段计时分摊舍入，保持原生扣费与完成判定。侦察按地图可用格自动定位，到期记录尚未实现视野回收。
-- [联机协议](integration/NetworkDraft.h) 第 7 版使用固定的目录和[试产型号](integration/TrialModels.h)顺序编解码目标，双方须使用相同构建和配置。购买按①→②→③执行。普通发牌和自由选择均检查本席位的阵营、子阵营、互斥和模式限制。「万象摹本」「镜像协议」复制时也执行这些检查。
-- [录制头](integration/Recording.h) 使用 HXF12（单机）和 HXF13（联机），逐席保存 side、faction、subfaction，战损区分步兵和仅供死亡行军使用的记录。旧版读取分支保留，缺失的阵营和战损信息无法补齐。回放时使用当局的配置。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 核对配置和状态摘要。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
+- [联机协议](integration/NetworkDraft.h) 第 9 版使用固定的目录和[试产型号](integration/TrialModels.h)顺序编解码目标，并在握手 `signature` 中绑定四参数（`extraTimeCards`、`buyRounds`、`initialRerolls`、`testMode`），双方须使用相同构建、桥接、配置和大厅参数。购买默认按①→②→③执行，具体可用轮次与顺序由 `buyRounds`（0～4）决定（`buyRounds==0` 拒绝购买）。测试命令 `Operation::Test` 仅在 `testMode=true` 时可执行，联机经同步队列下发。普通发牌和自由选择均检查本席位的阵营、子阵营、互斥和模式限制。「万象摹本」「镜像协议」复制时也执行这些检查。
+- [录制头](integration/Recording.h) 使用 `HXF16`（单机）和 `HXF17`（联机），逐席保存 side、faction、subfaction（战损计数见 `F` 行），首行末尾追加四个大厅参数；回放只识别 `HXF16`/`HXF17`，不保留旧版兼容分支。回放时使用当局的配置与录制四参数。正常模式写入 `HEXCore-HX3.facts`，测试启动器启用 `HEX_TRACE=1`，按进程和场次编号。离线工具 `hex_tests.exe replayfacts HEXCore.ini 文件名.facts` 核对配置和状态摘要。回放核对核心状态，原生生产队列和逐单位维修须另查日志。只有额外编译定义 `HEX_TEST_INPUT` 时才会加载 `HEXCore.testcmds`。
+- [大厅参数解析](integration/MatchParams.h) `parseMatchParamsFromSpawn` 从 `spawn.ini` 的 `[Settings]` 段读取 `HexExtraTimeCards`（0～9，默认 0）、`HexBuyRounds`（0～4，默认 1）、`HexRerollCount`（0～10，默认 2）、`HexTestMode`（默认 false），忽略大小写与 `;` 注释，严格整数解析后钳制到合法范围。时间增发与多轮购买计数进入 `HouseState` 并随 `HX3` 快照保存；`ExtraTime` 不占用 `p.used` 基础槽位，多轮购买额外令牌使用 `Source::BuyRepeat`（抽卡权重同购买）。
 - 实机证据与缺口见[开发进度](../../docs/01_开发进度.md)。原生存档流、完整 AI 和双机同步仍待实机验收。

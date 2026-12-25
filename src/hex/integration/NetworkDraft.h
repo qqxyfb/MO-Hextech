@@ -11,12 +11,12 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=8; // Epsilon extends the ordered card target index. Packet layout is unchanged.
+constexpr Key protocol=9; // Binds the four lobby match parameters in handshake signature; packet layout unchanged.
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
 inline Key signature(const Match& m,Key catalog,std::string_view seats) {
     Key hash=2166136261u;
-    for(Key v:{protocol,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog})
+    for(Key v:{protocol,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode)})
         hash=(hash^v)*16777619u;
     for(unsigned char c:seats) hash=(hash^c)*16777619u;
     return hash;

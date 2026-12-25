@@ -31,12 +31,14 @@ std::string CardSession::save() const {
     if (players_.empty()) return {};
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << "HX2 " << rules_->fingerprint() << ' ' << players_.size() << ' '
-      << match_.noBases << ' ' << match_.infantryOnly << ' ' << frame_ << ' '
-      << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
+    s << "HX3 " << rules_->fingerprint() << ' ' << players_.size() << ' '
+      << match_.noBases << ' ' << match_.infantryOnly << ' '
+      << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
+      << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
           << p.flexUsed << ' ' << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
+          << p.extraTimeIssued << ' ' << p.buyCompletedRounds << ' ' << p.buyRoundProgress << ' ' << p.buyTotalIssued << ' '
           << (p.previousTactic.empty() ? "-" : p.previousTactic) << ' '
           << p.chosenUsed << ' ' << p.cardCopyUsed << ' '
           << p.intuitionGranted << ' ' << p.crateNext << ' ' << p.supplyNext << ' '
@@ -84,15 +86,22 @@ bool CardSession::restore(const std::string& bytes) {
     s.imbue(std::locale::classic());
     CardSession tmp(*rules_,match_);
     std::string version;
-    unsigned hash, houses;
+    unsigned hash, houses, extraCards, buyRounds, initRerolls, testFlag;
     bool noBases, infantryOnly;
-    if (!(s >> version >> hash >> houses >> noBases >> infantryOnly >> tmp.frame_
+    if (!(s >> version >> hash >> houses >> noBases >> infantryOnly
+            >> extraCards >> buyRounds >> initRerolls >> testFlag >> tmp.frame_
             >> tmp.nextToken_ >> tmp.nextGrant_ >> tmp.rng_) ||
-        version != "HX2" || hash != rules_->fingerprint() || houses != players_.size() ||
-        noBases != match_.noBases || infantryOnly != match_.infantryOnly) return false;
+        version != "HX3" || hash != rules_->fingerprint() || houses != players_.size() ||
+        noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
+        extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;
+    tmp.match_.extraTimeCards = extraCards;
+    tmp.match_.buyRounds = buyRounds;
+    tmp.match_.initialRerolls = initRerolls;
+    tmp.match_.testMode = testFlag != 0;
     for (auto& p : tmp.players_) {
         if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.flexUsed >> p.sent
-              >> p.received >> p.rerolls >> p.previousTactic
+              >> p.received >> p.rerolls >> p.extraTimeIssued >> p.buyCompletedRounds
+              >> p.buyRoundProgress >> p.buyTotalIssued >> p.previousTactic
               >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
               >> p.crateNext >> p.supplyNext >> p.airReady >> p.veinCount >> p.streak
               >> p.batchReady >> p.streakType >> p.altActive >> p.offerSerial)) return false;
@@ -108,12 +117,11 @@ bool CardSession::restore(const std::string& bytes) {
         if (p.streakType == "-") p.streakType.clear();
         for (auto& start : p.since) if (!(s >> start)) return false;
         unsigned n;
-        if (!(s >> n) || n > 46) return false;
+        if (!(s >> n) || n > 256) return false;
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
             if (!(s >> id >> slot >> tier >> origin) || tier > 2 || origin >= houses) return false;
-            if (slot > unsigned(Source::Test) &&
-                slot != unsigned(Source::Time4) && slot != unsigned(Source::Time5)) return false;
+            if (slot > unsigned(Source::BuyRepeat)) return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
         if (!readOffer(s, p.offer) || !readOffer(s, p.savedOffer)) return false;
@@ -165,10 +173,18 @@ bool CardSession::validState() const {
     if (frame_ < -1 || frame_ > 0xffffffffLL || !rng_ || !nextToken_ || !nextGrant_) return false;
     std::set<Key> tokens, grants;
     std::set<std::pair<House,Source>> slots;
-    unsigned sent = 0, received = 0;
+    unsigned sent = 0, received = 0, extraIssuedSum = 0, buyIssuedSum = 0, extraInQueue = 0, buyRepeatInQueue = 0;
+    const unsigned dueBeats = frame_ > TimeBeatFrames[5] ? static_cast<unsigned>((frame_ - TimeBeatFrames[5]) / ExtraTimeIntervalFrames) : 0u;
     for (const auto& p : players_) {
-        if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 64 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 256 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
+        extraIssuedSum += p.extraTimeIssued;
+        buyIssuedSum += p.buyTotalIssued;
+        if (p.extraTimeIssued > match_.extraTimeCards || p.extraTimeIssued > std::min(dueBeats, 9u)) return false;
+        if (match_.buyRounds >= 2) {
+            if (p.buyCompletedRounds > match_.buyRounds || p.buyRoundProgress > 2 ||
+                p.buyTotalIssued != 3 * p.buyCompletedRounds + p.buyRoundProgress) return false;
+        } else if (p.buyCompletedRounds != 0 || p.buyRoundProgress != 0 || p.buyTotalIssued != 0) return false;
         for(const auto& [code,value]:p.tactics)
             if(!tactic(code) || value<=0 || value>100000) return false;
         sent += p.sent;
@@ -181,6 +197,10 @@ bool CardSession::validState() const {
                 if(!(p.used&TestUsed) || ++testCount>30 || &players_[t.origin]!=&p) return false;
             } else if (t.source == Source::Supply) {
                 if (t.rarity != Rarity::Common) return false;
+            } else if (t.source == Source::ExtraTime) {
+                ++extraInQueue;
+            } else if (t.source == Source::BuyRepeat) {
+                ++buyRepeatInQueue;
             } else {
                 if (unsigned(t.source) > unsigned(Source::Relief) &&
                     t.source != Source::Time4 && t.source != Source::Time5) return false;
@@ -222,6 +242,6 @@ bool CardSession::validState() const {
         if (p.offer.version && p.queue.empty()) return false;
         if (p.offer.version && p.offer.choices.size() != (owns(p,Effect::Intuition) ? 4u : 3u)) return false;
     }
-    return sent == received;
+    return sent == received && extraInQueue <= extraIssuedSum && buyRepeatInQueue <= buyIssuedSum;
 }
 } // namespace hex

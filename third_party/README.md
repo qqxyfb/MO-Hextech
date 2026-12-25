@@ -19,6 +19,16 @@
 ## 构建
 
 - `tools/build_runtime.cmd` 直接从 `third_party/starfall` 编译 `HEXCore.dll` / `HEXCore.mix`，固定输出 `build/release/artifacts/integrated`。
-- `tools/build_moee.py` 直接在 `third_party/moee` 调用 `build-full.bat` 编译 MOEE，并负责单包打包与 22 项/SHA-256 校验。
-- `tools/make_release.cmd` 一键完成核心测试、卡表生成、编译、单包打包与清单校验；只出包，不自动安装到游戏目录。
-- 需要 MSVC x86、32 位 MinGW i686（`MOE_MINGW`）与 Python；授权说明、构建命令和安装步骤见[项目架构说明](../docs/20_项目架构说明.md)。
+- `tools/build_moee.py` 直接在 `third_party/moee` 调用 `build-full.bat` 编译 MOEE，并负责零覆盖单包打包与 29 项/SHA-256/黑名单/PE 校验。
+- `tools/build_bridge.py` 编译启动器面板桥（`HEX.SkirmishBridge.dll`）、x64 原生引导库（`HEX.Bootstrap.x64.dll`）与 x64 注入器（`HEX.LauncherInjector.exe`），并下载/校验固定的 Harmony 包到 `build/cache/`。
+- `tools/make_release.cmd` 一键完成核心测试、卡表生成、编译、桥接构建、零覆盖单包打包与清单校验；只出包，不自动安装到游戏目录。
+- 需要 MSVC x86、32 位 MinGW i686（`MOE_MINGW`）、x64 编译环境（64 位 MinGW-w64 `g++`，或 MSVC x64 工具链回退）、.NET Framework 4.x C# 编译器与 Python；授权说明、构建命令和安装步骤见[项目架构说明](../docs/20_项目架构说明.md)。
+
+## 构建期获取的二进制依赖（不纳入 `third_party/` 源码树）
+
+| 依赖 | 版本 | 获取方式与固定 SHA-256 | 随包许可 |
+|---|---|---|---|
+| Harmony（Lib.Harmony，`0Harmony.dll`） | `2.3.3` | 从 NuGet 下载 `lib.harmony.2.3.3.nupkg` 到 `build/cache/`；nupkg SHA-256 `87b63ddb92f04fcb89c30b7ebae473c948dd65e80569eb94aef08b163bc3bf63`，其中 `lib/net48/0Harmony.dll` SHA-256 `498ede1d20a87afaa6c7b1ed5b3beb505b01dc418b952c1be5c322204404b033` | MIT（Andreas Pardeike）；包内 `MO-Hextech/Bridge/LICENSE-Harmony.txt` 来自官方包 `LICENSE` |
+| SyringeEx（`SyringeEx.exe`） | `v0.1.0.4` | `Syringe-v0.1.0.4.zip` SHA-256 `0cbc8723c7f0c6ba0c91bf6f0cd6945f6afe533b7a60c0c09c625c10bb2d9f88`，内部 `Syringe.exe` SHA-256 `cda64be81b86d99ebefa4fe21b54bf71158f639f9f4baa9b3c92d9de5f22b972`（重命名随包为 `SyringeEx.exe`） | 随包保留 `MO-Hextech/SyringeEx/LICENSE` 与 `NOTICE.txt` |
+
+两项下载都缓存于 `build/cache/`，哈希不符直接中止构建，不覆盖本地已有缓存。

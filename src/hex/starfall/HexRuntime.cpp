@@ -13,6 +13,7 @@
 #include <CCINIClass.h>
 #include <SpawnManagerClass.h>
 #include "hex/integration/Recording.h"
+#include "hex/integration/MatchParams.h"
 #include "hex/integration/TechNodes.h"
 #include <EventClass.h>
 #include <RadSiteClass.h>
@@ -1915,6 +1916,12 @@ void activateScenario() {
            value=="UIGameMode=纯步兵" || value=="UIGameMode=步兵模式" ||
            value=="UIGameMode=步兵作战") match.infantryOnly=true;
     }
+    std::ifstream spawnParams("spawn.ini",std::ios::binary);
+    const auto mp = hex::parseMatchParamsFromSpawn(spawnParams);
+    match.extraTimeCards = mp.extraTimeCards;
+    match.buyRounds = mp.buyRounds;
+    match.initialRerolls = mp.initialRerolls;
+    match.testMode = mp.testMode;
     int disabled=0;
     for(auto id:{"GAWEAP","NAWEAP","YAWEAP","FAWEAP"}) {
         auto* factory=BuildingTypeClass::Find(id);
@@ -1984,6 +1991,8 @@ void activateScenario() {
     }
     s << "]";
     log(s.str());
+    log("match params extraCards=" + std::to_string(match.extraTimeCards) + " buyRounds=" + std::to_string(match.buyRounds) +
+        " rerolls=" + std::to_string(match.initialRerolls) + " testMode=" + std::to_string(match.testMode ? 1 : 0));
 }
 
 } // namespace

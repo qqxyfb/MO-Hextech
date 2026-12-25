@@ -4,9 +4,9 @@
 #include <ostream>
 
 namespace hex::recording {
-// HXF14/15 also record the live model and production sets for each seat.
+// HXF16/17 append match params (extra time cards, buy rounds, initial rerolls, test mode).
 inline void header(std::ostream& out, bool online, bool mcv, int side, const Match& m, const Catalog& catalog) {
-    out << (online ? "HXF15 " : "HXF14 ") << (!online && mcv) << ' ' << (online ? -1 : side)
+    out << (online ? "HXF17 " : "HXF16 ") << (!online && mcv) << ' ' << (online ? -1 : side)
         << ' ' << m.seed << ' ' << m.houses << ' ' << catalog.fingerprint() << ' '
         << catalog.all().size() << ' ' << m.infantryOnly << ' ' << m.aiMask;
     for (House h=0; h<m.houses; ++h) {
@@ -14,7 +14,7 @@ inline void header(std::ostream& out, bool online, bool mcv, int side, const Mat
         for (const auto* pools : {&m.factions, &m.subfactions})
             out << ' ' << (h<pools->size() && !(*pools)[h].empty() ? (*pools)[h] : "-");
     }
-    out << '\n';
+    out << ' ' << m.extraTimeCards << ' ' << m.buyRounds << ' ' << m.initialRerolls << ' ' << (m.testMode ? 1 : 0) << '\n';
 }
 inline bool readSeats(std::istream& in, Match& m) {
     if (!m.houses || m.houses>8) return false;

@@ -162,7 +162,7 @@ struct DraftWeights {
 DraftWeights draftWeights(Source source) {
     switch(source) {
     case Source::Initial: return {3, 2, 1, 1, 1};
-    case Source::Buy1: case Source::Buy2: case Source::Buy3:
+    case Source::Buy1: case Source::Buy2: case Source::Buy3: case Source::BuyRepeat:
         return {1, 1, 1, 1, 1};
     case Source::Relief: return {1, 2, 3, 2, 1};
     default: return {3, 2, 1, 2, 3};

@@ -8,9 +8,13 @@ CardSession::CardSession(Catalog rules, Match match)
     : rules_(std::make_shared<const Catalog>(std::move(rules))), match_(match), rng_(match.seed) {
     if (!rng_ || match.houses < 1 || match.houses > 8 || rules_->all().empty())
         throw std::invalid_argument("Invalid match or catalog");
+    match_.extraTimeCards = std::clamp(match_.extraTimeCards, 0u, 9u);
+    match_.buyRounds = std::clamp(match_.buyRounds, 0u, 4u);
+    match_.initialRerolls = std::clamp(match_.initialRerolls, 0u, 10u);
     if (!match.campaign && !match.disabled) {
         players_.resize(match.houses);
         for (House h = 0; h < players_.size(); ++h) {
+            players_[h].rerolls = match_.initialRerolls;
             if (h < match.sides.size()) players_[h].side = match.sides[h];
             if (h < match.factions.size()) players_[h].faction = match.factions[h];
             if (h < match.subfactions.size()) players_[h].subfaction = match.subfactions[h];
@@ -148,6 +152,31 @@ bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent&
     }
 }
 
+Result CardSession::validateBuy(House h, unsigned argument, const Facts& facts, std::int64_t cash) const {
+    if (h >= players_.size()) return Result::NotActive;
+    if (argument < 1 || argument > 3 || match_.buyRounds == 0) return Result::Invalid;
+    const auto& p = players_[h];
+    const unsigned tier = argument - 1;
+    if (match_.buyRounds == 1) {
+        const auto slot = static_cast<Source>(unsigned(Source::Buy1) + tier);
+        if (p.used & (1u << unsigned(slot))) return Result::Used;
+        if (!match_.legacyPurchases && argument > 1 &&
+            !(p.used & (1u << (unsigned(Source::Buy1) + argument - 2)))) return Result::Sequence;
+        if (frame_ < p.buyAfter) return Result::Cooldown;
+        if (!match_.legacyPurchases && !facts.nodes[tier]) return Result::MissingTech;
+        if (cash < buyCost(tier, match_.legacyPurchases)) return Result::NoFunds;
+        return Result::Ok;
+    }
+    if (p.buyCompletedRounds >= match_.buyRounds) return Result::Used;
+    const unsigned expected = p.buyRoundProgress + 1;
+    if (argument < expected) return Result::Used;
+    if (argument > expected) return Result::Sequence;
+    if (frame_ < p.buyAfter) return Result::Cooldown;
+    if (!facts.nodes[tier]) return Result::MissingTech;
+    if (cash < buyCost(tier, match_.legacyPurchases)) return Result::NoFunds;
+    return Result::Ok;
+}
+
 Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Report& out) {
     if (c.house >= players_.size() || !world[c.house].active) return Result::NotActive;
     auto& p = players_[c.house];
@@ -155,7 +184,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     p.lastSequence = c.sequence;
     const Facts& facts = world[c.house];
     if(c.op==Operation::Test) {
-        if(c.argument || !c.targets.empty() || c.targetX!=-1 || c.targetY!=-1 || (match_.aiMask & (1u<<c.house))) return Result::Invalid;
+        if(!match_.testMode || c.argument || !c.targets.empty() || c.targetX!=-1 || c.targetY!=-1 || (match_.aiMask & (1u<<c.house))) return Result::Invalid;
         if(p.used & TestUsed) return Result::Used;
         p.used|=TestUsed;
         for(unsigned i=0;i<30;++i) p.queue.push_back({nextToken_++,Source::Test,Rarity(i%3),c.house});
@@ -163,18 +192,12 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         return Result::Ok;
     }
     if (c.op == Operation::Buy) {
-        if (c.argument < 1 || c.argument > 3) return Result::Invalid;
-        auto slot = static_cast<Source>(unsigned(Source::Buy1) + c.argument - 1);
-        if (p.used & (1u << unsigned(slot))) return Result::Used;
-        if (!match_.legacyPurchases && c.argument > 1 &&
-            !(p.used & (1u << (unsigned(Source::Buy1) + c.argument - 2)))) return Result::Sequence;
-        if (frame_ < p.buyAfter) return Result::Cooldown;
-        const unsigned tier=c.argument-1;
-        if(!match_.legacyPurchases && !facts.nodes[tier]) return Result::MissingTech;
-        constexpr int oldPrices[]={5000,7500,10000};
-        const int cost=match_.legacyPurchases?oldPrices[tier]:BuyPrices[tier];
-        if (world[c.house].balance < cost - out.cashDelta[c.house]) return Result::NoFunds;
-        issue(c.house,slot);
+        const Result check = validateBuy(c.house, c.argument, facts, world[c.house].balance - out.cashDelta[c.house]);
+        if (check != Result::Ok) return check;
+        const unsigned tier = c.argument - 1;
+        const int cost = buyCost(tier, match_.legacyPurchases);
+        if (match_.buyRounds == 1) issue(c.house, static_cast<Source>(unsigned(Source::Buy1) + tier));
+        else issueMultiRoundBuy(c.house, tier);
         out.cashDelta[c.house] -= cost;
         p.buyAfter = frame_ + 900;
         return Result::Ok;

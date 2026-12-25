@@ -19,12 +19,56 @@ DEFAULT_MINGW = r"C:\Tools\msys64\mingw32\bin"
 LOCAL_MINGW = Path.home() / ".h3caiwork" / "binaries" / "mingw-i686" / "mingw32" / "bin"
 
 BUNDLE_NAME = "MO-Hextech.zip"
-EXPECTED_ENTRIES = 22
+# 28 payload files + MO-Hextech/SHA256SUMS = 29 entries. Zero official files overwritten.
+EXPECTED_ENTRIES = 29
 CORE_FILES = (
     "HEXCore.dll", "HEXCore.mix", "HEXCore.ini", "MOExperience.dll", "MOExperience.ini",
     "MOExperienceResources/en-US.ini", "MOExperienceResources/zh-CN.ini",
 )
+# The two Syringe-hook DLLs live in MO-Hextech/Runtime/, NOT game root: Syringe's FindDLLs("*.dll")
+# scans game root, so keeping root free of new DLLs lets unpatched MentalOmegaClient.exe run pure vanilla MO.
+# Bridge in-memory ExtraCommandLineParams passes them explicitly via SyringeEx -i=MO-Hextech\Runtime\... .
+RUNTIME_DLL_NAMES = ("HEXCore.dll", "MOExperience.dll")
+RUNTIME_ZIP_PREFIX = "MO-Hextech/Runtime/"
+
+
+def core_zip_path(rel):
+    return RUNTIME_ZIP_PREFIX + rel if rel in RUNTIME_DLL_NAMES else rel
 AUDIO_FILES = ("appear_all", "appear_notify", "select_common", "select_rare", "select_epic", "select_prismatic")
+BRIDGE_NAMES = (
+    "HEX.SkirmishBridge.dll",
+    "0Harmony.dll",
+    "LICENSE-Harmony.txt",
+    "HEX.Bootstrap.x64.dll",
+    "HEX.LauncherInjector.exe",
+)
+BRIDGE_ZIP_FILES = tuple("MO-Hextech/Bridge/" + name for name in BRIDGE_NAMES)
+LAUNCH_CMDS = ("MO-Hextech-Play.cmd", "MO-Hextech-Uninstall.cmd")
+UNINSTALL_PS1_ZIP = "MO-Hextech/tools/uninstall_bundle.ps1"
+
+HARMONY_DLL_SHA256 = "498ede1d20a87afaa6c7b1ed5b3beb505b01dc418b952c1be5c322204404b033"
+
+# Official MO files that must NEVER appear in the bundle (pure zero-overwrite policy).
+FORBIDDEN_OFFICIAL_PATHS = frozenset({
+    "Resources/ClientDefinitions.ini",
+    "Resources/GameOptions.ini",
+    "Resources/SkirmishLobby.ini",
+    "Resources/MultiplayerGameLobby.ini",
+    "Resources/CnCNetLobby.ini",
+    "Resources/DTACnCNetClient.ini",
+    "Resources/clientdx.exe",
+    "Resources/clientogl.exe",
+    "Resources/clientxna.exe",
+    "Resources/Binaries/Windows/ClientCore.dll",
+    "Resources/Binaries/Windows/ClientGUI.dll",
+    "Resources/Binaries/Windows/Rampastring.XNAUI.dll",
+    "MentalOmegaClient.exe",
+    "Syringe.exe",
+    "gamemd.exe",
+    "qres.dat",
+    "Ares.dll",
+})
+FORBIDDEN_PREFIXES = ("Resources/Binaries/", "Resources/Binaries")
 
 # The official distribution calls its launcher Syringe.exe. Keep the
 # original MO launcher intact by installing the verified build separately.
@@ -42,6 +86,14 @@ def sha256_bytes(data):
 
 def sha256_file(path):
     return sha256_bytes(Path(path).read_bytes())
+
+
+def display_path(path):
+    p = Path(path).resolve()
+    try:
+        return str(p.relative_to(ROOT))
+    except ValueError:
+        return str(p)
 
 
 def resolve_mingw(compiler=None):
@@ -138,8 +190,65 @@ def launcher_files(out):
                 "MO-Hextech/SyringeEx/NOTICE.txt": (ROOT / "config/overlay/SyringeEx-NOTICE.txt").read_bytes()}
 
 
+def check_safe_relative_path(path):
+    """Reject absolute paths, traversal, backslashes misuse and official MO files."""
+    p = path.replace("\\", "/")
+    if p.startswith("/") or ".." in p.split("/") or ":" in p or p != path:
+        raise ValueError(f"Unsafe zip entry path: {path}")
+    if p in FORBIDDEN_OFFICIAL_PATHS or p.startswith(FORBIDDEN_PREFIXES):
+        raise ValueError(f"Official MO file is forbidden in zero-overwrite bundle: {path}")
+
+
+def pe_info_bytes(data):
+    """Return (machine, has_clr, is_dll) from raw PE bytes."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError("Not an MZ PE file")
+    offset = struct.unpack_from("<I", data, 0x3C)[0]
+    if offset + 24 > len(data) or data[offset:offset + 4] != b"PE\0\0":
+        raise ValueError("Bad PE signature")
+    machine = struct.unpack_from("<H", data, offset + 4)[0]
+    characteristics = struct.unpack_from("<H", data, offset + 22)[0]
+    opt = offset + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    dir_base = opt + (112 if magic == 0x20B else 96)
+    if dir_base + 15 * 8 > len(data):
+        raise ValueError("Truncated PE optional header")
+    com_rva = struct.unpack_from("<I", data, dir_base + 14 * 8)[0]
+    is_dll = bool(characteristics & 0x2000)
+    return machine, com_rva != 0, is_dll
+
+
+def is_crlf_ascii(data):
+    try:
+        data.decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    return data.count(b"\n") == data.count(b"\r\n") and b"\r" not in data.replace(b"\r\n", b"")
+
+
+def verify_bridge_payloads(files):
+    """Validate bridge PE targets, Harmony hash and CRLF/ASCII scripts from a name->bytes map."""
+    specs = (
+        ("MO-Hextech/Bridge/HEX.SkirmishBridge.dll", (0x014C, True, True)),
+        ("MO-Hextech/Bridge/HEX.Bootstrap.x64.dll", (0x8664, False, True)),
+        ("MO-Hextech/Bridge/HEX.LauncherInjector.exe", (0x8664, True, False)),
+    )
+    for path, expected_pe in specs:
+        pe = pe_info_bytes(files[path])
+        if pe != expected_pe:
+            raise ValueError(f"{path}: unexpected PE info {pe}, expected {expected_pe}")
+    harmony_hash = sha256_bytes(files["MO-Hextech/Bridge/0Harmony.dll"])
+    if harmony_hash != HARMONY_DLL_SHA256:
+        raise ValueError(f"0Harmony.dll hash mismatch: {harmony_hash}")
+    for cmd in LAUNCH_CMDS:
+        if not is_crlf_ascii(files[cmd]):
+            raise ValueError(f"{cmd} must be ASCII with CRLF line endings")
+    if not is_crlf_ascii(files[UNINSTALL_PS1_ZIP]):
+        raise ValueError(f"{UNINSTALL_PS1_ZIP} must be ASCII with CRLF line endings")
+
+
 def package():
-    """Build a ZIP that can be extracted directly beside MentalOmegaClient.exe."""
+    """Build a zero-overwrite ZIP that can be extracted directly beside MentalOmegaClient.exe."""
     ini_path = ROOT / "config" / "HEXCore.ini"
     if not ini_path.is_file():
         raise ValueError("HEXCore.ini not found: " + str(ini_path))
@@ -150,31 +259,34 @@ def package():
     if sha256_file(ART / "HEXCore.ini") != ini_hash:
         raise ValueError("Failed to sync artifact HEXCore.ini")
     bundle = RELEASE / BUNDLE_NAME
-    entries = {f: ART / f for f in CORE_FILES}
+    entries = {core_zip_path(f): ART / f for f in CORE_FILES}
     for sound in AUDIO_FILES:
         path = "MO-Hextech/Audio/" + sound + ".wav"
         entries[path] = ART / path
-    client = "Resources/ClientDefinitions.ini"
-    entries[client] = ROOT / "config/overlay" / client
+    bridge_dir = RELEASE / "bridge"
+    for name in BRIDGE_NAMES:
+        entries["MO-Hextech/Bridge/" + name] = bridge_dir / name
     # Keep generic license and manifest names out of the game's root.
     entries.update({"MO-Hextech/README.md": ROOT / "README.md",
                     "MO-Hextech/LICENSE": ROOT / "LICENSE", "MO-Hextech/COPYING": ROOT / "COPYING",
-                    "MO-Hextech/MOEE-version.txt": RELEASE / "logs/moee-source.txt"})
+                    "MO-Hextech/MOEE-version.txt": RELEASE / "logs/moee-source.txt",
+                    "MO-Hextech-Play.cmd": ROOT / "tools/launcher/MO-Hextech-Play.cmd",
+                    "MO-Hextech-Uninstall.cmd": ROOT / "tools/launcher/MO-Hextech-Uninstall.cmd",
+                    UNINSTALL_PS1_ZIP: ROOT / "tools/uninstall_bundle.ps1"})
     missing = [str(source) for source in entries.values() if not source.is_file()]
     if missing:
         raise ValueError("Missing package input: " + ", ".join(missing))
+    for path in entries:
+        check_safe_relative_path(path)
     files = {path: source.read_bytes() for path, source in entries.items()}
     files.update(launcher_files(RELEASE))
-    settings = files[client].splitlines()
-    for line in (b"GameLauncherExecutableName=SyringeEx.exe",
-                 b'ExtraCommandLineParams= --args="-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:255" --nodetach'):
-        key = line.split(b"=", 1)[0] + b"="
-        if [s for s in settings if s.startswith(key)] != [line]:
-            raise ValueError("Unexpected launcher settings in " + client)
+    for path in files:
+        check_safe_relative_path(path)
     if sha256_bytes(files["HEXCore.ini"]) != ini_hash:
         raise ValueError("Packaged HEXCore.ini differs from config/HEXCore.ini")
     if len(files) + 1 != EXPECTED_ENTRIES:
         raise ValueError("Unexpected package entry count: " + str(len(files) + 1))
+    verify_bridge_payloads(files)
     hashes = [sha256_bytes(data) + "  " + path for path, data in files.items()]
     files["MO-Hextech/SHA256SUMS"] = ("\n".join(hashes) + "\n").encode()
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as z:
@@ -183,15 +295,18 @@ def package():
     digest = sha256_file(bundle)
     verify_bundle(bundle, ini_hash)
     (RELEASE / "SHA256SUMS.txt").write_text(f"{digest}  {bundle.name}\n", encoding="ascii")
-    print("Packaged", bundle.relative_to(ROOT), digest, "HEXCore.ini", ini_hash)
+    print("Packaged", display_path(bundle), digest, "HEXCore.ini", ini_hash)
     return bundle
 
 
 def expected_package_paths():
-    paths = set(CORE_FILES)
+    """Return the 28 non-SHA256SUMS payload paths (29th entry is MO-Hextech/SHA256SUMS)."""
+    paths = {core_zip_path(f) for f in CORE_FILES}
     paths.update("MO-Hextech/Audio/" + sound + ".wav" for sound in AUDIO_FILES)
+    paths.update(BRIDGE_ZIP_FILES)
+    paths.update(LAUNCH_CMDS)
     paths.update({
-        "Resources/ClientDefinitions.ini",
+        UNINSTALL_PS1_ZIP,
         "MO-Hextech/README.md",
         "MO-Hextech/LICENSE",
         "MO-Hextech/COPYING",
@@ -208,6 +323,8 @@ def verify_bundle(bundle, expected_ini_hash):
         names = z.namelist()
         if len(names) != EXPECTED_ENTRIES or len(set(names)) != EXPECTED_ENTRIES:
             raise ValueError(f"{bundle.name}: expected {EXPECTED_ENTRIES} entries, got {len(names)}")
+        for name in names:
+            check_safe_relative_path(name)
         expected = expected_package_paths()
         actual = set(names) - {"MO-Hextech/SHA256SUMS"}
         if actual != expected:
@@ -231,9 +348,10 @@ def verify_bundle(bundle, expected_ini_hash):
         ini_hash = sha256_bytes(z.read("HEXCore.ini"))
         if ini_hash != expected_ini_hash:
             raise ValueError(f"{bundle.name}: HEXCore.ini hash mismatch {ini_hash} != {expected_ini_hash}")
-        for dll in ("HEXCore.dll", "MOExperience.dll"):
+        for dll in (core_zip_path("HEXCore.dll"), core_zip_path("MOExperience.dll"), "SyringeEx.exe"):
             if not is_pe32(z.read(dll)):
                 raise ValueError(f"{bundle.name}: {dll} is not 32-bit PE")
+        verify_bridge_payloads({name: z.read(name) for name in expected_package_paths()})
     return ini_hash
 
 
@@ -269,12 +387,15 @@ def verify_release():
     ]
     for name in ("HEXCore.dll", "HEXCore.mix", "MOExperience.dll"):
         lines.append(f"{name} sha256={sha256_file(ART / name)}")
+    lines.append("--- launcher bridge ---")
+    for name in BRIDGE_NAMES:
+        lines.append(f"{name} sha256={sha256_file(RELEASE / 'bridge' / name)}")
     lines.append("--- package ---")
     lines.append(f"{bundle.name} sha256={digest} entries={EXPECTED_ENTRIES} ini_sha256={ini_hash}")
     (RELEASE / "manifest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"[verify] {bundle.relative_to(ROOT)}: {EXPECTED_ENTRIES} entries, SHA256SUMS ok, "
+    print(f"[verify] {display_path(bundle)}: {EXPECTED_ENTRIES} entries, SHA256SUMS ok, "
           f"HEXCore.ini sha256={ini_hash}")
-    print("[ok] manifest:", (RELEASE / "manifest.txt").relative_to(ROOT))
+    print("[ok] manifest:", display_path(RELEASE / "manifest.txt"))
 
 
 if __name__ == "__main__":

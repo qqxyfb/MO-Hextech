@@ -13,14 +13,16 @@ using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
 // 时间节拍：开局 + 8:00 / 14:00 / 20:00 / 25:00 / 30:00。
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5 };
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat };
 inline constexpr Frame TimeBeatFrames[] = {0, 8 * 60 * TicksPerSecond, 14 * 60 * TicksPerSecond,
     20 * 60 * TicksPerSecond, 25 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
 inline constexpr Source TimeBeatSources[] = {Source::Initial, Source::Time1, Source::Time2,
     Source::Time3, Source::Time4, Source::Time5};
 inline constexpr unsigned TimeBeatCount = sizeof(TimeBeatFrames) / sizeof(TimeBeatFrames[0]);
+inline constexpr Frame ExtraTimeIntervalFrames = 5 * 60 * TicksPerSecond;
 inline constexpr Frame TechHoldFrames = 5 * 60 * TicksPerSecond;
 inline constexpr int BuyPrices[]={7500,12500,20000};
+inline int buyCost(unsigned tier,bool legacy=false) { static constexpr int oldPrices[]={5000,7500,10000}; return legacy?oldPrices[tier]:BuyPrices[tier]; }
 inline int reconSeconds(int sector, Rarity tier) {
     static constexpr int durations[8][3] = {
         {35,70,120},{40,80,140},{45,90,150},{40,80,140},
@@ -71,6 +73,7 @@ struct HouseState {
     Key lastSequence = 0;
     unsigned used = 0;
     Frame buyAfter = 0;
+    unsigned extraTimeIssued = 0, buyCompletedRounds = 0, buyRoundProgress = 0, buyTotalIssued = 0;
     std::array<Frame,3> since{{-1,-1,-1}};
     bool flexUsed = false, sent = false, received = false;
     unsigned rerolls = 2;
@@ -164,6 +167,10 @@ struct Match {
     std::vector<int> sides; // 可选：按席位的主阵营，用于单机/联机共用的阵营限定合法性
     std::vector<Id> factions;     // 可选：按席位的大阵营（Allied/Soviet/Epsilon/Foehn）
     std::vector<Id> subfactions;  // 可选：按席位的子阵营（USA/EU/Pacific/...）
+    unsigned extraTimeCards = 0;    // 额外时间卡张数 0..9（0 = 原版不增发）
+    unsigned buyRounds = 1;         // 购买卡轮次 0..4（默认 1；0 = 不可购买）
+    unsigned initialRerolls = 2;    // 开局初始重抽次数 0..10（卡效果/测试赠送另叠加）
+    bool testMode = false;          // 测试模式开关（默认关闭；开启后单机与联机一致开放）
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {
@@ -299,6 +306,9 @@ public:
     const HouseState& view(House h) const { return players_.at(h); }
     bool techEnabled() const { return !match_.noBases; }
     bool enabled() const { return !players_.empty(); }
+    const Match& matchConfig() const { return match_; }
+    bool testMode() const { return match_.testMode; }
+    Result validateBuy(House h, unsigned argument, const Facts& facts, std::int64_t cash) const;
     void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
     PowerStats queryPower(House h, const Id& power) const;
@@ -322,6 +332,8 @@ private:
     const Params& paramsOf(const HouseState&, const Grant&) const;
     bool legal(const HouseState&, const Card&, const Facts* = nullptr) const;
     void issue(House, Source);
+    Rarity drawRarity(HouseState&, Source);
+    void issueMultiRoundBuy(House, unsigned tier);
     void acquire(House, const Facts&);
     void fill(HouseState&, bool refresh, const Facts* = nullptr);
     void repairHand(HouseState&, const Facts* = nullptr);
