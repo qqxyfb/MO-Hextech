@@ -273,7 +273,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     }
     if(state.immune>now) stats.speedBP=std::max(10000,stats.speedBP);
     if(state.paintEnd>now) {
-        if(state.painted && now-state.paintStart<150) u->Uncloak(false);
+        if(state.painted && now-state.paintStart<150 && u->CloakState==CloakState::Cloaked) u->Uncloak(false);
         if(state.weakened) stats.firepowerBP=stats.firepowerBP*8/10;
     }
     if(id=="PANTHER" && a.has("HX_EU_INF_21") && (!state.shieldInitialized || now>=state.regen)) {
@@ -287,7 +287,7 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
         const int delay=state.sniperMag.tick(now);
         if(delay>=0) u->RearmTimer.Start(std::max(1,delay));
-    } else if(state.sniperMag.rounds!=hex::runtime::SniperMagazine::capacity || state.sniperMag.refillAt!=0 || state.sniperMag.waitingForRefill) {
+    } else if(state.sniperMag.rounds!=hex::runtime::SniperMagazine::capacity || state.sniperMag.refillAt!=0 || state.sniperMag.emptyPhase) {
         state.sniperMag.reset();
     }
     if(id=="CHRTNK" && a.has("HX_EU_ARM_02") && (now+u->UniqueID)%10==0 &&

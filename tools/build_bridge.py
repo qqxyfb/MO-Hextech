@@ -4,15 +4,23 @@ Outputs default to build/release/bridge (used by tools/make_release.cmd). Suppor
 --out / --cache overrides for isolated tests without touching build/release.
 """
 import argparse
+import contextlib
 import hashlib
+import http.client
 import os
 from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.request
 import zipfile
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,21 +48,63 @@ def sha256_file(path):
     return sha256_bytes(Path(path).read_bytes())
 
 
+def _harmony_openers():
+    # Default urlopen honors the Windows registry proxy (urllib.request.getproxies),
+    # which can truncate large package bodies. Try a direct connection first, then
+    # fall back to the system-proxy opener; every attempt is pinned by SHA-256.
+    return [
+        ("direct", urllib.request.build_opener(urllib.request.ProxyHandler({}))),
+        ("system-proxy", urllib.request.build_opener()),
+    ]
+
+
+def _download_harmony(nupkg, attempts=6):
+    openers = _harmony_openers()
+    tmp = nupkg.with_name(nupkg.name + ".part")
+    errors = []
+    for i in range(attempts):
+        label, opener = openers[i % len(openers)]
+        if tmp.exists():
+            tmp.unlink()
+        try:
+            print(f"[bridge] downloading {HARMONY_NUPKG_URL} (attempt {i + 1}/{attempts}, {label})")
+            total = 0
+            with opener.open(HARMONY_NUPKG_URL, timeout=120) as resp:
+                cl = resp.headers.get("Content-Length") if hasattr(resp, "headers") else None
+                with tmp.open("wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        total += len(chunk)
+            if cl and cl.isdigit() and total != int(cl):
+                raise http.client.IncompleteRead(b"", int(cl) - total)
+            digest = sha256_file(tmp)
+            if digest != HARMONY_NUPKG_SHA256:
+                raise ValueError(f"SHA-256 mismatch: got {digest}")
+            tmp.replace(nupkg)
+            return
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            errors.append(f"{label} attempt {i + 1}: {type(exc).__name__} {exc}")
+            print(f"[bridge] download attempt {i + 1} failed: {type(exc).__name__}: {exc}")
+            if tmp.exists():
+                tmp.unlink()
+            if i + 1 < attempts:
+                time.sleep(min(2.0, 0.5 * (i + 1)))
+    raise RuntimeError("Harmony package download failed after retries:\n" + "\n".join(errors))
+
+
 def ensure_harmony(cache_dir, work_dir):
     """Return (harmony_dll_path, license_bytes) with SHA-256 verification and build/cache persistence."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     nupkg = cache_dir / HARMONY_NUPKG_NAME
     if nupkg.exists() and sha256_file(nupkg) != HARMONY_NUPKG_SHA256:
-        raise ValueError(f"Cached Harmony package hash mismatch: {nupkg}")
+        print(f"[bridge] removing corrupt cached Harmony package: {nupkg}")
+        nupkg.unlink()
     if not nupkg.exists():
-        print(f"[bridge] downloading {HARMONY_NUPKG_URL}")
-        data = urllib.request.urlopen(HARMONY_NUPKG_URL, timeout=120).read()
-        if sha256_bytes(data) != HARMONY_NUPKG_SHA256:
-            raise ValueError("Downloaded Harmony package SHA-256 mismatch")
-        tmp = nupkg.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(nupkg)
+        _download_harmony(nupkg)
     with zipfile.ZipFile(nupkg) as z:
         dll_bytes = z.read(HARMONY_DLL_ENTRY)
         license_bytes = z.read("LICENSE")
@@ -100,15 +150,26 @@ def find_msvc_x64_direct():
         if base.is_dir():
             vs_roots.extend(sorted(base.glob("20*/*"), reverse=True))
 
+    sdk_candidates = [pf86 / "Windows Kits" / "10", pf / "Windows Kits" / "10"]
+    if os.environ.get("WindowsSdkDir"):
+        sdk_candidates.insert(0, Path(os.environ["WindowsSdkDir"]))
+
     for root in vs_roots:
         vc_tools = root / "VC" / "Tools" / "MSVC"
-        sdk_root = root / "Windows Kits" / "10"
-        if not vc_tools.is_dir() or not sdk_root.is_dir():
+        if not vc_tools.is_dir():
             continue
-        sdk_vers = sorted([p for p in (sdk_root / "Include").iterdir()
-                           if p.is_dir() and (sdk_root / "Lib" / p.name / "um" / "x64" / "kernel32.lib").is_file()],
-                          key=lambda p: p.name, reverse=True)
-        if not sdk_vers:
+        sdk_root = None
+        sdk_vers = []
+        for candidate in [root / "Windows Kits" / "10", *sdk_candidates]:
+            if not (candidate / "Include").is_dir() or not (candidate / "Lib").is_dir():
+                continue
+            sdk_vers = sorted([p for p in (candidate / "Include").iterdir()
+                               if p.is_dir() and (candidate / "Lib" / p.name / "um" / "x64" / "kernel32.lib").is_file()],
+                              key=lambda p: p.name, reverse=True)
+            if sdk_vers:
+                sdk_root = candidate
+                break
+        if sdk_root is None:
             continue
         sdk_ver = sdk_vers[0].name
         for ver_dir in sorted([p for p in vc_tools.iterdir() if p.is_dir()], reverse=True):
@@ -252,6 +313,75 @@ def pe_info(path):
     return machine, com_rva != 0, is_dll
 
 
+@contextlib.contextmanager
+def ascii_staging_dir():
+    """Yield an ASCII-only temporary directory (MinGW and ASCII .cmd wrappers cannot open U+200C paths)."""
+    candidates = [None, Path(r"C:\ProgramData"), Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Temp"]
+    for base in candidates:
+        try:
+            with tempfile.TemporaryDirectory(prefix="hex_boot_", dir=str(base) if base else None) as d:
+                if str(Path(d)).isascii():
+                    yield Path(d)
+                    return
+        except PermissionError:
+            continue
+    raise RuntimeError("No writable ASCII temporary directory available for bootstrap compilation")
+
+
+def build_bootstrap(stage, log_lines):
+    """Compile bootstrap.cpp inside an ASCII staging dir; try MinGW then MSVC and copy nothing on failure."""
+    stage = Path(stage)
+    boot_src = stage / "bootstrap.cpp"
+    shutil.copyfile(ROOT / "src" / "launcher_bootstrap" / "bootstrap.cpp", boot_src)
+    boot_out = stage / "HEX.Bootstrap.x64.dll"
+    boot_obj = stage / "bootstrap.obj"
+    failures = []
+
+    def clean_native_outputs():
+        for f in (boot_out, boot_obj):
+            if f.exists():
+                f.unlink()
+
+    gpp = find_mingw64_gpp()
+    if gpp is not None:
+        args = [gpp, "-std=c++17", "-O2", "-fno-builtin", "-fno-devirtualize", "-fno-devirtualize-speculatively",
+                "-shared", "-static", "-static-libgcc", "-static-libstdc++",
+                "-Wl,--strip-all", "-o", str(boot_out), str(boot_src), "-lkernel32"]
+        log_lines.append(f"x64_mingw_gpp={gpp}\n")
+        proc = subprocess.run(args, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+        log_lines.append(f"$ {' '.join(args)}\n{proc.stdout}\n{proc.stderr}\n")
+        if proc.returncode == 0 and boot_out.is_file():
+            return boot_out
+        failures.append(f"MinGW g++ exit={proc.returncode}:\n{proc.stdout}\n{proc.stderr}")
+        print("[bridge] MinGW bootstrap compile failed; trying MSVC x64 fallback")
+
+    cl_args = ["/nologo", "/std:c++17", "/EHsc", "/O2", "/GS-", "/Oi-", "/LD", str(boot_src),
+               f"/Fo{boot_obj}", f"/Fe{boot_out}", "/link", "/INCREMENTAL:NO",
+               "/NODEFAULTLIB", "/ENTRY:DllMain", "kernel32.lib"]
+    clean_native_outputs()
+    direct = find_msvc_x64_direct()
+    if direct is not None:
+        cl_exe, msvc_env = direct
+        proc = subprocess.run([cl_exe, *cl_args], capture_output=True, text=True, errors="replace",
+                              env=msvc_env, stdin=subprocess.DEVNULL, cwd=str(stage))
+        log_lines.append(f"$ {cl_exe} {' '.join(cl_args)}\n{proc.stdout}\n{proc.stderr}\n")
+        if proc.returncode == 0 and boot_out.is_file():
+            return boot_out
+        failures.append(f"MSVC cl exit={proc.returncode}:\n{proc.stdout}\n{proc.stderr}")
+    else:
+        try:
+            env_script = find_vc_x64_env_script(stage)
+            cmd = "cl " + " ".join(f'"{a}"' if " " in a else a for a in cl_args)
+            run_cmd_script(env_script, cmd, log_lines)
+            if boot_out.is_file():
+                return boot_out
+            failures.append("MSVC env-script compile reported success but produced no DLL")
+        except Exception as exc:
+            failures.append(f"MSVC env-script failed: {exc}")
+
+    raise RuntimeError("x64 bootstrap compile failed with both MinGW and MSVC:\n" + "\n\n".join(failures))
+
+
 def build(out_dir=None, cache_dir=None):
     out = Path(out_dir) if out_dir else ROOT / "build" / "release" / "bridge"
     out.mkdir(parents=True, exist_ok=True)
@@ -282,38 +412,13 @@ def build(out_dir=None, cache_dir=None):
             f"/out:{injector_out}", str(injector_src)]
     run_csc_args(args, log_lines)
 
-    boot_src = ROOT / "src" / "launcher_bootstrap" / "bootstrap.cpp"
     boot_out = out / "HEX.Bootstrap.x64.dll"
-    boot_obj = out / "bootstrap.obj"
-    gpp = find_mingw64_gpp()
-    if gpp is not None:
-        args = [gpp, "-std=c++17", "-O2", "-fno-builtin", "-fno-devirtualize", "-fno-devirtualize-speculatively",
-                "-shared", "-static", "-static-libgcc", "-static-libstdc++",
-                "-Wl,--strip-all", "-o", str(boot_out), str(boot_src), "-lkernel32"]
-        log_lines.append(f"x64_mingw_gpp={gpp}\n")
-        proc = subprocess.run(args, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
-        log_lines.append(f"$ {' '.join(args)}\n{proc.stdout}\n{proc.stderr}\n")
-        if proc.returncode != 0:
-            raise RuntimeError(f"x64 bootstrap g++ compile failed:\n{proc.stdout}\n{proc.stderr}")
-    else:
-        direct = find_msvc_x64_direct()
-        cl_args = ["/nologo", "/std:c++17", "/EHsc", "/O2", "/GS-", "/Oi-", "/LD", str(boot_src),
-                   f"/Fo{boot_obj}", f"/Fe{boot_out}", "/link", "/INCREMENTAL:NO",
-                   "/NODEFAULTLIB", "/ENTRY:DllMain", "kernel32.lib"]
-        if direct is not None:
-            cl_exe, msvc_env = direct
-            proc = subprocess.run([cl_exe, *cl_args], capture_output=True, text=True, errors="replace",
-                                  env=msvc_env, stdin=subprocess.DEVNULL)
-            log_lines.append(f"$ {cl_exe} {' '.join(cl_args)}\n{proc.stdout}\n{proc.stderr}\n")
-            if proc.returncode != 0:
-                raise RuntimeError(f"x64 bootstrap compile failed:\n{proc.stdout}\n{proc.stderr}")
-        else:
-            env_script = find_vc_x64_env_script(out)
-            cmd = "cl " + " ".join(f'"{a}"' if " " in a else a for a in cl_args)
-            run_cmd_script(env_script, cmd, log_lines)
+    with ascii_staging_dir() as stage:
+        build_bootstrap(stage, log_lines)
+        shutil.copyfile(stage / "HEX.Bootstrap.x64.dll", boot_out)
 
     # Clean intermediate files so output folder holds only the five release files.
-    for tmp_name in (boot_obj.name, "msvc64_env.cmd"):
+    for tmp_name in ("bootstrap.obj", "msvc64_env.cmd"):
         f = out / tmp_name
         if f.exists():
             f.unlink()

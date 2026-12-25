@@ -144,7 +144,10 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
     v.cooldown=int(std::max<Frame>(0,p.buyAfter-game.frame())+14)/15;
     const unsigned buyRounds=game.matchConfig().buyRounds;
-    if (buyRounds == 1) {
+    if (buyRounds == 0) {
+        v.buyReadyHint.clear();
+        for (unsigned i=0;i<3;++i) v.disabled[i]="不可购买";
+    } else if (buyRounds == 1) {
         for (unsigned i=0;i<3;++i) {
             if(p.used & (1u<<(unsigned(Source::Buy1)+i))) v.disabled[i]="已购";
             else if(i>0 && !(p.used & (1u<<(unsigned(Source::Buy1)+i-1)))) v.disabled[i]=i==1?"需先购买①":"需先购买②";

@@ -294,7 +294,6 @@ DEFINE_HOOK(0x6CBAF9,SF_ActionSequenceClick,8) {
 // Direct engine launches (e.g. scripted launches) bypass ClickFire.
 DEFINE_HOOK(0x6CC390,SF_ActionSequenceLaunch,6) {
     auto sw=R->ECX<SuperClass*>();
-    if(sw) HexRuntime::painterLaunchSwap(sw);
     if(sw->Type->Type!=ActionSequence::type) {
         HexRuntime::alliedPower(sw,R->Stack<CellStruct*>(4));
         ActionSequence::SuperMessages::show(sw);
@@ -302,12 +301,6 @@ DEFINE_HOOK(0x6CC390,SF_ActionSequenceLaunch,6) {
     }
     if(auto point=R->Stack<CellStruct*>(4)) ActionSequence::fireSequence(sw,*point);
     return 0x6CC482;
-}
-// SuperClass::Launch common epilogue: single full instruction 81 C4 D4 01 00 00
-// (add esp,0x1D4). Restore temporary SW.Warhead overrides after synchronous Launch.
-DEFINE_HOOK(0x6CDE3A,SF_PainterLaunchRestore,6) {
-    HexRuntime::painterLaunchRestore();
-    return 0;
 }
 DEFINE_HOOK(0x6CEEB0,SF_SelectedSequence,8) {
     int index=Unsorted::CurrentSWType;

@@ -2387,18 +2387,18 @@ void sovietSuite() {
     CHECK(catalog.at("HX_U_STR_14").effect==Effect::WarBehemoth && catalog.at("HX_U_STR_14").base.v2==1);
     {
         using namespace hex::runtime;
+        // Direct state-machine checks with CDTimer Start/GetTimeLeft frame semantics.
         SniperMagazine mag;
-        // Four rapid shots: 3 shots at 3-frame cadence, 4th empties and waits 60 frames for first round.
         CHECK(mag.afterShot(100)==3 && mag.afterShot(103)==3 && mag.afterShot(106)==3);
         CHECK(mag.rounds==1);
-        CHECK(mag.afterShot(109)==60 && mag.rounds==0 && mag.waitingForRefill);
-        CHECK(mag.tick(150)==19 && mag.rounds==0);
-        CHECK(mag.tick(168)>=1 && mag.rounds==0);
-        CHECK(mag.tick(169)==3 && mag.rounds==1 && !mag.waitingForRefill);
-        // Remaining missing rounds refill on 45-frame cadence and stop at capacity.
+        CHECK(mag.afterShot(109)>=2 && mag.rounds==0 && mag.emptyPhase && mag.refillAt==169);
+        CHECK(mag.tick(168)>=2 && mag.rounds==0);
+        CHECK(mag.tick(169)==-1 && mag.rounds==1 && mag.refillAt==169+45 && mag.emptyPhase);
+        // Idle refill from 1 to full on 45-frame cadence and stops at capacity, clearing emptyPhase.
+        CHECK(mag.tick(169+45-1)==-1 && mag.rounds==1);
         CHECK(mag.tick(169+45)==-1 && mag.rounds==2);
         CHECK(mag.tick(169+90)==-1 && mag.rounds==3);
-        CHECK(mag.tick(169+135)==-1 && mag.rounds==4 && mag.refillAt==0);
+        CHECK(mag.tick(169+135)==-1 && mag.rounds==4 && mag.refillAt==0 && !mag.emptyPhase);
         // Kill reload adds 1 round immediately, respects 3s cooldown, never wastes cooldown at full mag.
         SniperMagazine fullMag; const int fullBefore=fullMag.rounds;
         CHECK(!fullMag.onKill(200) && fullMag.killReadyAt==0 && fullMag.rounds==fullBefore);
@@ -2407,6 +2407,50 @@ void sovietSuite() {
         fullMag.afterShot(202); // 3 rounds left
         CHECK(!fullMag.onKill(201+44));
         CHECK(fullMag.onKill(201+45) && fullMag.rounds==4);
+        // Full trigger simulation under BOTH frame-hook orders: native fire check before or after tick.
+        // Mirrors CDTimerClass::Start(d): GetTimeLeft = max(0, d - (now - startFrame)).
+        struct FakeRearm {
+            Frame startFrame=-1; int dur=0;
+            void begin(Frame now,int d){startFrame=now;dur=d;}
+            int left(Frame now) const { if(startFrame<0) return 0; int l=dur-int(now-startFrame); return l>0?l:0; }
+        };
+        for(int order=0;order<2;++order) {
+            SniperMagazine m2;
+            FakeRearm timer;
+            std::vector<long long> shots;
+            long long now=0;
+            size_t resumeIdx=0;
+            auto fireIfReady=[&]() {
+                if(timer.left(now)>0) return;
+                CHECK(m2.rounds>0); // native must NEVER fire an unchambered round
+                shots.push_back(now);
+                int d=m2.afterShot(now);
+                timer.begin(now,std::max(1,d));
+            };
+            for(now=0; now<700; ++now) {
+                const bool holdFire=(now>=200 && now<400);
+                if(now==400) {
+                    CHECK(m2.rounds==hex::runtime::SniperMagazine::capacity && !m2.emptyPhase && m2.refillAt==0);
+                    resumeIdx=shots.size();
+                }
+                if(order==0) {
+                    if(!holdFire) fireIfReady();
+                    int ov=m2.tick(now);
+                    if(ov>=0) timer.begin(now,std::max(1,ov));
+                } else {
+                    int ov=m2.tick(now);
+                    if(ov>=0) timer.begin(now,std::max(1,ov));
+                    if(!holdFire) fireIfReady();
+                }
+            }
+            CHECK(shots.size()>=resumeIdx+5 && resumeIdx>=7);
+            CHECK(shots[1]-shots[0]==3 && shots[2]-shots[1]==3 && shots[3]-shots[2]==3); // 0.2s burst cadence
+            CHECK(shots[4]-shots[3]>=60 && shots[4]-shots[3]<=62); // ~4s empty-first round
+            CHECK(shots[5]-shots[4]==45 && shots[6]-shots[5]==45);   // sustained 3s refill cadence, not 4s loop
+            CHECK(shots[resumeIdx+1]-shots[resumeIdx]==3 && shots[resumeIdx+2]-shots[resumeIdx+1]==3 &&
+                  shots[resumeIdx+3]-shots[resumeIdx+2]==3);        // recovered full magazine bursts again
+            CHECK(shots[resumeIdx+4]-shots[resumeIdx+3]>=60 && shots[resumeIdx+4]-shots[resumeIdx+3]<=62);
+        }
         // All 8 painter card combinations map to a prepared clone with matching spec values.
         for(int mask=0;mask<8;++mask) {
             const auto p=painterSpec(mask&1,mask&2,mask&4);
@@ -2542,7 +2586,7 @@ void sovietSuite() {
     CHECK(first.trigger(751,false));
     CHECK(second.trigger(1,true) && second.active(225) && !second.active(226));
     CHECK(!second.trigger(600,true));
-    // B1: duration is base 600 scaled by aggregated PowerDurationBP; two +25% cards multiply to 15625 -> 937.
+    // B1: duration is base 600 scaled by aggregated PowerDurationBP; two +25% cards multiply to 15625 -> 938 (rounded).
     CHECK(ironFrames(10000)==600 && ironFrames(12500)==750 && ironFrames(15625)==938);
     const auto heavy=tanks(true,true,false),rain=tanks(true,false,true),base=tanks(false,false,false);
     CHECK(base.hydra==2 && base.killer==2 && !base.elite);
@@ -3713,7 +3757,7 @@ void matchParamsSuite() {
         g0.act(Operation::Buy,3,Result::Invalid);
         CHECK(g0.state().queue.size()==1 && g0.state().buyAfter==0 && g0.facts[0].balance==100000);
         auto v0=ui::present(g0.session,catalog,0,g0.facts[0].balance,&g0.facts[0]);
-        CHECK(v0.disabled[0]=="不可购买" && v0.disabled[1]=="不可购买" && v0.disabled[2]=="不可购买");
+        CHECK(v0.disabled[0]=="不可购买" && v0.disabled[1]=="不可购买" && v0.disabled[2]=="不可购买" && v0.buyReadyHint.empty());
 
         Match m1; m1.buyRounds=1; Game g1(m1);
         g1.act(Operation::Buy,1); g1.until(g1.state().buyAfter); g1.act(Operation::Buy,2);

@@ -84,7 +84,8 @@ static void prepareAlliedP0(std::set<hex::Id>& failed) {
     const bool needPainter=enabled("HX_US_SAT_02") || enabled("HX_US_SAT_11") || enabled("HX_US_SAT_21");
     if(needPainter) {
         // Ares AttachEffect reads these keys in LoadFromINI. Clone whole warheads and
-        // replace the incoming warhead at DamageArea entry so ArmorMultiplier never double-stacks.
+        // swap SW.Warhead only inside the synchronous GenericWarhead vtable RAII scope
+        // so ArmorMultiplier comes solely from Ares AttachEffect (no manual damage stacking).
         const bool base=epCloneType<WarheadTypeClass>("HXPainterBaseAreaWH","TargetPainterWH","TargetPainterWH",
             {{"AttachEffect.ArmorMultiplier","0.8"},{"AttachEffect.Duration","600"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","yes"}})!=nullptr;
         const bool t2=epCloneType<WarheadTypeClass>("HXPainterT2WH","TargetPainterWH","TargetPainterWH",
@@ -93,7 +94,9 @@ static void prepareAlliedP0(std::set<hex::Id>& failed) {
             {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","750"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
         const bool a40=epCloneType<WarheadTypeClass>("HXPainterArea40WH","TargetPainterWH","TargetPainterWH",
             {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","600"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
-        if(!base || !t2 || !a50 || !a40 || !SuperWeaponTypeClass::Find("TargetPainterSpecial"))
+        const bool clonesOk=base && t2 && a50 && a40 && SuperWeaponTypeClass::Find("TargetPainterSpecial")!=nullptr;
+        const bool hookOk=clonesOk && installPainterGenericWarheadHook();
+        if(!hookOk)
             for(const char* id:{"HX_US_SAT_02","HX_US_SAT_11","HX_US_SAT_21"}) if(enabled(id)) failed.insert(id);
     }
     if(enabled("HX_A_CHR_14") && !AnimTypeClass::Find("DRING")) failed.insert("HX_A_CHR_14");

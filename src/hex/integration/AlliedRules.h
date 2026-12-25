@@ -216,29 +216,41 @@ inline int rankInterval(int normal,int& remaining) {
 }
 // HX_EU_INF_10: dedicated 4-round magazine, independent from kill or reload counters.
 // Burst interval 3 frames (0.2s), passive refill 45 frames (3s), empty-first 60 frames (4s),
-// kill instant +1 round with 45 frames (3s) cooldown.
+// kill instant +1 round with 45 frames (3s) cooldown. While emptyPhase is active (from
+// depletion until the magazine is full again) the 4s penalty is never re-applied to later
+// rounds, so continuous fire settles at the 45-frame passive refill cadence instead of
+// looping on one bullet per 4s. While rounds==0 the RearmTimer is held strictly above zero
+// with a safety margin so native firing never shoots an unchambered round in either frame-hook order.
 struct SniperMagazine {
     int rounds=4;
     Frame refillAt=0, killReadyAt=0;
-    bool waitingForRefill=false;
+    bool emptyPhase=false;
     static constexpr int capacity=4, burstFrames=3, refillFrames=45, emptyFirstFrames=60, killCooldownFrames=45;
-    void reset() { rounds=capacity;refillAt=killReadyAt=0;waitingForRefill=false; }
+    void reset() { rounds=capacity;refillAt=killReadyAt=0;emptyPhase=false; }
+    int holdForNextRefill(Frame now) const {
+        return int(std::max<Frame>(2,refillAt-now+1));
+    }
     // Called after a committed shot; returns RearmTimer frames to start.
     int afterShot(Frame now) {
         if(rounds>0) --rounds;
-        if(rounds==0) {waitingForRefill=true;refillAt=now+emptyFirstFrames;return emptyFirstFrames;}
-        if(refillAt<=0) refillAt=now+refillFrames;
+        if(rounds==0) {
+            if(!emptyPhase) { emptyPhase=true; refillAt=now+emptyFirstFrames; }
+            else if(refillAt<=now) refillAt=now+refillFrames;
+            return holdForNextRefill(now);
+        }
+        if(refillAt<=0 || refillAt<=now) refillAt=now+refillFrames;
         return burstFrames;
     }
     // Per-frame tick; returns optional RearmTimer override (-1 leaves current timer alone).
     int tick(Frame now) {
-        if(rounds<capacity && refillAt<=0) refillAt=now+refillFrames;
+        if(rounds>=capacity) { refillAt=0;emptyPhase=false;return -1; }
+        if(refillAt<=0) refillAt=now+(emptyPhase?emptyFirstFrames:refillFrames);
         while(rounds<capacity && refillAt>0 && now>=refillAt) {
             ++rounds;
             refillAt=(rounds<capacity)?(refillAt+refillFrames):0;
         }
-        if(rounds==0) return std::max(1,int(refillAt-now));
-        if(waitingForRefill) {waitingForRefill=false;return burstFrames;}
+        if(rounds==0) return holdForNextRefill(now);
+        if(rounds>=capacity) { refillAt=0;emptyPhase=false;return -1; }
         return -1;
     }
     // Kill instant reload; does not consume cooldown when magazine is full or on cooldown.
@@ -246,8 +258,7 @@ struct SniperMagazine {
         if(now<killReadyAt || rounds>=capacity) return false;
         killReadyAt=now+killCooldownFrames;
         ++rounds;
-        if(rounds==capacity) refillAt=0;
-        waitingForRefill=false;
+        if(rounds==capacity) { refillAt=0;emptyPhase=false; }
         return true;
     }
 };

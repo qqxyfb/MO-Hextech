@@ -328,7 +328,7 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
             state.paintEnd=now+spec.durationFrames;
             state.painted=spec.decloakFrames>0;
             state.weakened=spec.weakenAttack;
-            if(spec.decloakFrames>0) u->Uncloak(false);
+            if(spec.decloakFrames>0 && u->CloakState==CloakState::Cloaked) u->Uncloak(false);
         }
     }
     if(id=="ForceShieldSpecial") {

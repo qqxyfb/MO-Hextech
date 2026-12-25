@@ -973,15 +973,15 @@ DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
             int damage=HexRuntime::adjustDamage(*amount,attacker,victim,R->Stack<WarheadTypeClass*>(0x30),R->Stack<HouseClass*>(0x40));
             if(anyBeforeDealDamage && alive(attacker))
                 damage=adjustPendingDamage("onbeforedealdamage",attacker,victim,attacker,victim,damage);
-            if(damage>0 && HexRuntime::phaseEraseIntercept(victim,attacker,R->Stack<WarheadTypeClass*>(0x30),damage)) {
-                // Zero this lethal hit and exit through the hook's existing zero-damage branch,
-                // so the victim never enters ReceiveDamage's NowDead path.
+            if(anyBeforeTakeDamage && damage>0)
+                damage=adjustPendingDamage("onbeforetakedamage",victim,attacker,attacker,victim,damage);
+            if(damage>0 && HexRuntime::phaseEraseIntercept(victim,attacker,R->Stack<WarheadTypeClass*>(0x30),damage,*amount)) {
+                // Zero this lethal POST-MITIGATION hit (after onbeforetakedamage reductions) and
+                // exit through native zero-damage epilogue so victim never enters NowDead here.
                 *amount=0;
                 R->ECX(0);
                 return 0x5F545C;
             }
-            if(anyBeforeTakeDamage && damage>0)
-                damage=adjustPendingDamage("onbeforetakedamage",victim,attacker,attacker,victim,damage);
             *amount=damage;
             // The native lethal clamp compares ECX before subtracting the damage operand.
             R->ECX(damage);

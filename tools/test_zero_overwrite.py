@@ -1,9 +1,11 @@
 """Isolated zero-overwrite package and uninstall round-trip tests.
 
-Never touches D:\\soft\\Mental Omega, build\\release or the repository's build artifacts:
+Never touches a real game directory or build\\release:
 all packaging inputs/outputs and simulated game directories live in a temp directory.
 """
 import hashlib
+import http.client
+import io
 from pathlib import Path
 import shutil
 import struct
@@ -15,6 +17,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_moee as bm  # noqa: E402
+import build_bridge as bb  # noqa: E402
 
 
 def fake_pe32():
@@ -312,14 +315,156 @@ def test_uninstall_round_trip(base, bundle):
     print("[PASS] uninstall preserves user-owned non-package files and never force-deletes non-empty directories")
 
 
+class FakeHttpResponse:
+    def __init__(self, items, content_length=None):
+        self.items = list(items)
+        self.headers = {}
+        if content_length is not None:
+            self.headers["Content-Length"] = str(content_length)
+
+    def read(self, _size):
+        if not self.items:
+            return b""
+        item = self.items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeOpener:
+    def __init__(self, label, calls, script):
+        self.label = label
+        self.calls = calls
+        self.script = list(script)
+
+    def open(self, url, timeout=120):
+        self.calls.append((self.label, url))
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def test_build_bridge_helpers():
+    dll_bytes = b"test-harmony-dll-payload"
+    license_bytes = b"MIT license text"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(bb.HARMONY_DLL_ENTRY, dll_bytes)
+        z.writestr("LICENSE", license_bytes)
+    good_zip = buf.getvalue()
+
+    saved = (bb.HARMONY_NUPKG_SHA256, bb.HARMONY_DLL_SHA256, bb._harmony_openers, bb.time.sleep)
+    try:
+        bb.HARMONY_NUPKG_SHA256 = sha256_bytes(good_zip)
+        bb.HARMONY_DLL_SHA256 = sha256_bytes(dll_bytes)
+        bb.time.sleep = lambda *_: None
+
+        with tempfile.TemporaryDirectory(prefix="hex_bridge_dl_") as tmp:
+            base = Path(tmp)
+            cache = base / "cache"
+            work = base / "work"
+            work.mkdir(parents=True)
+            cache.mkdir(parents=True)
+            nupkg = cache / bb.HARMONY_NUPKG_NAME
+            nupkg.write_bytes(b"corrupt cached bytes")
+
+            calls = []
+            direct_resp = FakeHttpResponse(
+                [good_zip[:2000], http.client.IncompleteRead(b"partial", 1000)],
+                content_length=len(good_zip))
+            proxy_resp = FakeHttpResponse([good_zip[:5000], good_zip[5000:]], content_length=len(good_zip))
+            bb._harmony_openers = lambda: [
+                ("direct", FakeOpener("direct", calls, [direct_resp])),
+                ("system-proxy", FakeOpener("system-proxy", calls, [proxy_resp])),
+            ]
+            out_h, lic = bb.ensure_harmony(cache, work)
+            assert [c[0] for c in calls] == ["direct", "system-proxy"], calls
+            assert out_h.read_bytes() == dll_bytes and lic == license_bytes
+            assert sha256_file_str(nupkg) == bb.HARMONY_NUPKG_SHA256
+            assert not (cache / (bb.HARMONY_NUPKG_NAME + ".part")).exists()
+            print("[PASS] ensure_harmony heals corrupt cache, survives stream IncompleteRead and falls back from direct/proxy")
+
+            # Cache hit never touches network.
+            calls.clear()
+            bb._harmony_openers = lambda: (_ for _ in ()).throw(AssertionError("network must not be used on cache hit"))
+            bb.ensure_harmony(cache, work)
+            print("[PASS] ensure_harmony valid cache hit performs zero downloads")
+
+            # All attempts truncated: no partial nupkg or .part may survive in cache.
+            nupkg.unlink()
+            calls.clear()
+
+            def failing_openers():
+                return [
+                    ("direct", FakeOpener("direct", calls, [http.client.IncompleteRead(b"x", 10)] * 2)),
+                    ("system-proxy", FakeOpener("system-proxy", calls, [http.client.IncompleteRead(b"y", 10)] * 2)),
+                ]
+            bb._harmony_openers = failing_openers
+            try:
+                bb._download_harmony(nupkg, attempts=4)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("expected RuntimeError after persistent IncompleteRead")
+            assert not nupkg.exists() and not (cache / (bb.HARMONY_NUPKG_NAME + ".part")).exists()
+            print("[PASS] persistent download truncation raises cleanly without leaving partial cache files")
+
+            # Complete body with wrong SHA-256 must never be cached.
+            bad_resp1 = FakeHttpResponse([b"wrong body"], content_length=len(b"wrong body"))
+            bad_resp2 = FakeHttpResponse([b"wrong body"], content_length=len(b"wrong body"))
+            bb._harmony_openers = lambda: [("direct", FakeOpener("direct", calls, [bad_resp1, bad_resp2]))]
+            try:
+                bb._download_harmony(nupkg, attempts=2)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("expected RuntimeError on SHA-256 mismatch")
+            assert not nupkg.exists() and not (cache / (bb.HARMONY_NUPKG_NAME + ".part")).exists()
+            print("[PASS] ensure_harmony rejects SHA-256 mismatch without caching bad payload")
+
+        with bb.ascii_staging_dir() as stage:
+            assert str(stage).isascii(), f"staging path must be ASCII: {stage}"
+            try:
+                bb.find_vc_x64_env_script(stage)
+                has_msvc = True
+            except FileNotFoundError:
+                has_msvc = bb.find_msvc_x64_direct() is not None
+            if has_msvc:
+                orig_gpp = bb.find_mingw64_gpp
+                bb.find_mingw64_gpp = lambda: sys.executable  # fails on -std=c++17 -> forces MSVC fallback
+                logs = []
+                try:
+                    boot_dll = bb.build_bootstrap(stage, logs)
+                finally:
+                    bb.find_mingw64_gpp = orig_gpp
+                assert bb.pe_info(boot_dll) == (0x8664, False, True), bb.pe_info(boot_dll)
+                print("[PASS] build_bootstrap ASCII staging + MinGW failure falls back to MSVC native x64 DLL")
+            else:
+                print("[SKIP] MSVC x64 toolchain unavailable; fallback compile check skipped")
+    finally:
+        bb.HARMONY_NUPKG_SHA256, bb.HARMONY_DLL_SHA256, bb._harmony_openers, bb.time.sleep = saved
+
+
+def sha256_file_str(path):
+    return sha256_bytes(Path(path).read_bytes())
+
+
 def main():
     test_static_rules()
     test_make_release_script()
+    test_build_bridge_helpers()
     with tempfile.TemporaryDirectory(prefix="mo_hex_zero_") as tmp:
         base = Path(tmp)
         bundle = test_package_and_negative_checks(base)
         test_uninstall_round_trip(base, bundle)
-    print("[ALL OK] zero-overwrite packaging and uninstall tests passed.")
+    print("[ALL OK] build_bridge helpers, zero-overwrite packaging and uninstall tests passed.")
     return 0
 
 

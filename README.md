@@ -12,7 +12,7 @@
 
 > 为什么插件 DLL 要放在 `MO-Hextech/Runtime/` 而不是游戏根？原版 `Syringe.exe` 启动时会自动扫描游戏根目录所有带 Syringe 钩子的 `*.dll` 并注入。两个海克斯插件 DLL 放在子目录后，原版 `Syringe.exe` 就扫不到它们——只有海克斯启动方式（通过桥接内存参数用 `-i=` 显式指定这两个子目录路径）才会加载海克斯。
 
-1. **安装**：关闭游戏和客户端，在干净的官方《心灵终结 3.3.6》目录中，将 `MO-Hextech.zip` 全部内容直接解压到 `MentalOmegaClient.exe` 所在目录（合并新文件夹即可，纯净官方目录不会出现覆盖提示）。若目录曾用旧覆盖式方式安装过本插件（根目录留有 `HEXCore.dll`/`MOExperience.dll`），请先清理旧文件或换干净目录解压。
+1. **安装**：关闭游戏和客户端，在干净的官方《心灵终结 3.3.6》目录中，将 `MO-Hextech.zip` 全部内容直接解压到 `MentalOmegaClient.exe` 所在目录（合并新文件夹即可，纯净官方目录不会出现覆盖提示）。**若目录曾用旧覆盖式方式安装过本插件**（根目录留有旧 `HEXCore.dll`/`MOExperience.dll`，或 `Resources\ClientDefinitions.ini` 已被改成 `GameLauncherExecutableName=SyringeEx.exe`），必须先移除根目录那两个旧插件 DLL 并把 `Resources\ClientDefinitions.ini` 恢复为官方原版内容（或换干净官方目录）再解压——零覆盖包不会替你删除或还原这些旧文件，否则原版 `Syringe.exe` 仍会加载根目录旧 DLL，`MO-Hextech\Bridge` 的 `bridge.log` 也会给出迁移警告。
 2. **启动海克斯版**：双击游戏根目录的 **`MO-Hextech-Play.cmd`**。脚本会启动 `MentalOmegaClient.exe`（或在命令行加 `-Attach` 附加到已打开的本目录客户端）并向 `clientdx.exe` 注入参数面板桥接：在遭遇战和联机大厅“游戏选项”面板内存中显示 **额外时间卡（0～9，默认 0）**、**购买卡轮次（0～4，默认 1）**、**重选次数（0～10，默认 2）**、**测试模式（默认关）** 四个参数，并在内存启动配置里调用 `SyringeEx.exe` 以 `-i=MO-Hextech\Runtime\...` 加载海克斯与 MOEE。磁盘上的 `ClientDefinitions.ini` 不会被改写。
 3. **切换回真正原版（无需备份恢复）**：关闭当前客户端，直接双击官方 **`MentalOmegaClient.exe`**。此时没有桥接（面板 100% 原版），且原版 `Syringe.exe` 只扫游戏根 `*.dll`（扫不到放在 `MO-Hextech\Runtime\` 里的海克斯 DLL），所以**面板与游戏内都是纯净官方原版**。想回到海克斯，再关客户端运行 `MO-Hextech-Play.cmd` 即可。
 4. **卸载**：关闭游戏和客户端，双击 **`MO-Hextech-Uninstall.cmd`**。卸载脚本按固定白名单只删除本包新增的文件与运行时日志，只清理空文件夹（不会强删你放在 `MO-Hextech` 下的私人文件），完成后自删 `.cmd` 本身；官方 MO 文件全程不动。
@@ -28,14 +28,15 @@ $env:MOE_MINGW = 'C:\Tools\msys64\mingw32\bin'
 .\tools\make_release.cmd
 ```
 
-`make_release.cmd`（共 9 步）依次执行依赖检查、清理 `build/release`、焚风卡表生成、核心测试（20 组）、HEXCore 与 MOEE 编译、启动器桥接与原生引导库编译（`python tools/build_bridge.py`）、零覆盖包打包及 29 项/SHA-256/黑名单/PE 校验并写清单，输出固定到 `build/release`，只出包、不自动覆盖游戏目录。构建 Harmony 2.3.3 首次需联网（或预置 `build/cache/lib.harmony.2.3.3.nupkg`），缓存命中后离线可打包。
+`make_release.cmd`（共 9 步）依次执行依赖检查、清理 `build/release`、焚风卡表生成、核心测试（20 组）、HEXCore 与 MOEE 编译、启动器桥接与原生引导库编译（`python tools/build_bridge.py`）、零覆盖包打包及 29 项/SHA-256/黑名单/PE 校验并写清单，输出固定到 `build/release`，只出包、不自动覆盖游戏目录。构建 Harmony 2.3.3 首次需联网（或预置校验过的 `build/cache/lib.harmony.2.3.3.nupkg`），下载直连优先、系统代理兜底自动重试并校验固定 SHA-256，坏缓存自动重下；缓存命中后离线可打包。原生引导库在纯 ASCII 临时目录编译并在 MinGW 失败时回退 MSVC x64，仓库路径含不可见 Unicode 字符也不影响。
 
 日常单独执行（不改动游戏目录）：
 
 ```powershell
 .\tools\build_core.cmd                 # 仅编译核心并跑 20 组测试
 python tools/build_bridge.py           # 单独编译桥接三件套与 0Harmony.dll 到 build/release/bridge
-python tools/test_zero_overwrite.py    # 在系统临时目录验证 29 项零覆盖打包、黑名单与卸载还原
+python tools/test_zero_overwrite.py    # 临时目录验证 29 项打包/卸载、Harmony 下载重试与引导编译回退
+python tools/test_bridge_panel.py      # 临时目录模拟 DTAClient 宿主 + 真实 Harmony 跑桥接集成测试
 python tools/card_pool_audit.py        # 卡表审计
 ```
 

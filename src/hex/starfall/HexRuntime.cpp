@@ -95,6 +95,7 @@ namespace Research::Detail { void installBuildLimitChecks(); }
 namespace Research::Detail::Runtime { bool transformUnit(TechnoClass*,TechnoTypeClass*); }
 namespace HexRuntime {
 void processPhaseErasureJobs(hex::Frame now);
+bool installPainterGenericWarheadHook();
 namespace {
 
 enum class State { Idle, Active, Disabled };
@@ -1129,9 +1130,10 @@ static void trackCapturedBases() {
     }
     std::erase_if(capturedBases,[](const auto& b){return b.missing>8;});
 }
-// Temporary SW.Warhead override for a single synchronous SuperClass::Launch call.
-// GenericWarhead applies AttachEffects via Ares BEFORE MapClass::DamageArea, so swapping
-// inside epsilonArea alone would be too late; swap on Launch entry and restore on epilogue.
+// Temporary SW.Warhead override scoped strictly to the synchronous GenericWarhead call.
+// GenericWarhead applies Ares AttachEffects before DamageArea, so we wrap the GenericWarhead
+// vtable slot itself in RAII instead of relying on SuperClass::Launch epilogues (Ares custom
+// Type>=12 returns 0x6CDE40 directly and skips any hook at 0x6CDE3A).
 struct PainterWarheadSwap { void* extData; WarheadTypeClass* original; };
 static std::vector<PainterWarheadSwap> painterWarheadSwaps;
 static void* painterSuperExtData(SuperWeaponTypeClass* type) {
@@ -1151,10 +1153,18 @@ static void restorePainterWarheadSwaps() {
     }
     painterWarheadSwaps.clear();
 }
-static std::map<hex::Key,hex::Key> phaseJobs;                 // victim ID -> killer ID
+struct PhaseJob {
+    hex::Key ownerId=0;         // shooter TechnoClass UniqueID (may die before safe point)
+    int seat=-1;                // shooter house seat for card ownership & fallback source house
+    int rawDamage=0;            // pre-adjustDamage input damage for native replay (hooks scale it once)
+    WarheadTypeClass* warhead=nullptr;
+};
+static std::map<hex::Key,PhaseJob> phaseJobs;                 // victim ID -> pending held-lethal job
 static std::map<hex::Key,hex::Frame> phaseTrackedBeams;       // beam UniqueID -> creation frame
 static std::map<hex::Key,hex::Key> phaseTrackedVictims;       // beam UniqueID -> victim UniqueID
+static std::map<hex::Key,hex::Key> phaseTrackedOwners;        // beam UniqueID -> shooter TechnoClass UniqueID
 static std::set<hex::Key> phaseRetireIds;                     // beam UniqueIDs queued for safe-point retire
+static bool phaseReplayDamage=false;                          // re-entrancy guard for held-lethal replay
 void applyStatsToEngine() {
     if (!gDriver) return;
     const auto& session = gDriver->current();
@@ -1204,8 +1214,8 @@ void applyStatsToEngine() {
     updateFreeze(session.frame());
     trackCharges();
     reloadEagles();
-        restorePainterWarheadSwaps();
-        processPhaseErasureJobs(session.frame());
+    restorePainterWarheadSwaps();
+    processPhaseErasureJobs(session.frame());
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
@@ -1954,7 +1964,8 @@ void activateScenario() {
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
     eagleReloads.clear(); arrivals.clear(); freezeLight={}; tanyaCharges.clear();
-    erasedUnits.clear(); phaseJobs.clear(); phaseTrackedBeams.clear(); phaseTrackedVictims.clear(); phaseRetireIds.clear();
+    erasedUnits.clear(); phaseJobs.clear(); phaseTrackedBeams.clear(); phaseTrackedVictims.clear(); phaseTrackedOwners.clear();
+    phaseRetireIds.clear(); phaseReplayDamage=false;
     secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
     resetEpsilonExtraState();
@@ -2858,8 +2869,6 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         auto& state=it->second;
         if(state.markedUntil>gDriver->current().frame()) damage=damage*115/100;
         if(state.domeUntil>gDriver->current().frame()) damage=std::max(1,damage/99);
-        if(state.painted && state.paintEnd>gDriver->current().frame())
-            damage=damage*(gDriver->current().frame()-state.paintStart<600?8:10)/7;
         state.foehn.shields.expire(gDriver->current().frame());
         damage=state.foehn.shields.absorb(damage);
         state.epsilon.shields.expire(gDriver->current().frame());
@@ -2945,8 +2954,15 @@ static TemporalClass* phaseBeamById(hex::Key id) {
 // Safe-point only (never inside ReceiveDamage or Temporal::Update): native JustLetGo + native
 // scalar deleting destructor (0x71B1B0 removes this from TemporalClass::Array and frees via 0x7C8B3D).
 // Note: YRpp ~TemporalClass is RX={} (empty), so GameDelete alone must never be used here.
+static void clearOwnerSlotForPointer(TemporalClass* beam) {
+    if(!beam || !beam->Owner) return;
+    // Compare pointer values only; never dereference a possibly stale Owner pointer.
+    for(auto* t:TechnoClass::Array)
+        if(t && t==beam->Owner) { if(t->TemporalImUsing==beam) t->TemporalImUsing=nullptr; break; }
+}
 static void retireNativePhaseBeam(TemporalClass* beam) {
     if(!phaseLiveBeam(beam)) return;
+    clearOwnerSlotForPointer(beam);
     // Never clear a TemporalTargetingMe slot now owned by a different beam.
     if(beam->Target && beam->Target->TemporalTargetingMe!=beam) beam->Target=nullptr;
     using JustLetGoFn=void (__thiscall*)(void*);
@@ -2955,21 +2971,26 @@ static void retireNativePhaseBeam(TemporalClass* beam) {
     using ScalarDtorFn=void* (__thiscall*)(void*,unsigned int);
     reinterpret_cast<ScalarDtorFn>(0x71B1B0)(beam,1u);
 }
-bool phaseEraseIntercept(void* victimPtr,void* attackerPtr,void* whPtr,int damage) {
+bool phaseEraseIntercept(void* victimPtr,void* attackerPtr,void* whPtr,int damage,int rawDamage) {
+    if(phaseReplayDamage) return false;
     auto* v=static_cast<TechnoClass*>(victimPtr);
     auto* k=static_cast<TechnoClass*>(attackerPtr);
-    if(gState!=State::Active || !gDriver || !v || !k || !v->Owner || !k->Owner || damage<=0 || damage<v->Health) return false;
+    if(gState!=State::Active || !gDriver || !v || !k || !v->Owner || !k->Owner || damage<=0 || rawDamage<=0 || damage<v->Health) return false;
     if(gOnline && !gSync.ready()) return false;
     if(!opponents(k->Owner,v->Owner)) return false;
     auto* wh=static_cast<WarheadTypeClass*>(whPtr);
     const std::string_view whId=wh && wh->ID?wh->ID:"";
     const std::string_view kid=k->GetTechnoType()&&k->GetTechnoType()->ID?k->GetTechnoType()->ID:"";
-    if(!hex::runtime::phaseKillerEligible(kid=="CLEG",whId=="ChronoBeam",alliedFor(k->Owner).has("HX_A_CHR_13"),true)) return false;
+    const int killerSeat=seatOf(k->Owner);
+    const bool hasCard=killerSeat>=0 && killerSeat<8 ? alliedSeats[killerSeat].has("HX_A_CHR_13") : alliedFor(k->Owner).has("HX_A_CHR_13");
+    if(!hex::runtime::phaseKillerEligible(kid=="CLEG",whId=="ChronoBeam",hasCard,true)) return false;
     if(!isPhaseVictimSafe(v)) return false;
-    // Never queue twice for the same already-erasing victim.
+    // Never queue twice for the same already-scheduled victim in the same frame window.
     if(phaseJobs.count(v->UniqueID)) return true;
-    phaseJobs[v->UniqueID]=k->UniqueID;
-    erasedUnits.insert(v->UniqueID);
+    PhaseJob job; job.ownerId=k->UniqueID; job.seat=killerSeat; job.rawDamage=rawDamage; job.warhead=wh;
+    phaseJobs[v->UniqueID]=job;
+    // erasedUnits marker is added only after a native beam actually attaches, so a victim
+    // killed by other damage while still queued runs the normal death/loss chain.
     log("phase erase scheduled victim="+std::to_string(v->UniqueID)+" killer="+std::to_string(k->UniqueID));
     return true;
 }
@@ -2978,51 +2999,98 @@ bool phaseErase(void* victim,void* killer) {
     auto* v=static_cast<TechnoClass*>(victim);
     return v && erasedUnits.count(v->UniqueID)!=0;
 }
+struct PhaseReplayScope {
+    PhaseReplayScope(){phaseReplayDamage=true;}
+    ~PhaseReplayScope(){phaseReplayDamage=false;}
+};
 void processPhaseErasureJobs(hex::Frame now) {
-    // 1) Retire beams flagged by skipAuxiliaryStep or timeout (pure safe-point pointer work).
-    for(auto id:phaseRetireIds) retireNativePhaseBeam(phaseBeamById(id));
+    // 1) Unified safe-point retirement: every exit (skipAuxiliaryStep, timeout, natural completion,
+    // Fire refusal) goes through the same map/marker cleanup so nothing leaks in phaseTracked* or erasedUnits.
+    std::set<hex::Key> toRetire(phaseRetireIds.begin(),phaseRetireIds.end());
     phaseRetireIds.clear();
-    std::vector<hex::Key> stale;
     for(const auto& [bid,start]:phaseTrackedBeams) {
         auto* beam=phaseBeamById(bid);
-        if(!beam || !beam->Target || now-start>=60) {
+        if(!beam || !beam->Target || now-start>=60) toRetire.insert(bid);
+    }
+    for(hex::Key bid:toRetire) {
+        auto vit=phaseTrackedVictims.find(bid);
+        if(vit!=phaseTrackedVictims.end()) { erasedUnits.erase(vit->second); phaseTrackedVictims.erase(vit); }
+        auto oit=phaseTrackedOwners.find(bid);
+        hex::Key ownerId=oit!=phaseTrackedOwners.end()?oit->second:0;
+        if(oit!=phaseTrackedOwners.end()) phaseTrackedOwners.erase(oit);
+        phaseTrackedBeams.erase(bid);
+        if(auto* beam=phaseBeamById(bid)) {
             retireNativePhaseBeam(beam);
-            auto it=phaseTrackedVictims.find(bid);
-            if(it!=phaseTrackedVictims.end()) {erasedUnits.erase(it->second);phaseTrackedVictims.erase(it);}
-            stale.push_back(bid);
+        } else if(ownerId) {
+            // Native erasure already deleted the beam; release shooter's TemporalImUsing slot by beam ID.
+            if(auto* owner=phaseLiveTechno(ownerId))
+                if(owner->TemporalImUsing && owner->TemporalImUsing->UniqueID==bid) owner->TemporalImUsing=nullptr;
         }
     }
-    for(auto id:stale) phaseTrackedBeams.erase(id);
 
     // 2) Launch scheduled erasures outside native ReceiveDamage and outside any array loop mutation.
     const auto jobs=phaseJobs;
     phaseJobs.clear();
-    for(const auto& [vid,kid]:jobs) {
+    for(const auto& [vid,job]:jobs) {
         auto* victim=phaseLiveTechno(vid);
-        auto* killer=phaseLiveTechno(kid);
-        if(!victim || !killer || !isPhaseVictimSafe(victim) || !killer->Owner || !victim->Owner ||
-           !alliedFor(killer->Owner).has("HX_A_CHR_13")) {
+        if(!victim) { erasedUnits.erase(vid); continue; } // died normally while pending
+        if(job.seat<0 || job.seat>=8 || !alliedSeats[job.seat].has("HX_A_CHR_13") || !isPhaseVictimSafe(victim)) {
+            // Cancelled by newly gained native protection (Iron Curtain, chrono state, etc.).
+            erasedUnits.erase(vid);
+            continue;
+        }
+        auto* killer=job.ownerId?phaseLiveTechno(job.ownerId):nullptr;
+        if(!killer || !killer->Owner) {
+            // Lethal damage was already held/zeroed by intercept and shooter died in the same window:
+            // re-apply raw damage at the safe point so native pipeline scales it once and victim gets no free survival.
+            if(job.rawDamage>0 && job.warhead && job.warhead->ID) {
+                auto* srcHouse=gHouses[job.seat];
+                int dmg=job.rawDamage;
+                {
+                    PhaseReplayScope guard;
+                    victim->ReceiveDamage(&dmg,0,job.warhead,nullptr,false,false,srcHouse);
+                }
+                log("phase erasure shooter lost, replayed held lethal damage victim="+std::to_string(vid));
+            }
             erasedUnits.erase(vid);
             continue;
         }
         using AllocFn=void* (__cdecl*)(unsigned int);
         void* mem=reinterpret_cast<AllocFn>(0x7C8E17)(0x50);
-        if(!mem) {erasedUnits.erase(vid);continue;}
+        if(!mem) {
+            // Allocation failed after damage was held: replay held damage rather than granting invulnerability.
+            if(job.rawDamage>0 && job.warhead) {
+                auto* srcHouse=gHouses[job.seat];
+                int dmg=job.rawDamage;
+                { PhaseReplayScope guard; victim->ReceiveDamage(&dmg,0,job.warhead,killer,false,false,srcHouse); }
+            }
+            erasedUnits.erase(vid);
+            continue;
+        }
         using CtorFn=void (__thiscall*)(void*,TechnoClass*);
         reinterpret_cast<CtorFn>(0x71A4E0)(mem,killer);
         auto* beam=static_cast<TemporalClass*>(mem);
+        // Fire first: native Fire() lets go of any pre-existing owner->TemporalImUsing beam with a target.
         using FireFn=void (__thiscall*)(void*,TechnoClass*);
         reinterpret_cast<FireFn>(0x71AF20)(beam,victim);
         if(phaseLiveBeam(beam) && beam->Target==victim && victim->TemporalTargetingMe==beam) {
-            // Native Temporal::Update reduces WarpRemaining by WarpPerStep and executes native erasure on next tick.
+            // Mirror native creation link (gamemd 0x6F41A3) after Fire so TemporalImUsing never dangles on refusal.
+            killer->TemporalImUsing=beam;
             beam->WarpRemaining=1;
             phaseTrackedBeams[beam->UniqueID]=now;
             phaseTrackedVictims[beam->UniqueID]=vid;
+            phaseTrackedOwners[beam->UniqueID]=killer->UniqueID;
+            erasedUnits.insert(vid);
             log("phase temporal launched beam="+std::to_string(beam->UniqueID)+" victim="+std::to_string(vid));
         } else {
-            // Fire refused (CanWarpTarget or conflict): safely retire unused beam, release marker.
+            // Fire refused (CanWarpTarget or conflict): safely retire unused beam; replay held lethal damage.
             retireNativePhaseBeam(beam);
             erasedUnits.erase(vid);
+            if(job.rawDamage>0 && job.warhead && usable(victim)) {
+                auto* srcHouse=gHouses[job.seat];
+                int dmg=job.rawDamage;
+                { PhaseReplayScope guard; victim->ReceiveDamage(&dmg,0,job.warhead,killer,false,false,srcHouse); }
+            }
             log("phase temporal refused victim="+std::to_string(vid));
         }
     }
@@ -3306,10 +3374,10 @@ bool skipAuxiliaryStep(void* ptr) {
     auto* beam=static_cast<TemporalClass*>(ptr);
     if(beam && phaseTrackedBeams.count(beam->UniqueID)) {
         // Native Temporal::Update dereferences Owner unconditionally at 0x71A860.
-        // Skip (return to the verified 0x71AB0F ret) and retire at safe point if Owner is gone/null.
+        // Skip (return to the verified 0x71AB0F ret) and queue safe-point retirement; do NOT
+        // erase phaseTrackedBeams here so processPhaseErasureJobs cleans all linked maps/markers.
         if(!beam->Target || !usable(beam->Target) || beam->Target->TemporalTargetingMe!=beam ||
            !beam->Owner || !usable(beam->Owner)) {
-            phaseTrackedBeams.erase(beam->UniqueID);
             phaseRetireIds.insert(beam->UniqueID);
             return true;
         }
@@ -3681,8 +3749,7 @@ void onDetonation(unsigned id,const void* coords) {
     addCryo(it->second,coords);
     gCryoShots.erase(it);
 }
-// Resolve the scope at the actual native detonation. Starfall restores
-// CellSpread on every exit including nested area hits.
+// Swap SW.Warhead only inside the synchronous GenericWarhead RAII scope below.
 static void beginPainterLaunchSwap(SuperClass* sw) {
     restorePainterWarheadSwaps(); // Never let an un-restored swap leak into another launch.
     if(gState!=State::Active || !gDriver || !sw || !sw->Owner || !sw->Type || !sw->Type->ID) return;
@@ -3747,11 +3814,43 @@ int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& dama
     }
     return 100;
 }
-void painterLaunchSwap(void* sw) {
-    beginPainterLaunchSwap(static_cast<SuperClass*>(sw));
+using PainterGenericWarheadFn=bool (__thiscall*)(void*,SuperClass*,void*,void*);
+static PainterGenericWarheadFn g_painterOriginalFn=nullptr;
+static bool __fastcall painterGenericWarheadDetour(void* self,void* edxUnused,SuperClass* sw,void* a2,void* a3) {
+    (void)edxUnused;
+    if(!g_painterOriginalFn) return false;
+    // RAII restores SW.Warhead on every C++ return path from GenericWarhead; zero window outside it.
+    struct Scope {
+        explicit Scope(SuperClass* s){beginPainterLaunchSwap(s);}
+        ~Scope(){restorePainterWarheadSwaps();}
+    } scope(sw);
+    return g_painterOriginalFn(self,sw,a2,a3);
 }
-void painterLaunchRestore() {
-    restorePainterWarheadSwaps();
+bool installPainterGenericWarheadHook() {
+    if(g_painterOriginalFn) return true;
+    const unsigned long ares=reinterpret_cast<unsigned long>(GetModuleHandleW(L"Ares.dll"));
+    if(!ares) return false;
+    // Verified against MO Ares.dll: GenericWarhead vtable RVA 0xA8ECC has slot 3 at RVA 0xA8ED8
+    // pointing to RVA 0x71650 (bool __thiscall, ret 0xC), slot 12 at RVA 0xA8EFC returns string "GenericWarhead" (RVA 0xA8F18).
+    auto* slot=reinterpret_cast<uintptr_t*>(ares+0xA8ED8);
+    auto* nameSlot=reinterpret_cast<uintptr_t*>(ares+0xA8EFC);
+    if(*slot!=ares+0x71650 || *nameSlot!=ares+0x6D7F0) {
+        logError("GenericWarhead vtable signature mismatch; Target Painter upgrades disabled");
+        return false;
+    }
+    const char* nameStr=reinterpret_cast<const char*>(ares+0xA8F18);
+    if(!nameStr || memcmp(nameStr,"GenericWarhead",14)!=0) {
+        logError("GenericWarhead type-name string mismatch; Target Painter upgrades disabled");
+        return false;
+    }
+    DWORD protection=0;
+    if(!VirtualProtect(slot,sizeof(uintptr_t),PAGE_READWRITE,&protection)) return false;
+    g_painterOriginalFn=reinterpret_cast<PainterGenericWarheadFn>(*slot);
+    *slot=reinterpret_cast<uintptr_t>(&painterGenericWarheadDetour);
+    VirtualProtect(slot,sizeof(uintptr_t),protection,&protection);
+    FlushInstructionCache(GetCurrentProcess(),slot,sizeof(uintptr_t));
+    log("Target Painter GenericWarhead vtable RAII hook installed");
+    return true;
 }
 bool cardCloakable(const void* unit) {
     const auto* u=static_cast<const TechnoClass*>(unit);

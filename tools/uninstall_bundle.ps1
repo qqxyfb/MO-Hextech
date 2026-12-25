@@ -70,21 +70,7 @@ foreach ($rel in $files) {
     }
 }
 
-# Restore MOEE files backed up before overwriting (only if a backup directory exists).
-$backupDir = Join-Path $Game 'MO-Hextech\OriginalBackup'
-if (Test-Path -LiteralPath $backupDir -PathType Container) {
-    $backupRoot = (Resolve-Path -LiteralPath $backupDir).Path
-    $backupPrefix = $backupRoot.TrimEnd('\') + '\'
-    $items = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force)
-    foreach ($item in $items) {
-        $rel = $item.FullName.Substring($backupPrefix.Length)
-        $target = Join-Path $Game $rel
-        $targetDir = Split-Path -Parent $target
-        [IO.Directory]::CreateDirectory($targetDir) | Out-Null
-        Copy-Item -LiteralPath $item.FullName -Destination $target -Force
-        Write-Output "Restored original file: $rel"
-    }
-}
+# Zero-overwrite package never modifies official files, so no backup restore step is needed.
 
 # Remove only empty directories; never recursively delete folders containing other user files.
 $dirs = @(
@@ -93,7 +79,6 @@ $dirs = @(
     'MO-Hextech\Bridge',
     'MO-Hextech\tools',
     'MO-Hextech\SyringeEx',
-    'MO-Hextech\OriginalBackup',
     'MOExperienceResources',
     'MO-Hextech'
 )
