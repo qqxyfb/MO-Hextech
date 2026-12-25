@@ -6,6 +6,12 @@
 #include <vector>
 
 namespace hex::epsilon {
+// All native warheads that apply the TELEMAG magnetic slow/hold AttachEffect.
+// Weapon/shockwave damage warheads (e.g. MagneShakeWH) are deliberately excluded.
+inline bool isMagneticControlWarhead(std::string_view id) {
+    return id=="MagnetShiftWH" || id=="MagnetShift2WH" || id=="MagneticStop" ||
+        id=="MagneticStopE" || id=="MagneticHold";
+}
 // Pure frame-based clock for card-provided stillness stealth. Driven by actual XY
 // displacement only, so blocked units, miners, repair/deploy/heal never count as
 // moving even if a destination lingers. Brief pauses up to graceTicks belong to

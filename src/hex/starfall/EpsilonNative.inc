@@ -163,7 +163,7 @@ static void prepareEpsilon(std::set<hex::Id>& failed) {
     requireWarheads("HX_E_STL_03",{"StealthGeneratorWH","StealthHazequadWH"});
     requireWarheads("HX_E_STL_01",{"StealthGeneratorWH","StealthHazequadWH"});
     requireWarheads("HX_E_BLD_02",{"RegenWH","WonderWH"});
-    requireWarheads("HX_EP_FIELD_01",{"MagnetShiftWH","MagnetShift2WH"});
+    requireWarheads("HX_EP_FIELD_01",{"MagnetShiftWH","MagnetShift2WH","MagneticStop","MagneticStopE","MagneticHold"});
     if(!AnimTypeClass::Find("MSHIFT") || !AnimTypeClass::Find("TELEMAG")) failed.insert("HX_EP_FIELD_01");
     if(sovietEnabled("HX_EH_COLOSSUS_04")) {
         // Rahn's native conversion: killing warhead InfDeath=9 (Mutate) plays Rules->InfantryMutate

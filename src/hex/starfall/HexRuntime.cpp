@@ -2626,7 +2626,8 @@ int buildLimit(const void* owner,void* ptr,int base) {
         if(bonus>0) {
             if(base>0 && base<INT_MAX-bonus) base+=bonus;
             // Native unlimited units load BuildLimit as INT_MAX; a positive
-            // BuildLimitAdd on license-unlocked models sets their build cap (YURIX=1).
+            // License baselines convert INT_MAX first; generic bonuses such as
+            // WarBehemoth (gBehemothBonus below) still stack on top afterwards.
             else if(base==INT_MAX && hex::epsilon::license(model)) base=bonus;
         }
     }
@@ -3641,7 +3642,7 @@ bool epsilonWarheadImmune(void* ptr,void* warhead) {
     if(gState!=State::Active || !ptr || !warhead || !epsilonWorld.active) return false;
     const std::string_view id=static_cast<WarheadTypeClass*>(warhead)->ID;
     if(id=="LibraLightWH") return epStormImmune(static_cast<TechnoClass*>(ptr));
-    return (id=="MagnetShiftWH" || id=="MagnetShift2WH") &&
+    return hex::epsilon::isMagneticControlWarhead(id) &&
         alliedFor(static_cast<TechnoClass*>(ptr)->Owner).has("HX_EP_FIELD_01");
 }
 bool blockDominance(void* ptr) {

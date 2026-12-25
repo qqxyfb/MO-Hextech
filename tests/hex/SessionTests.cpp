@@ -2360,26 +2360,53 @@ void sovietSuite() {
     for(auto* id:{"HX_E_STL_11","HX_E_GENE_12","HX_E_MIND_12"}) {
         CHECK(catalog.at(id).rarity==Rarity::Prismatic && catalog.at(id).all.empty() && catalog.at(id).any.empty());
     }
+    // Fixed model/building panel specs live in Value slots, not Summary; limits and effect deltas stay on cards.
     CHECK(catalog.at("HX_E_GENE_12").unlockModels==std::vector<Id>{"HXDNOA"} && catalog.at("HX_E_GENE_12").buildLimitAdd==0 &&
           catalog.at("HX_E_GENE_12").base.v1==800 && catalog.at("HX_E_GENE_12").base.v2==600 &&
-          catalog.at("HX_E_GENE_12").base.v3==1500 && catalog.at("HX_E_GENE_12").base.v4==100 &&
-          catalog.at("HX_E_GENE_12").summary.find("合成缸")!=std::string::npos &&
-          catalog.at("HX_E_GENE_12").summary.find("40 秒")!=std::string::npos);
+          catalog.at("HX_E_GENE_12").base.v3==1500 && catalog.at("HX_E_GENE_12").base.v4==100);
     CHECK(catalog.at("HX_E_BLD_04").rarity==Rarity::Rare && catalog.at("HX_E_BLD_04").all.empty() &&
           catalog.at("HX_E_BLD_04").unlockModels==std::vector<Id>({"HXYAROCK","HXLUNR","HXGRAV"}) &&
           catalog.at("HX_E_BLD_04").base.v1==1000 && catalog.at("HX_E_BLD_04").base.v2==900 &&
-          catalog.at("HX_E_BLD_04").base.v3==450 && catalog.at("HX_E_BLD_04").base.v4==800 &&
-          catalog.at("HX_E_BLD_04").summary.find("$1000")!=std::string::npos &&
-          catalog.at("HX_E_BLD_04").summary.find("$800")!=std::string::npos &&
-          catalog.at("HX_E_BLD_04").summary.find("30 秒")!=std::string::npos);
+          catalog.at("HX_E_BLD_04").base.v3==450 && catalog.at("HX_E_BLD_04").base.v4==800);
     CHECK(catalog.at("HX_E_STL_11").base.v1==450 && catalog.at("HX_E_STL_11").base.v2==75 &&
           catalog.at("HX_E_STL_11").base.v3==6);
     CHECK(catalog.at("HX_EP_FIELD_01").base.v1==150 && catalog.at("HX_EP_FIELD_01").base.v2==30);
     CHECK(catalog.at("HX_E_BLD_05").rarity==Rarity::Prismatic && catalog.at("HX_E_BLD_05").all.empty() &&
           catalog.at("HX_E_BLD_05").unlockModels==std::vector<Id>{"HXCAE02"} &&
           catalog.at("HX_E_BLD_05").buildLimitAdd==4 &&
-          catalog.at("HX_E_BLD_05").base.v1==2000 && catalog.at("HX_E_BLD_05").base.v2==900 &&
-          catalog.at("HX_E_BLD_05").summary.find("防御建筑栏")!=std::string::npos);
+          catalog.at("HX_E_BLD_05").base.v1==2000 && catalog.at("HX_E_BLD_05").base.v2==900);
+    for(auto* wh:{"MagnetShiftWH","MagnetShift2WH","MagneticStop","MagneticStopE","MagneticHold"})
+        CHECK(hex::epsilon::isMagneticControlWarhead(wh));
+    for(auto* wh:{"MagneShakeWH","GeneburstWH","DummyWH",""})
+        CHECK(!hex::epsilon::isMagneticControlWarhead(wh));
+    CHECK(catalog.at("HX_U_STR_14").effect==Effect::WarBehemoth && catalog.at("HX_U_STR_14").base.v2==1);
+    {
+        const std::map<Id,std::string> expectedSummaries={
+            {"HX_E_BLD_04","解锁火箭发射平台，建造后可以生产月球飞行兵和力神飞碟。"},
+            {"HX_E_GENE_12","解锁暴龙（需要合成缸），攻击时可恢复周围友方暴龙的生命。"},
+            {"HX_E_BLD_05","解锁防御建筑尤里雕像（需要 T3 科技，限造 4 座）。"},
+            {"HX_EP_YURI_01","解锁英雄单位尤里本尊（需要 T3 科技），同时只能控制 1 个目标，还可控制敌方建筑、半机械步兵和地面无人单位。"},
+            {"HX_ES_RASH_01","解锁英雄单位拉什迪（需要 T3 科技）。"},
+            {"HX_EH_HADES_01","解锁史诗载具冥府守护神。"},
+            {"HX_E_MIND_05","心灵专家类单位可多控制 1 个目标。"},
+            {"HX_EP_LIBRA_05","天秤伤害 +20%，解锁终结冲击和终极风暴。"},
+            {"HX_E_STL_11","己方地面单位静止 30 秒后隐形，连续移动 5 秒或攻击时解除。"},
+            {"HX_EP_FIELD_01","己方单位免疫所有磁力效果；己方载具被摧毁时，在原地留下持续 10 秒的减速磁力场。"},
+        };
+        for(const auto& [id,text]:expectedSummaries) {
+            const auto& s=catalog.at(id).summary;
+            CHECK(s==text);
+            for(auto* bad:{"$","帧","原生","高科","科技前置","自动索敌","同马尔翁","与天秤相同","不限制生产数量","每名天秤均可适用"})
+                CHECK(s.find(bad)==std::string::npos);
+        }
+        CHECK(catalog.at("HX_E_STL_01").summary.find("−40%")!=std::string::npos &&
+              catalog.at("HX_E_STL_01").summary.find("−10%")!=std::string::npos);
+        CHECK(catalog.at("HX_E_MIND_12").summary.find("50%")!=std::string::npos);
+        for(auto* id:{"HX_E_MIND_10","HX_EP_CTRL_05","HX_EP_LIBRA_04","HX_EH_LARIN_03"})
+            CHECK(catalog.at(id).summary.find("若已持有")!=std::string::npos);
+        CHECK(catalog.at("HX_EP_YURI_01").summary.find("限造") == std::string::npos &&
+              catalog.at("HX_EP_YURI_01").summary.find("建造上限") == std::string::npos);
+    }
     {
         Match m; m.houses=1; m.sides={2}; m.factions={"Epsilon"}; m.subfactions={"PsiCorps"};
         Game a(m,subset({"HX_E_GENE_08","HX_E_GENE_09","HX_U_STR_25"}));
