@@ -87,18 +87,16 @@ public static class Runner
         Check(exDrop.SelectedIndex == 2 && rrDrop.SelectedIndex == 4, "legacy slider saved values migrate to nearest dropdown options (7->6, 9->8)");
         Check(Drop(sk, "HexBuyRounds").SelectedIndex == 3 && Chk(sk, "HexTestMode").Checked, "skirmish restores saved buy dropdown and test checkbox");
         Check(Child(sk, "trbHexExtraTime") == null && Child(sk, "lblHexExtraTimeValue") == null, "no trackbar or value label widgets created");
-        Check(Child(sk, "lblHexParamNote").Text.Contains("非默认"), "param note flags non-default migrated values initially");
+        Check(Child(sk, "lblHexParamNote") == null, "no bottom param note label created");
         Drop(sk, "HexExtraTimeCards").SimulateUserSelect(0);
         Drop(sk, "HexRerollCount").SimulateUserSelect(1);
         Drop(sk, "HexBuyRounds").SimulateUserSelect(1);
         Chk(sk, "HexTestMode").SimulateUserToggle();
-        Check(Child(sk, "lblHexParamNote").Text == "海克斯扩展参数", "param note resets to section title when back to defaults");
         if (!Chk(sk, "HexTestMode").Checked) Chk(sk, "HexTestMode").SimulateUserToggle();
 
         Drop(sk, "HexExtraTimeCards").SimulateUserSelect(3);
         Drop(sk, "HexRerollCount").SimulateUserSelect(5);
         Drop(sk, "HexBuyRounds").SimulateUserSelect(2);
-        Check(Child(sk, "lblHexParamNote").Text.Contains("非默认"), "param note updates immediately on dropdown selection");
         Chk(sk, "HexTestMode").SimulateUserToggle();
         sk.WriteSpawnIni();
 
@@ -174,7 +172,7 @@ public static class Runner
               Drop(c, "mpHexBuyRounds").SelectedIndex == 4 && Chk(c, "mpHexTestMode").Checked, "CnCNet non-host UI synced from HXOPT1");
         Check(!string.IsNullOrEmpty(Drop(c, "mpHexExtraTimeCards").ToolTip) && Drop(c, "mpHexExtraTimeCards").ToolTip.Contains("联机由房主统一设定") &&
               !Drop(h, "mpHexExtraTimeCards").ToolTip.Contains("联机由房主统一设定"), "locked non-host dropdown ToolTip explains host control");
-        Check(Child(c, "lblMpHexParamNote").Text.Contains("房主"), "non-host param note reflects host-synced state");
+        Check(Child(c, "lblMpHexParamNote") == null, "no multiplayer bottom param note label created");
         Check(!Drop(c, "mpHexExtraTimeCards").InputEnabled && !Drop(c, "mpHexExtraTimeCards").AllowDropDown &&
               !Drop(c, "mpHexBuyRounds").AllowDropDown &&
               !Drop(c, "mpHexBuyRounds").InputEnabled && !Chk(c, "mpHexTestMode").AllowChanges, "CnCNet non-host bridge controls locked");
