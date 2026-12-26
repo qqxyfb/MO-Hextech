@@ -13,6 +13,8 @@
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
 #include "hex/world/FactsTracker.h"
+#include "hex/integration/SpatialIndex.h"
+#include "hex/integration/FrameTypeCache.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -3784,7 +3786,89 @@ void capabilitiesSuite() {
         }
     }
 }
+static void spatialQueries() {
+    unsigned seed=7781;
+    auto coord=[&]() { seed=seed*1664525u+1013904223u; return int(seed>>23); };
+    for (int mode=0;mode<6;++mode) {
+        std::vector<std::pair<int,int>> points{{0,0},{7,8},{8,7},{8,8},{511,511},{8,8}};
+        if(mode!=0) for(int i=0;i<512;++i)
+            points.emplace_back(coord(),coord());
+        if(mode==2) points.back()={-1,5};
+        if(mode==3) std::fill(points.begin(),points.end(),std::make_pair(8,8));
+        if(mode==4) points.clear();
+        hex::runtime::SpatialIndex grid(points.size(),mode==5?1:512,[&](size_t i){return points[i];});
+        for(int q=0;q<512;++q) {
+            int x=coord(),y=coord(),r=coord()%36;
+            if(q<5) { x=y=q==0?0:q==1?511:q==2?8:q==3?-1:512; r=3; }
+            if(q==5) r=800;
+            if(q==6) { x=y=8; r=0; }
+            if(q>=7 && !points.empty()) {
+                x=points[q%points.size()].first;
+                y=points[q%points.size()].second;
+            }
+            for(size_t cap:{1u,2u,1000u}) {
+                std::vector<size_t> expected,actual;
+                auto match=[&](size_t i) {
+                    int dx=points[i].first-x, dy=points[i].second-y;
+                    return dx*dx+dy*dy<=r*r;
+                };
+                for(size_t i=0;i<points.size() && expected.size()<cap;++i)
+                    if(match(i)) expected.push_back(i);
+                grid.visit(x,y,r,[&](size_t i) {
+                    if(match(i)) actual.push_back(i);
+                    return actual.size()<cap;
+                });
+                CHECK(expected==actual);
+            }
+        }
+    }
+}
+
 void worldFacts() {
+    spatialQueries();
+    {
+        int types[200]{}, builds=0;
+        for(int frame=0;frame<2;++frame) {
+            hex::runtime::FrameTypeCache cache(2);
+            for(int pass=0;pass<3;++pass) for(int i=0;i<200;++i) for(int seat=0;seat<2;++seat) {
+                auto build=[&] {
+                    ++builds;
+                    hex::Stats stats;
+                    stats.speedFlat=frame*1000+seat*200+i;
+                    return hex::runtime::FrameTypeCache::Entry{hex::Category::Vehicle,stats};
+                };
+                auto local=cache.get(seat,&types[i],build);
+                CHECK(local.stats.speedFlat==frame*1000+seat*200+i);
+                local.stats.speedFlat=-1;
+                CHECK(cache.get(seat,&types[i],build).stats.speedFlat>=0);
+            }
+        }
+        CHECK(builds==800);
+    }
+    {
+        FactsTracker tracker;
+        WorldSnapshot s;
+        s.houses.resize(2);
+        s.houses[0].nodeTypes[1] = s.houses[1].nodeTypes[1] = "UP";
+        WorldObject a; a.owner=0; a.uniqueId=91; a.type="A";
+        a.kind=ObjectKind::Building; a.upgrades[2]="UP";
+        WorldObject b=a; b.uniqueId=5; b.type="B"; b.operational=false;
+        s.objects={a,b};
+        CHECK(tracker.step(s).facts[0].nodes[1]);
+        CHECK(tracker.step(s).notes.empty());
+        a.owner=1; s.objects={b,a};
+        auto captured=tracker.step(s);
+        CHECK(!captured.facts[0].nodes[1] && captured.facts[1].nodes[1]);
+        a.owner=0; a.x=42; s.objects={a,b}; tracker.step(s);
+        s.objects.clear();
+        auto gone=tracker.step(s);
+        CHECK(gone.facts[0].losses.size()==2);
+        CHECK(gone.facts[0].losses[0].type=="B" && gone.facts[0].losses[1].x==42);
+        CHECK(!tracker.tracked(91) && tracker.step(s).facts[0].losses.empty());
+        s.objects={a}; tracker.step(s); CHECK(tracker.generation(91)==2);
+        s.loadReset=true; tracker.step(s); CHECK(tracker.generation(91)==3);
+        tracker.reset(); CHECK(!tracker.tracked(91) && !tracker.generation(91));
+    }
     {
         FactsTracker tracker;
         WorldSnapshot s; s.houses.resize(1); s.confirmDeaths=true;

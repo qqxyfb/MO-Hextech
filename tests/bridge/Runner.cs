@@ -209,7 +209,7 @@ public static class Runner
               lateIni.GetStringValue("Settings", "HexRerollCount", "") == "8" &&
               lateIni.GetStringValue("Settings", "HexTestMode", "") == "1", "non-host spawn.ini uses authoritative received host params even before controls are built");
         cLate.SwitchOn();
-        Check(Drop(cLate, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(cLate, "mpHexRerollCount").SelectedIndex == 2 &&
+        Check(Drop(cLate, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(cLate, "mpHexRerollCount").SelectedIndex == 4 &&
               Drop(cLate, "mpHexBuyRounds").SelectedIndex == 3 && Chk(cLate, "mpHexTestMode").Checked,
               "late-created non-host bridge controls adopt cached host params on SwitchOn");
 

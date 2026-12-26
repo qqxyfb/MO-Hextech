@@ -4,6 +4,7 @@
  * 虚表槽号只有这一份, 各模块不要自己抄。
  */
 #include "GdiText.h"
+#include "../perf/FrameTimes.h"
 
 /* ---------------- 无 CRT 工具 ---------------- */
 
@@ -232,12 +233,7 @@ static long long s_PfAcc[PF_COUNT];
 static unsigned  s_PfCnt[PF_COUNT];
 static long long s_PfLast = 0;
 static unsigned  s_PfFrames = 0;
-/* 帧间隔直方图 (50us 一档, 0~20ms): 用来报"中位帧率"。
- * 1 秒窗口的帧数 f= 会被载入/GC 之类的一次性卡顿拉低 (窗口内有几个 60ms 的尖峰
- * 就掉 10 帧), 同一台机器两轮读数能差 20 —— 中位数不受这些尖峰影响, 是可比的口径。
- * 只增一个 int, 可忽略。 */
-#define PF_HIST_N 400
-static unsigned s_PfHist[PF_HIST_N];
+static FrameTimes s_Intervals;
 static long long s_PfLastFrame = 0;
 
 /* 槽位名表必须与枚举逐项对齐。数组故意不写长度, 下面用一句编译期断言卡数量:
@@ -258,7 +254,8 @@ static const char* const kPfName[] =
     "dSWS", "dSO", "dPC", "dRP", "dFA", "dSA", "dTC", "dDP", "dWR", "dAG", "dFAV", "dRAD",
     "tCE", "tPWR", "tSB", "tPV", "tSHOT",
     "vhit", "vmiss", "lock", "sbSet", "sbFill", "sbLbl",
-    "swsB", "swsL", "dWTH", "dCLD", "upP", "upD"
+    "swsB", "swsL", "dWTH", "dCLD", "upP", "upD",
+    "mapPass", "mapUI", "frameGap"
 };
 typedef char kPfName_align_check[
     (sizeof(kPfName) / sizeof(kPfName[0]) == (unsigned)PF_COUNT) ? 1 : -1];
@@ -325,13 +322,9 @@ void Perf_Frame(void)
     QueryPerformanceCounter(&t);
     now = t.QuadPart;
     s_PfFrames++;
-    /* 直方图: 本帧距上一帧的 us / 50 (钳到最后一档)。 */
-    if (s_PfLastFrame)
-    {
-        unsigned us = (unsigned)((now - s_PfLastFrame) * 1000000ll / s_PfQpf);
-        unsigned b = us / 50u;
-        if (b >= PF_HIST_N) b = PF_HIST_N - 1;
-        s_PfHist[b]++;
+    if (s_PfLastFrame) {
+        long long us=(now-s_PfLastFrame)*1000000ll/s_PfQpf;
+        s_Intervals.add(us>0xffffffffLL ? 0xffffffffu : (unsigned)us);
     }
     s_PfLastFrame = now;
     if (!s_PfLast) { s_PfLast = now; return; }
@@ -343,21 +336,22 @@ void Perf_Frame(void)
     UtoA(ms, b1); p = AppendCStr(buf, p, b1, sizeof(buf));
     p = AppendCStr(buf, p, " f=", sizeof(buf));
     UtoA(s_PfFrames, b1); p = AppendCStr(buf, p, b1, sizeof(buf));
-    /* 中位帧率 (50us 粒度档): 抗尖峰, 与上面 f= 对照看。 */
-    {
-        unsigned tot = 0, half, acc = 0, i2, med = 0;
-        for (i2 = 0; i2 < PF_HIST_N; i2++) tot += s_PfHist[i2];
-        half = tot / 2;
-        for (i2 = 0; i2 < PF_HIST_N; i2++)
-        {
-            acc += s_PfHist[i2];
-            if (acc >= half) { med = (i2 + 1) * 50u; break; }
-        }
-        p = AppendCStr(buf, p, " fmed=", sizeof(buf));
-        UtoA(med ? 1000000u / med : 0, b1);
+    auto field = [&](const char* label, unsigned value) {
+        p = AppendCStr(buf, p, label, sizeof(buf));
+        UtoA(value, b1);
         p = AppendCStr(buf, p, b1, sizeof(buf));
-        for (i2 = 0; i2 < PF_HIST_N; i2++) s_PfHist[i2] = 0;
-    }
+    };
+    unsigned median=s_Intervals.percentile(50);
+    field(" fmed=", median ? 1000000u/median : 0);
+    field(" p50us=", median);
+    field(" p95us=", s_Intervals.percentile(95));
+    field(" p99us=", s_Intervals.percentile(99));
+    field(" maxus=", s_Intervals.longest);
+    field(" gt33ms=", s_Intervals.over33);
+    field(" gt50ms=", s_Intervals.over50);
+    field(" gt100ms=", s_Intervals.over100);
+    field(" gt250ms=", s_Intervals.histogram[FrameTimes::Bins]);
+    s_Intervals.clear();
     /* 每帧 prepare 被调用几次 (0x4F42F0 有上百个调用点, 正常应接近 1)。 */
     p = AppendCStr(buf, p, " prepN=", sizeof(buf));
     UtoA(s_PfFrames ? s_PfCnt[PF_PREPARE] / s_PfFrames : 0, b1);

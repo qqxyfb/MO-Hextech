@@ -160,13 +160,16 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
         auto* type=unit->GetTechnoType();
         const auto cell=unit->GetMapCoords();
         if(cell.X<0 || cell.Y<0 || cell.X>511 || cell.Y>511) continue;
+        if(!gStatuses.empty()) alive.insert(unit->UniqueID);
+        if(!hasAuras && gFields.empty() && gCryoFields.empty()) continue;
         const auto category=categoryOf(type);
-        auto tags=productTags(seat,type);
         StatusUnitInfo u;
-        u.unit=unit; u.seat=seat; u.cell=cell; u.category=category; u.model=type->ID;
-        u.traits=hex::productTraits(category,tags);
+        u.unit=unit; u.seat=seat; u.cell=cell; u.category=category;
+        if(hasAuras) {
+            u.model=type->ID;
+            u.traits=hex::productTraits(category,productTags(seat,type));
+        }
         units.push_back(std::move(u));
-        alive.insert(unit->UniqueID);
     }
     for(auto it=gStatuses.begin();it!=gStatuses.end();)
         if(!alive.count(it->first.first)) it=gStatuses.erase(it); else ++it;
@@ -199,22 +202,42 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
         applyEffectMod(gEffectMods[key.first],st.kind,st.valueBP);
     // 区域场：同类叠加取最强，再应用到范围内单位
     std::map<hex::Key,std::map<hex::Id,int>> fieldMods;
-    for(const auto& f:gFields) {
-        auto* owner=gHouses[f.seat];
-        if(!owner) continue;
-        for(const auto& u:units) {
-            const bool allied=owner->IsAlliedWith(u.unit->Owner);
-            if(f.friendly ? !allied : allied) continue;
-            const int dx=int(u.cell.X)-int(f.cell.X), dy=int(u.cell.Y)-int(f.cell.Y);
-            if(dx*dx+dy*dy>f.radius*f.radius) continue;
-            auto& byKind=fieldMods[u.unit->UniqueID];
-            auto it=byKind.find(f.kind);
-            if(it==byKind.end()) byKind[f.kind]=f.valueBP;
-            else it->second=mergeBP(f.kind,it->second,f.valueBP);
+    static const bool useSpatialFields=[] {
+        char v[8]{};
+        return !(GetEnvironmentVariableA("HEX_SPATIAL",v,sizeof(v))==1 && v[0]=='0');
+    }();
+    auto applyFieldToUnit=[&](const FieldEntry& f,const StatusUnitInfo& u,HouseClass* owner) {
+        const int dx=int(u.cell.X)-int(f.cell.X), dy=int(u.cell.Y)-int(f.cell.Y);
+        if(dx*dx+dy*dy>f.radius*f.radius) return;
+        const bool allied=owner->IsAlliedWith(u.unit->Owner);
+        if(f.friendly ? !allied : allied) return;
+        auto& byKind=fieldMods[u.unit->UniqueID];
+        auto it=byKind.find(f.kind);
+        if(it==byKind.end()) byKind[f.kind]=f.valueBP;
+        else it->second=mergeBP(f.kind,it->second,f.valueBP);
+    };
+    if(useSpatialFields && !gFields.empty()) {
+        hex::runtime::SpatialIndex targets(units.size(),gFields.size(),[&](size_t i) {
+            return std::pair{units[i].cell.X,units[i].cell.Y};
+        });
+        for(const auto& f:gFields) {
+            auto* owner=gHouses[f.seat];
+            if(!owner) continue;
+            targets.visit(f.cell.X,f.cell.Y,f.radius,[&](size_t i) {
+                applyFieldToUnit(f,units[i],owner);
+                return true;
+            });
+        }
+    } else {
+        for(const auto& f:gFields) {
+            auto* owner=gHouses[f.seat];
+            if(!owner) continue;
+            for(const auto& u:units) applyFieldToUnit(f,u,owner);
         }
     }
     for(const auto& [id,byKind]:fieldMods)
         for(const auto& [kind,bp]:byKind) applyEffectMod(gEffectMods[id],kind,bp);
+    if(!hasAuras) return;
     // 光环：每张卡按来源选择器找发射单位，按目标选择器找受影响单位，同类取最强
     std::map<hex::Key,std::map<hex::Id,int>> auraMods;
     for(size_t h=0;h<gHouses.size() && h<8;++h) {

@@ -182,6 +182,20 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     if (c.sequence <= p.lastSequence) return Result::Duplicate;
     p.lastSequence = c.sequence;
     const Facts& facts = world[c.house];
+#ifdef HEX_TEST_INPUT
+    if (c.op == Operation::BenchGrant) {
+        if (!match_.testMode || c.argument != 0 || c.targets.empty() ||
+            c.targetX != -1 || c.targetY != -1) return Result::Invalid;
+        const Intent emptyTarget{};
+        for (const auto& id : c.targets) {
+            if (!rules_->all().count(id)) continue;
+            const auto& card = rules_->at(id);
+            if (!validTargets(p, card, emptyTarget, facts)) continue;
+            try { grantCard(c.house, id, emptyTarget, facts, out); } catch (...) {}
+        }
+        return Result::Ok;
+    }
+#endif
     if(c.op==Operation::Test) {
         if(!match_.testMode || c.argument || !c.targets.empty() || c.targetX!=-1 || c.targetY!=-1 || (match_.aiMask & (1u<<c.house))) return Result::Invalid;
         if(p.used & TestUsed) return Result::Used;

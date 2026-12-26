@@ -43,25 +43,38 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
     }
     if (int(nodeState_.size()) != houses) nodeState_.resize(houses, {false, false, false});
 
-    std::map<Key, Tracked> next;
+
     std::set<int> newConstructionYards;
     for (const auto& o : snap.objects) {
+        if (o.owner >= 0 && o.owner < houses && o.kind == ObjectKind::Building && o.operational) {
+            auto& nodes = out.facts[o.owner].nodes;
+            for (int n = 0; n < 3; ++n) {
+                const auto& want = snap.houses[o.owner].nodeTypes[n];
+                if (!nodes[n] && !want.empty() && nodeMatches(want, o)) nodes[n] = true;
+            }
+        }
         if (!o.uniqueId) continue;
-        const auto old = active_.find(o.uniqueId);
+        auto [entry, inserted] = active_.try_emplace(o.uniqueId);
+        auto& t = entry->second;
+        if (!t.seen) {
+            t.seen = true;
+            t.existed = !inserted;
+            t.previousOwner = t.owner;
+            t.previousDeath = t.deathConfirmed;
+        }
         Key gen;
-        if (old != active_.end()) {
-            gen = old->second.generation;
-            if (old->second.owner != o.owner) {
+        if (t.existed) {
+            gen = t.generation;
+            if (t.previousOwner != o.owner) {
                 out.notes.push_back({o.owner, "ownerChange " + o.type + " id=" + std::to_string(o.uniqueId) +
-                    " from=" + std::to_string(old->second.owner) + " to=" + std::to_string(o.owner)});
+                    " from=" + std::to_string(t.previousOwner) + " to=" + std::to_string(o.owner)});
                 // 初始基地被占领：原归属不再保留初始基地身份，占领方也不视为初始基地
-                auto base = initialBase_.find(old->second.owner);
+                auto base = initialBase_.find(t.previousOwner);
                 if (base != initialBase_.end() && base->second == o.uniqueId) initialBase_.erase(base);
             }
         } else {
             gen = ++generations_[o.uniqueId]; // 新对象或复用编号：代次递增
         }
-        Tracked t;
         t.kind = o.kind;
         t.type = o.type;
         t.owner = o.owner;
@@ -75,10 +88,9 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
         t.t3 = o.t3;
         t.generation = gen;
         t.deathConfirmed=snap.deaths.count(o.uniqueId) ||
-            (old!=active_.end() && old->second.owner==o.owner && old->second.deathConfirmed);
-        next[o.uniqueId] = t;
+            (t.existed && t.previousOwner==o.owner && t.previousDeath);
         // 初始基地：本局首次出现的建造场，且该席位尚未确定初始基地
-        if (old == active_.end() && o.kind == ObjectKind::Building && o.constructionYard &&
+        if (!t.existed && o.kind == ObjectKind::Building && o.constructionYard &&
             o.owner >= 0 && o.owner < houses) {
             newConstructionYards.insert(o.owner);
             if (!initialBaseAssigned_[o.owner]) {
@@ -90,8 +102,13 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
     }
 
     // 消失对象：区分出售、损失与初始基地失守；每个对象只结算一次
-    for (const auto& [id, tr] : active_) {
-        if (next.count(id)) continue;
+    for (auto current = active_.begin(); current != active_.end(); ) {
+        auto& [id, tr] = *current;
+        if (tr.seen) {
+            tr.seen = false;
+            ++current;
+            continue;
+        }
         const bool sold = std::find(snap.soldBuildings.begin(), snap.soldBuildings.end(), id) != snap.soldBuildings.end();
         if (tr.owner >= 0 && tr.owner < houses) {
             const bool mcv = tr.kind == ObjectKind::Vehicle &&
@@ -134,24 +151,13 @@ WorldResult FactsTracker::step(const WorldSnapshot& snap) {
             }
             it = initialBase_.erase(it);
         }
+        current = active_.erase(current);
     }
-    active_ = std::move(next);
 
     // 科技节点：去重后的有效实例；易主后按新归属重算
     for (int h = 0; h < houses; ++h) {
         for (int n = 0; n < 3; ++n) {
-            bool present = false;
-            const auto& want = snap.houses[h].nodeTypes[n];
-            if (!want.empty()) {
-                for (const auto& o : snap.objects) {
-                    if (o.owner == h && o.kind == ObjectKind::Building && o.operational &&
-                        nodeMatches(want, o)) {
-                        present = true;
-                        break;
-                    }
-                }
-            }
-            out.facts[h].nodes[n] = present;
+            const bool present = out.facts[h].nodes[n];
             if (present != nodeState_[h][n]) {
                 out.notes.push_back({h, std::string(present ? "nodeGained " : "nodeLost ") + std::to_string(n + 1)});
                 nodeState_[h][n] = present;

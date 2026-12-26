@@ -13,6 +13,15 @@ struct Pulse {
     const char* animation=nullptr;
 };
 struct Campaign {
+    // The model registry lives for the match, as do supply and trialSides.
+    // Keep misses retryable for types supplied by late clone initialization.
+    std::map<std::string,TechnoTypeClass*,std::less<>> licenseModels;
+    TechnoTypeClass* licenseModel(const char* id) {
+        if(auto it=licenseModels.find(id);it!=licenseModels.end()) return it->second;
+        auto* type=TechnoTypeClass::Find(id);
+        if(type) licenseModels.emplace(id,type);
+        return type;
+    }
     std::vector<Pulse> pulses;
     std::array<std::map<hex::Key,hex::runtime::Cargo>,8> cargo;
     std::map<hex::Key,hex::runtime::ExtraCargo> holds;
@@ -255,7 +264,7 @@ static void syncCrossFactionUnlockCameos() {
         if(!owner) continue;
         unsigned mask=0,bit=1;
         for(const char* id:models) {
-            auto* t=TechnoTypeClass::Find(id);
+            auto* t=gameCards.licenseModel(id);
             if(t && cardLicense(int(h),t)) mask|=bit;
             bit<<=1;
         }
@@ -265,7 +274,7 @@ static void syncCrossFactionUnlockCameos() {
         bool repaint=false;
         bit=1;
         for(const char* id:models) {
-            auto* t=TechnoTypeClass::Find(id);
+            auto* t=gameCards.licenseModel(id);
             if(t && (added&bit)) {
                 if(auto* factory=BuildingTypeClass::Find(hex::runtime::crossFactionPrimaryFactory(id)))
                     t->OwnerFlags|=factory->OwnerFlags;
@@ -284,7 +293,7 @@ static void syncCrossFactionUnlockCameos() {
 }
 static void syncUnlockCameos() {
     if(!gDriver || !gCatalog) return;
-    const auto types=unlockCloneTypes();
+    const auto types=unlockCloneTypes([](const char* id){return gameCards.licenseModel(id);});
     bool limitsChanged=false;
     for(size_t h=0;h<gHouses.size() && h<8;++h) {
         auto* owner=gHouses[h];
@@ -314,7 +323,7 @@ static void syncUnlockCameos() {
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
     syncCrossFactionUnlockCameos();
 }
-static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
+static void collectExtra(int seat,hex::Frame frame,hex::Facts& f,const std::vector<UnitClass*>& miners) {
     if(seat<0 || seat>=int(gHouses.size()) || seat>=8) return;
     auto* owner=gHouses[seat];
     auto& st=gameCards;
@@ -325,9 +334,7 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
     auto has=[&](const char* id){return std::any_of(grants.begin(),grants.end(),[&](const auto& g){return g.card==id;});};
     int stages=hex::runtime::cargoStages(has("HX_A_CHR_01"),has("HX_A_CHR_10"),has("HX_A_CHR_21"),has("HX_A_ECO_21"));
     std::set<hex::Key> seen;
-    for(auto* u:UnitClass::Array) {
-        if(!u || !u->Type || !u->IsAlive || u->Health<=0 || u->Owner!=owner ||
-           !u->Type->Harvester || u->Type->Storage<=0) continue;
+    for(auto* u:miners) {
         seen.insert(u->UniqueID);
         const bool miner=hex::runtime::alliedMiner(u->Type->ID);
         int value=u->Tiberium.GetTotalValue();

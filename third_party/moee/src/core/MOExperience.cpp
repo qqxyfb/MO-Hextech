@@ -8,6 +8,7 @@
 #include <windows.h>
 #include "EngineAddr.h"
 #include "GdiText.h"
+#include "../perf/ViewTiming.h"
 #include "Icon.h"
 #include "FullMap.h"
 #include "OrderUtil.h"
@@ -633,17 +634,20 @@ __attribute__((naked)) void MOExperience_UpdateEntry(void)
  * (两槽尺寸必须一致), 渲染完还原并降采样。首 8B 两条完整指令, 跳回 0x4F4488。 */
 void* g_RenderTramp = NULL;
 
+static ViewTiming s_ViewTiming = {};
 static void RenderEntrySwap(void)
 {
     long long tPf = Perf_Now();
     /* PiP 离屏渲染期间引擎可能再走一次主渲染入口; 此时主视图换面/截胡一律跳过。*/
     if (PiP_InRender()) { Perf_Add(PF_RENDERIN, tPf); return; }
+    if (tPf) Perf_AddDelta(PF_FRAME_GAP, s_ViewTiming.finish(ViewTiming::Gap, tPf));
     /* 聚焦时小地图跳转"截胡": 必须在主视图渲染之前退回主相机 (见 PiP)。*/
     PiP_PreRender();
     /* 必须在引擎动 R 之前 (SwapIn 那一步会把 [0x88731C] 换成大面)。*/
     SB_ViewPreRender();
     SB_RenderSwapIn();
     Perf_Add(PF_RENDERIN, tPf);
+    if (tPf) s_ViewTiming.begin(ViewTiming::Map, Perf_Now());
 }
 static void* g_CallRender = (void*)RenderEntrySwap;
 __attribute__((naked)) void MOExperience_RenderEntry(void)
@@ -747,6 +751,8 @@ static void AfterMapC(void)
 {
     long long tPf = Perf_Now();
     long long tWth;
+    const bool mainView = tPf && !PiP_InRender();
+    if (mainView) Perf_AddDelta(PF_MAP_PASS, s_ViewTiming.finish(ViewTiming::Map, tPf));
     MOE_EnsureInit();
     /* 顺序必须是 还原 -> 天气 -> 呈现: 缩小档的本帧原图在刚换下来的大面上,
      * 天气画进大面后降采样才会带着它进窗口面; 无UI截图与存档缩略图取的也是
@@ -758,6 +764,7 @@ static void AfterMapC(void)
     SB_AfterMapPresent();
     PiP_AfterMap();
     Perf_Add(PF_AFTERMAP, tPf);
+    if (mainView) s_ViewTiming.begin(ViewTiming::UI, Perf_Now());
 }
 static void* g_CallAfterMap = (void*)AfterMapC;
 __attribute__((naked)) void MOExperience_AfterMapEntry(void)
@@ -1676,8 +1683,10 @@ static DWORD MsgDrawBody(void* regs)
 extern "C" __declspec(dllexport) DWORD __cdecl MOExperience_MessageDrawHook(void* regs)
 {
     long long tPf = Perf_Now();
+    if (tPf && !PiP_InRender()) Perf_AddDelta(PF_MAP_UI, s_ViewTiming.finish(ViewTiming::UI, tPf));
     DWORD rc = MsgDrawBody(regs);
     Perf_Add(PF_MSG, tPf);
+    if (tPf && !PiP_InRender()) s_ViewTiming.begin(ViewTiming::Gap, Perf_Now());
     Perf_Frame();
     /* 帧末清标记: 崩在"我们没标注的地方"时 phase 就该是 "-", 而不是上一帧
      * 某个渲染阶段的残值。历史环不受影响 (MP_NONE 不入环)。 */

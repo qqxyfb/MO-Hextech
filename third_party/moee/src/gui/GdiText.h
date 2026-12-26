@@ -112,6 +112,7 @@ enum
     PF_D_CLD,                   /* 其中云影那一层 (逐像素压暗) */
     PF_A_UP,                    /* 左下选中面板: 每循环快照/摆位/取点击 */
     PF_D_UP,                    /* 左下选中面板: 画进 Composite */
+    PF_MAP_PASS, PF_MAP_UI, PF_FRAME_GAP,
     PF_COUNT
 };
 long long Perf_Now(void);

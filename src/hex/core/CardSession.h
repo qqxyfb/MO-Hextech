@@ -37,7 +37,7 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant };
 inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
 inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));

@@ -1,4 +1,8 @@
 #include "VisualScale.h"
+#include "FastVxlBlit.h"
+#ifdef HEX_TEST_INPUT
+#include "hex/starfall/BenchSupport.h"
+#endif
 #include "ForceMove.h"
 #include "UnitMount.h"
 #include "../modules/ActSp/HighPlatforms.h"
@@ -509,6 +513,9 @@ DEFINE_HOOK(0x73B5DB, SF_ShrinkUnitVoxel, 9) {
 }
 // The unit drawer composites body, turret and barrel before this call.
 DEFINE_HOOK(0x4373B0, SF_UnitScaleBlit, 7) {
+#ifdef HEX_TEST_INPUT
+    HexRuntime::bench::probeBlitEnter(R->Stack<void*>(20),R->Stack<DWORD>(0));
+#endif
     auto caller=R->Stack<DWORD>(0);
     if(caller!=0x73B37C && caller!=0x73B3EA && caller!=0x73B44B) return 0;
     const auto unit=R->ESI<TechnoClass*>();
@@ -541,6 +548,9 @@ DEFINE_HOOK(0x706640, SF_BuildingVoxelScaleKey, 7) {
     return 0;
 }
 DEFINE_HOOK(0x706BD0, SF_ScaleShadowKey, 5) {
+#ifdef HEX_TEST_INPUT
+    HexRuntime::bench::probeShadEnter();
+#endif
     if(VisualScale::percent(R->ECX<TechnoClass*>()->UniqueID)!=100) {
         R->Stack<int>(0x0C,-1); R->Stack<DWORD>(0x10,0);
     }
@@ -612,6 +622,19 @@ DEFINE_HOOK(0x705E00, SF_SpriteDrawScale, 7) {
     if(scale!=100 || cleanBody) {
         auto shape=VisualScale::framePair(R->Stack<SHPStruct*>(4),R->Stack<int>(8),scale,cleanBody);
         if(shape) {R->Stack(4,shape);R->Stack<int>(8,0);}
+    }
+    return 0;
+}
+
+namespace {
+__declspec(naked) void SF_FastBlit36Ret20() { __asm { ret 0x20 } }
+}
+DEFINE_HOOK(0x494B60, SF_FastVxlBlit36, 5) {
+    if (VisualScale::FastBlit::tryBlit(
+            R->ECX<DWORD>(),
+            R->Stack<DWORD>(4), R->Stack<DWORD>(8), R->Stack<int>(12), R->Stack<int>(16),
+            R->Stack<DWORD>(20), R->Stack<DWORD>(24), R->Stack<int>(28))) {
+        return reinterpret_cast<DWORD>(&SF_FastBlit36Ret20);
     }
     return 0;
 }
