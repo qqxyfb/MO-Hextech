@@ -1233,6 +1233,7 @@ DEFINE_HOOK(0x4F4583, SF_ResearchDraw, 6) {
     return 0;
 }
 #include "hex/starfall/CardSkin.inc"
+#include "hex/starfall/UnlockCameoSkin.inc"
 namespace {
 void cancelOrderAim() {
     ActiveHUD::Bar::cancel();
