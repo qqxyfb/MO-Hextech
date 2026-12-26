@@ -348,7 +348,7 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
         const auto& a=alliedFor(from->Owner);
         int bonus=0;
         if(id=="GAMERC" && wh && std::string_view(wh->ID)=="MercuryStrikeWH" && a.has("HX_US_SAT_10")) bonus+=25;
-        if(hex::runtime::alliedFlier(id) && to->IsInAir() && a.has("HX_A_AIR_01")) bonus+=15;
+        if(hex::runtime::airTrainingFlier(id) && to->IsInAir() && a.has("HX_A_AIR_01")) bonus+=15;
         const auto mit=gUnitMods.find(from->UniqueID);
         const bool factoryPaladin=mit!=gUnitMods.end() && mit->second.factoryBorn;
         if(factoryPaladin && id=="PANTHER" && a.has("HX_EU_INF_22") && wh && std::string_view(wh->ID).find("JAGDWH")==0)
@@ -368,7 +368,8 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
         }
         if(id=="KTNK" && a.has("HX_PA_ART_11") && effectModsFor(to->UniqueID).speedBP<10000) bonus+=25;
         if(id=="ABRM" && a.has("HX_US_ARM_21") && wh && std::string_view(wh->ID).find("AbramsCannon")==0) bonus+=25;
-        if(id=="ABRM" && a.has("HX_US_ARM_20") && wh && std::string_view(wh->ID).find("AbramsLaser")==0) bonus+=20;
+        const bool twinLaser=id=="ABRM" && a.has("HX_US_ARM_20") && wh && std::string_view(wh->ID)=="AbramsLaserWH";
+        if(twinLaser) bonus+=20;
         if(to->IsInAir()) {
             if(id=="JUMPJET") bonus+=(a.has("HX_A_AIR_03")?15:0)+(a.has("HX_A_AIR_11")?20:0);
             if(id=="ARMR" && a.has("HX_PA_INF_20")) bonus+=25;
@@ -377,16 +378,31 @@ static int alliedDamage(TechnoClass* from,TechnoClass* to,int damage,WarheadType
             if(id=="AERO2" && a.has("HX_US_ARM_24")) damage=int(std::int64_t(damage)*60*135/(70*100));
         }
         if(bonus) damage=int(std::int64_t(damage)*(100+bonus)/100);
+        if(twinLaser && to->WhatAmI()==AbstractType::Unit) {
+            const int bp=gCatalog->at("HX_US_ARM_20").base.v1;
+            damage=hex::runtime::laserTargetDamage(damage,true,bp>0?bp:2500);
+        }
     }
     return std::max(1,damage);
 }
 // Defer until after the aircraft has spent the shot. Multiple kills from one
 // missile cannot overfill the single-ammo magazine.
 static std::set<hex::Key> eagleReloads;
+static void queueEagleReload(void* killer,void* victim) {
+    auto* k=static_cast<TechnoClass*>(killer);
+    auto* v=static_cast<TechnoClass*>(victim);
+    if(gState!=State::Active || !gDriver || (gOnline && !gSync.ready()) ||
+       !k || !v || !k->Owner || !v->Owner || k->WhatAmI()!=AbstractType::Aircraft ||
+       !k->GetTechnoType() || std::string_view(k->GetTechnoType()->ID)!="BEAG" ||
+       !opponents(k->Owner,v->Owner) || !alliedFor(k->Owner).has("HX_PA_CRYO_12")) return;
+    eagleReloads.insert(k->UniqueID);
+}
 static void reloadEagles() {
     for(auto key:eagleReloads) if(auto* u=findLive(key)) {
         auto* type=u->GetTechnoType();
         if(std::string_view(type->ID)!="BEAG" || !alliedFor(u->Owner).has("HX_PA_CRYO_12")) continue;
+        if(u->WhatAmI()!=AbstractType::Aircraft) continue;
+        static_cast<AircraftClass*>(u)->ShouldLoseAmmo=false;
         u->Ammo=std::max(u->Ammo,type->Ammo);
         u->RearmTimer.Start(0);
         u->ReloadTimer.Start(0);
@@ -405,7 +421,7 @@ static void alliedKill(TechnoClass* k,TechnoClass* v) {
         if(a.has("HX_A_AIR_20")) a.airUntil=now+75;
         if((id=="AERO" || id=="AERO2") && a.has("HX_US_ARM_22")) k->RearmTimer.Start(0);
     }
-    if(id=="BEAG" && a.has("HX_PA_CRYO_12")) eagleReloads.insert(k->UniqueID);
+    if(id=="BEAG") queueEagleReload(k,v);
     if(id=="SNIPE" && a.has("HX_EU_INF_10")) {
         auto& mag=gUnitMods[k->UniqueID].sniperMag;
         if(mag.onKill(now) && k->RearmTimer.GetTimeLeft()>hex::runtime::SniperMagazine::burstFrames)

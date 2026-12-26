@@ -123,7 +123,7 @@ static int epDominate(CellStruct cell,HouseClass* owner,WarheadTypeClass* native
         if(a.has("HX_E_MIND_09")) if(auto* ground=MapClass::Instance.TryGetCellAt(cast.cell)) {
             auto* b=ground->GetBuilding();
             if(usable(b) && b->Type->Capturable && !b->IsIronCurtained() &&
-               b->Owner!=owner && !owner->IsAlliedWith(b->Owner) && b->SetOwningHouse(owner))
+               b->Owner!=owner && !owner->IsAlliedWith(b->Owner) && !b->Owner->IsAlliedWith(owner))
                 cast.building=b->UniqueID;
         }
         const bool shock=a.has("HX_E_MIND_11");
@@ -136,7 +136,7 @@ static int epDominate(CellStruct cell,HouseClass* owner,WarheadTypeClass* native
             const int peak=shock?ep("HX_E_MIND_11").v1:damage;
             SecondaryBatch batch{cast.h,0,shock?"HXShockWH":"DominatorWH",{}};
             for(auto* t:TechnoClass::Array) {
-                if(!usable(t) || !opponents(owner,t->Owner) || t->UniqueID==cast.building) continue;
+                if(!usable(t) || !opponents(owner,t->Owner)) continue;
                 const int d2=epDistance(cell,t->GetMapCoords());
                 if(d2>radius*radius || (!shock && (d2<=base*base || t->WhatAmI()!=AbstractType::Building))) continue;
                 if(shock && !t->IsMindControlled() && !t->MindControlledByAUnit)

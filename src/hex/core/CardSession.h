@@ -37,7 +37,7 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock };
 inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
 inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));
@@ -62,7 +62,14 @@ struct Grant {
 struct Offer {
     Key version = 0;
     std::vector<Id> choices;
+    std::vector<Rarity> rarities; // 与 choices 平行：每格已掷出的品质，重抽与修补沿用
+    std::vector<bool> locked;     // 与 choices 平行：锁定格在重抽时豁免，确认选卡后清空
 };
+inline Rarity tacticRarity(const Id& id) {
+    if (id.size() >= 5 && id[3] == '-' && id[4] == 'R') return Rarity::Rare;
+    if (id.size() >= 5 && id[3] == '-' && id[4] == 'P') return Rarity::Prismatic;
+    return Rarity::Common;
+}
 struct PendingBlast {
     Frame due = 0;
     int x = 0, y = 0, radiusBP = 0, damage = 0;
@@ -75,7 +82,7 @@ struct HouseState {
     Frame buyAfter = 0;
     unsigned extraTimeIssued = 0, buyCompletedRounds = 0, buyRoundProgress = 0, buyTotalIssued = 0;
     std::array<Frame,3> since{{-1,-1,-1}};
-    bool flexUsed = false, sent = false, received = false;
+    bool sent = false, received = false;
     unsigned rerolls = 2;
     std::deque<Token> queue;
     Offer offer;
@@ -332,10 +339,10 @@ private:
     const Params& paramsOf(const HouseState&, const Grant&) const;
     bool legal(const HouseState&, const Card&, const Facts* = nullptr) const;
     void issue(House, Source);
-    Rarity drawRarity(HouseState&, Source);
+    Rarity rollSlotRarity(HouseState&, Rarity tier, unsigned slot);
     void issueMultiRoundBuy(House, unsigned tier);
     void acquire(House, const Facts&);
-    void fill(HouseState&, bool refresh, const Facts* = nullptr);
+    void fill(HouseState&, bool refresh, const Facts* = nullptr, const std::set<Id>& extraExcluded = {});
     void repairHand(HouseState&, const Facts* = nullptr);
     Result execute(const Intent&, const std::vector<Facts>&, Report&);
     void grantCard(House, const Id&, const Intent&, const Facts&, Report&);

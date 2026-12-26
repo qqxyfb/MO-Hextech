@@ -295,25 +295,6 @@ void drawPanel() {
             auto* shp=anim?anim->GetImage():nullptr;
             if(shp) sprite(pos,shp->GetData(),FileSystem::ANIM_PAL,tick);
         };
-        // Forward corridor: draw the blasticade ground airflow along the line
-        // between the two linked spin towers. Local drawing only, no anim objects.
-        for(int h=0;h<int(gHouses.size());++h) {
-            const auto& state=foehnHouses[h];
-            if(!state.route || !alliedSeats[h].has("HX_F_V1P_04")) continue;
-            int x0=state.start.X,y0=state.start.Y;
-            const int x1=state.finish.X,y1=state.finish.Y;
-            const int dx=std::abs(x1-x0),sx=x0<x1?1:-1;
-            const int dy=-std::abs(y1-y0),sy=y0<y1?1:-1;
-            int err=dx+dy;
-            const int tick=int(now/2);
-            for(;;) {
-                animate(CellStruct{short(x0),short(y0)},"FSGRND",tick);
-                if(x0==x1 && y0==y1) break;
-                const int e2=2*err;
-                if(e2>=dy) {err+=dy;x0+=sx;}
-                if(e2<=dx) {err+=dx;y0+=sy;}
-            }
-        }
         // Maverick2 -> BEAGAP -> CRYEXPB -> IceCloud1 -> IceCloudD1.
         // Read the original FCLOUD1 / FCLOUD1D images and timing, without
         // spawning a second damaging IceCloudWH on top of the card effects.
@@ -329,11 +310,6 @@ void drawPanel() {
                 const int frame=stage->StartFrame+tick/std::max(1,int(stage->StateAIAdvance));
                 animate({short(field.x),short(field.y)},stage->ImageFile,frame);
             }
-        }
-        for(const auto& field:recalls) {
-            if(field.until<=now) continue;
-            const int tick=int(now+225-field.until);
-            animate(field.cell,tick<18?"BCKWRPX":"BCKWRPFX",tick/2);
         }
         for(const auto& burn:burns)
             if(now>=burn.start && now<burn.start+150) animate(burn.center,"MERCCHAR",int(now-burn.start));
@@ -509,7 +485,7 @@ void drawPanel() {
             const auto label=std::wstring(house->UIName,wcsnlen_s(house->UIName,20));
             ResearchText::draw(label.c_str(),p.x+46,mid,ink,14,l.labelWidth-84,surface);
             text(p.x+l.labelWidth-36,mid,34,13,muted,i==gLocal?"自己":house->IsHumanPlayer?"玩家":"AI");
-            if(i!=gLocal && alliedSeats[i].has("HX_U_INT_02")) {
+            if(gHiddenPicks[i]) {
                 text(p.x+l.labelWidth+6,mid,160,13,muted,"已隐藏");
                 continue;
             }
@@ -626,7 +602,17 @@ void drawPanel() {
         paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),summary(c).c_str(),
                   int(c.rarity),int(c.theme),i==gPanel.selected,hover);
     }
-    button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0,cyan);
+    for(int i=0;i<int(gView.cards.size()) && i<4;++i) {
+        const bool isLocked=i<int(gView.locked.size()) && gView.locked[i];
+        const auto& lr=l.locks[i];
+        const bool lhov=lr.contains(pointer.X,pointer.Y);
+        box(lr,isLocked?color(82,60,18):(lhov?color(32,64,86):color(16,30,44)),
+            isLocked?gold:(lhov?cyan:color(98,138,166)));
+        center(lr,isLocked?"已锁":"锁定",11,isLocked?gold:(lhov?ink:color(176,200,216)));
+    }
+    bool allCardsLocked=!gView.cards.empty();
+    for(size_t i=0;i<gView.cards.size();++i) if(i>=gView.locked.size() || !gView.locked[i]) allCardsLocked=false;
+    button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0 && !allCardsLocked,cyan);
     if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
     if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
         "选择目标":"确认选择",gPanel.selected>=0,gold);
@@ -653,8 +639,8 @@ void drawPanel() {
     if(arrival && gView.queued)
         bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
     textFit(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
-        gPanel.selected>=0?"已预选  "+gView.cards[gPanel.selected].title+"    确认后生效":
-        gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    悬停卡片查看完整说明    按住 ~ 速览":gPanelStatus);
+        gPanel.selected>=0?"已选中  "+gView.cards[gPanel.selected].title+"    确认选择或重抽未锁卡":
+        gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    点卡片右上角锁定后重抽只刷未锁卡    按住 ~ 速览":gPanelStatus);
     if(hoverCard>=0) {
         const auto& r=l.cards[hoverCard];
         const auto& c=gView.cards[hoverCard];

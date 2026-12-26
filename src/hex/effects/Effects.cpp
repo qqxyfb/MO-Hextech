@@ -65,6 +65,7 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
             if(category==Category::Defense) {mul(priceBP,8000);mul(timeBP,7500);}
         }
         const Params& pr = c.base;
+        if(c.id=="HX_F_V1P_12" && model=="RHAD" && pr.v2>0) mul(priceBP,pr.v2);
         if(c.id=="HX_EP_LIBRA_01" && model=="LIBRA") mul(priceBP,pr.v1);
         if(c.id=="HX_EH_COLOSSUS_01" && model=="DEVOD") fireAdd+=pr.v1;
         mul(priceBP, c.priceBP); mul(timeBP, c.buildTimeBP); mul(powerBP, c.powerDrainBP);
@@ -394,9 +395,9 @@ static int tacticValue(const Id& code,int tier) {
 void CardSession::activateTactic(House h, const Id& id) {
     auto& p = players_[h];
     p.previousTactic.clear();
-    // 补位战术可重复获取：按当前令牌品质累计 X，具体效果由运行时按席位查询。
+    // 补位战术可重复获取：品质档位由战术 ID 尾字母（C/R/P）决定，与令牌基础品质无关。
     const Id code = id.substr(0,3);
-    const int tier = p.queue.empty() ? 0 : int(p.queue.front().rarity);
+    const int tier = int(tacticRarity(id));
     const int value = tacticValue(code,tier);
     if(value>0) p.tactics[code] += value;
 }
@@ -487,7 +488,6 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         const auto options=exchanges(p,c.effect,*lost,&facts);
         if(options.empty()) throw std::logic_error("exchange preflight mismatch");
         const auto& selected=options[draw(unsigned(options.size()))];
-        if(c.effect==Effect::FateAscension) p.flexUsed=true;
         p.grants.erase(lost);
         for(const auto& replacement:selected) grantCard(h,replacement,Intent{},facts,out);
         break;

@@ -2094,9 +2094,11 @@ DEFINE_HOOK(0x519F2F,HX_BlockEngineerCapture,7) {
     }
     return 0;
 }
-// Before spy infiltration effects and absorption. Same Guard() + epilogue
-// path: the spy stays alive and never enters the protected building.
-DEFINE_HOOK(0x519FF8,HX_BlockSpyInfiltration,6) {
+// Before the sole jump (0x519B66) to 0x519FF8, which Ares also hooks directly
+// (InfantryClass_UpdatePosition_Saboteur) and diverts to 0x51a002/0x51a010 or its
+// delayed path. Guard() then exit cleanly; non-blocked trampolines run native
+// code and leave Ares's hook untouched.
+DEFINE_HOOK(0x519B58,HX_BlockSpyInfiltration,6) {
     auto actor=R->ESI<InfantryClass*>();
     if(HexRuntime::spyInfiltrationBlocked(actor,R->EDI<BuildingClass*>())) {
         HexRuntime::cancelCaptureEntry(actor);

@@ -42,7 +42,7 @@ struct Layout {
     Rect panel, tab, close, action, back, confirm, collection, prevPage, nextPage, detail, sortToggle;
     int columns=0, pitch=0, rowHeight=0, labelWidth=0;
     Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
-    Rect cards[4], buy[3];
+    Rect cards[4], buy[3], locks[4];
     Rect option(int i) const {
         const int h=(panel.h-154-(buy[0].h-30))/4;
         return {panel.x+16,panel.y+50+i*h,panel.w-32,h-4};
@@ -61,7 +61,11 @@ inline Layout layout(Rect v,int count) {
     l.panel={x,y,w,h};
     l.close={x+w-42,y+9,28,26};
     l.collection={x+w-148,y+9,98,26};
-    for(int i=0;i<count && i<4;++i) l.cards[i]={x+16+i*(width+gap),y+51,width,width*3/2};
+    for(int i=0;i<count && i<4;++i) {
+        l.cards[i]={x+16+i*(width+gap),y+51,width,width*3/2};
+        const int lw=std::max(30,std::min(44,width/6)), lh=std::max(18,std::min(24,width/12));
+        l.locks[i]={l.cards[i].x+l.cards[i].w-lw-8,l.cards[i].y+8,lw,lh}; // 卡片贴图内部右上角
+    }
     const int row=y+h-100-extra;
     l.action={x+16,row,132,30};
     l.back={x+154,row,94,30};
@@ -177,6 +181,10 @@ inline Face tacticFace(const Id& id,Rarity tier) {
     if(code=="B05") return {id,"防御工程","防御建筑血量 +"+std::to_string(10*(t+1))+"%。","防",tier,CardTheme::Universal};
     return {id,"补位战术","补位战术效果。","补",tier,CardTheme::Universal};
 }
+inline bool hidePicks(House viewer,House owner,const HouseState& state) {
+    return viewer!=owner && std::any_of(state.grants.begin(),state.grants.end(),
+        [](const Grant& g){return g.card=="HX_U_INT_02";});
+}
 struct Picked {Face face; Frame when;};
 // A public projection of committed cards only. Never expose another seat's hand or finances.
 inline std::vector<Picked> picked(const HouseState& p,const Catalog& catalog,std::vector<Picked> tactics) {
@@ -220,6 +228,7 @@ struct View {
     std::array<std::string,3> disabled;
     std::string buyReadyHint;
     std::vector<Face> cards;
+    std::vector<bool> locked; // 与 cards 平行：当前格是否锁定防重抽
     std::array<TargetList,4> targets;
 };
 inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr) {
@@ -259,6 +268,7 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     }
     if(p.queue.empty()) return v;
     v.token=p.queue.front().id;
+    size_t cardSlot=0;
     for(const auto& id:p.offer.choices) {
         if(catalog.all().count(id)) {
             const auto& c=catalog.at(id);
@@ -282,8 +292,10 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             }
             v.cards.push_back(cardFace(c));
         } else {
-            v.cards.push_back(tacticFace(id,p.queue.front().rarity));
+            v.cards.push_back(tacticFace(id,tacticRarity(id)));
         }
+        v.locked.push_back(cardSlot<p.offer.locked.size() && p.offer.locked[cardSlot]);
+        ++cardSlot;
     }
     return v;
 }
@@ -347,8 +359,14 @@ struct Controller {
                 if(!targeting) {targeting=true;return false;}
                 if(choices.empty() || choices.size()>v.targets[arg].limit) return false;
             }
+        } else if(op==Operation::Lock) {
+            if(!v.version || arg>=v.cards.size() || arg>=4) return false;
         } else if(op==Operation::Reroll) {
             if(!v.version || !v.rerolls) return false;
+            bool anyUnlocked=false;
+            for(bool l:v.locked) if(!l) anyUnlocked=true;
+            if(!v.locked.empty() && !anyUnlocked) return false;
+            arg=0;
         } else if(op!=Operation::Return || !v.alt) return false;
         pending=Intent{v.house,v.sequence,op,v.token,v.version,arg,choices};
         clear();
@@ -379,6 +397,8 @@ struct Controller {
             else for(int i=0;i<4;++i) if(l.option(i).contains(x,y)) choose(list,page*4+i);
             return;
         }
+        for(int i=0;i<int(v.cards.size()) && i<4;++i)
+            if(l.locks[i].contains(x,y)) {submit(v,Operation::Lock,unsigned(i)); return;}
         for(unsigned i=0;i<3;++i)
             if(l.buy[i].contains(x,y)) {submit(v,Operation::Buy,i+1); return;}
         if(l.action.contains(x,y)) submit(v,v.version?Operation::Reroll:Operation::Open);

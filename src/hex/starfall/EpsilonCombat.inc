@@ -26,8 +26,6 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
     const std::string_view wh=warhead?warhead->ID:"";
     const bool inf=to->WhatAmI()==AbstractType::Infantry,vehicle=to->WhatAmI()==AbstractType::Unit;
     const bool building=to->WhatAmI()==AbstractType::Building;
-    if(wh=="DominatorWH" || wh=="HXShockWH") for(auto& cast:epsilonWorld.dominations)
-        if(cast.building==to->UniqueID && now-cast.start<450) return 0;
     if(wh=="GeneticGasWH" && epBeast(victim) && def.has("HX_E_GENE_03")) return 0;
     if(wh=="LibraLightWH" && epStormImmune(to)) return 0;
     if(inf && (wh=="VirusGas" || wh=="Gas")) {
@@ -152,8 +150,10 @@ static void epsilonShot(TechnoClass* u,BulletClass* b,std::string_view id,std::s
         if(id=="TRIKE2" && u->CurrentBurstIndex<3 && a.has("HX_ES_TRIKE_02")) epsilonWorld.salvos[b->UniqueID]={seatOf(u->Owner),m.attackAt};
     }
     if(a.has("HX_E_STL_03")) {
-        if(m.cloak || epCloaked(u)) m.ambush=now+ep("HX_E_STL_03").v3;
-        if(m.ambush>now && b->Health>0) b->Health=scale(b->Health,10000+ep("HX_E_STL_03").v2);
+        const auto& dome=ep("HX_E_STL_03");
+        if(m.ambush.shot(target?target->UniqueID:0,m.cloak || epCloaked(u),now,dome.v3) && b->Health>0)
+            b->Health=scale(b->Health,10000+dome.v2);
+        m.cloak=false;
     }
     if(id=="BLIGHT" && !m.wing && m.full && target && !target->IsInAir() && a.has("HX_E_STL_08")) {
         m.full=false;

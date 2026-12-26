@@ -84,7 +84,7 @@ EP_LIBRA_03 LIBRC HealthBP=15000 FirepowerBP=15000 Value=6 Value2=20
 EP_LIBRA_04 LIBRA BuildTimeBP=7500 HealthBP=12500 Value=6 Value2=1800
 EP_LIBRA_05 LIBRA FirepowerBP=12000 Value=900 Value2=2700 Value3=150 Value4=80 Value5=16 Value6=5
 EP_FIELD_01 - Value=150 Value2=30
-EP_YURI_01 YURIX UnlockModels=YURIX BuildTimeBP=165 BuildLimitAdd=1
+EP_YURI_01 YURIX UnlockModels=YURIX BuildLimitAdd=1
 ES_TNK_01 QTNK PriceBP=8000 BuildTimeBP=8000
 ES_TNK_02 QTNK FirepowerBP=11000 DeathRefundBP=1000
 ES_TNK_03 QTNK BuildTimeBP=8500 HealthBP=12500 Value=13000 Value2=225
@@ -109,7 +109,7 @@ ES_TYR_01 SCAV PriceBP=7500 Value=20
 ES_TYR_02 SCAV HealthBP=12000 Value=75 Value2=7500 Value3=5000
 ES_TYR_03 SCAV BuildTimeBP=7500 HealthBP=12000
 ES_ARSO_02 - PowerIds=ToxicStrikeSpecial PowerCountAdd=2 PowerCooldownBP=7500 Value=4 Value2=7000 Value3=450
-ES_RASH_01 RHAD UnlockModels=RHAD PriceBP=15000 BuildTimeBP=248
+ES_RASH_01 RHAD UnlockModels=RHAD PriceBP=15000 Value=1050
 ES_SERUM_01 - TargetTags=infantry
 EH_TNK_01 STNK HealthBP=12000 CompletePassengers=INIT
 EH_TNK_02 STNK BuildTimeBP=7500 CompletePassengers=DUNE
@@ -135,7 +135,7 @@ EH_LARIN_02 ASSN ReloadBP=8000 Value=12500 Value2=8000 Value3=450
 EH_LARIN_03 ASSN HealthBP=14000
 EH_LARIN_04 ASSN FirepowerBP=12500 Value=4000 Value2=150 Value3=10 Value4=5
 EH_BARRIER_01 - PowerIds=KineticBarrierSpecial PowerCooldownBP=7500 Value=25 Value2=720
-EH_HADES_01 HEPH UnlockModels=HEPH Value=3000 Value2=3600 Value3=10 Value4=4000 SpeedBP=6667
+EH_HADES_01 HEPH UnlockModels=HEPH Value=3000 Value2=3600 Value3=16 Value4=4000
 """
 
 

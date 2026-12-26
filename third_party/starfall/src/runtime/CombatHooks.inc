@@ -253,6 +253,7 @@ void queueDeath(TechnoClass* victim,TechnoClass* killer) {
 }
 DEFINE_HOOK(0x702E4E, SF_Kill, 6) {
     auto killer=R->EDI<TechnoClass*>(), victim=R->ESI<TechnoClass*>();
+    HexRuntime::eagleKill(killer,victim);
     if(victim && victim->Health<=0) queueDeath(victim,killer);
     if(victim) capture("onkill",killer,victim,killer,victim,0);
     return 0;
@@ -503,7 +504,8 @@ DEFINE_HOOK(0x73DB8B,HX_AssaultUnload,6) {
 DEFINE_HOOK(0x73F7BA,HX_TideGateUnit,6) {
     auto* building=R->ESI<BuildingClass*>();
     auto* mover=R->EBX<TechnoClass*>();
-    if(building && building->Owner && building->Owner->FirestormActive &&
+    if(building && building->Type && !strcmp(building->Type->ID,"FABTRC") &&
+       building->Owner && building->Owner->FirestormActive &&
        HexRuntime::tideGatePass(mover,building->Owner))
         return 0x73FA87;
     return 0;
@@ -511,7 +513,8 @@ DEFINE_HOOK(0x73F7BA,HX_TideGateUnit,6) {
 DEFINE_HOOK(0x51BD56,HX_TideGateInfantry,6) {
     auto* building=R->EDI<BuildingClass*>();
     auto* mover=R->ESI<TechnoClass*>();
-    if(building && building->Owner && building->Owner->FirestormActive &&
+    if(building && building->Type && !strcmp(building->Type->ID,"FABTRC") &&
+       building->Owner && building->Owner->FirestormActive &&
        HexRuntime::tideGatePass(mover,building->Owner))
         return 0x51BD7D;
     return 0;
@@ -519,14 +522,16 @@ DEFINE_HOOK(0x51BD56,HX_TideGateInfantry,6) {
 DEFINE_HOOK(0x51C4D2,HX_TideGateInfantryCell,6) {
     auto* building=R->ESI<BuildingClass*>();
     auto* mover=R->EBP<TechnoClass*>();
-    if(building && building->Owner && building->Owner->FirestormActive &&
+    if(building && building->Type && !strcmp(building->Type->ID,"FABTRC") &&
+       building->Owner && building->Owner->FirestormActive &&
        HexRuntime::tideGatePass(mover,building->Owner))
         return 0x51C70F;
     return 0;
 }
 DEFINE_HOOK(0x483D9E,HX_TideGatePassability,6) {
     auto* building=R->ESI<BuildingClass*>();
-    if(building && building->Owner && building->Owner->FirestormActive &&
+    if(building && building->Type && !strcmp(building->Type->ID,"FABTRC") &&
+       building->Owner && building->Owner->FirestormActive &&
        HexRuntime::tideGateOpen(building->Owner))
         return 0x483DCD;
     return 0;
@@ -549,6 +554,17 @@ DEFINE_HOOK(0x5F5402,HX_TowerArmor,6) {
     if(!HexRuntime::concreteTower(R->ESI<ObjectClass*>())) return 0;
     R->EAX(unsigned(Armor::Concrete));
     return 0x5F5408;
+}
+// The distance argument is already pushed. Substitute EDX for the native
+// armor calculation only, then resume at push eax (armor).
+DEFINE_HOOK(0x5F5408,HX_LegionVerses,6) {
+    auto* wh=R->Stack<WarheadTypeClass*>(0x34);
+    if(auto* alt=HexRuntime::legionArmorWarhead(R->Stack<ObjectClass*>(0x38),wh)) {
+        R->EDX(alt);
+        R->ECX(*R->EDI<int*>());
+        return 0x5F540E;
+    }
+    return 0;
 }
 DEFINE_HOOK(0x42456F,HX_TowerDecay,6) {
     return HexRuntime::skipTowerDecay(R->ESI<AnimClass*>())?0x42465D:0;
@@ -965,6 +981,16 @@ DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
             incomingDamage.erase(found);
         }
     }
+    // Ares FootClass_Update applies FirestormWH with IgnoreDefenses=true.
+    // Only bypass that hit. Other forced kills must skip ordinary modifiers.
+    if(enabled && (R->EBX<DWORD>()&0xff) && object && amount && *amount>0 &&
+       (object->AbstractFlags&AbstractFlags::Techno)!=AbstractFlags::None &&
+       HexRuntime::tideGateImmune(static_cast<TechnoClass*>(object),
+           R->Stack<WarheadTypeClass*>(0x30),R->Stack<HouseClass*>(0x40))) {
+        if(amount!=&object->Health) *amount=0;
+        R->ECX(0);
+        return 0x5F545C;
+    }
     if(enabled && !nonpositiveInput && !(R->EBX<DWORD>()&0xff) && object && amount && *amount>0 &&
        (object->AbstractFlags&AbstractFlags::Techno)!=AbstractFlags::None) {
         auto source=R->Stack<ObjectClass*>(0x34);
@@ -977,7 +1003,10 @@ DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
                 damage=adjustPendingDamage("onbeforedealdamage",attacker,victim,attacker,victim,damage);
             if(anyBeforeTakeDamage && damage>0)
                 damage=adjustPendingDamage("onbeforetakedamage",victim,attacker,attacker,victim,damage);
-            if(damage>0 && HexRuntime::phaseEraseIntercept(victim,attacker,R->Stack<WarheadTypeClass*>(0x30),damage,*amount)) {
+            const int health=R->Stack<int>(0x14);
+            auto* wh=R->Stack<WarheadTypeClass*>(0x30);
+            if(damage>0 && ((damage>=health && HexRuntime::occupyLethalBuilding(victim,wh,R->Stack<HouseClass*>(0x40),damage,health)) ||
+                            HexRuntime::phaseEraseIntercept(victim,attacker,wh,damage,health))) {
                 // Zero this lethal POST-MITIGATION hit (after onbeforetakedamage reductions) and
                 // exit through native zero-damage epilogue so victim never enters NowDead here.
                 *amount=0;
@@ -1188,3 +1217,27 @@ DEFINE_HOOK(0x6F64A0,HX_HideHealthBar,5) {
     if(unit && HexRuntime::hideHealth(unit)) return 0x70AD9B;
     return 0;
 }
+
+// After Ares KeepOnline selects the low-power threshold. Keep all other native checks.
+DEFINE_HOOK(0x4555DA,HX_PlatformPower,6) {
+    if(HexRuntime::platformOnline(R->ESI<void*>())) R->EDI(0);
+    return 0;
+}
+// Temporary erasure beams resolve hits already delivered, including long-range shots.
+DEFINE_HOOK(0x71A82C,HX_PhaseRange,6) {
+    if(HexRuntime::phaseBeamActive(R->ESI<void*>())) R->EAX(0);
+    return 0;
+}
+
+// Ares hits the concrete class virtual ReceiveDamage with both defense and
+// passenger checks bypassed. Return before any class-specific death handling.
+static DWORD tideGateDamage(REGISTERS* R) {
+    if(!R->Stack<BYTE>(0x14) || !R->Stack<BYTE>(0x18) || R->Stack<void*>(0x10)) return 0;
+    if(!HexRuntime::tideGateImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC),
+                                   R->Stack<HouseClass*>(0x1C))) return 0;
+    R->EAX(static_cast<int>(DamageState::Unaffected));
+    return 0x5F5465; // bare ret 0x1c, before the respective function prologue
+}
+DEFINE_HOOK(0x517FA0,HX_GateInfantryDamage,6) { return tideGateDamage(R); }
+DEFINE_HOOK(0x4165C0,HX_GateAircraftDamage,7) { return tideGateDamage(R); }
+DEFINE_HOOK(0x737C90,HX_GateUnitDamage,5) { return tideGateDamage(R); }

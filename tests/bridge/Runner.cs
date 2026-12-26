@@ -143,7 +143,7 @@ public static class Runner
               "after RefreshSettings reload from disk, launch property getters still supply -i= args");
 
         cfgIniField.SetValue(ClientCore.ClientConfiguration.Instance, new IniFile(defsPath));
-        new ClientGUI.GameProcessLogic().StartGameProcess();
+        ClientGUI.GameProcessLogic.StartGameProcess();
         Check(ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("-i=HEXCore.syx") &&
               ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("-i=MOExperience.syx") &&
               ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("-i=Ares.dll") &&
@@ -163,7 +163,7 @@ public static class Runner
 
         var hxCtors = h.ChannelRef.Sent.Where(x => x.Message.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
         Check(hxCtors.Count > 0, "CnCNet host broadcasts HXOPT1 custom CTCP on option changes");
-        Check(hxCtors.All(x => x.QmType == 3 && x.Priority == 11), "HXOPT1 CTCP uses native GO qmType/priority parameters");
+        Check(hxCtors.All(x => x.QmType == 13), "HXOPT1 CTCP uses INSTANT_MESSAGE(13) to bypass queue and never replace GO");
 
         string lastHx = hxCtors.Last().Message;
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = lastHx });
@@ -192,6 +192,26 @@ public static class Runner
               hIni.GetStringValue("Settings", "HexRerollCount", "") == cIni.GetStringValue("Settings", "HexRerollCount", "") &&
               hIni.GetStringValue("Settings", "HexTestMode", "") == cIni.GetStringValue("Settings", "HexTestMode", ""), "host and non-host CnCNet spawn.ini four params identical");
         Check(hIni.GetStringValue("Settings", "Protocol", "") == "2", "native MultiplayerGameLobby WriteSpawnIniAdditions chain preserved");
+
+        h.ChannelRef.Sent.Clear();
+        h.HostLaunchGame();
+        var flushCtors = h.ChannelRef.Sent.Where(x => x.Message.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
+        Check(h.HostLaunchCount == 1 && flushCtors.Count > 0 && flushCtors.All(x => x.QmType == 13),
+            "HostLaunchGame prefix broadcasts final HXOPT1 instantly before native body queues START");
+
+        var cLate = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_cnc_late.ini") };
+        InvokePrivate(cLate, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = "HXOPT1 9;3;8;1" });
+        Check(cLate.NativeCtcpHandledCount == 0, "HXOPT1 received before non-host controls exist is still intercepted");
+        cLate.WriteSpawnIni();
+        var lateIni = new IniFile(cLate.SpawnPath);
+        Check(lateIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "9" &&
+              lateIni.GetStringValue("Settings", "HexBuyRounds", "") == "3" &&
+              lateIni.GetStringValue("Settings", "HexRerollCount", "") == "8" &&
+              lateIni.GetStringValue("Settings", "HexTestMode", "") == "1", "non-host spawn.ini uses authoritative received host params even before controls are built");
+        cLate.SwitchOn();
+        Check(Drop(cLate, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(cLate, "mpHexRerollCount").SelectedIndex == 2 &&
+              Drop(cLate, "mpHexBuyRounds").SelectedIndex == 3 && Chk(cLate, "mpHexTestMode").Checked,
+              "late-created non-host bridge controls adopt cached host params on SwitchOn");
 
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = "GO 1;2;3" });
         Check(c.NativeCtcpHandledCount == 1, "native non-HXOPT1 CTCP messages pass through to native handlers");
@@ -233,6 +253,11 @@ public static class Runner
               lcIni.GetStringValue("Settings", "HexTestMode", "") == lhIni.GetStringValue("Settings", "HexTestMode", ""), "host and non-host LAN spawn.ini four params identical");
         InvokePrivate(lc, "HandleMessageFromServer", "OPTS 1");
         Check(lc.NativeLanHandledCount == 1, "native non-HXOPT1 LAN messages pass through");
+
+        lh.BroadcastedMessages.Clear();
+        lh.HostLaunchGame();
+        Check(lh.HostLaunchCount == 1 && lh.BroadcastedMessages.Any(m => m.StartsWith("HXOPT1 ", StringComparison.Ordinal)),
+            "LAN HostLaunchGame prefix broadcasts final HXOPT1 before native launch");
 
         Console.WriteLine("[ALL PASS] bridge integration assertions = " + passCount);
         return 0;

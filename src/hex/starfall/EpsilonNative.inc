@@ -99,7 +99,7 @@ static void prepareAlliedP0(std::set<hex::Id>& failed) {
         if(!hookOk)
             for(const char* id:{"HX_US_SAT_02","HX_US_SAT_11","HX_US_SAT_21"}) if(enabled(id)) failed.insert(id);
     }
-    if(enabled("HX_A_CHR_14") && !AnimTypeClass::Find("DRING")) failed.insert("HX_A_CHR_14");
+    if(enabled("HX_A_CHR_14") && (!AnimTypeClass::Find("BCKWRPFX") || !AnimTypeClass::Find("BCKWRP"))) failed.insert("HX_A_CHR_14");
     if(enabled("HX_A_CHR_13") && !WarheadTypeClass::Find("ChronoBeam")) failed.insert("HX_A_CHR_13");
 }
 

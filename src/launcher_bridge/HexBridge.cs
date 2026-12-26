@@ -57,6 +57,8 @@ public static class HexBridge
         public bool IsSkirmish;
         public object BuyDrop, TestCb;
         public long LastCustomBroadcastTicks;
+        public bool HasHostParams;
+        public int HostExtra, HostBuy, HostRerolls, HostTestFlag;
     }
 
     private const string LobbyTypeNs = "DTAClient.DXGUI.Multiplayer.GameLobby.";
@@ -74,17 +76,18 @@ public static class HexBridge
                          LegacyProxyKey = "cmbHexExtraTimeProxy", SpawnOption = "HexExtraTimeCards",
                          DisplayText = "额外时间卡", ItemsCsv = "0,3,6,9",
                          Values = new int[] { 0, 3, 6, 9 }, DefaultIndex = 0, DefaultValue = 0,
-                         ToolTip = "30:00后额外发放的时间卡张数：0 / 3 / 6 / 9（按普通-稀有-炫彩固定循环，不受升档机动名额限制）" },
+                         ToolTip = "30:00后额外发放的时间卡张数：0 / 3 / 6 / 9（令牌基础品质按普通-稀有-炫彩循环，开牌按对应档位概率）" },
         new ChoiceSpec { DropName = "HexRerollCount", LabelName = "lblHexRerolls",
                          LegacyProxyKey = "cmbHexRerollProxy", SpawnOption = "HexRerollCount",
                          DisplayText = "重选次数", ItemsCsv = "0,2,4,6,8,10",
                          Values = new int[] { 0, 2, 4, 6, 8, 10 }, DefaultIndex = 1, DefaultValue = 2,
-                         ToolTip = "开局初始重抽次数：0 / 2 / 4 / 6 / 8 / 10（海克斯直觉与测试赠送照常叠加）" },
+                         ToolTip = "开局初始重抽次数：0 / 2 / 4 / 6 / 8 / 10（重抽只刷未锁格；海克斯直觉+5与测试赠送照常叠加）" },
     };
 
     private static readonly List<ChoiceBinding> Bindings = new List<ChoiceBinding>();
     private static readonly List<LobbyEntry> LobbyEntries = new List<LobbyEntry>();
     private static readonly HashSet<MethodInfo> PatchedLauncherMethods = new HashSet<MethodInfo>();
+    private static readonly HashSet<EventInfo> SubscribedLauncherEvents = new HashSet<EventInfo>();
     private static readonly object SyncLock = new object();
     private static readonly object InitLock = new object();
     private static readonly object LogLock = new object();
@@ -94,6 +97,7 @@ public static class HexBridge
     private static int _hooksInstalled = 0;
     private static int _launcherCfgApplied = 0;
     private static int _launcherGetterHooksInstalled = 0;
+    private static int _inGameProcess = 0;
     private static bool _applyingRemote = false;
     private static bool _loggedMissingLobbyTypes = false;
     private static bool _warnedLegacyRoot = false;
@@ -107,11 +111,18 @@ public static class HexBridge
         AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
         AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
         EnsureHarmonyLoaded();
-        lock (SyncLock)
+        try
         {
-            EnsureLauncherConfigInMemory();
-            EnsureLauncherGetterHooks();
-            ApplyPatches();
+            lock (SyncLock)
+            {
+                EnsureLauncherConfigInMemory();
+                EnsureLauncherGetterHooks();
+                ApplyPatches();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("Initial hook application error: " + ex.GetType().Name + " " + ex.Message);
         }
 
         lock (InitLock)
@@ -194,6 +205,22 @@ public static class HexBridge
         try
         {
             long nowTicks = DateTime.UtcNow.Ticks;
+            if (Interlocked.CompareExchange(ref _inGameProcess, 0, 0) != 0)
+            {
+                bool gameAlive = false;
+                try
+                {
+                    foreach (var p in System.Diagnostics.Process.GetProcessesByName("gamemd"))
+                    {
+                        try { gameAlive = p != null && !p.HasExited; } catch { }
+                        finally { if (p != null) try { p.Dispose(); } catch { } }
+                        if (gameAlive) break;
+                    }
+                }
+                catch { gameAlive = true; }
+                if (gameAlive) return;
+                Interlocked.Exchange(ref _inGameProcess, 0);
+            }
             lock (SyncLock)
             {
                 foreach (LobbyEntry entry in LobbyEntries)
@@ -333,6 +360,20 @@ public static class HexBridge
                     null, null, null);
         }
 
+        // Flush final HXOPT1 before HostLaunchGame queues native START (type=2, priority=10).
+        var hostLaunchPre = new HarmonyMethod(typeof(HexBridge).GetMethod("OnHostLaunchGamePrefix", BindingFlags.Public | BindingFlags.Static));
+        var hostLaunchPatched = new HashSet<MethodInfo>();
+        foreach (Type t in new[] { mpType, cncType, lanType })
+        {
+            if (t == null) continue;
+            MethodInfo hl = t.GetMethod("HostLaunchGame", instFlags | BindingFlags.DeclaredOnly);
+            // MultiplayerGameLobby.HostLaunchGame is abstract in the real client; patching it throws.
+            if (hl == null || hl.IsAbstract || hl.GetMethodBody() == null || hl.GetParameters().Length != 0) continue;
+            if (!hostLaunchPatched.Add(hl)) continue;
+            try { harmony.Patch(hl, hostLaunchPre, null, null, null); }
+            catch (Exception ex) { Log("HostLaunchGame patch skipped on " + t.FullName + ": " + ex.Message); }
+        }
+
         _hooksInstalled = 1;
         _loggedMissingLobbyTypes = false;
         Log("Bridge installed on assembly " + clientAssembly.GetName().FullName + "; SwitchOn/Refresh/ChangeMap/WriteSpawnIni/MP sync hooks applied.");
@@ -419,6 +460,14 @@ public static class HexBridge
                 int extra, buy, rerolls;
                 bool test;
                 ReadUiParams(__instance, out extra, out buy, out rerolls, out test);
+                LobbyEntry entry = FindLobbyEntry(__instance);
+                if (entry != null && !entry.IsSkirmish && entry.HasHostParams && !IsLobbyHost(__instance))
+                {
+                    extra = entry.HostExtra;
+                    buy = entry.HostBuy;
+                    rerolls = entry.HostRerolls;
+                    test = entry.HostTestFlag != 0;
+                }
                 MethodInfo setStr = FindMethod(iniFile.GetType(), "SetStringValue", 3);
                 if (setStr == null) return;
                 setStr.Invoke(iniFile, new object[] { "Settings", IniHexExtraKey, extra.ToString(CultureInfo.InvariantCulture) });
@@ -531,6 +580,25 @@ public static class HexBridge
         }
     }
 
+    public static void OnHostLaunchGamePrefix(object __instance)
+    {
+        if (__instance == null || _applyingRemote) return;
+        try
+        {
+            lock (SyncLock)
+            {
+                if (!IsMpLobby(__instance) || !IsLobbyHost(__instance)) return;
+                if (FindLobbyEntry(__instance) == null) EnsureLobbyControls(__instance);
+                LobbyEntry entry = FindLobbyEntry(__instance);
+                if (entry != null) BroadcastCustomParams(entry, DateTime.UtcNow.Ticks);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("OnHostLaunchGamePrefix error: " + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
     // ---------- MP custom parameter sync ----------
 
     private static void ReadUiParams(object lobby, out int extra, out int buy, out int rerolls, out bool test)
@@ -576,7 +644,10 @@ public static class HexBridge
             if (m != null)
             {
                 ParameterInfo[] ps = m.GetParameters();
-                object qm = ps[1].ParameterType.IsEnum ? Enum.ToObject(ps[1].ParameterType, 3) : Convert.ChangeType(3, ps[1].ParameterType, CultureInfo.InvariantCulture);
+                // QueuedMessageType.INSTANT_MESSAGE = 13 calls Connection.SendMessage directly under lock.
+                // type=3 (GAME_SETTINGS_MESSAGE) replaces the first queued type-3 message (which can be GO),
+                // and priority-11 queue items can jump ahead of START (type=2, priority=10) on the ~2.5s send timer.
+                object qm = ps[1].ParameterType.IsEnum ? Enum.ToObject(ps[1].ParameterType, 13) : Convert.ChangeType(13, ps[1].ParameterType, CultureInfo.InvariantCulture);
                 m.Invoke(channel, new object[] { msg, qm, 11 });
                 return;
             }
@@ -600,6 +671,17 @@ public static class HexBridge
         buy = Clamp(buy, 0, 4);
         rerolls = Clamp(rerolls, 0, 10);
         bool test = testFlag != 0;
+        LobbyEntry entry = FindLobbyEntry(lobby);
+        if (entry == null)
+        {
+            entry = new LobbyEntry { Lobby = lobby, IsSkirmish = false };
+            LobbyEntries.Add(entry);
+        }
+        entry.HasHostParams = true;
+        entry.HostExtra = extra;
+        entry.HostBuy = buy;
+        entry.HostRerolls = rerolls;
+        entry.HostTestFlag = testFlag != 0 ? 1 : 0;
         ApplyUiParams(lobby, extra, buy, rerolls, test);
     }
 
@@ -778,13 +860,25 @@ public static class HexBridge
 
             int procHooked = 0;
             var startPre = new HarmonyMethod(typeof(HexBridge).GetMethod("OnStartGameProcessPrefix", BindingFlags.Public | BindingFlags.Static));
+            // GameProcessLogic.StartGameProcess is static in the real client.
+            var procFlags = (flags | BindingFlags.Static) | BindingFlags.DeclaredOnly;
             foreach (Type procType in procTypes)
             {
-                foreach (MethodInfo m in procType.GetMethods(flags | BindingFlags.DeclaredOnly))
+                foreach (MethodInfo m in procType.GetMethods(procFlags))
                 {
                     if (m.Name != "StartGameProcess" || m.GetParameters().Length != 0) continue;
                     if (PatchedLauncherMethods.Add(m)) { harmony.Patch(m, startPre, null, null, null); added++; }
                     procHooked++;
+                }
+                foreach (string evName in new[] { "GameProcessStarted", "GameProcessExited" })
+                {
+                    EventInfo ev = procType.GetEvent(evName, flags | BindingFlags.Static);
+                    if (ev == null || !SubscribedLauncherEvents.Add(ev)) continue;
+                    string methodName = evName == "GameProcessStarted" ? "OnGameProcessStarted" : "OnGameProcessExited";
+                    MethodInfo cb = typeof(HexBridge).GetMethod(methodName, BindingFlags.Public | BindingFlags.Static);
+                    if (cb == null) continue;
+                    try { ev.AddEventHandler(null, Delegate.CreateDelegate(ev.EventHandlerType, cb)); }
+                    catch (Exception ex) { Log("Subscribe " + evName + " failed: " + ex.Message); }
                 }
             }
             if (cfgTypes.Count > 0 && procHooked > 0)
@@ -799,8 +893,19 @@ public static class HexBridge
         }
     }
 
+    public static void OnGameProcessStarted()
+    {
+        Interlocked.Exchange(ref _inGameProcess, 1);
+    }
+
+    public static void OnGameProcessExited()
+    {
+        Interlocked.Exchange(ref _inGameProcess, 0);
+    }
+
     public static void OnStartGameProcessPrefix()
     {
+        Interlocked.Exchange(ref _inGameProcess, 1);
         try
         {
             lock (SyncLock)
@@ -971,6 +1076,8 @@ public static class HexBridge
             else
                 found.Drop = drop;
         }
+        if (entry.HasHostParams && !IsLobbyHost(lobby))
+            ApplyUiParams(lobby, entry.HostExtra, entry.HostBuy, entry.HostRerolls, entry.HostTestFlag != 0);
     }
 
     private static void SyncLobbyControlsState(object lobby)

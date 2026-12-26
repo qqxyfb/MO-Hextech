@@ -256,10 +256,8 @@ static void foehnFields(TechnoClass* u,int h,std::string_view id,FoehnUnit& m,he
     if(u->Transporter) m.spin=0;
     if(m.spin && m.spin<=now && now<m.spin+120 && a.has("HX_F_V1C_13")) stats.speedBP+=7500;
     if(u->WhatAmI()!=AbstractType::Building && a.has("HX_F_V1R_17")) {
-        bool inside=false;
-        if(u->Owner->FirestormActive)
-            for(auto* b:u->Owner->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="FABTRC" &&
-               b->GetMapCoords()==u->GetMapCoords()) {inside=true;break;}
+        const auto& gates=foehnHouses[h].openGates;
+        const bool inside=std::find(gates.begin(),gates.end(),u->GetMapCoords())!=gates.end();
         if(inside && !m.wall) m.shields.grant(hex::foehn::Gate,UnitHealth::read(u).maximum,35,now+300);
         m.wall=inside;
     }

@@ -59,46 +59,66 @@ static int secondWeapon(TechnoClass* host) {
     if(host->Passengers.NumPassengers!=2 || !isIFV(host->GetTechnoType()->ID) ||
        !alliedFor(host->Owner).has("HX_A_IFV_21")) return -1;
     auto* rider=host->Passengers.FirstPassenger;
-    if(!rider || rider->Transporter!=host || rider->WhatAmI()!=AbstractType::Infantry) return -1;
+    if(!rider || (rider->Transporter && rider->Transporter!=host) || rider->WhatAmI()!=AbstractType::Infantry) return -1;
     return hex::runtime::ifvPassengerWeaponSlot(rider->GetTechnoType()->IFVMode,host->GetTechnoType()->WeaponCount);
 }
-// The native SEAL gun is a detached railgun. A cloned missile cannot emit
-// SingleBulletSys, the muzzle animation or the weapon report.
-static TechnoClass* firingSeal=nullptr;
-static bool sealPassenger(TechnoClass* host) {
-    if(secondWeapon(host)!=4) return false;
+// Instant lasers and detached railguns need the native firing path. A cloned
+// projectile alone also cannot present two identical beams at different times.
+static TechnoClass* firingRider=nullptr;
+static bool nativeRider(TechnoClass* host) {
+    const int slot=secondWeapon(host);
+    if(slot<0) return false;
+    auto* mount=host->GetWeapon(slot);
+    auto* w=mount?mount->WeaponType:nullptr;
+    if(!w || !w->Warhead || w->Warhead->Temporal) return false;
     auto* rider=host->Passengers.FirstPassenger;
-    return std::string_view(rider->GetTechnoType()->ID)=="GHOST";
+    auto* first=rider->NextObject;
+    const int primary=first && first->WhatAmI()==AbstractType::Infantry
+        ?static_cast<TechnoClass*>(first)->GetTechnoType()->IFVMode:host->CurrentWeaponNumber;
+    return hex::runtime::independentIFVWeapon(slot,primary,
+        std::string_view(rider->GetTechnoType()->ID)=="GHOST",w->IsLaser,w->Damage>0);
 }
-static void fireSeal(TechnoClass* host,hex::Frame now) {
-    if(!usable(host) || !sealPassenger(host) || host->Deactivated || host->IsUnderEMP() ||
+static void fireRider(TechnoClass* host,hex::Frame now) {
+    if(!usable(host) || !nativeRider(host) || host->Deactivated || host->IsUnderEMP() ||
        host->Transporter || host->IsInAir() || frozen(host) || host->IsBeingWarpedOut()) return;
     auto* aim=host->Target;
-    if(!aim || (aim->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None || aim->IsInAir()) return;
+    if(!aim || (aim->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None) return;
     auto* victim=static_cast<TechnoClass*>(aim);
     if(!usable(victim) || !opponents(host->Owner,victim->Owner)) return;
+    const int slot=secondWeapon(host);
+    auto* w=host->GetWeapon(slot)->WeaponType;
+    if(!w->Projectile || !(aim->IsInAir()?w->Projectile->AA:w->Projectile->AG)) return;
     auto& m=gUnitMods[host->UniqueID];
-    if(m.sealReady>now) return;
-    auto* mount=host->GetWeapon(4);
-    auto* w=mount?mount->WeaponType:nullptr;
-    if(!w || !std::string_view(w->ID).starts_with("CRMP5") || !host->IsCloseEnough(aim,4)) return;
+    if(m.riderSlot!=slot) {
+        m.riderSlot=slot;
+        m.riderBurst=0;
+        m.riderReady=now+1;
+    }
+    if(m.riderReady>now) return;
+    const int primary=host->CurrentWeaponNumber;
+    host->CurrentWeaponNumber=slot;
+    if(!host->IsCloseEnough(aim,slot)) {host->CurrentWeaponNumber=primary;return;}
     const auto timer=host->RearmTimer;
     const int burst=host->CurrentBurstIndex,charge=host->ChargeTurretDelay,ammo=host->Ammo;
+    const auto last=host->LastFireBulletFrame;
     const auto power=host->FirepowerMultiplier;
-    host->CurrentBurstIndex=m.sealBurst;
+    host->CurrentBurstIndex=m.riderBurst;
     host->RearmTimer.Start(0);
+    host->LastFireBulletFrame=-1;
     host->FirepowerMultiplier=power*0.75;
-    firingSeal=host;
-    auto* shot=host->Fire(aim,4);
-    firingSeal=nullptr;
+    firingRider=host;
+    host->Fire(aim,slot);
+    firingRider=nullptr;
     host->FirepowerMultiplier=power;
-    if(shot) m.sealBurst=host->CurrentBurstIndex;
-    const int delay=std::max(1,host->RearmTimer.GetTimeLeft());
+    host->CurrentWeaponNumber=primary;
+    m.riderBurst=host->CurrentBurstIndex;
+    const int delay=host->RearmTimer.GetTimeLeft();
+    host->LastFireBulletFrame=last;
     host->RearmTimer=timer;
     host->CurrentBurstIndex=burst;
     host->ChargeTurretDelay=charge;
     host->Ammo=ammo;
-    m.sealReady=now+(shot?delay:15);
+    m.riderReady=now+(delay>0?delay:std::max(1,int(w->ROF)));
 }
 // Temporal is updated by its TARGET. The owner slot is consulted by Fire
 // (which would otherwise release the primary) and by pointer invalidation.

@@ -92,6 +92,9 @@ inline int legionRange(int effective,int mounted) {
 inline int ifvPassengerWeaponSlot(int mode,int weaponCount) {
     return mode>=0 && mode<weaponCount ? mode : -1;
 }
+inline bool independentIFVWeapon(int slot,int first,bool seal,bool laser,bool offensive) {
+    return slot>=0 && offensive && (seal || laser || slot==first);
+}
 inline bool alliedLicenseTank(std::string_view id) {
     return id=="PANTHER" || id=="AHVYBOT";
 }
@@ -210,11 +213,18 @@ inline bool alliedFlier(std::string_view id) {
     return id=="ORCA" || id=="STORM" || id=="BEAG" || id=="SHAD" || id=="THOR" ||
            id=="VENTREX" || id=="HORNET" || id=="FORTRESS" || id=="HBIRD";
 }
+inline bool airTrainingFlier(std::string_view id) {
+    return id=="COMA" || alliedFlier(id);
+}
 inline bool needsAirSlot(bool primaryAA,bool secondaryAA) {
     return !primaryAA && !secondaryAA;
 }
 inline int cometCount(int base,bool granted,std::string_view fragment) {
     return granted && base>0 && (fragment=="CometFragment" || fragment=="SuperCometFragment") ? base+2 : base;
+}
+inline int laserTargetDamage(int damage,bool vehicle,int vehicleBP) {
+    if(!vehicle || damage<=0) return damage;
+    return std::max(1,int(std::int64_t(damage)*vehicleBP/10000));
 }
 inline int legionDamage(int fired,int original,int paradox) {
     return fired>0 && original>0 && paradox>0 ?

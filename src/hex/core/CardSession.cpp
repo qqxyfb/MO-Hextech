@@ -127,7 +127,6 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
         return result;
     }
     if (effect!=Effect::FateAscension && effect!=Effect::AllIn) return result;
-    if (effect==Effect::FateAscension && p.flexUsed) return result;
     for (const auto& g:p.grants) {
         const auto& c=rules_->at(g.card);
         if (c.rarity==Rarity::Prismatic || (effect==Effect::FateAscension && c.rarity!=Rarity::Rare)) continue;
@@ -188,7 +187,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         if(p.used & TestUsed) return Result::Used;
         p.used|=TestUsed;
         for(unsigned i=0;i<30;++i) p.queue.push_back({nextToken_++,Source::Test,Rarity(i%3),c.house});
-        p.rerolls += 60; // 测试 +30 同时追加 60 次重抽机会（含初始 2 次共 62 次）
+        p.rerolls += 60; // 测试 +30 同时追加 60 次重选机会（与初始重选余额叠加）
         return Result::Ok;
     }
     if (c.op == Operation::Buy) {
@@ -256,9 +255,28 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         return Result::Ok;
     }
     if (!p.offer.version) return Result::Invalid;
+    if (c.op == Operation::Lock) {
+        if (c.argument >= p.offer.choices.size() || c.argument >= 4 ||
+            p.offer.locked.size() != p.offer.choices.size() ||
+            !c.targets.empty() || c.targetX != -1 || c.targetY != -1) return Result::Invalid;
+        p.offer.locked[c.argument] = !p.offer.locked[c.argument];
+        return Result::Ok;
+    }
     if (c.op == Operation::Reroll) {
         if (!p.rerolls) return Result::Used;
-        fill(p,true,&facts);
+        if (c.argument != 0 || p.offer.locked.size() != p.offer.choices.size() ||
+            p.offer.rarities.size() != p.offer.choices.size() ||
+            !c.targets.empty() || c.targetX != -1 || c.targetY != -1) return Result::Invalid;
+        bool anyUnlocked = false;
+        for (bool l : p.offer.locked) if (!l) anyUnlocked = true;
+        if (!anyUnlocked) return Result::Invalid; // 全部锁定时拒绝且不扣重抽
+        std::set<Id> extraExcluded;
+        for (size_t i = 0; i < p.offer.choices.size(); ++i) {
+            if (p.offer.locked[i]) continue;
+            if (!p.offer.choices[i].empty()) extraExcluded.insert(p.offer.choices[i]);
+            p.offer.choices[i].clear();
+        }
+        fill(p, false, &facts, extraExcluded);
         --p.rerolls;
         return Result::Ok;
     }

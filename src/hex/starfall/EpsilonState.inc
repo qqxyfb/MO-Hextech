@@ -16,7 +16,8 @@ struct EpsilonUnit {
     Tick exit=0,repair=0,nextHeal=0,nextArmor=0,rage=0,hunt=0,field=0,exposed=0;
     Tick nextBurst=0,nextGuard=0,guard=0,rocket=0,swift=0,barrage=0,slowReady=0;
     bool vortex=false,haze=false;
-    Tick garrison=0,shotBonus=0,grounded=0,airReload=0,cloakUntil=0,ambush=0,attackAt=0;
+    Tick garrison=0,shotBonus=0,grounded=0,airReload=0,cloakUntil=0,attackAt=0;
+    hex::epsilon::DomeAmbush ambush;
     Tick stormEnd=0;
     std::array<Tick,2> omegaReady{};
     int release=-1,recipient=-1;

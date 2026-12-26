@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <istream>
 #include <map>
@@ -155,8 +156,15 @@ public:
     }
     const Card& at(const Id& id) const { return cards_.at(id); }
     std::uint32_t fingerprint() const { return fingerprint_; }
+    // Per-slot rarity weights for a token's base tier; Rare/Prismatic slot 0 is fixed base tier.
+    std::array<unsigned,3> slotRarityWeights(Rarity tier, unsigned slot) const {
+        if (tier == Rarity::Rare && slot == 0) return {0u,100u,0u};
+        if (tier == Rarity::Prismatic && slot == 0) return {0u,0u,100u};
+        return tier == Rarity::Common ? rarityWeights_[0] : tier == Rarity::Rare ? rarityWeights_[1] : rarityWeights_[2];
+    }
 private:
     std::map<Id, Card> cards_;
+    std::array<std::array<unsigned,3>,3> rarityWeights_{{{75,20,5},{20,70,10},{5,25,70}}};
     std::uint32_t fingerprint_ = 0;
 };
 } // namespace hex

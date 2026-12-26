@@ -102,9 +102,10 @@ Catalog Catalog::parse(std::istream& ini) {
         if (line.empty()) continue;
         if (line.front() == '[' && line.back() == ']') {
             id = line.substr(1,line.size()-2);
-            if (id.rfind("HX_",0) != 0 || id.size() > 64 ||
-                id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != id.npos ||
-                !sections.emplace(id, Fields{}).second)
+            const bool globalDraft = (id == "HX.DRAFT");
+            if ((!globalDraft && (id.rfind("HX_",0) != 0 ||
+                 id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != id.npos)) ||
+                id.size() > 64 || !sections.emplace(id, Fields{}).second)
                 throw std::invalid_argument("Invalid or duplicate section " + id);
             continue;
         }
@@ -123,6 +124,28 @@ Catalog Catalog::parse(std::istream& ini) {
     std::set<Effect> used;
     for (auto& entry : sections) {
         auto& f = entry.second;
+        if (entry.first == "HX.DRAFT") {
+            static const std::array<const char*,3> keys{"CommonWeights","RareWeights","PrismaticWeights"};
+            for (const auto& kv : f) {
+                bool knownKey = false;
+                for (const char* k : keys) if (kv.first == k) knownKey = true;
+                if (!knownKey) throw std::invalid_argument("Unknown field " + kv.first + " in HX.DRAFT");
+            }
+            for (size_t i = 0; i < 3; ++i) {
+                if (!f.count(keys[i])) continue;
+                const auto parts = refs(f.at(keys[i]));
+                if (parts.size() != 3) throw std::invalid_argument("HX.DRAFT weight must have 3 values");
+                unsigned sum = 0;
+                for (size_t j = 0; j < 3; ++j) {
+                    const int v = number(keys[i], parts[j]);
+                    if (v < 0 || v > 100) throw std::invalid_argument("HX.DRAFT weight out of range");
+                    out.rarityWeights_[i][j] = unsigned(v);
+                    sum += unsigned(v);
+                }
+                if (!sum) throw std::invalid_argument("HX.DRAFT weight sum must be positive");
+            }
+            continue;
+        }
         Card c;
         c.id = entry.first;
         hash(c.id);
@@ -372,6 +395,8 @@ Catalog Catalog::parse(std::istream& ini) {
         checked.insert(key);
     };
     for (const auto& pair : out.all()) visit(pair.first);
+    for (const auto& tierWeights : out.rarityWeights_)
+        for (unsigned w : tierWeights) hash(std::to_string(w));
     return out;
 }
 } // namespace hex

@@ -15,14 +15,24 @@ bool tactic(const Id& code) {
 }
 void writeOffer(std::ostringstream& s, const Offer& o) {
     s << o.version << ' ' << o.choices.size();
-    for (const auto& id : o.choices) s << ' ' << id;
+    for (size_t i = 0; i < o.choices.size(); ++i)
+        s << ' ' << unsigned(o.rarities.at(i)) << ' ' << (o.locked.at(i) ? 1 : 0) << ' ' << o.choices[i];
     s << '\n';
 }
 bool readOffer(std::istream& s, Offer& o) {
     unsigned n;
     if (!(s >> o.version >> n) || n > 4) return false;
-    o.choices.resize(n);
-    for (auto& id : o.choices) if (!(s >> id)) return false;
+    o.choices.clear();
+    o.rarities.clear();
+    o.locked.clear();
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned r = 0, l = 0;
+        Id id;
+        if (!(s >> r >> l >> id) || r > 2 || l > 1) return false;
+        o.rarities.push_back(Rarity(r));
+        o.locked.push_back(l != 0);
+        o.choices.push_back(id);
+    }
     return true;
 }
 } // namespace
@@ -31,13 +41,13 @@ std::string CardSession::save() const {
     if (players_.empty()) return {};
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << "HX3 " << rules_->fingerprint() << ' ' << players_.size() << ' '
+    s << "HX4 " << rules_->fingerprint() << ' ' << players_.size() << ' '
       << match_.noBases << ' ' << match_.infantryOnly << ' '
       << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
       << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
-          << p.flexUsed << ' ' << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
+          << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
           << p.extraTimeIssued << ' ' << p.buyCompletedRounds << ' ' << p.buyRoundProgress << ' ' << p.buyTotalIssued << ' '
           << (p.previousTactic.empty() ? "-" : p.previousTactic) << ' '
           << p.chosenUsed << ' ' << p.cardCopyUsed << ' '
@@ -91,7 +101,7 @@ bool CardSession::restore(const std::string& bytes) {
     if (!(s >> version >> hash >> houses >> noBases >> infantryOnly
             >> extraCards >> buyRounds >> initRerolls >> testFlag >> tmp.frame_
             >> tmp.nextToken_ >> tmp.nextGrant_ >> tmp.rng_) ||
-        version != "HX3" || hash != rules_->fingerprint() || houses != players_.size() ||
+        version != "HX4" || hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
         extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;
     tmp.match_.extraTimeCards = extraCards;
@@ -99,7 +109,7 @@ bool CardSession::restore(const std::string& bytes) {
     tmp.match_.initialRerolls = initRerolls;
     tmp.match_.testMode = testFlag != 0;
     for (auto& p : tmp.players_) {
-        if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.flexUsed >> p.sent
+        if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.sent
               >> p.received >> p.rerolls >> p.extraTimeIssued >> p.buyCompletedRounds
               >> p.buyRoundProgress >> p.buyTotalIssued >> p.previousTactic
               >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
@@ -216,19 +226,20 @@ bool CardSession::validState() const {
         if (!std::is_sorted(p.debtExpiry.begin(),p.debtExpiry.end())) return false;
         for (auto end : p.debtExpiry) if (end <= frame_ || end > frame_+900) return false;
         auto checkOffer = [&](const Offer& o, bool allowEmpty) {
-            if (!o.version) return o.choices.empty();
-            if (o.choices.empty()) return false;
+            if (!o.version) return o.choices.empty() && o.rarities.empty() && o.locked.empty();
+            if (o.choices.empty() || o.rarities.size() != o.choices.size() || o.locked.size() != o.choices.size()) return false;
             if (allowEmpty && p.queue.empty()) return false;
             if (p.queue.empty()) return false;
-            const auto rarity = p.queue.front().rarity;
             std::set<Id> seen;
-            for (const auto& id : o.choices) {
-                if (!seen.insert(id).second) return false;
+            for (size_t i = 0; i < o.choices.size(); ++i) {
+                const auto& id = o.choices[i];
+                const unsigned rarity = unsigned(o.rarities[i]);
+                if (rarity > 2 || !seen.insert(id).second) return false;
                 if (rules_->all().count(id)) {
                     const auto& c = rules_->at(id);
-                    if (c.rarity != rarity || c.deferred) return false;
+                    if (c.rarity != o.rarities[i] || c.deferred) return false;
                 } else if (id.size()!=5 || !tactic(id.substr(0,3)) || id[3]!='-' ||
-                           id[4]!="CRP"[unsigned(rarity)]) {
+                           id[4]!="CRP"[rarity]) {
                     return false;
                 }
             }

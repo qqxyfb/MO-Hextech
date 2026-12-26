@@ -73,10 +73,16 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
         const int duration=(360+45*int(a.has("HX_CN_YUN_01")))/(quake?2:1);
         if(quake) {
             auto* wave=WeaponTypeClass::Find(u->Veterancy.IsElite()?"EarthBreakerE":"EarthBreaker");
-            if(wave && wave->Warhead) {
-                cardFlash(center,"YUNRING",30);
-                sovietZone(h,center,SovietZone::Wave,int(wave->Warhead->CellSpread),3,
-                    wave->Damage*(a.has("HX_CN_YUN_02")?115:100)/100,wave->Warhead->ID,u->UniqueID);
+            if(wave && wave->Warhead && wave->Projectile) {
+                const int damage=wave->Damage*(a.has("HX_CN_YUN_02")?115:100)/100;
+                if(auto* bullet=wave->Projectile->CreateBullet(cell,u,damage,wave->Warhead,wave->Speed,wave->Bright)) {
+                    bullet->SetWeaponType(wave);
+                    bullet->SetLocation(pos);
+                    for(auto snd:wave->Report)
+                        if(snd>=0 && snd<VocClass::Array.Count) {VocClass::PlayAt(snd,pos);break;}
+                    bullet->Detonate(pos);
+                    bullet->UnInit();
+                }
             }
         }
         if(quake || a.has("HX_CN_YUN_01") || a.has("HX_CN_YUN_02") || a.has("HX_CN_YUN_04")) {

@@ -98,7 +98,7 @@ void processPhaseErasureJobs(hex::Frame now);
 bool installPainterGenericWarheadHook();
 namespace {
 
-enum class State { Idle, Active, Disabled };
+enum class State { Idle, Active, Handshaking, Disabled };
 
 struct FrameStats {
     bool started = false;
@@ -115,7 +115,9 @@ State gState = State::Idle;
 bool gPaused = false;
 bool gOnline=false;
 hex::net::Sync gSync;
-int gHelloStart=-1, gSentAt=-1;
+int gHelloStart=-1, gSentAt=-1, gLastHelloSent=-1;
+bool gNetMismatchLogged=false;
+std::vector<std::pair<int,hex::net::Packet>> gEarlyHellos;
 std::array<std::vector<hex::Kill>,8> gPeerKills;
 bool gPending = false;
 bool gPendingLoad = false;
@@ -246,6 +248,8 @@ struct FoehnHouse {
     bool reverseGranted=false,beaconGranted=false,freeSpin=false,spinSpent=false,spinGiven=false,route=false;
     int spinLeft=0,licenses=0;
     std::set<hex::Key> endpoints;
+    std::vector<CellStruct> openGates;
+    std::set<hex::Key> routeAnims;
     CellStruct start{},finish{};
     bool deployed=false;
 };
@@ -275,8 +279,8 @@ struct UnitMods {
     int glacialTier=0;
     WeaponStruct prism{};
     hex::Frame markedUntil=0, domeUntil=0, invertedUntil=0, weakenedUntil=0, nextWarp=0;
-    hex::Frame sealReady=0;
-    int sealBurst=0;
+    hex::Frame riderReady=0;
+    int riderSlot=-1,riderBurst=0;
     bool inRadar=false;
     int berserkLeft=0, invertPercent=0;
     hex::Frame frozenUntil=0;
@@ -343,6 +347,7 @@ std::string gPanelStatus;
 hex::runtime::RadarWatch gRadar;
 std::array<std::vector<hex::ui::Picked>,8> gTactics;
 std::array<std::vector<hex::ui::Picked>,8> gPicked;
+std::array<bool,8> gHiddenPicks{};
 bool gInFrame = false;
 bool gCaptured = false;
 bool gDefenseTest = false;
@@ -390,6 +395,10 @@ static void logError(const std::string& message) {
     std::ofstream out("HEXCore.log", std::ios::app);
     out << "HEXCore: ERROR " << message << "\n";
 }
+static void logNet(const std::string& message) {
+    std::ofstream out("HEXCore.log", std::ios::app);
+    out << "HEXCore: NET " << message << "\n";
+}
 
 std::string safeText(const char* text) {
     if (!text || reinterpret_cast<std::uintptr_t>(text) < 0x10000) return "?";
@@ -419,6 +428,7 @@ const char* opName(hex::Operation op) {
     case hex::Operation::Pick: return "Pick";
     case hex::Operation::Buy: return "Buy";
     case hex::Operation::Test: return "Test";
+    case hex::Operation::Lock: return "Lock";
     case hex::Operation::Gift: return "Gift";
     case hex::Operation::Return: return "Return";
     case hex::Operation::Activate: return "Activate";
@@ -554,7 +564,8 @@ void logFrameSummary(const char* tag) {
 
 #include "CampaignEconomy.inc"
 void closeSession() {
-    gOnline=false; gSync={}; gHelloStart=gSentAt=-1; gPeerKills={};
+    gOnline=false; gSync={}; gHelloStart=gSentAt=gLastHelloSent=-1; gPeerKills={};
+    gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
     gameCards.needOptions.fill(true);
     gSuperDrain.fill(10000);
@@ -596,6 +607,7 @@ void closeSession() {
     gDefenseTest = false;
     gTactics = {};
     gPicked = {};
+    gHiddenPicks = {};
     gCaptured = false;
     gQueryState.fill(0);
     gPriceLogCount = 0;
@@ -640,6 +652,7 @@ void loadTestCommands() {
             const std::string op = lower(tokens[3]);
             if (op == "open") tc.intent.op = hex::Operation::Open;
             else if (op == "reroll") tc.intent.op = hex::Operation::Reroll;
+            else if (op == "lock") tc.intent.op = hex::Operation::Lock;
             else if (op == "pick") tc.intent.op = hex::Operation::Pick;
             else if (op == "buy") tc.intent.op = hex::Operation::Buy;
             else if (op == "gift") tc.intent.op = hex::Operation::Gift;
@@ -967,6 +980,29 @@ static hex::Stats orderStats(int seat,TechnoTypeClass* type) {
     const int line=lineOf(type);
     return gDriver->current().query(hex::House(seat),categoryOf(type),type->ID,line>=0 ? &gRuns[seat][line] : nullptr,productTags(seat,type));
 }
+// Same read-only TimeToBuild probe as MOEE ToolTip.cpp, with the actual
+// order owner on every peer. No engine objects created or shared types edited.
+static int heroBaseFrames(int seat,TechnoTypeClass* type) {
+    if(!type || type->WhatAmI()!=AbstractType::InfantryType || seat<0 || seat>=int(gHouses.size())) return 0;
+    const std::string_view id=type->ID;
+    const auto& cards=alliedSeats[seat];
+    if(id=="RHAD") {
+        if(cards.has("HX_F_V1P_12")) return unlockCardValue("HX_F_V1P_12",1,1050);
+        if(cards.has("HX_ES_RASH_01")) return unlockCardValue("HX_ES_RASH_01",1,1050);
+        return 0;
+    }
+    const char* ref=hex::runtime::heroTimeReference(id);
+    if(!ref || !gDriver->current().unlocks(hex::House(seat),type->ID)) return 0;
+    auto* model=InfantryTypeClass::Find(ref);
+    if(!model) return 0;
+    alignas(InfantryClass) unsigned char storage[sizeof(InfantryClass)]{};
+    auto* probe=reinterpret_cast<InfantryClass*>(storage);
+    const auto vtable=InfantryClass::AbsVTable;
+    std::memcpy(storage,&vtable,sizeof(vtable));
+    probe->Owner=gHouses[seat];
+    probe->Type=model;
+    return std::max(54,probe->TimeToBuild());
+}
 static int timeFactor(int seat,TechnoTypeClass* type,int,int) {
     if(unlockFixedFrames(type)>0) return 10000;
     if(lineOf(type)>=0) return orderStats(seat,type).buildTimeBP;
@@ -993,9 +1029,22 @@ static void applyBuildTime() {
         auto* object=factory->Object;
         auto* type=object->GetTechnoType();
         if(!type || object->Owner!=factory->Owner) continue;
-        if(const int fixed=unlockFixedFrames(type);fixed>0) {
-            // Keep native 54 progress/payment steps; replace only the current step
-            // timer once, without prepay jumps or global buildTimeBP factors.
+        const auto order = orderStats(seat,type);
+        if(type->WhatAmI()==AbstractType::InfantryType) {
+            if(std::string_view(type->ID)=="E2" && alliedSeats[seat].has("HX_S_INF_03"))
+                object->Veterancy.SetElite();
+            if(hex::runtime::trainVeteran(order.veteranInfantry,type->Trainable,
+                object->Veterancy.IsRookie(),stage.Value)) {
+                object->Veterancy.SetVeteran();
+                if(traceEnabled) log("veteran house="+std::to_string(seat)+" type="+std::string(type->ID)+" id="+std::to_string(object->UniqueID));
+            }
+        }
+        int bp=lineOf(type)>=0 ? order.buildTimeBP : timeFactor(seat,type,0,0);
+        const int heroBase=heroBaseFrames(seat,type);
+        const int heroFrames=heroBase>0?std::max(1,int((std::int64_t(heroBase)*bp+5000)/10000)):0;
+        const int fixed=heroFrames?heroFrames:unlockFixedFrames(type);
+        if(fixed>=108) {
+            // Distribute the frame budget once across the 54 native payments.
             if(stage.Value>=0 && stage.Value<54 && stage.Timer.IsTicking()) {
                 auto it=fixedStepKeys.find(factory->UniqueID);
                 if(it==fixedStepKeys.end() || it->second.first!=object->UniqueID || it->second.second!=stage.Value) {
@@ -1005,23 +1054,13 @@ static void applyBuildTime() {
             }
             continue;
         }
-        const auto order = orderStats(seat,type);
-        int bp=lineOf(type)>=0 ? order.buildTimeBP : timeFactor(seat,type,0,0);
+        if(heroFrames && stage.Rate>0)
+            bp=std::max(1,int(std::int64_t(heroFrames)*10000/(stage.Rate*54)));
         if(std::string_view(type->ID)=="DIVER" && alliedSeats[seat].has("HX_FH_V1C_06")) {
             auto& f=foehnHouses[seat];
             if(f.diverDue && !f.diverReserved && stage.Value==0 && factory->OriginalBalance>0)
                 f.diverReserved=object->UniqueID;
             if(f.diverReserved==object->UniqueID) bp=std::max(1,bp/2);
-        }
-        if(type->WhatAmI()==AbstractType::InfantryType) {
-            if(std::string_view(type->ID)=="E2" && alliedSeats[seat].has("HX_S_INF_03"))
-                object->Veterancy.SetElite();
-            // Only the current production object. Leave deployed squads and higher ranks alone.
-            if(hex::runtime::trainVeteran(order.veteranInfantry,type->Trainable,
-                object->Veterancy.IsRookie(),stage.Value)) {
-                object->Veterancy.SetVeteran();
-                if(traceEnabled) log("veteran house="+std::to_string(seat)+" type="+std::string(type->ID)+" id="+std::to_string(object->UniqueID));
-            }
         }
         if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01") && stage.Rate>0)
             bp=std::max(1,int(std::int64_t(ep("HX_EH_HADES_01").v2)*10000/(stage.Rate*54)));
@@ -1161,15 +1200,12 @@ static void restorePainterWarheadSwaps() {
 struct PhaseJob {
     hex::Key ownerId=0;         // shooter TechnoClass UniqueID (may die before safe point)
     int seat=-1;                // shooter house seat for card ownership & fallback source house
-    int rawDamage=0;            // pre-adjustDamage input damage for native replay (hooks scale it once)
+    int finalDamage=0;          // post-armor and post-modifier damage for a single replay
     WarheadTypeClass* warhead=nullptr;
 };
 static std::map<hex::Key,PhaseJob> phaseJobs;                 // victim ID -> pending held-lethal job
-static std::map<hex::Key,hex::Frame> phaseTrackedBeams;       // beam UniqueID -> creation frame
-static std::map<hex::Key,hex::Key> phaseTrackedVictims;       // beam UniqueID -> victim UniqueID
-static std::map<hex::Key,hex::Key> phaseTrackedOwners;        // beam UniqueID -> shooter TechnoClass UniqueID
-static std::set<hex::Key> phaseRetireIds;                     // beam UniqueIDs queued for safe-point retire
-static bool phaseReplayDamage=false;                          // re-entrancy guard for held-lethal replay
+// Only one synthetic beam can be running inside the synchronous native update.
+static TemporalClass* activePhaseBeam=nullptr;
 void applyStatsToEngine() {
     if (!gDriver) return;
     const auto& session = gDriver->current();
@@ -1228,7 +1264,7 @@ void applyStatsToEngine() {
     alliedOrders();
     observeFactories();
     applyStatusFields(session.frame(),hasAuras);
-    std::vector<hex::Key> produced,sealHosts;
+    std::vector<hex::Key> produced,riderHosts;
     std::map<hex::Key, bool> seen;
     // O(1) HouseClass* -> seat lookup, rebuilt each frame (array count is tiny).
     std::unordered_map<const HouseClass*, int> seatByHouse;
@@ -1509,10 +1545,12 @@ void applyStatsToEngine() {
                 foot->SpeedMultiplier=0;
             }
             if(mods.foehn.maintenance) foot->SpeedMultiplier=0;
+            if(mods.foehn.seat==mapped)
+                foot->SpeedMultiplier=hex::foehn::corridorSpeed(foot->SpeedMultiplier,mods.foehn.inCorridor);
             mods.speedLast = foot->SpeedMultiplier;
         }
-        if(unit->Passengers.NumPassengers==2 && isIFV(type->ID) && sealPassenger(unit))
-            sealHosts.push_back(unit->UniqueID);
+        if(unit->Passengers.NumPassengers==2 && isIFV(type->ID) && nativeRider(unit))
+            riderHosts.push_back(unit->UniqueID);
         seen[unit->UniqueID] = true;
     }
     for(auto id:produced) if(auto* unit=findLive(id)) {
@@ -1528,7 +1566,7 @@ void applyStatsToEngine() {
             }
         }
     }
-    for(auto id:sealHosts) if(auto* host=findLive(id)) fireSeal(host,session.frame());
+    for(auto id:riderHosts) if(auto* host=findLive(id)) fireRider(host,session.frame());
     for(auto it=gOrders.begin();it!=gOrders.end();) {
         if(!seen.count(it->first) && (!it->second.queued || session.frame()-it->second.observed>90))
             it=gOrders.erase(it);
@@ -1711,11 +1749,11 @@ struct EngineWorldPort final : hex::WorldPort {
                 const auto& before=gDriver->current().view(intent.house);
                 if(intent.argument<before.offer.choices.size() && !before.queue.empty()) {
                     const auto& id=before.offer.choices[intent.argument];
-                    if(intent.house==gLocal) playPick(int(gCatalog->all().count(id) ? gCatalog->at(id).rarity : before.queue.front().rarity));
+                    if(intent.house==gLocal) playPick(int(gCatalog->all().count(id) ? gCatalog->at(id).rarity : hex::tacticRarity(id)));
                     else log(std::string(gHouses[intent.house]->IsHumanPlayer?"peer":"AI")+" pick house="+std::to_string(intent.house)+" id="+id+
                         " source="+std::to_string(int(before.queue.front().source))+" frame="+std::to_string(frame));
                     if(!gCatalog->all().count(id))
-                        gTactics[intent.house].push_back({hex::ui::tacticFace(id,before.queue.front().rarity),frame});
+                        gTactics[intent.house].push_back({hex::ui::tacticFace(id,hex::tacticRarity(id)),frame});
                 }
             }
             if (intent.house == gLocal) {
@@ -1910,6 +1948,13 @@ void activateScenario() {
     prepareCenturion();
     prepareFoehnWeapons();
     prepareReverseSync();
+    {
+        static double ironExpBaseDamage=-1;
+        if(auto* ironExp=AnimTypeClass::Find("IRONEXP")) {
+            if(ironExpBaseDamage<0) ironExpBaseDamage=ironExp->Damage;
+            ironExp->Damage=ironExpBaseDamage/2;
+        }
+    }
     char trace[2]{};
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
     // Diagnostics are opt-in: default off so the 15 FPS simulation thread never
@@ -1972,8 +2017,7 @@ void activateScenario() {
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
     eagleReloads.clear(); arrivals.clear(); freezeLight={}; passengerShotUntil.clear();
-    erasedUnits.clear(); phaseJobs.clear(); phaseTrackedBeams.clear(); phaseTrackedVictims.clear(); phaseTrackedOwners.clear();
-    phaseRetireIds.clear(); phaseReplayDamage=false;
+    erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr;
     secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
     resetEpsilonExtraState();
@@ -1999,7 +2043,24 @@ void activateScenario() {
     }
 
     installSeats();
-    gState = State::Active;
+    if(gOnline) {
+        // Stay out of State::Active until the synchronized greeting exchange completes,
+        // so all gState==State::Active gameplay hooks stay inert and identical on every peer.
+        gState = State::Handshaking;
+        gHelloStart=Unsorted::CurrentFrame; gLastHelloSent=-1; gNetMismatchLogged=false;
+        gSync.received=0; gSync.mismatch=false; gSync.inbox.clear();
+        auto early=std::move(gEarlyHellos); gEarlyHellos.clear();
+        for(const auto& item:early) {
+            for(hex::House h=0;h<gHouses.size();++h) {
+                if(gHouses[h]->ArrayIndex!=item.first) continue;
+                gSync.accept(h,item.second,gDriver->current().view(h),gCatalog.get());
+                break;
+            }
+        }
+    } else {
+        gEarlyHellos.clear();
+        gState = State::Active;
+    }
     std::ostringstream s;
     s << "match active kind=" << (load ? "load" : "new") << (gOnline?" mode=network seed=":" mode=Skirmish seed=") << seed
       << " houses=" << match.houses << " config_cards=" << gCatalog->all().size()
@@ -2012,12 +2073,23 @@ void activateScenario() {
     log(s.str());
     log("match params extraCards=" + std::to_string(match.extraTimeCards) + " buyRounds=" + std::to_string(match.buyRounds) +
         " rerolls=" + std::to_string(match.initialRerolls) + " testMode=" + std::to_string(match.testMode ? 1 : 0));
+    if(gOnline) {
+        std::string seats;
+        for(const auto& row:mapping) { if(!seats.empty()) seats+='|'; seats+=row; }
+        logNet("handshake begin protocol="+std::to_string(hex::net::protocol)+
+            " expected="+std::to_string(gSync.expected)+" humans="+std::to_string(gSync.humans)+
+            " houses="+std::to_string(match.houses)+" aiMask="+std::to_string(match.aiMask)+
+            " seed="+std::to_string(match.seed)+" params="+std::to_string(match.extraTimeCards)+","+
+            std::to_string(match.buyRounds)+","+std::to_string(match.initialRerolls)+","+(match.testMode?"1":"0")+
+            " catalog="+std::to_string(gCatalog->fingerprint())+" cards="+std::to_string(gCatalog->all().size())+
+            " map=["+seats+"] frame="+std::to_string(gHelloStart));
+    }
 }
 
 } // namespace
 
 void onStartScenarioRequest(const char* fileName, bool briefing, int campaignIndex) {
-    if (gState == State::Active) teardown("scenario restart");
+    if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
     gPending = true;
     gPendingLoad = false;
     log("request startScenario file=" + safeText(fileName) +
@@ -2025,7 +2097,7 @@ void onStartScenarioRequest(const char* fileName, bool briefing, int campaignInd
 }
 
 void onLoadGameRequest(const char* fileName) {
-    if (gState == State::Active) teardown("scenario restart");
+    if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
     gPending = true;
     gPendingLoad = true;
     log("request loadGame file=" + safeText(fileName));
@@ -2184,17 +2256,35 @@ bool receiveDraft(void* ptr) {
         return false;
     }
     if(!event || event->Type!=EventType::Place || !hex::net::owns(unsigned(event->Place.RTTIType))) return false;
-    if(!gOnline || gState!=State::Active || !gDriver) return true;
+    if(!gOnline) return true;
     const auto& p=event->Place;
     const hex::net::Packet packet{unsigned(p.RTTIType),unsigned(p.HeapID),unsigned(p.IsNaval),
         unsigned(std::uint16_t(p.Location.X)) | (unsigned(std::uint16_t(p.Location.Y))<<16)};
+    if((gState!=State::Handshaking && gState!=State::Active) || !gDriver) {
+        // Never permanently drop a greeting arriving before local activation; replay in DoList order later.
+        if(packet.code==hex::net::hello) {
+            bool replaced=false;
+            for(auto& item:gEarlyHellos) if(item.first==event->HouseIndex){item.second=packet;replaced=true;break;}
+            if(!replaced && gEarlyHellos.size()<64) gEarlyHellos.emplace_back(int(event->HouseIndex),packet);
+        }
+        return true;
+    }
+    int acceptedHouse=-1;
     for(hex::House h=0;h<gHouses.size();++h) {
         if(gHouses[h]->ArrayIndex!=event->HouseIndex) continue;
+        acceptedHouse=int(h);
         const bool accepted=gSync.accept(h,packet,gDriver->current().view(h),gCatalog.get());
         if(traceEnabled) log("net receive seat="+std::to_string(h)+" code="+std::to_string(packet.code)+
             " seq="+std::to_string(packet.sequence)+" token="+std::to_string(packet.token)+
             " version="+std::to_string(packet.version)+" accepted="+std::to_string(accepted));
         break;
+    }
+    if(packet.code==hex::net::hello && gSync.mismatch && !gNetMismatchLogged) {
+        gNetMismatchLogged=true;
+        logError("net signature mismatch seat="+std::to_string(acceptedHouse)+
+            " remoteProtocol="+std::to_string(packet.sequence)+" localProtocol="+std::to_string(hex::net::protocol)+
+            " remoteExpected="+std::to_string(packet.token)+" localExpected="+std::to_string(gSync.expected)+
+            " remoteHumans="+std::to_string(packet.version)+" localHumans="+std::to_string(gSync.humans));
     }
     return true;
 }
@@ -2206,16 +2296,26 @@ void onFrame() {
         gPending = false;
         activateScenario();
     }
+    if (gState == State::Handshaking) {
+        const int netFrame = Unsorted::CurrentFrame;
+        if (gSync.mismatch) { disable("network-signature"); return; }
+        if (gSync.ready()) {
+            // ready() only becomes true during DoList on the same synchronized frame on every peer.
+            gState = State::Active;
+            logNet("net ready frame="+std::to_string(netFrame)+" signature="+std::to_string(gSync.expected));
+        } else {
+            if (gHelloStart<0) gHelloStart=netFrame;
+            if (gLastHelloSent<0 || netFrame-gLastHelloSent>=hex::net::helloIntervalFrames) {
+                if (sendDraft(gSync.greeting())) gLastHelloSent=netFrame;
+            }
+            if (netFrame-gHelloStart>=hex::net::handshakeTimeoutFrames) { disable("network-timeout"); return; }
+            return;
+        }
+    }
     if (gState != State::Active) return;
     if (gPaused && !gOnline) return;
     const int current = Unsorted::CurrentFrame;
-    if(gOnline && !gSync.ready()) {
-        if(gSync.mismatch) { disable("network-signature"); return; }
-        if(gHelloStart<0) gHelloStart=current;
-        if(current-gHelloStart>=450) { disable("network-timeout"); return; }
-        if(gSentAt<0 && sendDraft(gSync.greeting())) gSentAt=current;
-        return;
-    }
+    if(gOnline && !gSync.ready()) return;
     if (!gFrames.started) {
         if(gOnline) {
             gSentAt=-1;
@@ -2332,11 +2432,16 @@ void onFrame() {
                     gameCards.sampled[h]=true;
                 }
                 applyRadar(driverFrame);
-                for(const auto& command:commands) {
-                    const auto seat=command.house;
-                    if(seat<gHouses.size() && command.op==hex::Operation::Pick &&
-                       !(int(seat)!=int(gLocal) && alliedSeats[seat].has("HX_U_INT_02")))
-                        gPicked[seat]=hex::ui::picked(gDriver->current().view(seat),*gCatalog,gTactics[seat]);
+                // Universal grants never enter the faction combat cache. Recheck
+                // visibility even for passive grants, exchanges and card removal.
+                for(hex::House seat=0;seat<gHouses.size();++seat) {
+                    const auto& state=gDriver->current().view(seat);
+                    const bool hidden=hex::ui::hidePicks(gLocal,seat,state);
+                    if(hidden) gPicked[seat].clear();
+                    else if(gHiddenPicks[seat] || std::any_of(commands.begin(),commands.end(),[&](const auto& c){
+                        return c.house==seat && c.op==hex::Operation::Pick;
+                    })) gPicked[seat]=hex::ui::picked(state,*gCatalog,gTactics[seat]);
+                    gHiddenPicks[seat]=hidden;
                 }
                 traceProduction(static_cast<int>(driverFrame));
                 applyBuildTime();
@@ -2403,7 +2508,7 @@ void onFrame() {
 }
 
 void onMainLoop() {
-    if (gState == State::Active && !Unsorted::ScenarioStarted && (gFrames.ticks > 0 || gHelloStart>=0)) {
+    if ((gState == State::Active || gState == State::Handshaking) && !Unsorted::ScenarioStarted && (gFrames.ticks > 0 || gHelloStart>=0)) {
         teardown("scenario exit");
     }
 }
@@ -2420,7 +2525,9 @@ bool hideHealth(const void* ptr) {
     if(!viewer || unit->Owner==viewer || unit->Owner->IsAlliedWith(viewer) || viewer->IsAlliedWith(unit->Owner))
         return false;
     const int seat=seatOf(unit->Owner);
-    return seat>=0 && seat<8 && alliedSeats[seat].has("HX_U_INT_10");
+    if(seat<0 || seat>=int(gHouses.size())) return false;
+    const auto& grants=gDriver->current().view(hex::House(seat)).grants;
+    return std::any_of(grants.begin(),grants.end(),[](const auto& grant){return grant.card=="HX_U_INT_10";});
 }
 
 #include "hex/starfall/DisplayApi.inc"
@@ -2455,18 +2562,18 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
         // cardLicense already checks card, native owner bypass, module and factory.
         return cardLicense(seat,t)?1:-1;
     }
-    if((hex::epsilon::license(model) || model=="CYBO" || model=="REZNOV" || model=="KRUKOV" || model=="NANRCT" || model=="GOTTER") &&
+    if((hex::epsilon::license(model) || hex::foehn::foundersHero(model) || model=="CYBO" || model=="REZNOV" || model=="KRUKOV" || model=="NANRCT" || model=="GOTTER") &&
        cardLicense(seat,t)) {
         auto* house=gHouses[seat];
         int owned=0,queued=0;
         const int limit=buildLimit(house,t,t->BuildLimit);
         if(limit>0 && limit<INT_MAX) {
-            // Transported or absorbed Yuri still occupies his slot. A factory's
-            // unplaced object has neither flag and is counted by CountTotal below.
-            const bool yuri=model=="YURIX";
+            // Loaded heroes still occupy a slot. Unplaced factory objects are
+            // counted only in CountTotal below.
+            const bool hero=hex::runtime::hero(model);
             for(auto* u:TechnoClass::Array) {
                 if(!u || u->Owner!=house || !u->IsAlive || u->GetTechnoType()!=t) continue;
-                if(!u->InLimbo || (yuri && (u->Transporter || u->Absorbed))) ++owned;
+                if(!u->InLimbo || (hero && (u->Transporter || u->Absorbed))) ++owned;
             }
             for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
             // Count factory queue as well so rapid clicks cannot queue several
@@ -2542,10 +2649,6 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
         frames=std::max(1,frames*100/115);
     if(id=="VOLKOV" && a.has("HX_USR_VOLK_02") && unit->Target && unit->SelectWeapon(unit->Target)==1)
         frames=std::max(1,frames*3/4);
-    if(id=="VOLKOV" && a.has("HX_USR_VOLK_03")) {
-        const int bp=std::clamp(gCatalog->at("HX_USR_VOLK_03").base.v2,10000,100000);
-        frames=int(std::clamp<std::int64_t>((std::int64_t(frames)*bp+5000)/10000,1,INT_MAX));
-    }
     if(isIFV(id) && a.has("HX_A_IFV_12") && (unit->CurrentWeaponNumber==1 || unit->CurrentWeaponNumber==20))
         frames=std::max(1,frames*2/3);
     if(unit->Transporter && unit->Transporter->GetTechnoType() &&
@@ -2633,6 +2736,42 @@ bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
     if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
     return ownsEffect(victim->Owner,hex::Effect::CrushImmunity);
 }
+bool occupyLethalBuilding(void* ptr,void* warhead,void* owner,int damage,int health) {
+    if(gState!=State::Active || !gDriver || !ptr || !warhead || epsilonWorld.dominations.empty() ||
+       (gOnline && !gSync.ready())) return false;
+    auto* t=static_cast<TechnoClass*>(ptr);
+    if(t->WhatAmI()!=AbstractType::Building || !usable(t)) return false;
+    auto* b=static_cast<BuildingClass*>(t);
+    if(!hex::epsilon::occupationLethal(damage,health,b->Type->Capturable,b->IsIronCurtained())) return false;
+    const std::string_view wh=static_cast<WarheadTypeClass*>(warhead)->ID;
+    const bool shock=wh=="HXShockWH";
+    if(!shock && wh!="DominatorWH") return false;
+    const auto now=gDriver->current().frame();
+    for(auto& cast:epsilonWorld.dominations) {
+        if(!cast.fired || cast.building!=b->UniqueID || now-cast.start>(shock?1:0)) continue;
+        auto* house=gHouses[cast.h];
+        const auto& cards=alliedSeats[cast.h];
+        if((owner && owner!=house) || !cards.has("HX_E_MIND_09") || shock!=cards.has("HX_E_MIND_11") ||
+           house==b->Owner || house->IsAlliedWith(b->Owner) || b->Owner->IsAlliedWith(house)) continue;
+        cast.building=0;
+        return b->SetOwningHouse(house);
+    }
+    return false;
+}
+// Only change the warhead argument to GetTotalDamage. The actual impact keeps
+// ParadoxPrismWH and its animation. Both SREF ranks use CometWH for armor.
+void* legionArmorWarhead(void* source,void* warhead) {
+    if(gState!=State::Active || !source || !warhead ||
+       std::string_view(static_cast<WarheadTypeClass*>(warhead)->ID)!="ParadoxPrismWH") return nullptr;
+    auto* obj=static_cast<ObjectClass*>(source);
+    if(obj->WhatAmI()!=AbstractType::Unit) return nullptr;
+    auto* tank=static_cast<TechnoClass*>(obj);
+    auto* type=tank->GetTechnoType();
+    if(!type || std::string_view(type->ID)!="SREF" || !alliedFor(tank->Owner).has("HX_EU_ARM_20")) return nullptr;
+    auto* gun=type->GetWeapon(0,tank->Veterancy.IsElite()).WeaponType;
+    if(!gun) gun=type->GetWeapon(0,false).WeaponType;
+    return gun?gun->Warhead:nullptr;
+}
 bool tideGateOpen(void* ownerPtr) {
     auto* owner=static_cast<HouseClass*>(ownerPtr);
     return gState==State::Active && owner && alliedFor(owner).has("HX_F_V1R_17");
@@ -2641,8 +2780,20 @@ bool tideGatePass(void* moverPtr,void* wallOwnerPtr) {
     auto* mover=static_cast<TechnoClass*>(moverPtr);
     auto* wall=static_cast<HouseClass*>(wallOwnerPtr);
     if(gState!=State::Active || !mover || !mover->Owner || !wall) return false;
-    if(mover->Owner!=wall && !mover->Owner->IsAlliedWith(wall) && !wall->IsAlliedWith(mover->Owner)) return false;
-    return tideGateOpen(mover->Owner);
+    return hex::foehn::gatePass(tideGateOpen(wall),mover->Owner==wall,mover->WhatAmI()==AbstractType::Building);
+}
+bool tideGateImmune(void* victim,void* warhead,void* sourceHouse) {
+    auto* wh=static_cast<WarheadTypeClass*>(warhead);
+    return wh && std::string_view(wh->ID)=="FirestormWH" && tideGatePass(victim,sourceHouse);
+}
+void eagleKill(void* killer,void* victim) {
+    queueEagleReload(killer,victim);
+}
+bool platformOnline(void* ptr) {
+    auto* b=static_cast<BuildingClass*>(ptr);
+    return gState==State::Active && gDriver && b && b->Type && b->Owner &&
+        std::string_view(b->Type->ID)=="GACLAB" && b->Owner->HasLowPower() &&
+        alliedFor(b->Owner).has("HX_A_CHR_04") && operational(b) && !b->IsUnderEMP();
 }
 bool powerBypass(void* superPtr) {
     auto* sw=static_cast<SuperClass*>(superPtr);
@@ -2652,10 +2803,10 @@ bool powerBypass(void* superPtr) {
     if(h<0) return false;
     const auto& a=alliedSeats[h];
     const std::string_view id=sw->Type->ID;
-    if(a.has("HX_A_CHR_04") &&
-       (id=="ChronoliftSpecial" || id=="WarpMinersSpecial" || id=="KingsnakesSpecial" || id=="PaladinAidSpecial")) {
+    if(a.has("HX_A_CHR_04") && sw->IsPresent && sw->IsReady &&
+       (id=="ChronoliftSpecial" || id=="PostliftSpecial" || id=="WarpMinersSpecial" || id=="KingsnakesSpecial" || id=="PaladinAidSpecial")) {
         for(auto* b:sw->Owner->Buildings)
-            if(operational(b) && b->Type && std::string_view(b->Type->ID)=="GACLAB") return true;
+            if(platformOnline(b) && b->IsPowerOnline()) return true;
     }
     if(a.has("HX_S_NUK_02") && gCatalog->all().count("HX_S_NUK_02")) {
         const auto& ids=gCatalog->at("HX_S_NUK_02").powerIds;
@@ -2687,6 +2838,7 @@ int buildLimit(const void* owner,void* ptr,int base) {
     auto* type=static_cast<TechnoTypeClass*>(ptr);
     const auto& cards=alliedSeats[seat];
     const std::string_view model=type->ID;
+    base=hex::runtime::heroBaseLimit(model,base,cards.has("HX_ES_RASH_01") || cards.has("HX_F_V1P_12"));
     if(model==kCloneStatue) return 4;
     if(model==kCloneShin || model==kCloneSThor) return 1;
     if(isUnlockCloneModel(model)) return INT_MAX;
@@ -2819,14 +2971,7 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
     // 补位战术 B02：受击中断脱战计时，30 秒后重新开始每 30 秒回复。
     if(gDriver && to->WhatAmI()!=AbstractType::Building && tacticBonus(defender,"B02")>0)
         gUnitMods[to->UniqueID].tacticHealNext=gDriver->current().frame()+30*hex::TicksPerSecond;
-    if(gDriver && warhead) {
-        const std::string_view wh=static_cast<WarheadTypeClass*>(warhead)->ID;
-        if(wh=="FirestormWH") {
-            auto* wallHouse=static_cast<HouseClass*>(owner);
-            if((!wallHouse || wallHouse==to->Owner || wallHouse->IsAlliedWith(to->Owner) || to->Owner->IsAlliedWith(wallHouse)) &&
-               alliedFor(to->Owner).has("HX_F_V1R_17")) return 0;
-        }
-    }
+    if(tideGateImmune(to,warhead,owner)) return 0;
     if(epsilonWorld.active) amount=epsilonDamage(from,to,amount,static_cast<WarheadTypeClass*>(warhead),static_cast<HouseClass*>(owner));
     if(!amount) return 0;
     amount=sovietDamage(from,to,amount,static_cast<WarheadTypeClass*>(warhead));
@@ -2992,15 +3137,15 @@ static void retireNativePhaseBeam(TemporalClass* beam) {
     using ScalarDtorFn=void* (__thiscall*)(void*,unsigned int);
     reinterpret_cast<ScalarDtorFn>(0x71B1B0)(beam,1u);
 }
-bool phaseEraseIntercept(void* victimPtr,void* attackerPtr,void* whPtr,int damage,int rawDamage) {
-    if(phaseReplayDamage) return false;
+bool phaseEraseIntercept(void* victimPtr,void* attackerPtr,void* whPtr,int damage,int currentHealth) {
     auto* v=static_cast<TechnoClass*>(victimPtr);
     auto* k=static_cast<TechnoClass*>(attackerPtr);
-    if(gState!=State::Active || !gDriver || !v || !k || !v->Owner || !k->Owner || damage<=0 || rawDamage<=0 || damage<v->Health) return false;
+    if(gState!=State::Active || !gDriver || !v || !k || !v->Owner || !k->Owner || damage<=0 || currentHealth<=0 || damage<currentHealth) return false;
     if(gOnline && !gSync.ready()) return false;
     if(!opponents(k->Owner,v->Owner)) return false;
     auto* wh=static_cast<WarheadTypeClass*>(whPtr);
-    const std::string_view whId=wh && wh->ID?wh->ID:"";
+    if(!wh) return false;
+    const std::string_view whId=wh->ID;
     const std::string_view kid=k->GetTechnoType()&&k->GetTechnoType()->ID?k->GetTechnoType()->ID:"";
     const int killerSeat=seatOf(k->Owner);
     const bool hasCard=killerSeat>=0 && killerSeat<8 ? alliedSeats[killerSeat].has("HX_A_CHR_13") : alliedFor(k->Owner).has("HX_A_CHR_13");
@@ -3008,7 +3153,7 @@ bool phaseEraseIntercept(void* victimPtr,void* attackerPtr,void* whPtr,int damag
     if(!isPhaseVictimSafe(v)) return false;
     // Never queue twice for the same already-scheduled victim in the same frame window.
     if(phaseJobs.count(v->UniqueID)) return true;
-    PhaseJob job; job.ownerId=k->UniqueID; job.seat=killerSeat; job.rawDamage=rawDamage; job.warhead=wh;
+    PhaseJob job; job.ownerId=k->UniqueID; job.seat=killerSeat; job.finalDamage=damage; job.warhead=wh;
     phaseJobs[v->UniqueID]=job;
     // erasedUnits marker is added only after a native beam actually attaches, so a victim
     // killed by other damage while still queued runs the normal death/loss chain.
@@ -3020,100 +3165,48 @@ bool phaseErase(void* victim,void* killer) {
     auto* v=static_cast<TechnoClass*>(victim);
     return v && erasedUnits.count(v->UniqueID)!=0;
 }
-struct PhaseReplayScope {
-    PhaseReplayScope(){phaseReplayDamage=true;}
-    ~PhaseReplayScope(){phaseReplayDamage=false;}
-};
-void processPhaseErasureJobs(hex::Frame now) {
-    // 1) Unified safe-point retirement: every exit (skipAuxiliaryStep, timeout, natural completion,
-    // Fire refusal) goes through the same map/marker cleanup so nothing leaks in phaseTracked* or erasedUnits.
-    std::set<hex::Key> toRetire(phaseRetireIds.begin(),phaseRetireIds.end());
-    phaseRetireIds.clear();
-    for(const auto& [bid,start]:phaseTrackedBeams) {
-        auto* beam=phaseBeamById(bid);
-        if(!beam || !beam->Target || now-start>=60) toRetire.insert(bid);
-    }
-    for(hex::Key bid:toRetire) {
-        auto vit=phaseTrackedVictims.find(bid);
-        if(vit!=phaseTrackedVictims.end()) { erasedUnits.erase(vit->second); phaseTrackedVictims.erase(vit); }
-        auto oit=phaseTrackedOwners.find(bid);
-        hex::Key ownerId=oit!=phaseTrackedOwners.end()?oit->second:0;
-        if(oit!=phaseTrackedOwners.end()) phaseTrackedOwners.erase(oit);
-        phaseTrackedBeams.erase(bid);
-        if(auto* beam=phaseBeamById(bid)) {
-            retireNativePhaseBeam(beam);
-        } else if(ownerId) {
-            // Native erasure already deleted the beam; release shooter's TemporalImUsing slot by beam ID.
-            if(auto* owner=phaseLiveTechno(ownerId))
-                if(owner->TemporalImUsing && owner->TemporalImUsing->UniqueID==bid) owner->TemporalImUsing=nullptr;
-        }
-    }
-
-    // 2) Launch scheduled erasures outside native ReceiveDamage and outside any array loop mutation.
-    const auto jobs=phaseJobs;
-    phaseJobs.clear();
+bool phaseBeamActive(void* ptr) {
+    return ptr && ptr==activePhaseBeam;
+}
+void processPhaseErasureJobs(hex::Frame) {
+    std::map<hex::Key,PhaseJob> jobs;
+    jobs.swap(phaseJobs);
     for(const auto& [vid,job]:jobs) {
         auto* victim=phaseLiveTechno(vid);
-        if(!victim) { erasedUnits.erase(vid); continue; } // died normally while pending
-        if(job.seat<0 || job.seat>=8 || !alliedSeats[job.seat].has("HX_A_CHR_13") || !isPhaseVictimSafe(victim)) {
-            // Cancelled by newly gained native protection (Iron Curtain, chrono state, etc.).
-            erasedUnits.erase(vid);
-            continue;
-        }
-        auto* killer=job.ownerId?phaseLiveTechno(job.ownerId):nullptr;
-        if(!killer || !killer->Owner) {
-            // Lethal damage was already held/zeroed by intercept and shooter died in the same window:
-            // re-apply raw damage at the safe point so native pipeline scales it once and victim gets no free survival.
-            if(job.rawDamage>0 && job.warhead && job.warhead->ID) {
-                auto* srcHouse=gHouses[job.seat];
-                int dmg=job.rawDamage;
-                {
-                    PhaseReplayScope guard;
-                    victim->ReceiveDamage(&dmg,0,job.warhead,nullptr,false,false,srcHouse);
+        if(!victim || !isPhaseVictimSafe(victim) || job.seat<0 || job.seat>=int(gHouses.size())) continue;
+        auto* killer=phaseLiveTechno(job.ownerId);
+        if(killer && killer->Owner==gHouses[job.seat] && opponents(killer->Owner,victim->Owner) &&
+           !killer->TemporalImUsing && !killer->TemporalTargetingMe && alliedSeats[job.seat].has("HX_A_CHR_13")) {
+            using AllocFn=void* (__cdecl*)(unsigned int);
+            if(auto* mem=reinterpret_cast<AllocFn>(0x7C8E17)(0x50)) {
+                reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71A4E0)(mem,killer);
+                auto* beam=static_cast<TemporalClass*>(mem);
+                const auto bid=beam->UniqueID;
+                reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71AF20)(beam,victim);
+                if(phaseLiveBeam(beam) && beam->Target==victim && victim->TemporalTargetingMe==beam) {
+                    killer->TemporalImUsing=beam;
+                    beam->WarpRemaining=0;
+                    erasedUnits.insert(vid);
+                    activePhaseBeam=beam;
+                    // Resolve before another kill by the same shooter can release this beam.
+                    reinterpret_cast<void (__thiscall*)(TemporalClass*)>(0x71A760)(beam);
+                    activePhaseBeam=nullptr;
+                    erasedUnits.erase(vid);
                 }
-                log("phase erasure shooter lost, replayed held lethal damage victim="+std::to_string(vid));
+                // Update may have removed the target, beam or shooter. Reacquire each by ID.
+                if(auto* live=phaseBeamById(bid)) retireNativePhaseBeam(live);
+                else if(auto* owner=phaseLiveTechno(job.ownerId);owner && owner->TemporalImUsing==beam)
+                    owner->TemporalImUsing=nullptr;
             }
-            erasedUnits.erase(vid);
-            continue;
         }
-        using AllocFn=void* (__cdecl*)(unsigned int);
-        void* mem=reinterpret_cast<AllocFn>(0x7C8E17)(0x50);
-        if(!mem) {
-            // Allocation failed after damage was held: replay held damage rather than granting invulnerability.
-            if(job.rawDamage>0 && job.warhead) {
-                auto* srcHouse=gHouses[job.seat];
-                int dmg=job.rawDamage;
-                { PhaseReplayScope guard; victim->ReceiveDamage(&dmg,0,job.warhead,killer,false,false,srcHouse); }
-            }
-            erasedUnits.erase(vid);
-            continue;
-        }
-        using CtorFn=void (__thiscall*)(void*,TechnoClass*);
-        reinterpret_cast<CtorFn>(0x71A4E0)(mem,killer);
-        auto* beam=static_cast<TemporalClass*>(mem);
-        // Fire first: native Fire() lets go of any pre-existing owner->TemporalImUsing beam with a target.
-        using FireFn=void (__thiscall*)(void*,TechnoClass*);
-        reinterpret_cast<FireFn>(0x71AF20)(beam,victim);
-        if(phaseLiveBeam(beam) && beam->Target==victim && victim->TemporalTargetingMe==beam) {
-            // Mirror native creation link (gamemd 0x6F41A3) after Fire so TemporalImUsing never dangles on refusal.
-            killer->TemporalImUsing=beam;
-            beam->WarpRemaining=1;
-            phaseTrackedBeams[beam->UniqueID]=now;
-            phaseTrackedVictims[beam->UniqueID]=vid;
-            phaseTrackedOwners[beam->UniqueID]=killer->UniqueID;
-            erasedUnits.insert(vid);
-            log("phase temporal launched beam="+std::to_string(beam->UniqueID)+" victim="+std::to_string(vid));
-        } else {
-            // Fire refused (CanWarpTarget or conflict): safely retire unused beam; replay held lethal damage.
-            retireNativePhaseBeam(beam);
-            erasedUnits.erase(vid);
-            if(job.rawDamage>0 && job.warhead && usable(victim)) {
-                auto* srcHouse=gHouses[job.seat];
-                int dmg=job.rawDamage;
-                { PhaseReplayScope guard; victim->ReceiveDamage(&dmg,0,job.warhead,killer,false,false,srcHouse); }
-            }
-            log("phase temporal refused victim="+std::to_string(vid));
-        }
+        victim=phaseLiveTechno(vid);
+        if(!victim || !isPhaseVictimSafe(victim)) continue;
+        // A refused/cancelled beam must not turn the intercepted hit into a free survival.
+        // IgnoreDefenses skips the armor and card modifiers already applied at 0x5F5498.
+        int damage=job.finalDamage;
+        killer=phaseLiveTechno(job.ownerId);
+        victim->ReceiveDamage(&damage,0,job.warhead,killer,true,false,gHouses[job.seat]);
+        log("phase erase replay victim="+std::to_string(vid));
     }
 }
 static bool needsAirMissile(TechnoClass* u) {
@@ -3139,9 +3232,9 @@ bool airSlot(void* unit,void* target) {
         alliedFor(u->Owner).has("HX_CN_QILIN_02"))
         return static_cast<AbstractClass*>(target)->IsInAir() && WeaponTypeClass::Find("MammothTusk");
     if(!u->Owner || !alliedFor(u->Owner).has("HX_A_AIR_01") || !u->GetTechnoType() ||
-       !hex::runtime::alliedFlier(u->GetTechnoType()->ID)) return false;
+       !hex::runtime::airTrainingFlier(u->GetTechnoType()->ID)) return false;
     auto* t=static_cast<AbstractClass*>(target);
-    return t->IsInAir() && needsAirMissile(u) && WeaponTypeClass::Find("SnakeMissile");
+    return t->IsInAir() && needsAirMissile(u) && WeaponTypeClass::Find("MammothTusk");
 }
 void notePassengerShot(void* unit,void* warhead) {
     if(gState!=State::Active || !gDriver || !unit || !warhead) return;
@@ -3334,10 +3427,7 @@ void* alliedMount(void* ptr,int slot) {
     if(!slot && id=="EUREKA" && a.has("HX_FC_V1P_10")) {
         // AHVYBOT2 switches to AHVYBOT2B on deploy. Its gattling stages
         // (including FTankPiles) are all part of the first mode.
-        auto* deployed=UnitTypeClass::Find("AHVYBOT2B");
-        auto* gun=deployed?deployed->GetWeapon(0,false).WeaponType:nullptr;
-        if(!gun) gun=WeaponTypeClass::Find("FTankCannon");
-        if(gun && gun->Warhead && gun->Projectile) {
+        if(auto* gun=eurekaCannon()) {
             auto& mount=gUnitMods[u->UniqueID].prism;
             mount=type->GetWeapon(0,u->Veterancy.IsElite());
             mount.WeaponType=gun;
@@ -3355,18 +3445,10 @@ void* alliedMount(void* ptr,int slot) {
         }
     }
     if(slot==1) {
-        // Cursor queries run before Target is assigned. Preserve MaverickB for
-        // ground selection instead of replacing it with an AA-only projectile.
-        if(u->Target && !u->Target->IsInAir()) return nullptr;
-        if(!u->Target) {
-            auto* secondary=type->GetWeapon(1,u->Veterancy.IsElite()).WeaponType;
-            if(!secondary) secondary=type->GetWeapon(1,false).WeaponType;
-            if(secondary && secondary->Projectile && secondary->Projectile->AG) return nullptr;
-        }
-        if(!hex::runtime::alliedFlier(id) || !a.has("HX_A_AIR_01")) return nullptr;
+        if(!hex::runtime::airTrainingFlier(id) || !a.has("HX_A_AIR_01")) return nullptr;
         if(!needsAirMissile(u)) return nullptr;
-        auto* weapon=WeaponTypeClass::Find(u->Veterancy.IsElite()?"SnakeMissileE":"SnakeMissile");
-        if(!weapon) return nullptr;
+        auto* weapon=WeaponTypeClass::Find(u->Veterancy.IsElite()?"MammothTuskE":"MammothTusk");
+        if(!weapon || !weapon->Projectile || !weapon->Warhead) return nullptr;
         auto& mount=gUnitMods[u->UniqueID].prism;
         mount=type->GetWeapon(size_t(0),u->Veterancy.IsElite());
         mount.WeaponType=weapon;
@@ -3399,16 +3481,11 @@ static AuxiliaryErase* auxiliaryRecord(TemporalClass* beam) {
 }
 bool skipAuxiliaryStep(void* ptr) {
     auto* beam=static_cast<TemporalClass*>(ptr);
-    if(beam && phaseTrackedBeams.count(beam->UniqueID)) {
-        // Native Temporal::Update dereferences Owner unconditionally at 0x71A860.
-        // Skip (return to the verified 0x71AB0F ret) and queue safe-point retirement; do NOT
-        // erase phaseTrackedBeams here so processPhaseErasureJobs cleans all linked maps/markers.
-        if(!beam->Target || !usable(beam->Target) || beam->Target->TemporalTargetingMe!=beam ||
-           !beam->Owner || !usable(beam->Owner)) {
-            phaseRetireIds.insert(beam->UniqueID);
-            return true;
-        }
-        return false; // Run full native Temporal::Update erasure sequence.
+    if(phaseBeamActive(beam)) {
+        // BeingWarpedOut is set by our own Fire. The ordinary usable() guard rejects it.
+        auto* target=beam->Target;
+        return !target || !target->IsAlive || !target->IsOnMap || target->InLimbo ||
+            target->TemporalTargetingMe!=beam || !usable(beam->Owner);
     }
     auto* record=auxiliaryRecord(beam);
     if(!record) return false;
@@ -3417,7 +3494,7 @@ bool skipAuxiliaryStep(void* ptr) {
 }
 bool finishAuxiliary(void* ptr) {
     auto* beam=static_cast<TemporalClass*>(ptr);
-    if(!auxiliaryRecord(beam)) return false;
+    if(!phaseBeamActive(beam) && !auxiliaryRecord(beam)) return false;
     // Mirror native completion without idling the primary gunner. The target
     // may already be gone at this hook, so never dereference it here.
     beam->Target=nullptr;
@@ -3579,7 +3656,7 @@ void onHealed(void* ptr,int amount) {
     }
 }
 void shotCommitted(void* ptr) {
-    if(ptr==firingSeal) return;
+    if(ptr==firingRider) return;
     if(gState!=State::Active || !gDriver || !ptr) return;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u->GetTechnoType()) return;
@@ -3673,7 +3750,7 @@ void alliedBlast(void* ptr,const void* coords) {
 int gunnerSlot(void* ptr) {
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || !gDriver || !u->GetTechnoType()) return -1;
-    return u==firingSeal || sealPassenger(u)?-1:secondWeapon(u);
+    return u==firingRider || nativeRider(u)?-1:secondWeapon(u);
 }
 int beginFoehnImpact(void* projectile,unsigned frame) {
     if(gState!=State::Active || !projectile) return -1;
@@ -3744,7 +3821,7 @@ void* secondaryOrb(void* ptr,void* projectile) {
     return best;
 }
 int extraShots(void* ptr,int slot) {
-    if(ptr==firingSeal) return 0;
+    if(ptr==firingRider) return 0;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || !gDriver || !u->GetTechnoType()) return 0;
     const auto& a=alliedFor(u->Owner);
@@ -3898,14 +3975,19 @@ void cardStillUncloak(void* unit,unsigned long returnAddress) {
     auto* u=static_cast<TechnoClass*>(unit);
     const auto it=gUnitMods.find(u->UniqueID);
     if(it==gUnitMods.end()) return;
-    const auto& m=it->second.epsilon;
+    auto& m=it->second.epsilon;
     const bool sourceActive=m.stillCloak || m.stillClock.active;
-    if(!sourceActive) return;
+    const bool dome=alliedFor(u->Owner).has("HX_E_STL_03") && epCloaked(u);
+    if(!sourceActive && !dome) return;
     unsigned long aresBase=0;
     if(auto* module=GetModuleHandleA("Ares.dll"))
         aresBase=static_cast<unsigned long>(reinterpret_cast<uintptr_t>(module));
-    if(hex::epsilon::stillUncloakClearsSource(true,returnAddress,aresBase))
-        clearCardStillSource(u);
+    if(!hex::epsilon::stillUncloakClearsSource(true,returnAddress,aresBase)) return;
+    if(dome) {
+        m.ambush.reveal(u->Target?u->Target->UniqueID:0,true);
+        m.cloak=false;
+    }
+    if(sourceActive) clearCardStillSource(u);
 }
 void onMindPaybackInput(void* unit,unsigned long key,void* warhead,void* attacker,void* sourceHouse,unsigned long callerReturn) {
     auto* sourceObj=static_cast<ObjectClass*>(attacker);

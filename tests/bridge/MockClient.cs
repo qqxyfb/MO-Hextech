@@ -6,7 +6,7 @@ using Rampastring.XNAUI.XNAControls;
 
 namespace DTAClient.Online
 {
-    public enum QueuedMessageType { Normal = 0, GameOption = 3 }
+    public enum QueuedMessageType { Normal = 0, GameOption = 3, InstantMessage = 13 }
 
     public class SentCtcp
     {
@@ -249,7 +249,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         }
     }
 
-    public class MultiplayerGameLobby : GameLobbyBase
+    public abstract class MultiplayerGameLobby : GameLobbyBase
     {
         public bool IsHost;
         public MultiplayerGameLobby(object wm, string name, IniFile sharedIni, bool isHost) : base(wm, name, sharedIni) { IsHost = isHost; }
@@ -268,6 +268,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             }
             foreach (var cb in CheckBoxes) cb.AllowChanges = isHost;
         }
+
+        public abstract void HostLaunchGame();
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override void WriteSpawnIniAdditions(IniFile iniFile)
@@ -290,6 +292,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             BroadcastedMessages.Add(message);
         }
 
+        public int HostLaunchCount = 0;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override void HostLaunchGame()
+        {
+            HostLaunchCount++;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void HandleMessageFromServer(string message)
         {
@@ -302,9 +311,16 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         private DTAClient.Online.Channel channel = new DTAClient.Online.Channel();
         private string hostName = "HostPlayer";
         public int NativeCtcpHandledCount = 0;
+        public int HostLaunchCount = 0;
         public DTAClient.Online.Channel ChannelRef { get { return channel; } }
 
         public CnCNetGameLobby(object wm, IniFile sharedIni, bool isHost) : base(wm, "MultiplayerGameLobby", sharedIni, isHost) { }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override void HostLaunchGame()
+        {
+            HostLaunchCount++;
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void Channel_CTCPReceived(object sender, DTAClient.Online.ChannelCTCPEventArgs e)

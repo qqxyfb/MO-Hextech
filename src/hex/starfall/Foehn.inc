@@ -51,18 +51,29 @@ static int foehnRange(const TechnoClass* u,std::string_view id,int range,const A
 #include "FoehnEvents.inc"
 #include "FoehnInfantry.inc"
 #include "FoehnSupport.inc"
-// The native blast wall marks its cell impassable for everyone. A Tide Gate
-// owner keeps the cell walkable for pathfinding; enemy movement is still
-// rejected by the unit/infantry wall checks. Refresh only on state mismatch.
-static void refreshGateCells(HouseClass* owner,bool open) {
-    if(!owner || !owner->FirestormActive) return;
-    for(auto* b:owner->Buildings) {
-        if(!operational(b) || !b->Type || std::string_view(b->Type->ID)!="FABTRC") continue;
-        auto* cell=MapClass::Instance.TryGetCellAt(b->GetMapCoords());
-        if(!cell) continue;
-        const bool blocked=cell->Passability==PassabilityType::Impassable;
-        if(open==blocked) reinterpret_cast<void(__thiscall*)(CellClass*)>(0x483C80)(cell);
+// One CellClass refresh cannot invalidate the engine's zone connections.
+// Mirror Ares' two map updates once per changed set, including card removal.
+static void refreshGateCells(HouseClass* owner,FoehnHouse& state,bool open) {
+    auto& previous=state.openGates;
+    open=open && owner->FirestormActive;
+    if(!open && previous.empty()) return;
+    auto& map=MapClass::Instance;
+    std::vector<CellStruct> current;
+    if(open) for(auto* b:owner->Buildings) {
+        if(!operational(b) || std::string_view(b->Type->ID)!="FABTRC") continue;
+        current.push_back(b->GetMapCoords());
     }
+    // Other obstacles can legitimately leave a refreshed cell impassable.
+    // Never rebuild the entire map each frame for such a cell.
+    if(current==previous) return;
+    DynamicVectorClass<CellStruct> changed;
+    for(auto pos:previous) changed.AddItem(pos);
+    for(auto pos:current) changed.AddUnique(pos);
+    previous=std::move(current);
+    for(auto pos:changed) if(auto* cell=map.TryGetCellAt(pos))
+        reinterpret_cast<void(__thiscall*)(CellClass*)>(0x483C80)(cell);
+    map.Update_Pathfinding_1();
+    map.Update_Pathfinding_2(changed);
 }
 // 纳米云与静滞立场复用女猎手/秃鹫部署的原生动画与弹头。
 static void foehnStasisField(HouseClass* owner,CellStruct base) {
@@ -102,6 +113,31 @@ static void foehnLicenses(int h) {
     }
     if(bits!=st.licenses) {st.licenses=bits;owner->RecheckTechTree=true;}
 }
+// Let Ares render SPINLOOP with its custom palette, translucency and
+// ping-pong timing. Create on synchronized endpoint changes, never in Draw.
+static void updateRouteGas(FoehnHouse& state,HouseClass* owner,bool changed,hex::Frame now) {
+    if(!changed && (state.routeAnims.empty() || now%300)) return;
+    if(!state.routeAnims.empty()) {
+        std::vector<AnimClass*> retired;
+        for(auto* fx:AnimClass::Array) if(fx && state.routeAnims.count(fx->UniqueID)) {
+            if(changed) retired.push_back(fx);
+            else fx->RemainingIterations=255;
+        }
+        for(auto* fx:retired) fx->UnInit();
+    }
+    if(!changed) return;
+    state.routeAnims.clear();
+    if(!state.route) return;
+    auto* gas=AnimTypeClass::Find("SPINLOOP");
+    if(!gas) return;
+    hex::foehn::routeGas(state.start.X,state.start.Y,state.finish.X,state.finish.Y,[&](int x,int y){
+        auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(x),short(y)});
+        if(cell) if(auto* fx=GameCreate<AnimClass>(gas,cell->GetCoordsWithBridge(),0,255)) {
+            fx->Owner=owner;
+            state.routeAnims.insert(fx->UniqueID);
+        }
+    });
+}
 static void foehnTick(hex::Frame now) {
     for(int h=0;h<int(gHouses.size());++h) {
         auto* owner=gHouses[h];
@@ -127,7 +163,7 @@ static void foehnTick(hex::Frame now) {
         }
         if(cards.has("HX_FL_V1R_02")) repairCloud(owner,now);
         foehnEvents(h,state,cards,now);
-        refreshGateCells(owner,cards.has("HX_F_V1R_17"));
+        refreshGateCells(owner,state,cards.has("HX_F_V1R_17"));
         foehnLanding(h,cards,now);
         foehnRecruits(owner,state,now);
         foehnTracker(h,state,cards,now);
@@ -201,6 +237,8 @@ static void foehnTick(hex::Frame now) {
         for(auto* b:owner->Buildings)
             if(operational(b) && std::string_view(b->Type->ID)=="FASPIN") towers.push_back(b);
         std::sort(towers.begin(),towers.end(),[](auto* x,auto* y){return x->UniqueID<y->UniqueID;});
+        const bool hadRoute=state.route;
+        const auto oldStart=state.start,oldFinish=state.finish;
         state.route=false;
         if(state.freeSpin && (state.spinSpent || !cards.has("HX_F_V1P_04"))) {
             for(auto* sw:owner->Supers) if(sw && sw->Type && sw->IsPresent &&
@@ -231,6 +269,8 @@ static void foehnTick(hex::Frame now) {
                 break;
             }
         } else state.endpoints.clear();
+        updateRouteGas(state,owner,hadRoute!=state.route ||
+            (state.route && (oldStart!=state.start || oldFinish!=state.finish)),now);
         for(auto* b:towers) {
             bool fresh=state.towers.insert(b->UniqueID).second;
             if(!rally || (state.rallied?(!fresh || now<state.nextTower || state.spinCast<0 || now-state.spinCast>150):count>=2)) continue;
@@ -312,6 +352,12 @@ static void foehnProduced(TechnoClass* u,int h,std::string_view id) {
 }
 // Both Eureka modes share a one-round magazine. Native EmptyReload can
 // be scheduled after the shot callback, independently of the ROF timer.
+static WeaponTypeClass* eurekaCannon() {
+    auto* deployed=UnitTypeClass::Find("AHVYBOT2B");
+    auto* gun=deployed?deployed->GetWeapon(0,false).WeaponType:nullptr;
+    if(!gun) gun=WeaponTypeClass::Find("FTankCannon");
+    return gun && gun->Warhead && gun->Projectile?gun:nullptr;
+}
 static int eurekaInterval(const TechnoTypeClass* type,const AlliedSeat& cards) {
     const bool cannon=cards.has("HX_FC_V1P_10"),fuse=cards.has("HX_FC_V1R_09");
     if(!cannon && !fuse) return 0;
@@ -333,13 +379,13 @@ static void foehnUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats
     if(id=="URAGAN" && a.has("HX_FL_V1P_11")) stats.healthBP=std::min(stats.healthBP,20000);
     if(m.seat>=0 && m.seat!=h) m={};
     m.seat=h;
+    m.inCorridor=false;
     m.knightAura=m.coveAura=0;
     m.shields.expire(now);
     if(!a.has("HX_FH_V1P_01")) {m.arena=0;m.shields.layers[Arena]={};}
     if(!a.has("HX_F_V1R_15")) m.shields.layers[Hunter]={};
     if(a.cards.empty()) return;
     const auto kind=u->WhatAmI();
-    m.inCorridor=false;
     if(u->Transporter) m.spin=0;
     if(kind==AbstractType::Infantry && u->Transporter && u->Transporter->Owner==u->Owner && u->Transporter->GetTechnoType()) {
         const std::string_view car=u->Transporter->GetTechnoType()->ID;

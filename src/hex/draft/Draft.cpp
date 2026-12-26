@@ -170,34 +170,58 @@ DraftWeights draftWeights(Source source) {
 }
 } // namespace
 
-void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
+Rarity CardSession::rollSlotRarity(HouseState&, Rarity tier, unsigned slot) {
+    const auto w = rules_->slotRarityWeights(tier, slot);
+    const unsigned total = w[0] + w[1] + w[2];
+    unsigned roll = draw(total);
+    if (roll < w[0]) return Rarity::Common;
+    roll -= w[0];
+    if (roll < w[1]) return Rarity::Rare;
+    return Rarity::Prismatic;
+}
+
+void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const std::set<Id>& extraExcluded) {
     auto& offer = p.offer;
     const auto& token = p.queue.front();
     const auto seat=std::find_if(players_.begin(),players_.end(),[&](const HouseState& s){return &s==&p;});
     const bool ai=seat!=players_.end() && (match_.aiMask & (1u<<unsigned(seat-players_.begin())));
     const unsigned width = owns(p,Effect::Intuition) ? 4 : 3;
-    std::set<Id> excluded(offer.choices.begin(),offer.choices.end());
-    if (p.altActive) excluded.insert(p.savedOffer.choices.begin(),p.savedOffer.choices.end());
-    if (refresh) offer.choices.clear();
+    std::set<Id> formalExcluded(extraExcluded.begin(),extraExcluded.end());
+    std::set<Id> keepIds;
+    if (refresh) { offer.choices.clear(); offer.rarities.clear(); offer.locked.clear(); }
+    for (const auto& id : offer.choices)
+        if (!id.empty()) { keepIds.insert(id); formalExcluded.insert(id); }
+    if (p.altActive)
+        for (const auto& id : p.savedOffer.choices)
+            if (rules_->all().count(id)) formalExcluded.insert(id); // 只排除原页正式卡
     offer.choices.resize(width);
-    std::vector<const Card*> pool;
+    offer.locked.resize(width,false);
+    const unsigned assigned = std::min<unsigned>(unsigned(offer.rarities.size()),width);
+    offer.rarities.resize(width);
+    // Per-tier formal pools; each slot draws only from its own rolled rarity pool.
+    std::array<std::vector<const Card*>,3> pools;
     for (const auto& entry : rules_->all()) {
         auto& c = entry.second;
         if (ai && !effectSpec(c.effect).ai) continue;
-        if (c.rarity != token.rarity || excluded.count(c.id) || !legal(p,c,facts)) continue;
-        pool.push_back(&c);
+        if (!legal(p,c,facts)) continue;
+        pools[unsigned(c.rarity)].push_back(&c);
     }
     const DraftWeights weights = draftWeights(token.source);
     auto tierWeightOf=[&](int tier) {
         return tier==1?weights.universal:tier==2?weights.faction:weights.subfaction;
     };
-    for (auto& choice : offer.choices) {
+    for (unsigned slot = 0; slot < width; ++slot) {
+        if (slot >= assigned) offer.rarities[slot] = rollSlotRarity(p,token.rarity,slot);
+        auto& choice = offer.choices[slot];
         if (!choice.empty()) continue;
+        const unsigned sr = unsigned(offer.rarities[slot]);
+        std::vector<const Card*> cands;
+        for (const Card* c : pools[sr]) if (!formalExcluded.count(c->id)) cands.push_back(c);
         const bool early = token.source == Source::Initial &&
-            std::any_of(pool.begin(),pool.end(),[](auto c){return c->early;});
+            std::any_of(cands.begin(),cands.end(),[](auto c){return c->early;});
         // 分层抽签：先按来源权重选 后置卡/非后置卡，再按来源权重选 通用/阵营通用/专属，档位内均分。
         std::array<std::array<std::vector<const Card*>,4>,2> buckets{};
-        for (const Card* c : pool) {
+        for (const Card* c : cands) {
             if (early && !c->early && c->pool == "Universal") continue;
             buckets[successorOfHeld(*c,p) ? 1 : 0][poolTier(*c)].push_back(c);
         }
@@ -223,18 +247,16 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts) {
             const auto& bucket = buckets[group][tier];
             choice = bucket[draw(unsigned(bucket.size()))]->id;
         } else {
-            // 补位战术仅在无可选正式卡时补足该格；可跨手重复获取，同手保持不重复。
+            // 补位战术按本格品质生成尾字母（C/R/P），同手保持不重复，跨手与跨格品质独立。
             std::vector<Id> choices;
             for (int i = 1; i <= 5; ++i) {
-                Id id = "B0" + std::to_string(i) + "-" + "CRP"[unsigned(token.rarity)];
-                if (std::find(offer.choices.begin(),offer.choices.end(),id)==offer.choices.end())
-                    choices.push_back(id);
+                Id id = "B0" + std::to_string(i) + "-" + "CRP"[sr];
+                if (!keepIds.count(id)) choices.push_back(id);
             }
             if (choices.empty()) throw std::logic_error("Reserve invariant broken");
             choice = choices[draw(unsigned(choices.size()))];
         }
-        excluded.insert(choice);
-        pool.erase(std::remove_if(pool.begin(),pool.end(),[&](auto c){return c->id == choice;}),pool.end());
+        formalExcluded.insert(choice); keepIds.insert(choice);
     }
     offer.version = ++p.offerSerial;
 }

@@ -525,7 +525,8 @@ static void startFreeze(HouseClass* owner,hex::Frame now) {
         ScenarioClass::RecalcLighting(500,500,500,false);
         freezeSound("HarmonizerPowerUpSingle");
     }
-    f.end=now+75;
+    const int frames=gCatalog->at("HX_A_CHR_23").base.v1;
+    f.end=now+(frames>0?frames:150);
     auto* sphere=AnimTypeClass::Find("SPHERE");
     const auto attached=attachedSpheres();
     for(auto* t:TechnoClass::Array) {
@@ -649,13 +650,10 @@ static void processPowers(hex::Frame now) {
         }
         if(gameCards.minerBonus[h]) {owner->GiveMoney(gameCards.minerBonus[h]);gameCards.minerBonus[h]=0;}
         if(a.has("HX_A_CHR_04") && owner->HasLowPower()) {
-            bool platform=false;
-            for(auto* b:owner->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="GACLAB") platform=true;
-            if(platform) for(auto* sw:owner->Supers) {
-                if(!sw || !sw->Type || !sw->IsPresent || !sw->IsReady || !sw->IsSuspended) continue;
-                const std::string_view id=sw->Type->ID;
-                if(id=="ChronoliftSpecial" || id=="WarpMinersSpecial" || id=="KingsnakesSpecial" || id=="PaladinAidSpecial")
-                    sw->SetOnHold(false);
+            for(auto* sw:owner->Supers) {
+                if(!sw || !sw->IsPresent || !sw->IsReady || !sw->IsSuspended || !powerBypass(sw)) continue;
+                sw->SetOnHold(false);
+                sw->IsSuspended=false;
             }
         }
         int purifiers=0,extraDocks=0,baseDocks=0;
@@ -746,8 +744,10 @@ static void processPowers(hex::Frame now) {
         if(it->tier==4) {
             if(now<it->end) {++it;continue;}
             for(auto* u:TechnoClass::Array) if(usable(u) && opponents(owner,u->Owner) &&
-                u->WhatAmI()!=AbstractType::Building && around(it->center,u->GetMapCoords(),3))
-                gUnitMods[u->UniqueID].frozenUntil=now+30;
+                u->WhatAmI()!=AbstractType::Building && around(it->center,u->GetMapCoords(),3)) {
+                auto& until=gUnitMods[u->UniqueID].frozenUntil;
+                until=std::max(until,now+30);
+            }
             it=shieldZones.erase(it);continue;
         }
         for(auto* u:TechnoClass::Array) {

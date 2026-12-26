@@ -1,6 +1,7 @@
 #pragma once
 #include "hex/core/CardSession.h"
 #include <algorithm>
+#include <climits>
 #include <string_view>
 
 namespace hex::runtime {
@@ -278,10 +279,18 @@ inline bool epic(std::string_view id) {
     return id=="HEPH" || id=="CNTR" || id=="GOTTER" || id=="MAD" || id=="BOID";
 }
 inline bool hero(std::string_view id) {
-    for(auto name:{"TANY","SIEG","ARMR","VOLKOV","CHITZ","MORALES","YUNRU","ASSN",
+    for(auto name:{"TANY","SIEG","ARMR","VOLKOV","CHITZ","REZNOV","KRUKOV","MORALES","YUNRU","ASSN",
                    "UNDER","LIBRA","YURIX","RHAD","SIBFIN","SICALI","EUREKA","URAGAN","CYCOM"})
         if(id==name) return true;
     return false;
+}
+inline const char* heroTimeReference(std::string_view id) {
+    if(id=="YURIX") return "LIBRA";
+    if(id=="REZNOV" || id=="KRUKOV") return "CHITZ";
+    return nullptr;
+}
+inline int heroBaseLimit(std::string_view id,int native,bool unlocked) {
+    return id=="RHAD" && unlocked && native==INT_MAX ? 1 : native;
 }
 inline bool combatInfantry(std::string_view id,bool armed,bool support) {
     if(!armed || support) return false;

@@ -6,12 +6,33 @@
 #include <vector>
 
 namespace hex::epsilon {
+inline bool occupationLethal(int damage,int health,bool capturable,bool protectedTarget) {
+    return health>0 && damage>=health && capturable && !protectedTarget;
+}
 // All native warheads that apply the TELEMAG magnetic slow/hold AttachEffect.
 // Weapon/shockwave damage warheads (e.g. MagneShakeWH) are deliberately excluded.
 inline bool isMagneticControlWarhead(std::string_view id) {
     return id=="MagnetShiftWH" || id=="MagnetShift2WH" || id=="MagneticStop" ||
         id=="MagneticStopE" || id=="MagneticHold";
 }
+// Native weapons can request Uncloak several frames before Fire creates a
+// projectile. Keep that intent separate from the actual 2-second damage buff.
+struct DomeAmbush {
+    Key pending=0;
+    Frame until=0;
+    void reveal(Key target,bool cloaked) {
+        if(cloaked) pending=target;
+    }
+    bool firing(Key target,bool rearming) {
+        if(target!=pending) pending=0;
+        return pending || (target && rearming);
+    }
+    bool shot(Key target,bool cloaked,Frame now,int duration) {
+        if((cloaked || (pending && target==pending)) && now>=until) until=now+duration;
+        pending=0;
+        return now<until;
+    }
+};
 // Pure frame-based clock for card-provided stillness stealth. Driven by actual XY
 // displacement only, so blocked units, miners, repair/deploy/heal never count as
 // moving even if a destination lingers. Brief pauses up to graceTicks belong to

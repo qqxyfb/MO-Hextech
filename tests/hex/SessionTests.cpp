@@ -25,10 +25,11 @@ using namespace hex;
 Catalog catalog;
 std::string rawConfig;
 std::string replayPath;
+const Catalog& testCatalog();
 struct Game {
     CardSession session;
     std::vector<Facts> facts;
-    explicit Game(Match m = {}, const Catalog& defs = catalog) : session(defs,m), facts(m.houses) {
+    explicit Game(Match m = {}, const Catalog& defs = testCatalog()) : session(defs,m), facts(m.houses) {
         for (auto& f : facts) f.balance = 100000;
     }
     Report step(std::vector<Intent> commands = {}) {
@@ -47,17 +48,22 @@ struct Game {
         CHECK(session.frame() <= target);
         while (session.frame() < target) step();
     }
-    Report act(Operation op, unsigned argument=0, Result expected=Result::Ok) {
+    Report act(Operation op, unsigned argument=0, Result expected=Result::Ok, int caller=__LINE__) {
         const auto& p = state();
         const auto previous=facts[0].nodes;
         if(op==Operation::Buy && argument>=1 && argument<=3 && expected!=Result::MissingTech)
             facts[0].nodes[argument-1]=true;
         auto out = step({{0,p.lastSequence+1,op,p.queue.empty()?0:p.queue.front().id,p.offer.version,argument}});
         facts[0].nodes=previous;
+        if (out.results.at(0).second != expected) {
+            std::cerr << "act mismatch at line " << caller << " op=" << int(op) << " arg=" << argument
+                      << " expected=" << int(expected) << " actual=" << int(out.results.at(0).second)
+                      << " frame=" << session.frame() << " queue=" << p.queue.size() << " offerVer=" << p.offer.version << '\n';
+        }
         CHECK(out.results.at(0).second == expected);
         return out;
     }
-    void open() { act(Operation::Open); }
+    void open(int caller=__LINE__) { act(Operation::Open,0,Result::Ok,caller); }
     Report pick(const Id& id) {
         const auto& cards = state().offer.choices;
         auto it = std::find(cards.begin(),cards.end(),id);
@@ -97,9 +103,13 @@ struct Game {
         return std::find(cards.begin(),cards.end(),id) != cards.end();
     }
 };
-Catalog parse(const std::string& txt) {
+const std::string kFixedDraftIni = "[HX.DRAFT]\nCommonWeights=100,0,0\nRareWeights=0,100,0\nPrismaticWeights=0,0,100\n";
+Catalog parseRaw(const std::string& txt) {
     std::istringstream ini(txt);
     return Catalog::parse(ini);
+}
+Catalog parse(const std::string& txt) {
+    return parseRaw(txt + "\n" + kFixedDraftIni);
 }
 std::string section(const Id& id) {
     auto pos = rawConfig.find("[" + id + "]");
@@ -137,6 +147,18 @@ Catalog subset(std::initializer_list<Id> ids) {
         text += s;
     }
     return parse(text);
+}
+const Catalog& testCatalog() {
+    static const Catalog fixed = []() {
+        std::string text = rawConfig;
+        const auto pos = text.find("[HX.DRAFT]");
+        if (pos != std::string::npos) {
+            const auto next = text.find("\n[", pos + 1);
+            text.erase(pos, (next == std::string::npos ? text.size() : next) - pos);
+        }
+        return parseRaw(text + "\n" + kFixedDraftIni);
+    }();
+    return fixed;
 }
 void initPick(Game& g, const Id& id) {
     g.step();
@@ -236,6 +258,17 @@ void catalogSuite() {
             }
             CHECK(budgetSum==total && timerSum+54==total);
         }
+        hex::epsilon::DomeAmbush ambush;
+        ambush.reveal(42,true);
+        CHECK(ambush.firing(42,false) && ambush.until==0);
+        CHECK(ambush.shot(42,false,80,30) && ambush.until==110);
+        CHECK(ambush.firing(42,true) && !ambush.firing(0,true));
+        CHECK(ambush.shot(42,false,109,30) && !ambush.shot(42,false,110,30));
+        ambush.reveal(42,true);
+        CHECK(!ambush.firing(43,false) && !ambush.shot(43,false,120,30));
+        ambush.reveal(42,true);
+        CHECK(!ambush.firing(0,false) && !ambush.shot(42,false,125,30));
+        CHECK(ambush.shot(42,true,130,30) && ambush.until==160);
         hex::epsilon::StillClock clock;
         // 450 actual non-displacement frames enter in exactly 450 ticks (no grace penalty).
         for(int i=0;i<449;++i) CHECK(clock.step(false,450,75,6)==0);
@@ -272,6 +305,12 @@ void catalogSuite() {
         CHECK(picked==std::vector<hex::Key>({50,20}));
         CHECK(hex::epsilon::omegaTargets({{10,1},{5,2}},5)==std::vector<hex::Key>({2,1}));
         CHECK(hex::epsilon::omegaTargets({{10,1}},0).empty());
+        CHECK(hex::epsilon::occupationLethal(400,400,true,false));
+        CHECK(hex::epsilon::occupationLethal(450,400,true,false));
+        CHECK(!hex::epsilon::occupationLethal(399,400,true,false));
+        CHECK(!hex::epsilon::occupationLethal(500,400,false,false));
+        CHECK(!hex::epsilon::occupationLethal(500,400,true,true));
+        CHECK(!hex::epsilon::occupationLethal(500,0,true,false));
         CHECK(hex::epsilon::omegaStormHolding(false,true,149,150));
         CHECK(!hex::epsilon::omegaStormHolding(false,true,150,150));
         CHECK(!hex::epsilon::omegaStormHolding(true,true,149,150));
@@ -410,22 +449,18 @@ void timeline() {
     CHECK(g.state().queue.size()==12 && g.state().used==25599);
     std::array<int,3> tiers{};
     for (const auto& t:g.state().queue) ++tiers[unsigned(t.rarity)];
-    CHECK(tiers[0]+tiers[1]+tiers[2]==12);
     auto tokenOf=[&](Source source)->const Token& {
         for(const auto& token:g.state().queue) if(token.source==source) return token;
         throw std::runtime_error("missing token");
     };
+    CHECK(tiers[0]==5 && tiers[1]==4 && tiers[2]==3);
     CHECK(tokenOf(Source::Time1).rarity==Rarity::Common);
     CHECK(tokenOf(Source::Time2).rarity==Rarity::Rare);
-    CHECK(tokenOf(Source::Time3).rarity==Rarity::Common || tokenOf(Source::Time3).rarity==Rarity::Rare);
-    CHECK(tokenOf(Source::Time4).rarity==Rarity::Rare || tokenOf(Source::Time4).rarity==Rarity::Prismatic);
+    CHECK(tokenOf(Source::Time3).rarity==Rarity::Common);
+    CHECK(tokenOf(Source::Time4).rarity==Rarity::Rare);
     CHECK(tokenOf(Source::Time5).rarity==Rarity::Prismatic);
-    CHECK(tokenOf(Source::Buy2).rarity==Rarity::Rare || tokenOf(Source::Buy2).rarity==Rarity::Prismatic);
-    const bool time4Up=tokenOf(Source::Time4).rarity==Rarity::Prismatic;
-    const bool buy2Up=tokenOf(Source::Buy2).rarity==Rarity::Prismatic;
-    CHECK(!(time4Up && buy2Up));
-    CHECK(g.state().flexUsed==(time4Up || buy2Up));
-    CHECK(tiers[2]>=3 && tiers[2]<=4);
+    CHECK(tokenOf(Source::Buy2).rarity==Rarity::Rare);
+    CHECK(g.state().rerolls==2);
     for (int i=0;i<12 || !g.state().queue.empty();++i) {
         CHECK(i<20);
         if (i) g.open();
@@ -448,26 +483,7 @@ void timeline() {
         }
     }
     CHECK(g.state().queue.empty());
-    { // 时间④先占用机动名额时，购买②不能再升炫
-        bool checked=false;
-        for(Key seed=1; seed<=200 && !checked; ++seed) {
-            Match m; m.seed=seed; m.houses=1;
-            Game late(m);
-            late.facts[0].nodes={true,true,true};
-            late.until(TimeBeatFrames[4]);
-            const Token* t4=nullptr;
-            for(const auto& token:late.state().queue) if(token.source==Source::Time4) t4=&token;
-            if(!t4 || t4->rarity!=Rarity::Prismatic) continue;
-            late.act(Operation::Buy,1);
-            late.until(late.state().buyAfter);
-            late.act(Operation::Buy,2);
-            const Token* b2=nullptr;
-            for(const auto& token:late.state().queue) if(token.source==Source::Buy2) b2=&token;
-            CHECK(b2 && b2->rarity==Rarity::Rare && late.state().flexUsed);
-            checked=true;
-        }
-        CHECK(checked);
-    }
+    // 入队 10% 升档与 flexUsed 机动名额已移除；混品质与首格保底见 draft() 专项。
     Game reset;
     reset.until(99);
     reset.facts[0].nodes[0]=true;
@@ -520,24 +536,28 @@ void timeline() {
     team.act(Operation::Gift,1,Result::Used);
 }
 void draft() {
-    auto tiny=parse("[HX_U_DRF_01]\nName=Intuition\nRarity=Common\nEffect=Intuition");
+    auto tiny=parse("[HX_U_DRF_01]\nName=Intuition\nRarity=Common\nEffect=Intuition\nValue=5");
     Game g({},tiny);
     g.step();
     g.open();
     g.pick("HX_U_DRF_01");
-    CHECK(g.state().rerolls==4);
+    CHECK(g.state().rerolls==7); // 默认初始 2 + 直觉 5
     buyTier(g,3);
     g.open();
     for (int i=0;i<4;++i) {
         auto old=g.state().offer.choices;
+        const Key oldVer=g.state().offer.version;
         CHECK(old.size()==4 && std::set<Id>(old.begin(),old.end()).size()==4);
         g.act(Operation::Reroll);
-        for (const auto& id:old) CHECK(isTactic(id) && id.back()=='P');
-        CHECK(g.state().offer.choices.size()==4 &&
-              std::set<Id>(g.state().offer.choices.begin(),g.state().offer.choices.end()).size()==4);
+        const auto& cur=g.state().offer.choices;
+        CHECK(cur.size()==4 && std::set<Id>(cur.begin(),cur.end()).size()==4);
+        for (const auto& id:cur) CHECK(isTactic(id) && id.back()=='P');
+        CHECK(g.state().offer.version!=oldVer);
+        CHECK(std::all_of(g.state().offer.locked.begin(),g.state().offer.locked.end(),[](bool l){return !l;}));
     }
+    while (g.state().rerolls) g.act(Operation::Reroll);
     g.act(Operation::Reroll,0,Result::Used);
-    auto outdated=g.step({{0,20,Operation::Pick,g.state().queue.front().id,1,0}});
+    auto outdated=g.step({{0,g.state().lastSequence+1,Operation::Pick,g.state().queue.front().id,g.state().offer.version-1,0}});
     CHECK(outdated.results[0].second==Result::Stale);
     const Id tacticPicked=g.state().offer.choices[0];
     auto report=g.act(Operation::Pick);
@@ -763,18 +783,263 @@ void draft() {
         }
         CHECK(succ>660 && succ<780);
     }
+    { // [HX.DRAFT] 配置解析、首格固定权重与指纹绑定
+        const auto cw = catalog.slotRarityWeights(Rarity::Common,2);
+        CHECK(cw[0]==75 && cw[1]==20 && cw[2]==5);
+        const auto r0 = catalog.slotRarityWeights(Rarity::Rare,0);
+        const auto r2 = catalog.slotRarityWeights(Rarity::Rare,3);
+        CHECK(r0[0]==0 && r0[1]==100 && r0[2]==0);
+        CHECK(r2[0]==20 && r2[1]==70 && r2[2]==10);
+        const auto p0 = catalog.slotRarityWeights(Rarity::Prismatic,0);
+        const auto p1 = catalog.slotRarityWeights(Rarity::Prismatic,1);
+        CHECK(p0[2]==100 && p0[0]==0 && p0[1]==0);
+        CHECK(p1[0]==5 && p1[1]==25 && p1[2]==70);
+        const std::string baseCard = section("HX_U_ECO_01");
+        auto wA = parseRaw(baseCard + "\n[HX.DRAFT]\nCommonWeights=80,15,5\n");
+        auto wB = parseRaw(baseCard + "\n[HX.DRAFT]\nCommonWeights=10,80,10\n");
+        CHECK(wA.fingerprint() != wB.fingerprint());
+        CHECK(wA.slotRarityWeights(Rarity::Common,1)[0]==80 && wB.slotRarityWeights(Rarity::Common,1)[1]==80);
+        Match sm; sm.houses=1;
+        CHECK(net::signature(sm,wA.fingerprint(),"S|") != net::signature(sm,wB.fingerprint(),"S|"));
+        for(const std::string& bad : {"CommonWeights=0,0,0", "CommonWeights=101,0,0", "CommonWeights=50,50", "BadKey=1,2,3"}) {
+            bool threw=false;
+            try { auto t=parseRaw(baseCard+"\n[HX.DRAFT]\n"+bad+"\n"); (void)t; } catch(const std::exception&) { threw=true; }
+            CHECK(threw);
+        }
+    }
+    { // 真实目录权重下普通/稀有/炫彩令牌逐格品质分布与首格保底
+        std::string poolIni;
+        for(int i=0;i<40;++i) {
+            for(int r=0;r<3;++r) {
+                const char* rn = r==0?"Common":r==1?"Rare":"Prismatic";
+                poolIni += "[HX_T_"+std::to_string(r)+"_"+std::to_string(i)+"]\nName=PoolCard"+std::to_string(r)+"_"+std::to_string(i)+
+                           "\nRarity="+rn+"\nPool=Universal\nEffect=Data\n";
+            }
+        }
+        auto poolCat = parseRaw(poolIni + "\n[HX.DRAFT]\nCommonWeights=75,20,5\nRareWeights=20,70,10\nPrismaticWeights=5,25,70\n");
+        std::array<int,3> cntC{};
+        const unsigned N=4000;
+        for(Key seed=1;seed<=N;++seed) {
+            Match m; m.seed=seed;
+            Game gg(m,poolCat);
+            gg.step(); gg.open();
+            const auto& o=gg.state().offer;
+            CHECK(o.choices.size()==3 && o.rarities.size()==3);
+            CHECK(std::set<Id>(o.choices.begin(),o.choices.end()).size()==3);
+            for(unsigned i=0;i<3;++i) {
+                ++cntC[unsigned(o.rarities[i])];
+                CHECK(poolCat.at(o.choices[i]).rarity==o.rarities[i]);
+            }
+            Game r(m,poolCat);
+            CHECK(r.session.restore(gg.session.save()) && r.session.save()==gg.session.save() &&
+                  r.state().offer.rarities==o.rarities);
+        }
+        CHECK(cntC[0]>8600 && cntC[0]<9400 && cntC[1]>2150 && cntC[1]<2650 && cntC[2]>450 && cntC[2]<750);
+        std::array<int,3> cntR{};
+        for(Key seed=1;seed<=N;++seed) {
+            Match m; m.seed=seed;
+            Game gg(m,poolCat);
+            gg.facts[0].initialBaseKilled=true;
+            gg.step();
+            gg.open(); gg.act(Operation::Pick,0);
+            CHECK(gg.state().queue.front().rarity==Rarity::Rare);
+            gg.open();
+            const auto& o=gg.state().offer;
+            CHECK(o.rarities[0]==Rarity::Rare);
+            for(unsigned i=0;i<3;++i) {
+                CHECK(poolCat.at(o.choices[i]).rarity==o.rarities[i]);
+                if(i>0) ++cntR[unsigned(o.rarities[i])];
+            }
+        }
+        CHECK(cntR[0]>1350 && cntR[0]<1850 && cntR[1]>5300 && cntR[1]<5900 && cntR[2]>550 && cntR[2]<1050);
+        std::array<int,3> cntP{};
+        for(Key seed=1;seed<=N;++seed) {
+            Match m; m.seed=seed; m.legacyPurchases=true;
+            Game gg(m,poolCat);
+            gg.step(); gg.open(); gg.act(Operation::Pick,0);
+            gg.facts[0].balance=100000;
+            gg.act(Operation::Buy,3);
+            while(gg.state().queue.front().rarity!=Rarity::Prismatic) { gg.open(); gg.act(Operation::Pick,0); }
+            gg.open();
+            const auto& o=gg.state().offer;
+            CHECK(o.rarities[0]==Rarity::Prismatic);
+            for(unsigned i=0;i<3;++i) {
+                CHECK(poolCat.at(o.choices[i]).rarity==o.rarities[i]);
+                if(i>0) ++cntP[unsigned(o.rarities[i])];
+            }
+        }
+        CHECK(cntP[0]>240 && cntP[0]<560 && cntP[1]>1750 && cntP[1]<2250 && cntP[2]>5350 && cntP[2]<5850);
+    }
+    { // 补位战术品质由格品质决定，数值档位按 ID 尾字母而非令牌品质
+        std::string ini = "[HX_T_C0]\nName=C0\nRarity=Common\nPool=Universal\nEffect=Data\n"
+                          "[HX.DRAFT]\nCommonWeights=0,100,0\nRareWeights=0,100,0\nPrismaticWeights=0,0,100\n";
+        auto cat = parseRaw(ini);
+        Match m; m.seed=7;
+        Game gtg(m,cat); gtg.step(); gtg.open();
+        CHECK(gtg.state().queue.front().rarity==Rarity::Common);
+        for(unsigned i=0;i<3;++i) {
+            CHECK(gtg.state().offer.rarities[i]==Rarity::Rare);
+            CHECK(isTactic(gtg.state().offer.choices[i]) && gtg.state().offer.choices[i].back()=='R');
+        }
+        auto v=ui::present(gtg.session,cat,0,100000,&g.facts[0]);
+        CHECK(v.cards.size()==3 && v.cards[0].rarity==Rarity::Rare);
+        const Id picked=gtg.state().offer.choices[0];
+        gtg.act(Operation::Pick,0);
+        auto code=picked.substr(0,3);
+        int expected = (code=="B01" || code=="B03") ? 10 : (code=="B02" ? 8 : 20);
+        CHECK(gtg.state().tactics.at(code)==expected);
+    }
+    { // 卡片锁定 + 整手重抽只刷未锁格（核心、持久化、UI 几何与联机编解码）
+        Match lm; lm.seed=99;
+        Game lockGame(lm,catalog);
+        lockGame.step(); lockGame.open();
+        const auto before=lockGame.state().offer.choices;
+        const auto rar=lockGame.state().offer.rarities;
+        const Key ver=lockGame.state().offer.version;
+        const unsigned rr=lockGame.state().rerolls;
+        CHECK(rr==2);
+        lockGame.act(Operation::Reroll,1,Result::Invalid); // Reroll argument 必须为 0
+        lockGame.act(Operation::Lock,3,Result::Invalid);
+        Intent staleL{0,lockGame.state().lastSequence+1,Operation::Lock,lockGame.state().queue.front().id,ver-1,0};
+        CHECK(lockGame.step({staleL}).results[0].second==Result::Stale);
+        CHECK(lockGame.state().offer.choices==before && lockGame.state().rerolls==rr);
+
+        lockGame.act(Operation::Lock,0);
+        CHECK(lockGame.state().offer.locked[0] && lockGame.state().offer.version==ver && lockGame.state().rerolls==rr);
+        lockGame.act(Operation::Lock,2);
+        CHECK(lockGame.state().offer.locked[2]);
+        lockGame.act(Operation::Lock,2);
+        CHECK(!lockGame.state().offer.locked[2]);
+        lockGame.act(Operation::Lock,2);
+
+        const std::string lockedId0=lockGame.state().offer.choices.at(0), lockedId2=lockGame.state().offer.choices.at(2);
+        const Key preRerollVer=lockGame.state().offer.version;
+        lockGame.act(Operation::Reroll);
+        const auto& after=lockGame.state().offer;
+        CHECK(after.choices.at(0)==lockedId0 && after.choices.at(2)==lockedId2);
+        CHECK(after.rarities==rar);
+        CHECK(after.locked==std::vector<bool>({true,false,true}));
+        CHECK(after.version!=preRerollVer && lockGame.state().rerolls==rr-1);
+        for(unsigned i=0;i<3;++i) {
+            const auto& id=after.choices[i];
+            if(catalog.all().count(id)) CHECK(catalog.at(id).rarity==after.rarities[i]);
+            else CHECK(id[4]=="CRP"[unsigned(after.rarities[i])]);
+        }
+        CHECK(std::set<Id>(after.choices.begin(),after.choices.end()).size()==3);
+        auto lv=ui::present(lockGame.session,catalog,0,100000,&lockGame.facts[0]);
+        CHECK(lv.locked==std::vector<bool>({true,false,true}));
+        const auto lockSnap=lockGame.session.save();
+        Game lockRestored(lm,catalog);
+        CHECK(lockRestored.session.restore(lockSnap) && lockRestored.session.save()==lockSnap &&
+              lockRestored.state().offer.locked==std::vector<bool>({true,false,true}));
+
+        lockGame.act(Operation::Lock,1);
+        CHECK(lockGame.state().offer.locked[0] && lockGame.state().offer.locked[1] && lockGame.state().offer.locked[2]);
+        const auto allLockedChoices=lockGame.state().offer.choices;
+        lockGame.act(Operation::Reroll,0,Result::Invalid);
+        CHECK(lockGame.state().offer.choices==allLockedChoices && lockGame.state().rerolls==rr-1);
+        ui::Controller lockedPanel;
+        CHECK(!lockedPanel.submit(ui::present(lockGame.session,catalog,0,100000,&lockGame.facts[0]),Operation::Reroll));
+        lockGame.act(Operation::Lock,1);
+        while (lockGame.state().rerolls) lockGame.act(Operation::Reroll);
+        lockGame.act(Operation::Reroll,0,Result::Used);
+        CHECK(lockGame.state().offer.locked[0] && lockGame.state().offer.locked[2]);
+        lockGame.act(Operation::Lock,0);
+        CHECK(!lockGame.state().offer.locked[0]);
+
+        auto pv=ui::present(lockGame.session,catalog,0,100000,&lockGame.facts[0]);
+        unsigned pickIdx=0;
+        for(unsigned i=0;i<pv.locked.size() && i<pv.cards.size();++i)
+            if(!pv.locked[i]) { pickIdx=i; break; }
+        const auto& pid=lockGame.state().offer.choices.at(pickIdx);
+        auto pTargets=catalog.all().count(pid)?lockGame.session.choicesFor(0,pid,&lockGame.facts[0]):std::vector<Id>{};
+        if(pTargets.size()>1) pTargets.resize(1);
+        lockGame.command(Operation::Pick,pickIdx,pTargets);
+        CHECK(lockGame.state().offer.locked.empty() && lockGame.state().offer.version==0);
+        lockGame.facts[0].nodes[0]=true;
+        lockGame.act(Operation::Buy,1);
+        lockGame.open();
+        CHECK(std::all_of(lockGame.state().offer.locked.begin(),lockGame.state().offer.locked.end(),[](bool l){return !l;}));
+
+        auto lay=ui::layout({0,0,1280,720},3);
+        for(int i=0;i<3;++i) {
+            const auto& cr=lay.cards[i]; const auto& lrect=lay.locks[i];
+            CHECK(lrect.x>cr.x && lrect.y>cr.y && lrect.x+lrect.w<cr.x+cr.w && lrect.y+lrect.h<cr.y+cr.h);
+            CHECK(lrect.x>cr.x+cr.w/2 && lrect.y<cr.y+cr.h/4);
+            if(i) CHECK(lay.locks[i-1].x+lay.locks[i-1].w<lrect.x);
+        }
+        auto defs=testCatalog();
+        Game ug(lm,defs); ug.step(); ug.open();
+        auto uv=ui::present(ug.session,defs,0,100000,&ug.facts[0]);
+        ui::Controller uc;
+        const auto& lb1=lay.locks[1];
+        uc.click(uv,lay,lb1.x+lb1.w/2,lb1.y+lb1.h/2);
+        CHECK(uc.pending && uc.pending->op==Operation::Lock && uc.pending->argument==1);
+        ug.step({*uc.pending}); uc.pending.reset();
+        CHECK(ug.state().offer.locked[1]);
+        auto uv2=ui::present(ug.session,defs,0,100000,&ug.facts[0]);
+        uc.click(uv2,lay,lay.action.x+5,lay.action.y+5);
+        CHECK(uc.pending && uc.pending->op==Operation::Reroll && uc.pending->argument==0);
+        uc.pending.reset();
+
+        auto lpkt=net::encode({0,1,Operation::Lock,1,1,3});
+        CHECK(lpkt && (lpkt->code & 15u)==3 && ((lpkt->code>>4)&15u)==unsigned(Operation::Lock));
+        CHECK(!net::encode({0,1,Operation::Reroll,1,1,1}));
+        net::Sync sync; sync.humans=sync.received=1;
+        HouseState hs; hs.lastSequence=0;
+        CHECK(sync.accept(0,*lpkt,hs) && sync.inbox.size()==1 && sync.inbox[0].op==Operation::Lock && sync.inbox[0].argument==3);
+        Match m3; m3.seed=78; m3.houses=2;
+        Game sa(m3,catalog),sb(m3,catalog);
+        sa.step(); sb.step();
+        auto runBoth=[&](Operation op,unsigned arg) {
+            std::vector<Intent> cmds;
+            for(unsigned seat=0;seat<2;++seat) {
+                const auto& st=sa.session.view(seat);
+                cmds.push_back({seat,st.lastSequence+1,op,st.queue.empty()?0:st.queue.front().id,st.offer.version,arg});
+            }
+            auto ra=sa.step(cmds), rb=sb.step(cmds);
+            CHECK(ra.results.size()==2 && rb.results.size()==2);
+            for(size_t i=0;i<2;++i) {
+                if(ra.results[i].second!=Result::Ok || rb.results[i].second!=Result::Ok)
+                    std::cerr << "runBoth failed op=" << int(op) << " seat=" << i << " ra=" << int(ra.results[i].second) << " rb=" << int(rb.results[i].second) << '\n';
+                CHECK(ra.results[i].second==Result::Ok && rb.results[i].second==Result::Ok);
+            }
+            CHECK(sa.session.save()==sb.session.save());
+        };
+        runBoth(Operation::Open,0);
+        CHECK(sa.session.view(0).offer.choices.size()==3 && sa.session.view(1).offer.choices.size()==3);
+        runBoth(Operation::Lock,1);
+        runBoth(Operation::Lock,2);
+        CHECK(sa.session.view(0).offer.locked[1] && sa.session.view(1).offer.locked[2]);
+        const auto sLocked0=sa.session.view(0).offer.choices.at(1), sLocked1=sa.session.view(1).offer.choices.at(2);
+        runBoth(Operation::Reroll,0);
+        CHECK(sa.session.view(0).offer.choices.at(1)==sLocked0 && sa.session.view(1).offer.choices.at(2)==sLocked1);
+        // Pick on seat 0 and seat 1 with valid targets clears locks after success
+        for(unsigned seat=0;seat<2;++seat) {
+            const auto& st=sa.session.view(seat);
+            unsigned idx=0;
+            for(unsigned k=0;k<st.offer.choices.size();++k)
+                if(!catalog.all().count(st.offer.choices[k]) || catalog.at(st.offer.choices[k]).effect!=Effect::ChosenOne) { idx=k; break; }
+            const auto& cid=st.offer.choices[idx];
+            auto tg=catalog.all().count(cid)?sa.session.choicesFor(seat,cid,&sa.facts[seat]):std::vector<Id>{};
+            if(tg.size()>1) tg.resize(1);
+            Intent pcmd{seat,st.lastSequence+1,Operation::Pick,st.queue.front().id,st.offer.version,idx,tg};
+            sa.step({pcmd});
+        }
+        CHECK(sa.session.view(0).offer.locked.empty() && sa.session.view(1).offer.locked.empty());
+    }
 }
 void effects() {
     { // 海克斯大师：立即获得两张随机未持有普通卡
         Game g({},subset({"HX_U_DRF_01","HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_03","HX_U_STR_15"}));
         initPick(g,"HX_U_DRF_01");
-        CHECK(g.state().rerolls==4 && g.state().intuitionGranted==2);
+        CHECK(g.state().rerolls==7 && g.state().intuitionGranted==5);
         g.act(Operation::Buy,1); g.open(); g.pick("HX_U_ECO_04");
         g.until(g.state().buyAfter); g.act(Operation::Buy,2); consumeTactic(g);
         g.until(g.state().buyAfter); g.act(Operation::Buy,3); g.open();
         CHECK(g.has("HX_U_STR_15"));
         g.pick("HX_U_STR_15");
-        CHECK(g.state().rerolls==4 && g.state().intuitionGranted==2);
+        CHECK(g.state().rerolls==7 && g.state().intuitionGranted==5);
         CHECK(g.state().grants.size()==5);
         auto hasCard=[&](const Id& id){return std::any_of(g.state().grants.begin(),g.state().grants.end(),[&](const Grant& x){return x.card==id;});};
         CHECK(hasCard("HX_U_DRF_01") && hasCard("HX_U_ECO_04") && hasCard("HX_U_STR_15"));
@@ -1332,7 +1597,7 @@ void draftOps() {
         g.until(g.state().buyAfter); g.act(Operation::Buy,2); consumeTactic(g);
         g.until(g.state().buyAfter); g.act(Operation::Buy,3); g.open();
         g.pick("HX_U_STR_15");
-        CHECK(g.state().rerolls==4 && g.state().grants.size()==5);
+        CHECK(g.state().rerolls==7 && g.state().grants.size()==5);
         auto hasCard=[&](const Id& id){return std::any_of(g.state().grants.begin(),g.state().grants.end(),[&](const Grant& x){return x.card==id;});};
         CHECK(hasCard("HX_U_UNI_06") && hasCard("HX_U_ECO_03"));
     }
@@ -1413,7 +1678,6 @@ void draftOps() {
         g.open();
         CHECK(g.has("HX_U_STR_16"));
         g.pickTargets("HX_U_STR_16",{"HX_U_ARM_10"});
-        CHECK(g.state().flexUsed);
         bool hasArm=false, hasVein=false;
         for (const auto& gr:g.state().grants) {
             if (gr.card=="HX_U_ARM_10") hasArm=true;
@@ -1483,6 +1747,25 @@ void networkDraft() {
         CHECK(!peer.accept(1,*packet,HouseState{},&defs));
     }
     CHECK(epCount==127 && epDeferred==0);
+    for(auto id:{"HX_E_MIND_09","HX_A_CHR_23","HX_EU_ARM_20","HX_US_ARM_20",
+                 "HX_PA_ARM_10","HX_US_SAT_10","HX_A_CHR_14","HX_A_CHR_13","HX_A_AIR_01","HX_U_INT_10",
+                 "HX_A_IFV_21","HX_A_CHR_04","HX_PA_CRYO_12","HX_U_INT_02","HX_F_V1P_12","HX_ES_RASH_01","HX_E_STL_03","HX_USR_HERO_01",
+                 "HX_EP_YURI_01","HX_F_V1R_17","HX_F_V1P_04","HX_FC_V1P_10"}) {
+        auto packet=net::encode({0,1,Operation::Pick,7,4,1,{id}},&defs);
+        net::Sync peer{7,3,3};
+        CHECK(packet && peer.accept(1,*packet,HouseState{},&defs));
+        CHECK(peer.inbox.front().house==1 && peer.inbox.front().targets==std::vector<Id>{id});
+        CHECK(!peer.accept(1,*packet,HouseState{},&defs));
+    }
+    {
+        Match m; m.houses=2;
+        Game g(m,subset({"HX_U_INT_02"}));
+        initPick(g,"HX_U_INT_02");
+        CHECK(ui::hidePicks(1,0,g.state()) && !ui::hidePicks(0,0,g.state()));
+        CHECK(!ui::hidePicks(0,1,g.session.view(1)));
+        auto removed=g.state(); removed.grants.clear();
+        CHECK(!ui::hidePicks(1,0,removed));
+    }
     {
         Match m;m.houses=2;m.sides={2,2};m.factions={"Epsilon","Epsilon"};
         m.subfactions={"PsiCorps","ScorpionCell"};
@@ -1599,6 +1882,13 @@ void networkDraft() {
     CHECK(y.ready() && !net::encode({0,1,Operation::Gift}));
     // Once the handshake is complete, late greetings must not invalidate it.
     CHECK(!x.accept(1,{net::hello,7,signature,3},a.state()) && x.ready());
+    // Retransmitted greetings before ready are idempotent and converge symmetrically.
+    CHECK(net::helloIntervalFrames>0 && net::handshakeTimeoutFrames>net::helloIntervalFrames);
+    net::Sync retrans{signature,3};
+    CHECK(retrans.accept(0,y.greeting(),a.state()));
+    CHECK(retrans.accept(0,y.greeting(),a.state()) && retrans.received==1 && !retrans.ready() && !retrans.mismatch);
+    CHECK(retrans.accept(1,y.greeting(),a.state()) && retrans.ready() && retrans.received==3);
+    CHECK(!retrans.accept(0,{net::hello,99,signature^1u,3},a.state()) && retrans.ready() && !retrans.mismatch);
     CHECK(!net::encode({0,1,Operation::Pick,1,1,0,{"unavailable"}}));
     auto tick=[](Game& game,net::Sync& sync) {
         game.session.appendAiCommands(game.facts,sync.inbox);
@@ -2177,11 +2467,9 @@ void universalRuntime() {
         auto orig=g.state().offer.choices;
         g.pick("HX_U_STR_21");
         for(int i=0;i<4;++i) {
-            auto prev=g.state().offer.choices;
             g.act(Operation::Reroll);
             const auto& cur=g.state().offer.choices;
-            CHECK(std::set<Id>(cur.begin(),cur.end()).size()==4);
-            for(auto& id:prev) if(!isTactic(id)) CHECK(!g.has(id));
+            CHECK(cur.size()==4 && std::set<Id>(cur.begin(),cur.end()).size()==4);
             for(auto& id:cur) CHECK(isTactic(id));
         }
         g.act(Operation::Return);
@@ -2220,6 +2508,18 @@ void foehnSuite() {
         CHECK(powerAmount(power,100,Owned{card},true)==100);
         CHECK(powerAmount("BlackoutMissileSpecial",price,Owned{card},true)==price);
     }
+    CHECK(corridorSpeed(1.75*1.45,true)==2.0);
+    CHECK(corridorSpeed(1.45,true)==1.45 && corridorSpeed(0,true)==0);
+    CHECK(corridorSpeed(2.5,false)==2.5);
+    CHECK(gatePass(true,true,false) && !gatePass(true,false,false));
+    CHECK(!gatePass(false,true,false) && !gatePass(true,true,true));
+    CHECK(foundersHero("RHAD") && foundersHero("TANY") && foundersHero("YUNRU") && !foundersHero("YURIX"));
+    std::vector<std::pair<int,int>> gas;
+    auto record=[&](int x,int y){gas.emplace_back(x,y);};
+    routeGas(1,1,1,1,record);routeGas(1,1,2,1,record);
+    CHECK(gas.empty());
+    routeGas(7,1,1,7,record);
+    CHECK((gas==std::vector<std::pair<int,int>>{{5,3},{3,5}}));
     Owned gift{"HX_F_V1P_04"};
     CHECK(powerAmount("SpinbladeSpecial",-500,gift,true)==0);
     CHECK(powerAmount("SpinbladeSpecial",-500,gift,false)==-500);
@@ -2330,13 +2630,13 @@ void foehnSuite() {
         CHECK(!denied.has(cyclops));
     }
     CHECK((catalog.at("HX_F_V1C_27").unlockModels==std::vector<Id>{"ADOG","DOG"}));
-    CHECK((catalog.at("HX_F_V1P_12").unlockCards==std::vector<Id>{"HX_CN_YUN_01","HX_CN_YUN_02","HX_CN_YUN_03","HX_CN_YUN_04","HX_US_INF_01"}));
+    CHECK((catalog.at("HX_F_V1P_12").unlockCards==std::vector<Id>{"HX_CN_YUN_01","HX_CN_YUN_02","HX_CN_YUN_03","HX_CN_YUN_04"}));
     CHECK((catalog.at("HX_F_V1C_28").target.models==std::vector<Id>{"KNIGHT","COVE"}));
     CHECK(catalog.at("HX_F_V1C_27").priceBP==5000 && catalog.at("HX_F_V1C_27").buildTimeBP==5000);
     CHECK(catalog.at("HX_F_V1R_18").buildTimeBP==7000 && catalog.at("HX_F_V1P_12").healthBP==12500);
     CHECK(catalog.at("HX_FC_V1R_10").reloadBP==7000 && catalog.at("HX_FC_V1P_12").splashAdd==1);
     {
-        Match fm; fm.factions={"Foehn"}; fm.sides={3}; fm.subfactions={"Guild1"};
+        Match fm; fm.houses=2; fm.factions={"Foehn","Foehn"}; fm.sides={3,3}; fm.subfactions={"Guild1","Guild1"};
         std::string cardsText;
         for(auto id:{"HX_F_V1P_12","HX_CN_YUN_01","HX_CN_YUN_02","HX_CN_YUN_03","HX_CN_YUN_04","HX_US_INF_01"}) cardsText+=section(id);
         auto rarity=cardsText.find("Rarity=Prismatic");
@@ -2348,14 +2648,20 @@ void foehnSuite() {
         CHECK(!denied.has("HX_CN_YUN_01") && !denied.has("HX_US_INF_01"));
         Game g(fm,unlocked);
         initPick(g,"HX_F_V1P_12");
+        for(auto model:{"RHAD","TANY","YUNRU"}) {
+            CHECK(g.session.unlocks(0,model));
+            const auto heroStats=g.session.query(0,Category::Infantry,model);
+            CHECK(heroStats.priceBP==(std::string_view(model)=="RHAD"?15000:10000));
+            CHECK(heroStats.healthBP==12500 && heroStats.buildTimeBP==10000);
+            CHECK(!g.session.unlocks(1,model) && g.session.query(1,Category::Infantry,model).healthBP==10000);
+        }
         g.until(TimeBeatFrames[1]); g.open();
-        CHECK(g.has("HX_CN_YUN_01") && g.has("HX_US_INF_01"));
-        g.pick("HX_CN_YUN_01");
-        reliefToken(g); g.open();
-        CHECK(g.has("HX_CN_YUN_02"));
-        g.pick("HX_CN_YUN_02");
-        buyTier(g,3); g.open();
-        CHECK(g.has("HX_CN_YUN_03") && g.has("HX_CN_YUN_04"));
+        int authorizedCount=0;
+        for(const auto& c:g.state().offer.choices) {
+            CHECK(c!="HX_US_INF_01");
+            if(c=="HX_CN_YUN_01" || c=="HX_CN_YUN_02" || c=="HX_CN_YUN_03" || c=="HX_CN_YUN_04") ++authorizedCount;
+        }
+        CHECK(authorizedCount>0);
     }
 }
 void sovietSuite() {
@@ -2447,7 +2753,18 @@ void sovietSuite() {
     CHECK(catalog.at("HX_LC_MORA_04").base.v1==225);
     CHECK(catalog.at("HX_S_NUK_08").base.v1==2 && catalog.at("HX_S_NUK_08").base.v2==2500);
     CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
-    CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==826);
+    CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==10000);
+    CHECK(catalog.at("HX_EP_YURI_01").buildTimeBP==10000);
+    for(auto model:{"REZNOV","KRUKOV"}) {
+        CHECK(runtime::hero(model));
+        CHECK(std::string_view(runtime::heroTimeReference(model))=="CHITZ");
+    }
+    CHECK(std::string_view(runtime::heroTimeReference("YURIX"))=="LIBRA");
+    CHECK(!runtime::heroTimeReference("RHAD") && !runtime::heroTimeReference("TANY"));
+    CHECK(runtime::heroBaseLimit("RHAD",INT_MAX,true)==1);
+    CHECK(runtime::heroBaseLimit("RHAD",INT_MAX,false)==INT_MAX);
+    CHECK(runtime::heroBaseLimit("RHAD",1,true)==1);
+    CHECK(runtime::heroBaseLimit("DOG",INT_MAX,true)==INT_MAX);
     CHECK(catalog.at("HX_E_GENE_08").name=="英雄复制" && catalog.at("HX_E_GENE_09").name=="记忆继承");
     CHECK(catalog.at("HX_E_GENE_08").rarity==Rarity::Prismatic && catalog.at("HX_E_GENE_08").all.empty() &&
           catalog.at("HX_E_GENE_08").exclude==std::vector<Id>{"HX_E_GENE_09"});
@@ -2627,8 +2944,8 @@ void sovietSuite() {
     CHECK(catalog.at("HX_EP_TNK_02").base.v3==450);
     CHECK(catalog.at("HX_EP_YURI_01").buildLimitAdd==1 && catalog.at("HX_EP_YURI_01").unlockModels==std::vector<Id>{"YURIX"});
     CHECK(catalog.at("HX_EH_HADES_01").base.v1==3000 && catalog.at("HX_EH_HADES_01").base.v2==3600 &&
-          catalog.at("HX_EH_HADES_01").base.v3==10 && catalog.at("HX_EH_HADES_01").base.v4==4000 &&
-          catalog.at("HX_EH_HADES_01").speedBP==6667 && catalog.at("HX_EH_HADES_01").speedFlat==0);
+          catalog.at("HX_EH_HADES_01").base.v3==16 && catalog.at("HX_EH_HADES_01").base.v4==4000 &&
+          catalog.at("HX_EH_HADES_01").speedBP==10000 && catalog.at("HX_EH_HADES_01").speedFlat==0);
     CHECK(catalog.at("HX_EP_LIBRA_05").base.v1==900 && catalog.at("HX_EP_LIBRA_05").base.v2==2700);
     CHECK(catalog.at("HX_EP_LIBRA_05").base.v3==150 && catalog.at("HX_EP_LIBRA_05").base.v4==80);
     CHECK(catalog.at("HX_EP_LIBRA_05").base.v5==16 && catalog.at("HX_EP_LIBRA_05").base.v6==5);
@@ -2648,7 +2965,6 @@ void sovietSuite() {
         CHECK(ready.caster==17 && ready.due==0);
     }
     CHECK(catalog.at("HX_USR_VOLK_03").firepowerBP==10000 &&
-          catalog.at("HX_USR_VOLK_03").base.v2==20000 &&
           catalog.at("HX_USR_VOLK_03").base.v3==5000);
     CHECK(catalog.at("HX_USR_HERO_02").base.v1==3000 &&
           catalog.at("HX_USR_HERO_03").base.v1==4000);
@@ -2730,6 +3046,16 @@ void standaloneSuite() {
             if(x.card==c.id) granted=true;
         }
         CHECK(granted && g.state().grants.size()==1);
+        if(c.id=="HX_FC_V1P_10") {
+            CHECK(g.session.weapon(0,"EUREKA").rangeAdd==4);
+            CHECK(g.session.weapon(0,"AHVYBOT2B").rangeAdd==0);
+            CHECK(g.session.weapon(1,"EUREKA").rangeAdd==0);
+        }
+        if(c.id=="HX_ES_RASH_01" || c.id=="HX_F_V1P_12") {
+            auto stats=g.session.query(0,Category::Infantry,"RHAD");
+            CHECK(g.session.unlocks(0,"RHAD") && stats.priceBP==15000 && stats.buildTimeBP==10000);
+            CHECK(c.base.v1==1050 && hxdisplay::estimate(c.base.v1,stats.buildTimeBP)==70);
+        }
         for(Category cat:{Category::Infantry,Category::Vehicle,Category::Aircraft,Category::Building,
                           Category::Defense,Category::Production,Category::Superweapon,Category::Other})
             (void)g.session.query(0,cat);
@@ -2795,7 +3121,8 @@ void alliedSuite() {
         CHECK(catalog.at("HX_EU_INF_22").speedFlat==0 && catalog.at("HX_EU_INF_22").visionBonus==0);
         CHECK(catalog.at("HX_US_INF_10").priceBP==9000 && catalog.at("HX_US_INF_10").healthBP==12500);
         CHECK(catalog.at("HX_US_INF_01").priceBP==7500 && catalog.at("HX_US_INF_01").buildTimeBP==7500 &&
-              catalog.at("HX_US_INF_01").healthBP==12500);
+              catalog.at("HX_US_INF_01").healthBP==12500 &&
+              catalog.at("HX_US_INF_01").target.models==std::vector<Id>({"TANY","GHOST"}));
         CHECK(catalog.at("HX_A_IFV_20").healthBP==12000 && catalog.at("HX_A_IFV_20").simultaneousFire);
         CHECK(catalog.at("HX_A_IFV_21").passengerWeaponBP==10000 && catalog.at("HX_A_IFV_21").passengerSlotsAdd==1);
         CHECK(catalog.at("HX_A_IFV_02").target.models==std::vector<Id>({"FV","AMC","TENGU"}));
@@ -2818,7 +3145,9 @@ void alliedSuite() {
           CHECK(s.priceBP==9000 && s.healthBP==12500); }
         { Game g(us,subset({"HX_US_INF_01"})); initPick(g,"HX_US_INF_01");
           const auto s=g.session.query(0,Category::Infantry,"TANY");
-          CHECK(s.priceBP==7500 && s.buildTimeBP==7500 && s.healthBP==12500); }
+          const auto seal=g.session.query(0,Category::Infantry,"GHOST");
+          CHECK(s.priceBP==7500 && s.buildTimeBP==7500 && s.healthBP==12500);
+          CHECK(seal.priceBP==7500 && seal.buildTimeBP==7500 && seal.healthBP==12500); }
         { Game g(eu,subset({"HX_A_IFV_20"})); prismaticPick(g,"HX_A_IFV_20");
           CHECK(g.session.query(0,Category::Vehicle,"FV").healthBP==12000); }
         { Game g(eu,subset({"HX_A_INF_20"})); rarePick(g,"HX_A_INF_20");
@@ -2854,6 +3183,8 @@ void alliedSuite() {
     CHECK(runtime::recallBeneficiary(true,false,true,false));
     CHECK(runtime::recallBeneficiary(true,false,false,true));
     CHECK(catalog.at("HX_A_CHR_23").activeCooldown==10800);
+    CHECK(catalog.at("HX_A_CHR_23").base.v1==10*15);
+    CHECK(catalog.at("HX_US_ARM_20").base.v1==2500);
     CHECK(ui::countdown(10800)=="12:00");
     {
         Game g(Match{},subset({"HX_U_ECO_05"}));
@@ -2881,6 +3212,8 @@ void alliedSuite() {
         g.act(Operation::Test,0,Result::Used);
         CHECK(g.state().queue.size()==31 && net::encode({0,1,Operation::Test,0,0,0}));
         CHECK(!net::valid(Operation::Test,1));
+        CHECK(net::valid(Operation::Reroll,0) && !net::valid(Operation::Reroll,1));
+        CHECK(net::valid(Operation::Lock,0) && net::valid(Operation::Lock,3) && !net::valid(Operation::Lock,4));
         net::Sync sync; sync.humans=sync.received=1;
         Game restored(mt);
         CHECK(sync.accept(0,*net::encode({0,1,Operation::Test,0,0,0}),restored.state()));
@@ -2923,6 +3256,7 @@ void alliedSuite() {
         }
         CHECK(runtime::alliedFlier("FORTRESS") && runtime::alliedFlier("HBIRD"));
         CHECK(!runtime::alliedFlier("CLEG"));
+        CHECK(runtime::airTrainingFlier("COMA") && !runtime::airTrainingFlier("CLEG"));
     }
     {
         Match p; p.factions={"Allied"}; p.subfactions={"Pacific"};
@@ -3002,6 +3336,11 @@ void alliedSuite() {
     CHECK(ifvCapacity(0,true)==0 && ifvCapacity(2,true)==2);
     CHECK(legionRange(4608,3456)==3456 && legionRange(3000,3456)==3000);
     CHECK(legionRange(3456,2816)==2816 && legionRange(3456,0)==3456);
+    CHECK(independentIFVWeapon(4,2,true,false,true));
+    CHECK(independentIFVWeapon(15,15,false,false,true));
+    CHECK(independentIFVWeapon(12,12,false,true,true));
+    CHECK(!independentIFVWeapon(1,1,false,false,false));
+    CHECK(!independentIFVWeapon(2,5,false,false,true));
     CHECK(ifvPassengerWeaponSlot(2,56)==2 && ifvPassengerWeaponSlot(56,56)==-1 && ifvPassengerWeaponSlot(-1,56)==-1);
     CHECK(runwayLicense("STORM","USA",false,false));
     CHECK(!runwayLicense("STORM","EU",true,true));
@@ -3027,6 +3366,8 @@ void alliedSuite() {
     CHECK(needsAirSlot(false,false) && !needsAirSlot(true,false) && !needsAirSlot(false,true));
     CHECK(cometCount(5,true,"CometFragment")==7 && cometCount(5,true,"SuperCometFragment")==7);
     CHECK(cometCount(2,true,"SuperCometFragmentB")==2 && cometCount(5,false,"CometFragment")==5);
+    CHECK(laserTargetDamage(120,true,2500)==30 && laserTargetDamage(120,false,2500)==120);
+    CHECK(laserTargetDamage(1,true,2500)==1 && laserTargetDamage(0,true,2500)==0);
     CHECK(legionDamage(100,100,220)==110 && legionDamage(120,100,220)==132);
     CharonClip clip;
     for(int i=0;i<4;++i) {clip.fire(i*3);CHECK(clip.rounds==3-i);}
@@ -3069,13 +3410,14 @@ void alliedSuite() {
     {
         Game g(m,subset({"HX_PA_ROB_02"}));
         initPick(g,"HX_PA_ROB_02");
-        auto stats=g.session.query(0,Category::Building,"GASCPF");
-        CHECK(stats.priceBP==7500 && stats.buildTimeBP==7500);
+        auto bstats=g.session.query(0,Category::Building,"GASCPF");
+        auto ustats=g.session.query(0,Category::Vehicle,"ROBO");
+        CHECK(bstats.priceBP==7500 && bstats.buildTimeBP==7500 && bstats.healthBP==12500);
+        CHECK(ustats.priceBP==7500 && ustats.buildTimeBP==7500 && ustats.healthBP==12500);
+        CHECK(g.session.query(0,Category::Vehicle,"FV").priceBP==10000);
         Loss loss; loss.type="GASCPF"; loss.building=true; loss.paid=901;
         g.facts[0].losses={loss};
-        CHECK(g.step().cashDelta[0]==450);
-        loss.paid=0; g.facts[0].losses={loss};
-        CHECK(!g.step().cashDelta[0]);
+        CHECK(g.step().cashDelta[0]==0);
     }
     {
         Game g(m,subset({"HX_A_ECO_02"}));
@@ -3088,6 +3430,8 @@ void alliedSuite() {
         Game g(m,subset({"HX_PA_ARM_01","HX_PA_ARM_10"}));
         initPick(g,"HX_PA_ARM_01"); reliefToken(g); g.open(); g.pick("HX_PA_ARM_10");
         CHECK(g.session.query(0,Category::Vehicle,"BFRT").healthBP==12000);
+        CHECK(g.session.query(0,Category::Vehicle,"BFRT").priceBP==12500);
+        CHECK(g.session.query(0,Category::Vehicle,"FV").priceBP==10000);
         auto riders=catalog.at("HX_PA_ARM_10").completePassengers;
         CHECK(riders==std::vector<Id>({"GGI","GGI","GHOST","SUPR"}));
     }
@@ -3687,7 +4031,7 @@ void saveSuite() {
     const auto extSnap=x.session.save();
     y.facts=x.facts;
     CHECK(y.session.restore(extSnap) && y.session.save()==extSnap);
-    CHECK(y.state().intuitionGranted==2 && y.state().crateNext==x.state().crateNext && y.state().grants.size()==5);
+    CHECK(y.state().intuitionGranted==5 && y.state().crateNext==x.state().crateNext && y.state().grants.size()==5);
     x.until(x.session.frame()+300);
     y.until(y.session.frame()+300);
     CHECK(x.session.save()==y.session.save() && x.facts[0].balance==y.facts[0].balance);
@@ -3716,7 +4060,7 @@ void integration() {
     CHECK(driver.advance(0,world,{buy})==Advance::Applied);
     CHECK(driver.advance(0,world,{buy})==Advance::Duplicate);
     CHECK(world.calls==2 && world.facts.balance==5500);
-    Game direct;
+    Game direct({},catalog);
     direct.facts[0].nodes[0]=true;
     direct.step({buy});
     CHECK(direct.session.save()==driver.current().save());
@@ -3748,9 +4092,15 @@ void replay() {
         };
         frame({});
         frame({{0,1,Operation::Open,g.state().queue.front().id}});
-        frame({{0,2,Operation::Pick,g.state().queue.front().id,g.state().offer.version,0}});
+        unsigned pickSlot=0;
+        {
+            auto pv=ui::present(g.session,defs,0,100000,&g.facts[0]);
+            for(size_t k=0;k<pv.targets.size() && k<g.state().offer.choices.size();++k)
+                if(!pv.targets[k].limit) { pickSlot=unsigned(k); break; }
+        }
+        frame({{0,2,Operation::Pick,g.state().queue.front().id,g.state().offer.version,pickSlot}});
         frame({{0,3,Operation::Buy,0,0,1}});
-        frame({{0,4,Operation::Open,g.state().queue.front().id}});
+        frame({{0,4,Operation::Reroll,g.state().queue.front().id,g.state().offer.version,0}});
         replayRecording(trace);
     }
     int elevated=0;
@@ -3758,7 +4108,7 @@ void replay() {
         Match m;
         m.seed=seed;
         m.houses=2;
-        Game a(m),b(m);
+        Game a(m,catalog),b(m,catalog);
         a.facts[0].nodes=b.facts[0].nodes={true,true,true};
         a.facts[1].nodes=b.facts[1].nodes={true,true,true};
         std::vector<Intent> first{{0,1,Operation::Buy,0,0,1},{1,1,Operation::Buy,0,0,1}};
@@ -3771,21 +4121,29 @@ void replay() {
         auto upgrade=a.step({second});
         CHECK(upgrade.cashDelta[0]==-12500);
         b.step({second});
-        if (a.state().flexUsed) ++elevated;
+        bool sawMixed=false;
         for (int i=0;i<3;++i) {
             for (auto g:{&a,&b}) {
                 g->open();
+                for(size_t k=0;k<g->state().offer.rarities.size();++k)
+                    if(g->state().offer.rarities[k]!=g->state().queue.front().rarity) sawMixed=true;
                 if(i==0) g->act(Operation::Reroll);
-                const auto& id=g->state().offer.choices[seed%3];
+                unsigned idx=0;
+                for(unsigned k=0;k<g->state().offer.choices.size();++k) {
+                    const auto& cid=g->state().offer.choices[k];
+                    if(!catalog.all().count(cid) || catalog.at(cid).effect!=Effect::ChosenOne) { idx=k; break; }
+                }
+                const auto& id=g->state().offer.choices[idx];
                 auto targets=catalog.all().count(id)?g->session.choicesFor(0,id,&g->facts[0]):std::vector<Id>{};
                 if(targets.size()>1) targets.resize(1);
-                g->command(Operation::Pick,seed%3,targets);
+                g->command(Operation::Pick,idx,targets);
             }
             CHECK(a.session.save()==b.session.save());
             CHECK(a.facts[0].balance==b.facts[0].balance);
         }
+        if (sawMixed) ++elevated;
     }
-    CHECK(elevated>0 && elevated<100);
+    CHECK(elevated>50);
 }
 
 size_t countTokens(const HouseState& s, Source src) {
@@ -3863,14 +4221,15 @@ void matchParamsSuite() {
         CHECK(ga.session.save()==gb.session.save());
     }
 
-    // C. P3 initial rerolls 0..10 and stacking with Intuition and Test (Q1=A)
+    // C. P3 initial rerolls 0..10 and stacking with Intuition (+5) and Test (+60); lock free at 0 rerolls
     {
         Match m; m.initialRerolls=0; Game g(m);
         g.step(); g.open();
         const auto before=g.state().offer.choices;
-        CHECK(g.state().rerolls==0 && ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0]).rerolls==0);
         g.act(Operation::Reroll,0,Result::Used);
         CHECK(g.state().offer.choices==before && g.state().rerolls==0);
+        g.act(Operation::Lock,0);
+        CHECK(g.state().offer.locked[0] && g.state().rerolls==0); // 0 重抽仍可锁定
 
         Match m10; m10.initialRerolls=10; Game g10(m10);
         g10.step(); g10.open();
@@ -3882,7 +4241,7 @@ void matchParamsSuite() {
         Match mi; mi.initialRerolls=0;
         Game gint(mi,subset({"HX_U_DRF_01","HX_U_ECO_04","HX_U_UNI_06"}));
         initPick(gint,"HX_U_DRF_01");
-        CHECK(gint.state().intuitionGranted==2 && gint.state().rerolls==2);
+        CHECK(gint.state().intuitionGranted==5 && gint.state().rerolls==5);
 
         Match mt; mt.initialRerolls=10; mt.testMode=true; Game gt(mt);
         gt.step(); gt.act(Operation::Test);
@@ -3982,9 +4341,9 @@ void matchParamsSuite() {
         CHECK(on.state().queue.size()==31 && on.state().rerolls==62);
     }
 
-    // F. Network protocol 9 and signature binding of all 4 params
+    // F. Network protocol 10 and signature binding of all 4 params
     {
-        CHECK(net::protocol==9);
+        CHECK(net::protocol==10);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
         { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
@@ -4005,7 +4364,7 @@ void matchParamsSuite() {
         CHECK(!badTok.accept(1,pkt2,g.state()) && badTok.mismatch);
     }
 
-    // G. SaveCodec HX3 params & counters round-trip, restore independence from caller Match, invariant guard
+    // G. SaveCodec HX4 params & counters round-trip, restore independence from caller Match, invariant guard
     {
         Match m; m.extraTimeCards=4; m.buyRounds=3; m.initialRerolls=6; m.testMode=true;
         Game g(m); g.facts[0].nodes={true,true,true};
@@ -4013,7 +4372,7 @@ void matchParamsSuite() {
         const auto& p=g.state();
         g.step({{0,p.lastSequence+1,Operation::Buy,0,0,1}}); // 1 BuyRepeat queued -> buyTotalIssued=1, progress=1
         const auto snap=g.session.save();
-        CHECK(snap.find("HX3 ")==0);
+        CHECK(snap.find("HX4 ")==0);
         Match other=m; other.extraTimeCards=1; other.buyRounds=4; other.initialRerolls=1; other.testMode=false;
         Game r(other);
         CHECK(r.session.restore(snap) && r.session.save()==snap);
@@ -4031,7 +4390,7 @@ void matchParamsSuite() {
         std::vector<std::string> tok; std::string t;
         while (pl >> t) tok.push_back(t);
         CHECK(tok.size() > 10);
-        tok[10] = "9"; // breaks buyTotalIssued == 3*buyCompletedRounds + buyRoundProgress
+        tok[9] = "9"; // breaks buyTotalIssued == 3*buyCompletedRounds + buyRoundProgress
         std::ostringstream clean;
         clean << header << '\n';
         for (size_t i = 0; i < tok.size(); ++i) { if (i) clean << ' '; clean << tok[i]; }

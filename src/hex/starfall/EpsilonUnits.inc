@@ -159,14 +159,23 @@ static void epFields(TechnoClass* u,int h,std::string_view id,EpsilonUnit& m,hex
         if(now<m.exposed) {cloak=false;u->CloakDelayTimer.Start(int(m.exposed-now));}
         else if(u->RearmTimer.GetTimeLeft()>0) cloak=true;
     }
+    // Do not restart a field cloak between the engine's firing reveal and
+    // the actual shot. Keep mitigation and cloak capability independent.
+    const bool dome=a.has("HX_E_STL_03");
+    if(!dome) m.ambush={};
+    const bool firing=dome && m.ambush.firing(u->Target?u->Target->UniqueID:0,
+        u->RearmTimer.GetTimeLeft()>0);
+    if(firing && m.hidden && u->CloakDelayTimer.GetTimeLeft()<2)
+        u->CloakDelayTimer.Start(2);
     // Register IsCloakable capability BEFORE calling ShouldNotBeCloaked(), because
     // native/Ares ShouldNotBeCloaked queries IsCloakable() -> cardCloakableIds.
     if(cloak) {
         m.cardCloakApplied=true;
         cardCloakableIds.insert(u->UniqueID);
-        if(!u->IsUnderEMP() && !u->IsParalyzed() && !u->ShouldNotBeCloaked() &&
-           u->CloakState==CloakState::Uncloaked) {
-            u->CloakDelayTimer.Start(0);u->Cloak(false);
+        if(!u->IsUnderEMP() && !u->IsParalyzed() && u->CloakState==CloakState::Uncloaked &&
+           !u->ShouldNotBeCloaked() && !(dome && (firing || u->CloakDelayTimer.GetTimeLeft()>0))) {
+            if(!dome) u->CloakDelayTimer.Start(0);
+            u->Cloak(false);
         }
     } else if(m.cardCloakApplied) {
         m.cardCloakApplied=false;
@@ -194,11 +203,12 @@ static void epsilonUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& sta
         m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;
         epClearMagnetAnim(m);
         m.volley=m.extra=m.boost=m.stolen=m.vortex=false;
-        m.ambush=m.guard=m.rocket=m.barrage=m.exposed=m.field=0;m.stormEnd=0;
+        m.ambush={};m.cloak=false;m.guard=m.rocket=m.barrage=m.exposed=m.field=0;m.stormEnd=0;
     }
     m.owner=h;
     if(!usable(u)) {
         cardCloakableIds.erase(u->UniqueID);m.cardCloakApplied=false;
+        m.ambush={};m.cloak=false;
         m.stillCloak=false;m.stillClock.reset();m.stillPosValid=false;
         epClearMagnetAnim(m);return;
     }

@@ -17,6 +17,15 @@ inline int powerAmount(std::string_view id,int amount,const Cards& cards,bool gi
     if(id=="MegaarenaSpecial" && cards.has("HX_FH_V1P_01")) return 0;
     return amount;
 }
+inline double corridorSpeed(double multiplier,bool inside) {
+    return inside && multiplier>2.0 ? 2.0 : multiplier;
+}
+inline bool gatePass(bool holder,bool sameOwner,bool building) {
+    return holder && sameOwner && !building;
+}
+inline bool foundersHero(std::string_view model) {
+    return model=="YUNRU" || model=="RHAD" || model=="TANY";
+}
 inline int payout(int amount,bool upgraded) {
     return upgraded && amount>0 ? int(std::min<std::int64_t>(INT32_MAX,2LL*amount)) : amount;
 }
@@ -56,6 +65,15 @@ struct Shields {
         return damage;
     }
 };
+// FASPIN already supplies the endpoint effects. Space intermediate gas
+// clouds about two cells apart, including on diagonal routes.
+template<class Emit>
+inline void routeGas(int ax,int ay,int bx,int by,Emit emit) {
+    const int dx=bx-ax,dy=by-ay;
+    const int steps=(std::max(std::abs(dx),std::abs(dy))+1)/2;
+    for(int i=1;i<steps;++i)
+        emit(ax+int(std::lround(double(dx*i)/steps)),ay+int(std::lround(double(dy*i)/steps)));
+}
 // The corridor ends at the perpendiculars through its two endpoints.
 inline bool corridor(int x,int y,int ax,int ay,int bx,int by) {
     std::int64_t dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;

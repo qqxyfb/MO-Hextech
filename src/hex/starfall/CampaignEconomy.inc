@@ -174,6 +174,13 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
         }
     }
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && gDriver->current().unlocks(hex::House(seat), t->ID)) {
+        // RHAD also has an Epsilon license. Route by the granting seat first.
+        if(hex::foehn::foundersHero(id) && gDriver->current().view(hex::House(seat)).side==3) {
+            auto* owner=gHouses[seat];
+            for(auto* b:owner->Buildings)
+                if(operational(b) && std::string_view(b->Type->ID)=="FABARR") return foehnExtensionAvailable(owner);
+            return false;
+        }
         if(hex::epsilon::license(id)) {
             bool factory=false,tech=id!="YURIX" && id!="RHAD";
             for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
@@ -196,19 +203,6 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
                     (id=="GOTTER" && (model=="NATEK" || model=="NATECHC"));
             }
             return factory && (id=="NANRCT" || tech);
-        }
-        if(id=="YUNRU" || id=="RHAD" || id=="TANY") {
-            bool barracks=false,extension=false;
-            for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
-                const std::string_view model=b->Type->ID;
-                barracks|=model=="FABARR";
-                extension|=model=="FACYBR_B" || model=="FACLDP_B" || model=="FANANO_B";
-                for(auto* upgrade:b->Upgrades) if(upgrade) {
-                    const std::string_view up=upgrade->ID;
-                    extension|=up=="FACYBR_B" || up=="FACLDP_B" || up=="FANANO_B";
-                }
-            }
-            return barracks && extension;
         }
         if(id=="ADOG" || id=="DOG") {
             for(auto* b:gHouses[seat]->Buildings) if(operational(b) && std::string_view(b->Type->ID)=="FABARR") return true;
@@ -360,9 +354,9 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
     }
     for(auto it=cargo.begin();it!=cargo.end();)
         if(!seen.count(it->first)) {st.holds.erase(it->first);it=cargo.erase(it);} else ++it;
-    // Only a prismatic hand can use trial and mirror facts.
+    // Mixed-rarity hands can offer trial/mirror/copy at any token tier; keep queue non-empty gate.
     const auto& p=gDriver->current().view(hex::House(seat));
-    if(p.queue.empty() || p.queue.front().rarity!=hex::Rarity::Prismatic) {
+    if(p.queue.empty()) {
         st.needOptions[seat]=true;
         return;
     }

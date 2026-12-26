@@ -4,7 +4,7 @@ struct AlliedSpawn {
     hex::Id model;
     bool veteran,elite,boost;
 };
-struct RecallField {int seat; CellStruct cell; hex::Frame until; hex::Frame nextVisual=0; std::vector<hex::Key> anims;};
+struct RecallField {int seat; CellStruct cell; hex::Frame until; std::vector<hex::Key> anims;};
 static std::vector<AlliedSpawn> pendingAllied;
 static std::vector<RecallField> recalls;
 // Collect first, UnInit after leaving AnimClass::Array; never write TimeToDie.
@@ -131,15 +131,12 @@ static void processAllied(hex::Frame now) {
         bool used=now>=it->until;
         auto* owner=gHouses[it->seat];
         if(!used) {
-            // Persistent ground ring while the field lasts, re-laid on a 30-frame cadence
-            // using native DRING (Image=RING1, Flat=true, no Damage/Warhead). Silent ambient.
             pruneRecallAnims(*it,false);
-            if(now>=it->nextVisual) {
-                it->nextVisual=now+30;
-                auto* fx=AnimTypeClass::Find("DRING");
+            if(it->anims.empty()) {
+                auto* fx=AnimTypeClass::Find("BCKWRPFX");
                 auto* ground=MapClass::Instance.TryGetCellAt(it->cell);
                 if(fx && ground && it->seat>=0 && it->seat<int(gHouses.size())) {
-                    auto* anim=GameCreate<AnimClass>(fx,ground->GetCoordsWithBridge());
+                    auto* anim=GameCreate<AnimClass>(fx,ground->GetCoordsWithBridge(),0,255);
                     if(anim) {
                         anim->Owner=gHouses[it->seat];anim->IsInert=true;
                         it->anims.push_back(anim->UniqueID);
@@ -174,16 +171,18 @@ static void processAllied(hex::Frame now) {
                     m.frozenUntil=m.rootedUntil=m.glacialEnd=m.domeUntil=0;
                 }
                 healBy(t,std::max(1,hp.maximum/4));
-                cardFlash(t->GetMapCoords(),"BCKWRPFX",32);
                 log("recall A1 target="+std::to_string(t->UniqueID));
             }
             if(!targets.empty()) {
-                cardFlash(it->cell,"BCKWRP");
+                auto* fx=AnimTypeClass::Find("BCKWRP");
+                auto* ground=MapClass::Instance.TryGetCellAt(it->cell);
+                if(fx && ground) if(auto* anim=GameCreate<AnimClass>(fx,ground->GetCoordsWithBridge()))
+                    anim->Owner=owner;
                 log("recall A1 consumed count="+std::to_string(targets.size()));
                 used=true;
             }
         }
-        // Clean ambient rings on both expiry and consumption (after trigger flash is spawned).
+        // Clean ambient effects on both expiry and consumption (after trigger flash is spawned).
         if(used) {pruneRecallAnims(*it,true);it=recalls.erase(it);} else ++it;
     }
 }

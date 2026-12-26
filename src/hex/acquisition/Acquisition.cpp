@@ -13,36 +13,23 @@ static Rarity baseRarity(Source slot) {
     }
 }
 
-Rarity CardSession::drawRarity(HouseState& p, Source slot) {
-    auto rarity = baseRarity(slot);
-    if (slot == Source::Time3 && draw(100) < 10) {
-        rarity = Rarity::Rare;
-    } else if ((slot == Source::Time4 || slot == Source::Buy2) && !p.flexUsed && draw(100) < 10) {
-        rarity = Rarity::Prismatic;
-        p.flexUsed = true;
-    }
-    return rarity;
-}
-
 void CardSession::issue(House h, Source slot) {
     auto& p = players_[h];
     if (slot == Source::Supply) {
-        // 海克斯补给：不占基础槽，不升档
+        // 海克斯补给：不占基础槽，令牌品质固定普通档
         p.queue.push_back({nextToken_++, slot, Rarity::Common, h});
         return;
     }
     unsigned bit = 1u << unsigned(slot);
     if (p.used & bit) return;
-    auto rarity = drawRarity(p, slot);
-    p.queue.push_back({nextToken_++,slot,rarity,h});
+    p.queue.push_back({nextToken_++, slot, baseRarity(slot), h});
     p.used |= bit;
 }
 
 void CardSession::issueMultiRoundBuy(House h, unsigned tier) {
     auto& p = players_[h];
     const Source slot = static_cast<Source>(unsigned(Source::Buy1) + tier);
-    const Rarity rarity = drawRarity(p, slot);
-    p.queue.push_back({nextToken_++, Source::BuyRepeat, rarity, h});
+    p.queue.push_back({nextToken_++, Source::BuyRepeat, baseRarity(slot), h});
     ++p.buyTotalIssued;
     if (++p.buyRoundProgress >= 3) { p.buyRoundProgress = 0; ++p.buyCompletedRounds; }
 }

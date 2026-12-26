@@ -26,6 +26,7 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
         if(std::string_view(type->ID)=="HEPH" && alliedSeats[gLocal].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v2/hex::TicksPerSecond;
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
             session.query(gLocal,hex::Category::Production).buildTimeBP);
+        if(const int base=heroBaseFrames(int(gLocal),type);base>0) frames=base;
         const int seconds=hxdisplay::estimate(frames,bp);
         if(type->WhatAmI()==AbstractType::InfantryType && bp!=10000 &&
            gameCards.infantryTimes.insert(std::string(type->ID)+":"+std::to_string(bp)).second)
@@ -73,6 +74,11 @@ static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexce
     bool hades=id=="HEPH" && cards.has("HX_EH_HADES_01");
     const auto mit=gUnitMods.find(u->UniqueID);
     bool paladin=id=="PANTHER" && cards.has("HX_EU_INF_22") && mit!=gUnitMods.end() && mit->second.factoryBorn;
+    if(id=="EUREKA" && cards.has("HX_FC_V1P_10")) {
+        if(auto* gun=eurekaCannon())
+            *ground=adjustWeaponRange(u,gun->Range,gun,0);
+        return; // FTankCannon is ground-only.
+    }
     int rangeAdd=0;
     if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]->Type && gHouses[seat]->Type->SideIndex==2)
         rangeAdd=gDriver->current().weapon(hex::House(seat),std::string(id),hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd;

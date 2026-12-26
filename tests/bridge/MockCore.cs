@@ -1,3 +1,4 @@
+using System;
 using Rampastring.Tools;
 
 namespace ClientCore
@@ -49,13 +50,21 @@ namespace ClientGUI
     public class GameProcessLogic
     {
         public static string LastLaunchArguments = "";
+        public static event Action GameProcessStarted;
+        public static event Action GameProcessExited;
 
-        public void StartGameProcess()
+        public static void StartGameProcess()
         {
-            // Read raw INI field like an unpatched consumer would, so the StartGameProcess prefix is exercised directly.
+            // Matches real ClientGUI.GameProcessLogic: static method, raises GameProcessStarted after launch.
             var f = typeof(ClientCore.ClientConfiguration).GetField("clientDefinitionsIni", BindingFlags.NonPublic | BindingFlags.Instance);
             var ini = (IniFile)f.GetValue(ClientCore.ClientConfiguration.Instance);
             LastLaunchArguments = ini.GetStringValue("Settings", "ExtraCommandLineParams", "");
+            if (GameProcessStarted != null) GameProcessStarted();
+        }
+
+        public static void SimulateGameProcessExited()
+        {
+            if (GameProcessExited != null) GameProcessExited();
         }
     }
 }
