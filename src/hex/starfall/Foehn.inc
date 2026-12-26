@@ -75,7 +75,7 @@ static void refreshGateCells(HouseClass* owner,FoehnHouse& state,bool open) {
     map.Update_Pathfinding_1();
     map.Update_Pathfinding_2(changed);
 }
-// 纳米云与静滞立场复用女猎手/秃鹫部署的原生动画与弹头。
+// 静滞场动画置 IsInert 屏蔽 Ares 自动武器伤害，由 stasisZones 按 5 秒/1.5 格/仅敌方步兵结算。
 static void foehnStasisField(HouseClass* owner,CellStruct base) {
     static constexpr const char* anims[]={"STUNN1","STUNN2","STUNN3"};
     static constexpr int offsets[5][2]={{0,0},{1,0},{-1,0},{0,1},{0,-1}};
@@ -84,8 +84,22 @@ static void foehnStasisField(HouseClass* owner,CellStruct base) {
         if(!cell) continue;
         auto* type=AnimTypeClass::Find(anims[i%3]);
         if(!type) continue;
-        if(auto* anim=GameCreate<AnimClass>(type,cell->GetCoordsWithBridge())) anim->Owner=owner;
+        if(auto* anim=GameCreate<AnimClass>(type,cell->GetCoordsWithBridge())) {
+            anim->Owner=owner;
+            anim->IsInert=true;
+        }
     }
+    if(auto* center=MapClass::Instance.TryGetCellAt(base)) {
+        const auto pos=center->GetCoordsWithBridge();
+        if(auto* gun=WeaponTypeClass::Find("BuzzardMinesStun"))
+            for(auto snd:gun->Report) if(snd>=0 && snd<VocClass::Array.Count) {
+                VocClass::PlayAt(snd,pos);
+                break;
+            }
+    }
+    const int h=seatOf(owner);
+    if(h>=0 && h<8 && gDriver)
+        foehnHouses[h].stasisZones.push_back({base,gDriver->current().frame()+5*hex::TicksPerSecond});
 }
 // 焚风解锁的盟军/苏军军犬与三英雄：沿用原生英雄许可方式，按席位授予工厂路由与侧栏图标。
 static void foehnLicenses(int h) {

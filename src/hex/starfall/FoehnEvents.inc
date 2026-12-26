@@ -152,6 +152,21 @@ static void foehnBoid(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
 }
 static void foehnEvents(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
     foehnBoid(h,st,a,now);
+    const bool gateActive=gHouses[h] && gHouses[h]->FirestormActive;
+    if(gateActive && !st.gateWasActive) ++st.gateCast;
+    st.gateWasActive=gateActive;
+    std::erase_if(st.stasisZones,[&](const FoehnHouse::StasisZone& z) {return now>=z.end;});
+    if(now%15==0) for(const auto& z:st.stasisZones) {
+        auto* centerCell=MapClass::Instance.TryGetCellAt(z.center);
+        if(!centerCell || !gHouses[h]) continue;
+        const auto center=centerCell->GetCoordsWithBridge();
+        for(auto* t:InfantryClass::Array) {
+            if(!usable(t) || t->WhatAmI()!=AbstractType::Infantry || !opponents(gHouses[h],t->Owner)) continue;
+            const auto p=t->GetCenterCoords();
+            const std::int64_t dx=p.X-center.X,dy=p.Y-center.Y;
+            if(dx*dx+dy*dy<=384LL*384) sovietEMP(t,20);
+        }
+    }
     std::erase_if(st.checks,[&](auto& c) {
         auto* target=findLive(c.target);
         if(!target || !opponents(gHouses[h],target->Owner)) return true;
@@ -254,11 +269,15 @@ static void foehnFields(TechnoClass* u,int h,std::string_view id,FoehnUnit& m,he
     if(id=="NMIN") foehnMaintenance(u,m,now);
     if(m.retreat>now && a.has("HX_F_V1R_08")) stats.speedBP+=4000;
     if(u->Transporter) m.spin=0;
-    if(m.spin && m.spin<=now && now<m.spin+120 && a.has("HX_F_V1C_13")) stats.speedBP+=7500;
+    if(m.spin && m.spin<=now && now<m.spin+240 && a.has("HX_F_V1C_13")) stats.speedBP+=7500;
     if(u->WhatAmI()!=AbstractType::Building && a.has("HX_F_V1R_17")) {
-        const auto& gates=foehnHouses[h].openGates;
-        const bool inside=std::find(gates.begin(),gates.end(),u->GetMapCoords())!=gates.end();
-        if(inside && !m.wall) m.shields.grant(hex::foehn::Gate,UnitHealth::read(u).maximum,35,now+300);
+        const auto& house=foehnHouses[h];
+        const auto& gates=house.openGates;
+        const bool inside=house.gateWasActive && std::find(gates.begin(),gates.end(),u->GetMapCoords())!=gates.end();
+        if(inside && m.gateCastDone!=house.gateCast) {
+            m.shields.grant(hex::foehn::Gate,UnitHealth::read(u).maximum,35,now+90*hex::TicksPerSecond);
+            m.gateCastDone=house.gateCast;
+        }
         m.wall=inside;
     }
     if(id=="MEGA" && a.has("HX_FH_V1P_01")) {

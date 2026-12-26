@@ -777,9 +777,10 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
     const bool salvo=HexRuntime::duplicateSalvo(unit,bullet);
     auto* orb=static_cast<AbstractClass*>(HexRuntime::secondaryOrb(unit,bullet));
     if((shots || rider>=0 || salvo || orb) && bullet && bullet->Type && bullet->Target && bullet->WeaponType && unit->Owner) {
-        auto launch=[&](AbstractClass* target,WeaponTypeClass* weapon,int damage) {
-            if(!weapon || !weapon->Projectile || !weapon->Warhead) return;
-            auto extra=weapon->Projectile->CreateBullet(target,unit,damage,weapon->Warhead,weapon->Speed,weapon->Bright);
+        auto launch=[&](AbstractClass* target,WeaponTypeClass* weapon,int damage,WarheadTypeClass* warhead=nullptr) {
+            auto* wh=warhead?warhead:(weapon?weapon->Warhead:nullptr);
+            if(!weapon || !weapon->Projectile || !wh) return;
+            auto extra=weapon->Projectile->CreateBullet(target,unit,damage,wh,weapon->Speed,weapon->Bright);
             if(!extra) return;
             extra->SetWeaponType(weapon);
             extra->DamageMultiplier=bullet->DamageMultiplier;
@@ -802,7 +803,7 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
         if(salvo) launch(bullet->Target,bullet->WeaponType,bullet->Health);
         if(shots==-5) launch(bullet->Target,bullet->WeaponType,bullet->Health/2);
         else if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
-        else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4);
+        else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4,bullet->WH);
         else if(shots<0) {
             auto mount=unit->GetWeapon(shots==-2?1:0);
             if(mount && mount->WeaponType && unit->IsCloseEnough(bullet->Target,shots==-2?1:0))

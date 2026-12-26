@@ -667,18 +667,6 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
             }
         return true;
     }
-    if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='M' && !gPaused && !gPanel.visible &&
-       (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
-       !MessageListClass::Instance.IsEdit && alliedSeats[gLocal].has("HX_F_V1R_16")) {
-        if(!(coordinates&(1L<<30))) for(auto* t:UnitClass::Array)
-            if(t && t->IsSelected && t->Owner==HouseClass::CurrentPlayer && t->Type &&
-               std::string_view(t->Type->ID)=="NMIN" && sovietDeploy(t,false)) {
-                EventClass order(t->Owner->ArrayIndex,EventType::Deploy);
-                order.Deploy.Whom=TargetClass(t);
-                EventClass::OutList.Add(order);
-            }
-        return true;
-    }
     // Non-deployable infantry may never reach the engine's deploy hook.
     // Keep native handling for mixed selections. Only enqueue synchronized orders.
     if(msg==WM_KEYDOWN && !gPaused && !gPanel.visible && !MessageListClass::Instance.IsEdit &&

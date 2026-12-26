@@ -6,7 +6,8 @@ def key(a,b): return 'HX_'+a+'_V1'+b[0]+'_'+b[1:]
 # Model-specific modifiers go through the existing stat pipeline.
 mods="""
 F C03 RAIL SpeedFlat=2
-F C06 KINGS,RAIL,DEVI,SYNC_N,DUPL,ZORB_N,BANE_N DamageTakenBP=8000
+F C06 KINGS,RAIL,DEVI,SYNC_N,DUPL,ZORB_N,BANE_N DamageTakenBP=9000
+F P03 KNIGHT,COVE,HUNTR,SYNC,CLAIR,ZORB,BANE PriceBP=11000
 F C12 - PowerIds=SpinbladeSpecial PowerCooldownBP=6500
 F C20 BUZZ,COND HealthBP=12500
 F C22 FASONI,FAGUAR,FARAIL RangeAdd=1

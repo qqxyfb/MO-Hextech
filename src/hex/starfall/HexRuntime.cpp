@@ -190,7 +190,7 @@ struct FoehnUnit {
     hex::Frame airRepair=0,craneGlow=0;
     hex::Key barracks=0;
     int repairCap=0;
-    hex::Frame landReady=0,airRepairLock=0;
+    hex::Frame landReady=0,airRepairLock=0,gateCastDone=0;
     CellStruct slashCell{};
     hex::Frame slashStart=-1;
     hex::Key slashTarget=0;
@@ -252,6 +252,10 @@ struct FoehnHouse {
     std::set<hex::Key> routeAnims;
     CellStruct start{},finish{};
     bool deployed=false;
+    struct StasisZone {CellStruct center; hex::Frame end;};
+    std::vector<StasisZone> stasisZones;
+    hex::Frame gateCast=0;
+    bool gateWasActive=false;
 };
 std::array<FoehnHouse,8> foehnHouses;
 // Children of an airburst are created during the parent's native detonation.
