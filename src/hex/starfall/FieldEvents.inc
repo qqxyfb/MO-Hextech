@@ -42,19 +42,13 @@ template<class Accept> static bool nearby(CellStruct around,int range,Accept acc
     }
     return false;
 }
-// Crates are hand-collected, so prefer the cell directly south of the base
-// (screen-down) and then expand ring by ring before trying other directions.
-template<class Accept> static bool nearbyBox(CellStruct around,int range,Accept accept) {
-    for(int r=1;r<=range;++r) {
-        CellStruct south{short(around.X),short(around.Y+r)};
-        if(inBounds(south.X,south.Y) && accept(south)) return true;
-        for(int dy=r;dy>=-r;--dy) for(int dx=-r;dx<=r;++dx) {
-            if(std::max(std::abs(dx),std::abs(dy))!=r || (dx==0 && dy==r)) continue;
-            CellStruct xy{short(around.X+dx),short(around.Y+dy)};
-            if(inBounds(xy.X,xy.Y) && accept(xy)) return true;
-        }
-    }
-    return false;
+using PlaceNativeCrateFn=bool(__fastcall*)(const CellStruct*);
+using RemoveNativeCrateFn=bool(__fastcall*)(const CellStruct*);
+static bool placeNativeCrateOn(const CellStruct& pos) {
+    return reinterpret_cast<PlaceNativeCrateFn>(0x4A18F0)(&pos);
+}
+static bool removeNativeCrateOn(const CellStruct& pos) {
+    return reinterpret_cast<RemoveNativeCrateFn>(0x4A1AA0)(&pos);
 }
 static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,CellStruct* placed,Mission mission) {
     if(!t || !owner) return false;
@@ -76,9 +70,9 @@ static bool giftUnit(HouseClass* owner,TechnoTypeClass* t,CellStruct nearCell,Ce
 }
 static bool placeBox(hex::Event& e) {
     auto* owner=gHouses[e.house];
-    auto center=ownerStartCell(owner);
+    CellStruct center=ownerStartCell(owner);
     for(auto* b:owner->Buildings) if(operational(b) && isConstructionYard(b->Type->ID)) {
-        center=b->GetMapCoords();break;
+        center=CellClass::Coord2Cell(b->GetCenterCoords());break;
     }
     auto& st=gameCards;
     if(e.kind=="UnitCrate" && e.subject.empty()) {
@@ -94,23 +88,48 @@ static bool placeBox(hex::Event& e) {
         }
         if(e.subject.empty()) return false;
     }
-    return nearbyBox(center,18,[&](CellStruct pos) {
-        if(!freeCell(pos,SpeedType::Wheel,MovementZone::Normal)) return false;
+    for(const auto& [dx,dy]:hex::runtime::crateBelowOffsets(18)) {
+        CellStruct pos{short(center.X+dx),short(center.Y+dy)};
+        if(!inBounds(pos.X,pos.Y)) continue;
+        if(!freeCell(pos,SpeedType::Wheel,MovementZone::Normal)) continue;
         auto* cell=MapClass::Instance.TryGetCellAt(pos);
-        if(!cell || cell->OverlayTypeIndex>=0) return false;
-        for(const auto& box:st.boxes) if(box.cell.X==pos.X && box.cell.Y==pos.Y) return false;
+        if(!cell || cell->OverlayTypeIndex>=0) continue;
+        bool dup=false;
+        for(const auto& box:st.boxes) if(box.cell.X==pos.X && box.cell.Y==pos.Y) {dup=true;break;}
+        if(dup) continue;
+        if(!placeNativeCrateOn(pos)) continue;
         st.boxes.push_back({pos,e.value,e.subject});
         log("crate placed x="+std::to_string(pos.X)+" y="+std::to_string(pos.Y)+" value="+std::to_string(e.value)+" type="+e.subject);
         return true;
-    });
+    }
+    return false;
+}
+static bool awardTrackedBox(const Box& box,HouseClass* claimant) {
+    if(!claimant || !gDriver) return false;
+    if(box.cash) {
+        const int seat=seatOf(claimant);
+        const auto bonus=seat>=0?gDriver->current().query(hex::House(seat),hex::Category::Other).incomeBP:10000;
+        claimant->GiveMoney(int(std::int64_t(box.cash)*bonus/10000));
+    } else if(!giftUnit(claimant,TechnoTypeClass::Find(box.model.c_str()),box.cell,nullptr)) return false;
+    // Remove the native crate overlay first so native CollectCrate never pays a random reward too.
+    removeNativeCrateOn(box.cell);
+    const int anim=Powerups::Anims[int(box.cash?Powerup::Money:Powerup::Unit)];
+    auto* cell=MapClass::Instance.TryGetCellAt(box.cell);
+    if(cell && anim>=0 && anim<AnimTypeClass::Array.Count && AnimTypeClass::Array.Items[anim])
+        GameCreate<AnimClass>(AnimTypeClass::Array.Items[anim],cell->GetCoordsWithBridge());
+    const int sound=box.cash?RulesClass::Instance->CrateMoneySound:RulesClass::Instance->CrateUnitSound;
+    if(claimant==gHouses[gLocal] && sound>=0 && sound<VocClass::Array.Count)
+        VocClass::PlayGlobal(sound,0x2000,1.0f);
+    log("crate collected house="+std::to_string(claimant->ArrayIndex)+" value="+std::to_string(box.cash)+" type="+box.model);
+    return true;
 }
 static void pickups() {
     auto& boxes=gameCards.boxes;
     if(boxes.empty()) return;
-    // Spawning an award mutates TechnoClass::Array. Finish scanning first.
+    // Fallback for teleports or units placed directly onto the box without native CollectCrate.
     for(auto it=boxes.begin();it!=boxes.end();) {
         HouseClass* claimant=nullptr;
-        int claimantId=0;
+        hex::Key claimantId=0;
         for(auto* u:TechnoClass::Array) {
             if(!UnitHealth::alive(u) || !u->Owner || u->InLimbo || !u->IsOnMap || u->IsInAir() ||
                (u->WhatAmI()!=AbstractType::Infantry && u->WhatAmI()!=AbstractType::Unit)) continue;
@@ -120,21 +139,9 @@ static void pickups() {
             if(!claimant || u->UniqueID<claimantId) {claimant=u->Owner;claimantId=u->UniqueID;}
         }
         if(!claimant) {++it;continue;}
-        if(it->cash) {
-            const int seat=seatOf(claimant);
-            const auto bonus=seat>=0?gDriver->current().query(hex::House(seat),hex::Category::Other).incomeBP:10000;
-            claimant->GiveMoney(int(std::int64_t(it->cash)*bonus/10000));
-        } else if(!giftUnit(claimant,TechnoTypeClass::Find(it->model.c_str()),it->cell,nullptr)) {++it;continue;}
-        // Keep the fixed reward. The native random crate path would pay a second time.
-        const int anim=Powerups::Anims[int(it->cash?Powerup::Money:Powerup::Unit)];
-        auto* cell=MapClass::Instance.TryGetCellAt(it->cell);
-        if(cell && anim>=0 && anim<AnimTypeClass::Array.Count && AnimTypeClass::Array.Items[anim])
-            GameCreate<AnimClass>(AnimTypeClass::Array.Items[anim],cell->GetCoordsWithBridge());
-        const int sound=it->cash?RulesClass::Instance->CrateMoneySound:RulesClass::Instance->CrateUnitSound;
-        if(claimant==gHouses[gLocal] && sound>=0 && sound<VocClass::Array.Count)
-            VocClass::PlayGlobal(sound,0x2000,1.0f);
-        log("crate collected house="+std::to_string(claimant->ArrayIndex)+" value="+std::to_string(it->cash)+" type="+it->model);
-        it=boxes.erase(it);
+        const Box snapshot=*it;
+        if(awardTrackedBox(snapshot,claimant)) it=boxes.erase(it);
+        else ++it;
     }
 }
 static void blast(const hex::Event& e) {
@@ -235,9 +242,16 @@ static void dispatchEvents(hex::Frame now) {
             if(e.house<8) {
                 if(e.kind=="GrantT4") state.trialId[e.house]=e.subject;
                 else {
-                    state.reverseId[e.house]=e.subject;
+                    if(state.reverseId[e.house]!=e.subject && state.reverseId2[e.house]!=e.subject) {
+                        if(state.reverseId[e.house].empty()) {
+                            state.reverseId[e.house]=e.subject;
+                            state.reverseReady[e.house]=false;
+                        } else {
+                            state.reverseId2[e.house]=e.subject;
+                            state.reverseReady2[e.house]=false;
+                        }
+                    }
                     state.quota[e.house]=-1;
-                    state.reverseReady[e.house]=false;
                 }
                 state.needOptions[e.house]=true;
             }

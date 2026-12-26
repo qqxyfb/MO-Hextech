@@ -2,7 +2,7 @@ DEFINE_HOOK(0x438FCA,SF_BombPlanted,7) {plantedBomb(R->ESI<BombClass*>());return
 // This branch is only reached for an armed bomb with an on-map target.
 DEFINE_HOOK(0x43875E,SF_BombImpactBegin,6) {beginBomb(R->ESI<BombClass*>());return 0;}
 // Both the vanilla animation block and Phobos's replacement converge here.
-DEFINE_HOOK(0x438857,SF_BombImpactEnd,5) {finishBomb(R->ESI<BombClass*>());return 0;}
+DEFINE_HOOK(0x438857,SF_BombImpactEnd,5) {HexRuntime::ivanBombBlastEnd(R->ESI<BombClass*>());finishBomb(R->ESI<BombClass*>());return 0;}
 DEFINE_HOOK(0x4389B0,SF_BombDisarmed,6) {forgetBomb(R->ECX<BombClass*>());return 0;}
 DEFINE_HOOK(0x4393F7,SF_BombDestroyed,6) {forgetBomb(R->ESI<BombClass*>());return 0;}
 

@@ -12,9 +12,15 @@ static bool epNear(TechnoClass* u,const std::vector<hex::Key>& list,int radius) 
 // E24 gives Libra zero verses against both the storm and its damaging trailers.
 // Trailers can outlive the main animation, so immunity must not depend on zones.
 static bool epStormImmune(TechnoClass* target) {
-    if(epModel(target)!="LIBRA" || !alliedFor(target->Owner).has("HX_EP_LIBRA_05")) return false;
+    const bool isLibra=epModel(target)=="LIBRA";
+    const bool hasCard=isLibra && target && target->Owner && alliedFor(target->Owner).has("HX_EP_LIBRA_05");
+    if(!hasCard) return false;
     const auto it=gUnitMods.find(target->UniqueID);
-    return it==gUnitMods.end() || !it->second.epsilon.clone;
+    const bool cloneFlag=it!=gUnitMods.end() && it->second.epsilon.clone;
+    bool activeCaster=false;
+    if(cloneFlag) for(const auto& z:epsilonWorld.zones)
+        if(z.kind==EpsilonWorld::Storm && z.excluded==target->UniqueID) {activeCaster=true;break;}
+    return hex::epsilon::omegaStormImmuneTarget(isLibra,hasCard,cloneFlag,activeCaster);
 }
 static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTypeClass* warhead,HouseClass* damageOwner) {
     using namespace hex::epsilon;
@@ -36,7 +42,7 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
             amount=scale(amount,ep("HX_E_TOX_01").v1);
     }
     auto reduce=[&](int percent){amount=scale(amount,(100-percent)*100);};
-    if(victim=="LIBRA" && !v.clone && v.stormEnd>now) {
+    if(victim=="LIBRA" && v.stormEnd>now) {
         const int cut=ep("HX_EP_LIBRA_05").v4;
         reduce(cut>0?cut:80);
     }

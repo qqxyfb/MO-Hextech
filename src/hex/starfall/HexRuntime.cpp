@@ -7,6 +7,7 @@
 #include "hex/integration/SovietRules.h"
 #include "hex/integration/FoehnRules.h"
 #include "hex/integration/EpsilonRules.h"
+#include "hex/integration/CrateRules.h"
 #include <EBolt.h>
 #include <AirstrikeClass.h>
 #include <DisplayClass.h>
@@ -41,6 +42,7 @@
 #include <BulletClass.h>
 #include <LaserDrawClass.h>
 #include <BombClass.h>
+#include <BombListClass.h>
 #include <BulletTypeClass.h>
 #include <WeaponTypeClass.h>
 #include <WarheadTypeClass.h>
@@ -1263,6 +1265,7 @@ void applyStatsToEngine() {
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
+        processIvanChains(session.frame());
     foehnTick(session.frame());
     epsilonTick(session.frame());
     alliedOrders();
@@ -1399,7 +1402,7 @@ void applyStatsToEngine() {
                                 tip->MarkToRedraw(tip->CurrentToolTipData);
                             }
                         }
-                        if(gameCards.quota[mapped]>0 && gameCards.reverseId[mapped]==type->ID) {
+                        if(gameCards.quota[mapped]>0 && (gameCards.reverseId[mapped]==type->ID || gameCards.reverseId2[mapped]==type->ID)) {
                             --gameCards.quota[mapped];
                             unit->Owner->RecheckTechTree=true;
                             log("reverse house="+std::to_string(mapped)+" remaining="+std::to_string(gameCards.quota[mapped]));
@@ -1540,7 +1543,7 @@ void applyStatsToEngine() {
             }
             // Storm is a self-imposed cast lock, independent of removable roots.
             // Clear existing paths and moves issued mid-cast, after all speed bonuses.
-            if(hex::epsilon::omegaStormHolding(mods.epsilon.clone,usable(unit),session.frame(),mods.epsilon.stormEnd) &&
+            if(hex::epsilon::omegaStormHolding(usable(unit),session.frame(),mods.epsilon.stormEnd) &&
                epModel(unit)=="LIBRA") {
                 if(foot->Destination || (foot->Locomotor && foot->Locomotor->Is_Moving())) {
                     foot->SetDestination(nullptr,true);
@@ -2024,6 +2027,7 @@ void activateScenario() {
     erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr;
     secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
     secondaryHits.clear();
+    gIvanBlastChecks.clear();gPendingIvanChains.clear();
     resetEpsilonExtraState();
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     mindControlResetCapacity();
@@ -2091,6 +2095,22 @@ void activateScenario() {
 }
 
 } // namespace
+
+int onCollectCrate(void* cellPtr,void* collectorPtr) {
+    if(gState!=State::Active || !gDriver || !cellPtr) return 0;
+    auto* cell=static_cast<CellClass*>(cellPtr);
+    auto* collector=static_cast<FootClass*>(collectorPtr);
+    auto* claimant=collector?collector->Owner:nullptr;
+    if(!claimant || std::find(gHouses.begin(),gHouses.end(),claimant)==gHouses.end()) return 0;
+    auto& boxes=gameCards.boxes;
+    for(size_t i=0;i<boxes.size();++i) {
+        if(boxes[i].cell.X!=cell->MapCoords.X || boxes[i].cell.Y!=cell->MapCoords.Y) continue;
+        const Box snapshot=boxes[i];
+        if(awardTrackedBox(snapshot,claimant)) boxes.erase(boxes.begin()+i);
+        break;
+    }
+    return 0;
+}
 
 void onStartScenarioRequest(const char* fileName, bool briefing, int campaignIndex) {
     if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
@@ -2184,7 +2204,7 @@ bool receiveDraft(void* ptr) {
            (mission==Mission::Move || mission==Mission::QMove || mission==Mission::AttackMove ||
             mission==Mission::Patrol || mission==Mission::Enter)) {
             auto it=gUnitMods.find(actor->UniqueID);
-            if(it!=gUnitMods.end() && hex::epsilon::omegaStormHolding(it->second.epsilon.clone,usable(actor),gDriver->current().frame(),it->second.epsilon.stormEnd)) return true;
+            if(it!=gUnitMods.end() && hex::epsilon::omegaStormHolding(usable(actor),gDriver->current().frame(),it->second.epsilon.stormEnd)) return true;
         }
         if(usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex && mission!=Mission::Attack &&
            (epsilonGrindBlocked(actor,target.As_Techno()) || epsilonGrindBlocked(actor,dest.As_Techno()))) return true;
@@ -2586,7 +2606,7 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
         }
         return 1;
     }
-    if(gameCards.quota[seat]==0 || gameCards.reverseId[seat]!=t->ID) return 0;
+    if(gameCards.quota[seat]==0 || (gameCards.reverseId[seat]!=t->ID && gameCards.reverseId2[seat]!=t->ID)) return 0;
     auto* house=gHouses[seat];
     if(!reverseFactory(house,t)) return 0;
     int queued=0;
@@ -2748,17 +2768,19 @@ bool occupyLethalBuilding(void* ptr,void* warhead,void* owner,int damage,int hea
     auto* b=static_cast<BuildingClass*>(t);
     if(!hex::epsilon::occupationLethal(damage,health,b->Type->Capturable,b->IsIronCurtained())) return false;
     const std::string_view wh=static_cast<WarheadTypeClass*>(warhead)->ID;
-    const bool shock=wh=="HXShockWH";
-    if(!shock && wh!="DominatorWH") return false;
+    if(wh!="DominatorWH" && wh!="HXShockWH") return false;
     const auto now=gDriver->current().frame();
     for(auto& cast:epsilonWorld.dominations) {
-        if(!cast.fired || cast.building!=b->UniqueID || now-cast.start>(shock?1:0)) continue;
+        if(!hex::epsilon::occupationWindowMatch(cast.fired,cast.building,b->UniqueID,now,cast.start)) continue;
+        if(cast.h<0 || cast.h>=int(gHouses.size()) || !gHouses[cast.h]) continue;
         auto* house=gHouses[cast.h];
         const auto& cards=alliedSeats[cast.h];
-        if((owner && owner!=house) || !cards.has("HX_E_MIND_09") || shock!=cards.has("HX_E_MIND_11") ||
+        if((owner && owner!=house) || !cards.has("HX_E_MIND_09") ||
            house==b->Owner || house->IsAlliedWith(b->Owner) || b->Owner->IsAlliedWith(house)) continue;
+        b->SetOwningHouse(house);
+        if(b->Owner!=house) return false;
         cast.building=0;
-        return b->SetOwningHouse(house);
+        return true;
     }
     return false;
 }
@@ -3727,7 +3749,6 @@ int alliedSpread(void* projectile,int percent) {
         if(model=="HTNK" && wh.starts_with("TeslaAP") && a.has("HX_USR_RHINO_01"))
             return int(50.0/b->WH->CellSpread+0.5);
         if((model=="DTRUCK" || model=="BGGY") && a.has("HX_S_BOMB_02")) ++extra;
-        if(model=="IVAN" && wh=="IvanDeathWH" && a.has("HX_S_INF_05")) extra+=2;
         if(model=="NAIRDM" && a.has("HX_S_DEF_02")) extra+=2;
         if(model=="NAFTUR" && a.has("HX_LC_FIRE_02")) ++extra;
         if((model=="DESO" || model=="DESOR") && wh.starts_with("RadE")) {
@@ -4030,31 +4051,44 @@ void epsilonHealing(void* target,void* warhead,int amount) {
     if(a.has("HX_ES_TNK_03")) addStatus(u,h,"firepower",ep("HX_ES_TNK_03").v1,ep("HX_ES_TNK_03").v2);
 }
 // Ivan bombs retain their planting house even after the planter dies.
-void ivanSplash(void* ptr,const void* coords,void* warhead,int damage) {
-    if(gState!=State::Active || !gDriver || !coords || !ptr || !warhead || damage<2) return;
+void ivanBombBlastBegin(void* ptr,const void* coords,void* warhead) {
+    if(gState!=State::Active || !gDriver || !coords || !ptr || !warhead) return;
     auto* bomb=static_cast<BombClass*>(ptr);
     auto* wh=static_cast<WarheadTypeClass*>(warhead);
     const std::string_view wid=wh->ID;
     const bool ivanWarhead=wh==RulesClass::Instance->IvanWarhead || wid=="IvanWH" || wid=="IvanWHE";
-    auto* owner=bomb->OwnerHouse ? bomb->OwnerHouse : (bomb->Owner ? bomb->Owner->Owner : nullptr);
-    if(!ivanWarhead || !owner || !alliedFor(owner).has("HX_S_INF_05")) return;
-    const int h=seatOf(owner);
+    auto* house=bomb->OwnerHouse ? bomb->OwnerHouse : (bomb->Owner ? bomb->Owner->Owner : nullptr);
+    if(!ivanWarhead || !house || !alliedFor(house).has("HX_S_INF_05")) return;
+    auto* target=bomb->Target;
+    if(!target || (target->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None) return;
+    auto* tech=static_cast<TechnoClass*>(target);
+    if(!tech->IsAlive || tech->Health<=0 || !tech->GetTechnoType()) return;
     auto* cell=MapClass::Instance.TryGetCellAt(*static_cast<const CoordStruct*>(coords));
-    if(h<0 || !cell) return;
-    SecondaryBatch batch{h,bomb->Owner?bomb->Owner->UniqueID:0,wh->ID,{}};
-    for(auto* t:TechnoClass::Array) {
-        if(t==bomb->Target || !usable(t) || t->IsInAir() || !opponents(owner,t->Owner)) continue;
-        const auto p=t->GetMapCoords();
-        const int dx=p.X-cell->MapCoords.X,dy=p.Y-cell->MapCoords.Y;
-        if(std::abs(dx)<=1 && std::abs(dy)<=1 && (dx||dy))
-            batch.hits.push_back({t->UniqueID,std::max(1,damage/2),false});
-    }
-    if(!batch.hits.empty()) {
-        static int logs=0;
-        if(logs<20) {++logs;log("ivan splash house="+std::to_string(h)+" damage="+std::to_string(damage/2)+
-            " targets="+std::to_string(batch.hits.size()));}
-        secondaryHits.push_back(std::move(batch));
-    }
+    if(!cell) return;
+    gIvanBlastChecks.push_back({bomb,house,tech->UniqueID,cell->MapCoords});
+}
+void ivanBombBlastEnd(void* ptr) {
+    auto it=gIvanBlastChecks.end();
+    for(auto i=gIvanBlastChecks.begin();i!=gIvanBlastChecks.end();++i) if(i->bomb==ptr) {it=i;break;}
+    if(it==gIvanBlastChecks.end()) return;
+    const auto check=*it;
+    gIvanBlastChecks.erase(it);
+    if(gState!=State::Active || !gDriver || (gOnline && !gSync.ready())) return;
+    for(auto* t:TechnoClass::Array)
+        if(t && t->UniqueID==check.targetId && t->IsAlive && t->Health>0) return;
+    if(!check.house || !alliedFor(check.house).has("HX_S_INF_05")) return;
+    const int seat=seatOf(check.house);
+    if(seat>=0 && seat<int(gHouses.size()))
+        gPendingIvanChains.push_back({seat,check.cell});
+}
+int ivanDeathSpread(void* warhead,void* source,void* house) {
+    if(gState!=State::Active || !gDriver || !warhead) return 100;
+    auto* wh=static_cast<WarheadTypeClass*>(warhead);
+    if(std::string_view(wh->ID)!="IvanDeathWH" || wh->CellSpread<=0) return 100;
+    auto* src=static_cast<TechnoClass*>(source);
+    auto* h=src && src->Owner ? src->Owner : static_cast<HouseClass*>(house);
+    if(!h || !alliedFor(h).has("HX_S_INF_05")) return 100;
+    return 100+int(100.0*2.0/double(wh->CellSpread)+0.5);
 }
 void onDirectBlast(void* firer,const void* coords,void* warhead) {
     if(gState==State::Active && gDriver && firer && coords && warhead &&
@@ -4230,6 +4264,19 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
            std::string_view(drone->GetTechnoType()->ID)=="DRON" &&
            alliedFor(drone->Owner).has("HX_S_TER_04") && drone->ParasiteImUsing &&
            drone->ParasiteImUsing->Victim==victimFoot) drone->ParasiteImUsing->ExitUnit();
+        TechnoClass* credit=nullptr;
+        auto isDron=[](TechnoClass* u){return u && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="DRON";};
+        if(isDron(k) && k!=v) credit=k;
+        else if((!k || k==v) && isDron(drone)) credit=drone;
+        if(credit && credit->IsAlive && credit->Health>0 && credit->Owner && v->Owner &&
+           opponents(credit->Owner,v->Owner) && alliedFor(credit->Owner).has("HX_S_TER_04") &&
+           gUnitMods[credit->UniqueID].noHeal<=gDriver->current().frame()) {
+            const auto hp=UnitHealth::read(credit);
+            if(hp.current>0 && hp.current<hp.maximum) {
+                UnitHealth::heal(credit,hp.current+std::min(hp.maximum/2,hp.maximum-hp.current));
+                credit->MarkForRedraw();
+            }
+        }
     }
     if(!erased && combat && std::string_view(type->ID)=="V3ROCKET")
         scudImpact(v,v->GetMapCoords(),true,v->SpawnOwner && v->SpawnOwner->Veterancy.IsElite());

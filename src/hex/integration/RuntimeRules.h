@@ -98,10 +98,10 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponResearch,"预","达到 T2 科技可建造支援超武，所有超武建筑建造时间 −%1%。",6},
     {Effect::SuperweaponPrep,"核","达到 T2 科技可建造攻击超武，所有超武建筑耗电 −%1%。",6},
     {Effect::SuperweaponAccel,"耀","超武剩余倒计时与后续冷却 −%1%，超武建筑血量 +%2%。",6},
-    {Effect::DeathMarch,"爆","载具血量 −15%，死亡 3 秒后对 1.5 格内敌军和中立目标造成死亡载具最大血量 %1% 的伤害。",6},
-    {Effect::AirSupremacy,"翔","飞行器价格和建造时间 −%1%。战机死亡有 %2% 概率在机场重生，每 %3 秒至多一次。",6},
+    {Effect::DeathMarch,"爆","载具血量 −15%，死亡后立即对 1.5 格内敌军和中立目标造成死亡载具最大血量 %1% 的伤害。",6},
+    {Effect::AirSupremacy,"翔","飞行器价格和建造时间 −%1%。战机死亡有 %2% 概率在机场重生。",6},
     {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
-    {Effect::ReverseEngineering,"逆","随机解锁一种敌方本局损失过的 T3 及以上非史诗单位型号，拥有对应生产设施后可重复生产（仍遵守原生建造上限）。",6},
+    {Effect::ReverseEngineering,"逆","随机解锁两种敌方本局损失过的 T3 及以上非史诗单位型号，拥有对应生产设施后可重复生产（仍遵守原生建造上限）。",6},
     {Effect::MirrorProtocol,"镜","复制一张敌方非炫彩持续卡（忽略前置，保留互斥与阵营限制）。",6},
     {Effect::AntiInfantryAmmo,"靶","对步兵攻击时，原伤害修正高于 50%、20%～50%、低于 20% 时，伤害分别为原值的 %1%、%2%、%3%（无原伤害时不加成）。",5},
     {Effect::AntiArmorAmmo,"破","对载具攻击时，原伤害修正高于 50%、20%～50%、低于 20% 时，伤害分别为原值的 %1%、%2%、%3%（无原伤害时不加成）。",5},
@@ -114,7 +114,7 @@ inline constexpr Binding bindings[] = {
     {Effect::WarBehemoth,"兽","每种史诗单位和英雄上限 +%2，史诗单位价格 −%1%。",5},
     {Effect::Allowance,"资","每 10 秒获得 $%1。"},
     {Effect::Discount,"产","载具价格 −%1%。建造时间不变。"},
-    {Effect::InfantryDiscount,"训","步兵价格 −%1%。建造时间不变。"},
+    {Effect::InfantryDiscount,"训","步兵价格 −%1%。"},
     {Effect::InfantryHealth,"兵","步兵最大血量 +%1%。"},
     {Effect::VehicleHealth,"甲","载具最大血量 +%1%。"},
     {Effect::AircraftHealth,"翼","战机最大血量 +%1%。",3},
@@ -247,7 +247,6 @@ inline std::string describe(const Binding& b, const Params& p) {
         case Effect::ReverseEngineering: divisor=1; break;
         case Effect::SupplyCrates: case Effect::FrontlineSupply: divisor=i==0?TicksPerSecond:1; break;
         case Effect::DoubleVein: if(i==0) divisor=1; break;
-        case Effect::AirSupremacy: if(i==2) divisor=TicksPerSecond; break;
         case Effect::AirSuperiority: if(i==2) divisor=1; break;
         case Effect::WarBehemoth: if(i==1) divisor=1; break;
         case Effect::Allowance: case Effect::Intuition: divisor=1; break;

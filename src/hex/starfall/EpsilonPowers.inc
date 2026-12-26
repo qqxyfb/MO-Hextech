@@ -2,10 +2,10 @@ static TechnoClass* epOmegaCaster(int h,int slot,hex::Frame now) {
     if(!alliedSeats[h].has("HX_EP_LIBRA_05")) return nullptr;
     const auto key=epsilonWorld.seats[h].omega[slot].caster;
     const auto it=gUnitMods.find(key);
-    if(!key || it==gUnitMods.end() || it->second.epsilon.clone || it->second.epsilon.omegaReady[slot]>now)
+    if(!key || it==gUnitMods.end() || it->second.epsilon.omegaReady[slot]>now)
         return nullptr;
     auto* caster=findLive(key);
-    return caster && caster->Owner==gHouses[h] && epModel(caster)=="LIBRA"?caster:nullptr;
+    return caster && caster->Owner==gHouses[h] && hex::epsilon::omegaCasterModel(epModel(caster))?caster:nullptr;
 }
 // Shared deterministic target selection used both by the pre-consumption
 // SpecialPlace check and by actual epsilonPower delivery.
@@ -116,57 +116,70 @@ static void epsilonPower(int h,std::string_view id,CellStruct center,hex::Frame 
 // Bind control and occupation to the actual delayed warhead, never the cursor.
 static int epDominate(CellStruct cell,HouseClass* owner,WarheadTypeClass* native,int damage) {
     const auto now=gDriver->current().frame();
-    for(auto& cast:epsilonWorld.dominations) {
-        if(cast.fired || (owner && gHouses[cast.h]!=owner) || !around(cast.cell,cell,1)) continue;
-        cast.fired=true;cast.start=now;owner=gHouses[cast.h];
-        const auto& a=alliedSeats[cast.h];
-        if(a.has("HX_E_MIND_09")) if(auto* ground=MapClass::Instance.TryGetCellAt(cast.cell)) {
+    int best=-1,bestDist2=INT_MAX;
+    for(size_t i=0;i<epsilonWorld.dominations.size();++i) {
+        const auto& c=epsilonWorld.dominations[i];
+        if(c.fired || (owner && (c.h<0 || c.h>=int(gHouses.size()) || gHouses[c.h]!=owner)) ||
+           !around(c.cell,cell,1)) continue;
+        const int dx=c.cell.X-cell.X,dy=c.cell.Y-cell.Y,d2=dx*dx+dy*dy;
+        if(best<0 || d2<bestDist2) {best=int(i);bestDist2=d2;}
+    }
+    if(best<0) return -1;
+    auto& cast=epsilonWorld.dominations[size_t(best)];
+    cast.fired=true;cast.start=now;owner=gHouses[cast.h];
+    const auto& a=alliedSeats[cast.h];
+    if(a.has("HX_E_MIND_09")) {
+        cast.building=0;
+        const CellStruct cells[2]={cell,cast.cell};
+        for(const auto& c:cells) {
+            if(cast.building) break;
+            auto* ground=MapClass::Instance.TryGetCellAt(c);
+            if(!ground) continue;
             auto* b=ground->GetBuilding();
             if(usable(b) && b->Type->Capturable && !b->IsIronCurtained() &&
                b->Owner!=owner && !owner->IsAlliedWith(b->Owner) && !b->Owner->IsAlliedWith(owner))
                 cast.building=b->UniqueID;
         }
-        const bool shock=a.has("HX_E_MIND_11");
-        const bool rage=a.has("HX_E_MIND_10");
-        if(shock || rage) {
-            // The native offset table ends at 10. Queue direct hits for the
-            // extended annulus, or the entire circle for the shock variant.
-            const int base=int(native->CellSpread);
-            const int radius=base+gCatalog->at(shock?"HX_E_MIND_11":"HX_E_MIND_10").power.rangeAdd;
-            const int peak=shock?ep("HX_E_MIND_11").v1:damage;
-            SecondaryBatch batch{cast.h,0,shock?"HXShockWH":"DominatorWH",{}};
-            for(auto* t:TechnoClass::Array) {
-                if(!usable(t) || !opponents(owner,t->Owner)) continue;
-                const int d2=epDistance(cell,t->GetMapCoords());
-                if(d2>radius*radius || (!shock && (d2<=base*base || t->WhatAmI()!=AbstractType::Building))) continue;
-                if(shock && !t->IsMindControlled() && !t->MindControlledByAUnit)
-                    cast.controlled.emplace_back(t->UniqueID,t->Owner->ArrayIndex);
-                int d=0;
-                while((d+1)*(d+1)<=d2*10000) ++d;
-                const int bp=10000-98*d/radius;
-                batch.hits.push_back({t->UniqueID,hex::epsilon::scale(peak,bp),false});
-            }
-            if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
-        }
-        if(rage) {
-            const int radius=RulesClass::Instance->DominatorCaptureRange+gCatalog->at("HX_E_MIND_10").power.rangeAdd;
-            std::vector<hex::Key> targets;
-            for(auto* t:TechnoClass::Array) if(usable(t) && epGround(t) && opponents(owner,t->Owner) &&
-               around(cast.cell,t->GetMapCoords(),radius) && !t->IsIronCurtained() && t->CanBePermaMindControlled())
-                targets.push_back(t->UniqueID);
-            for(auto key:targets) if(auto* t=findLive(key)) {
-                if(!t->SetOwningHouse(owner)) continue;
-                t->MindControlledByAUnit=true;
-                if(auto* fx=AnimTypeClass::Find("MINDANIMR")) {
-                    auto* anim=GameCreate<AnimClass>(fx,t->GetCenterCoords());
-                    anim->SetOwnerObject(t);t->MindControlRingAnim=anim;
-                }
-                epRage(t,false);
-            }
-        }
-        return cast.h;
     }
-    return -1;
+    const bool shock=a.has("HX_E_MIND_11");
+    const bool rage=a.has("HX_E_MIND_10");
+    if(shock || rage) {
+        // The native offset table ends at 10. Queue direct hits for the
+        // extended annulus, or the entire circle for the shock variant.
+        const int base=int(native->CellSpread);
+        const int radius=base+gCatalog->at(shock?"HX_E_MIND_11":"HX_E_MIND_10").power.rangeAdd;
+        const int peak=shock?ep("HX_E_MIND_11").v1:damage;
+        SecondaryBatch batch{cast.h,0,shock?"HXShockWH":"DominatorWH",{}};
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || !opponents(owner,t->Owner)) continue;
+            const int d2=epDistance(cell,t->GetMapCoords());
+            if(d2>radius*radius || (!shock && (d2<=base*base || t->WhatAmI()!=AbstractType::Building))) continue;
+            if(shock && !t->IsMindControlled() && !t->MindControlledByAUnit)
+                cast.controlled.emplace_back(t->UniqueID,t->Owner->ArrayIndex);
+            int d=0;
+            while((d+1)*(d+1)<=d2*10000) ++d;
+            const int bp=10000-98*d/radius;
+            batch.hits.push_back({t->UniqueID,hex::epsilon::scale(peak,bp),false});
+        }
+        if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
+    }
+    if(rage) {
+        const int radius=RulesClass::Instance->DominatorCaptureRange+gCatalog->at("HX_E_MIND_10").power.rangeAdd;
+        std::vector<hex::Key> targets;
+        for(auto* t:TechnoClass::Array) if(usable(t) && epGround(t) && opponents(owner,t->Owner) &&
+           around(cast.cell,t->GetMapCoords(),radius) && !t->IsIronCurtained() && t->CanBePermaMindControlled())
+            targets.push_back(t->UniqueID);
+        for(auto key:targets) if(auto* t=findLive(key)) {
+            if(!t->SetOwningHouse(owner)) continue;
+            t->MindControlledByAUnit=true;
+            if(auto* fx=AnimTypeClass::Find("MINDANIMR")) {
+                auto* anim=GameCreate<AnimClass>(fx,t->GetCenterCoords());
+                anim->SetOwnerObject(t);t->MindControlRingAnim=anim;
+            }
+            epRage(t,false);
+        }
+    }
+    return cast.h;
 }
 
 static void epPowers(int h,hex::Frame now) {
@@ -181,10 +194,10 @@ static void epPowers(int h,hex::Frame now) {
         if(!sw || sw->Type!=type) continue;
         auto& previous=seat.omega[i];
         hex::epsilon::OmegaChoice choice;
-        if(unlocked) for(auto key:seat.libras) {
-            const auto it=gUnitMods.find(key);
-            if(it!=gUnitMods.end() && !it->second.epsilon.clone)
-                choice.consider(key,it->second.epsilon.omegaReady[i],now);
+        if(unlocked) for(auto* u:InfantryClass::Array) {
+            if(!u || u->Owner!=owner || !usable(u) || !hex::epsilon::omegaCasterModel(epModel(u))) continue;
+            const auto& m=gUnitMods[u->UniqueID].epsilon;
+            choice.consider(u->UniqueID,m.omegaReady[i],now);
         }
         if(!choice.caster) {
             previous={};

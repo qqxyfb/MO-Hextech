@@ -85,7 +85,9 @@ int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& dama
 bool epsilonWarheadImmune(void* victim,void* warhead);
 bool blockDominance(void* victim);
 void epsilonHealing(void* target,void* warhead,int amount);
-void ivanSplash(void* bomb,const void* coords,void* warhead,int damage);
+void ivanBombBlastBegin(void* bomb,const void* coords,void* warhead);
+void ivanBombBlastEnd(void* bomb);
+int ivanDeathSpread(void* warhead,void* source,void* house);
 void onDirectBlast(void* firer,const void* coords,void* warhead);
 bool assaultTransport(void* carrier);
 bool sovietPassengerTarget(void* carrier,void* target);
@@ -113,5 +115,6 @@ void paintMiniFrame(int x,int y,int w,int h,int theme,int tier);
 void paintCardDetail(int x,int y,int w,int h,const char* name,const char* text,int tier,int theme,int& page);
 bool duplicateSalvo(void* unit,void* bullet);
 bool panelMouse(void* window, unsigned msg, unsigned key, long coordinates);
+int onCollectCrate(void* cell,void* collector);
 }
 

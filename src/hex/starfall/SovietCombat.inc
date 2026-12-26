@@ -614,6 +614,7 @@ static int sovietDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadType
         return amount;
     }
     int pct=100;
+    if(warhead=="WallbusterWH" && a.has("HX_CN_BUNK_01")) pct+=10;
     if(warhead=="WallbusterWH" && a.has("HX_CN_BUNK_02") && categoryOf(to->GetTechnoType())==hex::Category::Defense) {
         pct+=50;
         auto& hit=gUnitMods[to->UniqueID].soviet;

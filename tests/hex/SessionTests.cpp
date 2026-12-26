@@ -4,6 +4,8 @@
 #include "hex/integration/MatchParams.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/RuntimeRules.h"
+#include "hex/integration/UnitHealthRules.h"
+#include "hex/integration/CrateRules.h"
 #include "hex/integration/AlliedRules.h"
 #include "hex/integration/SovietRules.h"
 #include "hex/integration/FoehnRules.h"
@@ -311,10 +313,46 @@ void catalogSuite() {
         CHECK(!hex::epsilon::occupationLethal(500,400,false,false));
         CHECK(!hex::epsilon::occupationLethal(500,400,true,true));
         CHECK(!hex::epsilon::occupationLethal(500,0,true,false));
-        CHECK(hex::epsilon::omegaStormHolding(false,true,149,150));
-        CHECK(!hex::epsilon::omegaStormHolding(false,true,150,150));
-        CHECK(!hex::epsilon::omegaStormHolding(true,true,149,150));
-        CHECK(!hex::epsilon::omegaStormHolding(false,false,149,150));
+        CHECK(hex::epsilon::occupationWindowMatch(true,77,77,100,100));
+        CHECK(hex::epsilon::occupationWindowMatch(true,77,77,101,100));
+        CHECK(hex::epsilon::occupationWindowMatch(true,77,77,130,100));
+        CHECK(!hex::epsilon::occupationWindowMatch(true,77,77,131,100));
+        CHECK(!hex::epsilon::occupationWindowMatch(true,77,77,99,100));
+        CHECK(!hex::epsilon::occupationWindowMatch(false,77,77,100,100));
+        CHECK(!hex::epsilon::occupationWindowMatch(true,0,77,100,100));
+        CHECK(!hex::epsilon::occupationWindowMatch(true,78,77,100,100));
+        CHECK(hex::epsilon::omegaStormHolding(true,149,150));
+        CHECK(!hex::epsilon::omegaStormHolding(true,150,150));
+        CHECK(!hex::epsilon::omegaStormHolding(false,149,150));
+        CHECK(!hex::epsilon::omegaStormHolding(true,149,0));
+        CHECK(hex::epsilon::omegaCasterModel("LIBRA") && !hex::epsilon::omegaCasterModel("LIBRC"));
+        CHECK(hex::epsilon::omegaStormImmuneTarget(true,true,false,false));
+        CHECK(hex::epsilon::omegaStormImmuneTarget(true,true,true,true));
+        CHECK(!hex::epsilon::omegaStormImmuneTarget(true,true,true,false));
+        CHECK(!hex::epsilon::omegaStormImmuneTarget(true,false,false,false));
+        CHECK(!hex::epsilon::omegaStormImmuneTarget(false,true,false,false));
+        CHECK(hex::epsilon::licenseTechPlug("HEPH")=="YAGVLT" &&
+              hex::epsilon::licenseTechPlug("YURIX")=="YAPVLT" &&
+              hex::epsilon::licenseTechPlug("RHAD")=="YACVLT" &&
+              hex::epsilon::licenseTechPlug("LIBRA").empty());
+        CHECK(catalog.at("HX_EH_HADES_01").summary.find("需要 T3 科技")!=std::string::npos);
+        {
+            const auto offs=hex::runtime::crateBelowOffsets(18);
+            CHECK(!offs.empty() && offs[0].first==1 && offs[0].second==1);
+            std::set<std::pair<int,int>> uniq;
+            std::pair<int,int> firstFree{-1,-1};
+            for(const auto& [dx,dy]:offs) {
+                CHECK(dx+dy>0);
+                uniq.emplace(dx,dy);
+                if(firstFree.first<0 && (std::abs(dx)>1 || std::abs(dy)>1)) firstFree={dx,dy};
+            }
+            CHECK(uniq.size()==offs.size());
+            CHECK(firstFree.first==2 && firstFree.second==2);
+            const auto sx=[](const std::pair<int,int>& p){return std::abs(p.first-p.second);};
+            for(size_t i=1;i<offs.size();++i)
+                CHECK(sx(offs[i-1])<sx(offs[i]) ||
+                      (sx(offs[i-1])==sx(offs[i]) && offs[i-1].first+offs[i-1].second<=offs[i].first+offs[i].second));
+        }
     }
     {
         const auto shares=hex::epsilon::mindShares(50,3);
@@ -1318,8 +1356,8 @@ void general() {
         CHECK(!runtime::combatInfantry("ENGINEER",true,true));
         soldier.ace=true;
         CHECK(g.session.query(0,Category::Infantry,"TANY",nullptr,soldier).priceBP==10000);
-        CHECK(i.priceBP==6500 && i.buildTimeBP==6500);
-        CHECK(g.session.query(0,Category::Vehicle).priceBP==12000);
+        CHECK(i.priceBP==5000 && i.buildTimeBP==5000);
+        CHECK(g.session.query(0,Category::Vehicle).priceBP==11500);
         ProductTags t; t.logistics=true;
         CHECK(g.session.query(0,Category::Vehicle,"UMIN",nullptr,t).priceBP==10000);
         t.nonCombat=true;
@@ -1337,7 +1375,7 @@ void general() {
         g.open();
         g.pick("HX_U_STR_03");
         auto s=g.session.query(0,Category::Vehicle);
-        CHECK(s.priceBP==6500 && s.buildTimeBP==6500 && s.productionLimitOne);
+        CHECK(s.priceBP==5000 && s.buildTimeBP==5000 && s.productionLimitOne);
     }
     { // 死亡行军
         Game g({},subset({"HX_U_ARM_10","HX_U_STR_07"}));
@@ -1349,15 +1387,11 @@ void general() {
         g.open();
         g.pick("HX_U_STR_07");
         CHECK(g.session.query(0,Category::Vehicle).healthBP==7500);
-        auto start=g.session.frame();
         g.facts[0].losses.push_back({false,800,600,2,3});
-        auto armed=g.step();
-        CHECK(armed.events.empty() && armed.cues.size()==1 && armed.cues[0].effect==Effect::DeathMarch &&
-              armed.cues[0].value==45);
-        g.until(start+45);
         auto r=g.step();
+        CHECK(r.cues.size()==1 && r.cues[0].effect==Effect::DeathMarch && r.cues[0].value==0);
         CHECK(r.events.size()==1 && r.events[0].kind=="Explode" && r.events[0].value==400 &&
-              r.events[0].radius==1500 && r.events[0].x==2);
+              r.events[0].radius==1500 && r.events[0].x==2 && g.step().events.empty());
         CHECK(runtime::marchRange(r.events[0],3,4) && !runtime::marchRange(r.events[0],4,3));
         CHECK(runtime::marchTarget(false,false,true,false,false));
         CHECK(runtime::marchTarget(false,false,false,true,false));
@@ -1372,10 +1406,9 @@ void general() {
         Loss environmental{false,600,0,3,4};
         environmental.marchOnly=true;
         g.facts[0].losses.push_back(environmental);
-        g.step();
-        g.until(g.session.frame()+44);
         auto delayed=g.step();
-        CHECK(delayed.events.size()==1 && delayed.events[0].value==300 && g.step().events.empty());
+        CHECK(delayed.events.size()==1 && delayed.events[0].kind=="Explode" && delayed.events[0].value==300 &&
+              g.step().events.empty());
     }
     { // 制空霸权
         Game g({},subset({"HX_U_UNI_07","HX_U_AIR_10","HX_U_STR_19"}));
@@ -1388,13 +1421,13 @@ void general() {
         g.pick("HX_U_STR_19");
         auto s=g.session.query(0,Category::Aircraft);
         CHECK(s.priceBP==6000 && s.buildTimeBP==6000);
-        bool respawned=false;
-        for (int i=0;i<500 && !respawned;++i) {
+        std::vector<Frame> respawnFrames;
+        for (int i=0;i<300;++i) {
             g.facts[0].losses.push_back({false,500,500,0,0,true,true});
             auto r=g.step();
-            for (const auto& e:r.events) if (e.kind=="RespawnFighter") respawned=true;
+            for (const auto& e:r.events) if (e.kind=="RespawnFighter") respawnFrames.push_back(g.session.frame());
         }
-        CHECK(respawned);
+        CHECK(respawnFrames.size()>=2 && respawnFrames.back()-respawnFrames.front()<900);
     }
     { // 批次生产
         Game g({},subset({"HX_U_ECO_12","HX_U_STR_08"}));
@@ -1460,17 +1493,21 @@ void general() {
         CHECK(found);
     }
     { // 逆向工程
+        CHECK(catalog.at("HX_U_STR_10").base.v1==2);
         Game g({},subset({"HX_U_INT_01","HX_U_STR_10"}));
         initPick(g,"HX_U_INT_01");
-        g.facts[0].kills.push_back({false,2000,true,false,"T3_UNIT"});
+        for(const char* type:{"T3_A","T3_B","T3_C"}) g.facts[0].kills.push_back({false,2000,true,false,type});
         g.step();
         buyTier(g,3);
         g.open();
         auto r=g.pick("HX_U_STR_10");
-        bool found=false;
-        for (const auto& e:r.events)
-            if (e.kind=="ReverseEngineer" && e.subject=="T3_UNIT" && e.count==1) found=true;
-        CHECK(found);
+        std::vector<Id> unlocked;
+        for(const auto& e:r.events) if(e.kind=="ReverseEngineer") {
+            CHECK(e.count==1 && (e.subject=="T3_A" || e.subject=="T3_B" || e.subject=="T3_C"));
+            unlocked.push_back(e.subject);
+        }
+        CHECK(unlocked.size()==2 && unlocked[0]!=unlocked[1]);
+        CHECK(g.state().killedTypes.size()==3);
     }
     { // 反步兵弹 / 穿甲弹芯
         Game g({},subset({"HX_U_UNI_01","HX_U_UNI_02"}));
@@ -1479,14 +1516,14 @@ void general() {
         g.open();
         g.pick("HX_U_UNI_02");
         auto s=g.session.query(0,Category::Vehicle);
-        CHECK(s.ammoPercent(true,0)==100 && s.ammoPercent(true,1999)==150);
+        CHECK(s.ammoPercent(true,0)==100 && s.ammoPercent(true,1999)==140);
         CHECK(s.ammoPercent(false,5001)==105 && s.ammoPercent(false,5000)==120);
         CHECK(s.ammoBP(true,0)==0);
-        CHECK(s.ammoBP(true,1000)==1500);
+        CHECK(s.ammoBP(true,1000)==1400);
         CHECK(s.ammoBP(true,2000)==2400);
         CHECK(s.ammoBP(true,5000)==6000);
         CHECK(s.ammoBP(true,8000)==8400);
-        CHECK(s.ammoBP(false,1000)==1500);
+        CHECK(s.ammoBP(false,1000)==1400);
     }
     { // 情报网络
         Game g({},subset({"HX_U_INT_01"}));
@@ -1549,7 +1586,7 @@ void general() {
         CHECK(std::none_of(g.state().grants.begin(),g.state().grants.end(),
             [](const Grant& x){return x.card=="HX_U_STR_25";}));
         CHECK(g.session.query(0,Category::Vehicle).productionLimitOne);
-        CHECK(g.session.query(0,Category::Vehicle).priceBP==5525 && g.session.query(0,Category::Vehicle).buildTimeBP==6500);
+        CHECK(g.session.query(0,Category::Vehicle).priceBP==4250 && g.session.query(0,Category::Vehicle).buildTimeBP==5000);
     }
 }
 void draftOps() {
@@ -2096,6 +2133,14 @@ void displaySuite() {
 }
 
 void runtimeSuite() {
+    CHECK(runtime::isNativeSelfKillDamage(100,100,150,true,true,true,false));
+    CHECK(runtime::isNativeSelfKillDamage(100,100,150,true,true,false,true));
+    CHECK(!runtime::isNativeSelfKillDamage(99,100,150,true,true,true,true));
+    CHECK(!runtime::isNativeSelfKillDamage(100,100,150,false,true,true,true));
+    CHECK(!runtime::isNativeSelfKillDamage(100,100,150,true,false,true,true));
+    CHECK(!runtime::isNativeSelfKillDamage(100,100,150,true,true,false,false));
+    CHECK(!runtime::isNativeSelfKillDamage(100,100,0,true,true,true,true));
+    CHECK(!runtime::isNativeSelfKillDamage(100,0,100,true,true,true,true));
     runtime::RadarWatch watch;
     CHECK(!watch.probeDue(0) && watch.firstReveal(42));
     CHECK(!watch.probeDue(42) && watch.probeDue(43) && !watch.probeDue(44));
@@ -2750,7 +2795,24 @@ void sovietSuite() {
     CHECK(fireCells.size()==5 && fireCells.count({7,2}) && fireCells.count({3,4}));
     CHECK(catalog.at("HX_USR_HERO_02").groups==catalog.at("HX_USR_HERO_03").groups);
     CHECK(catalog.at("HX_LC_MORA_03").groups==catalog.at("HX_LC_MORA_04").groups);
-    CHECK(catalog.at("HX_LC_MORA_04").base.v1==225);
+    CHECK(catalog.at("HX_LC_MORA_04").base.v1==225 && catalog.at("HX_LC_MORA_04").base.v2==30);
+    CHECK(catalog.at("HX_CN_GYRO_01").priceBP==6000 && catalog.at("HX_CN_GYRO_01").healthBP==12000);
+    CHECK(catalog.at("HX_S_TER_03").priceBP==7000 && catalog.at("HX_S_TER_03").buildTimeBP==7500);
+    CHECK(catalog.at("HX_S_TER_04").healthBP==12500 && catalog.at("HX_USR_MAG_03").power.durationBP==20000);
+    CHECK(catalog.at("HX_S_INF_05").effect==Effect::Data && !catalog.at("HX_S_INF_05").deferred &&
+          catalog.at("HX_CN_BUNK_01").effect==Effect::Data && !catalog.at("HX_CN_BUNK_01").deferred);
+    {
+        Match dm;dm.houses=1;dm.sides={1};dm.factions={"Soviet"};dm.subfactions={"USSR"};
+        Game drone(dm,subset({"HX_S_TER_02","HX_S_TER_03"}));
+        rarePick(drone,"HX_S_TER_02");
+        buyTier(drone,3);
+        drone.open();drone.pick("HX_S_TER_03");
+        CHECK(drone.session.query(0,Category::Vehicle,"DRON").priceBP==5950);
+        Match gm;gm.houses=1;gm.sides={1};gm.factions={"Soviet"};gm.subfactions={"Chinese"};
+        Game gyro(gm,subset({"HX_CN_GYRO_01"}));
+        initPick(gyro,"HX_CN_GYRO_01");
+        CHECK(gyro.session.query(0,Category::Infantry,"GYRO").priceBP==6000);
+    }
     CHECK(catalog.at("HX_S_NUK_08").base.v1==2 && catalog.at("HX_S_NUK_08").base.v2==2500);
     CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
     CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==10000);
@@ -2895,7 +2957,7 @@ void sovietSuite() {
             {"HX_E_BLD_05","解锁防御建筑尤里雕像（需要 T3 科技，限造 4 座）。"},
             {"HX_EP_YURI_01","解锁英雄单位尤里本尊（需要 T3 科技），同时只能控制 1 个目标，还可控制敌方建筑、半机械步兵和地面无人单位。"},
             {"HX_ES_RASH_01","解锁英雄单位拉什迪（需要 T3 科技）。"},
-            {"HX_EH_HADES_01","解锁史诗载具冥府守护神。"},
+            {"HX_EH_HADES_01","解锁史诗载具冥府守护神（需要 T3 科技）。"},
             {"HX_E_MIND_05","心灵专家类单位可多控制 1 个目标。"},
             {"HX_EP_LIBRA_05","天秤伤害 +20%，解锁终结冲击和终极风暴。"},
             {"HX_E_STL_11","己方地面单位静止 30 秒后隐形，连续移动 5 秒或攻击时解除。"},

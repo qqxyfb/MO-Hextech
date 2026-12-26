@@ -479,8 +479,13 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         break;
     }
     case Effect::ReverseEngineering: {
-        const unsigned idx = draw(unsigned(p.killedTypes.size()));
-        out.events.push_back({h, "ReverseEngineer", 0, 0, 0, pr.v1, 0, frame_, p.killedTypes[idx]});
+        auto pool=p.killedTypes;
+        const int count=std::min<int>(std::max(0,pr.v1),int(pool.size()));
+        for(int i=0;i<count;++i) {
+            const unsigned idx=draw(unsigned(pool.size()));
+            out.events.push_back({h, "ReverseEngineer", 0, 0, 0, 1, 0, frame_, pool[idx]});
+            pool.erase(pool.begin()+idx);
+        }
         break;
     }
     case Effect::FateAscension: case Effect::AllIn: {
@@ -588,8 +593,14 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             if (const Grant* dm = grantOf(p, Effect::DeathMarch)) {
                 const Params& pr = paramsOf(p, *dm);
                 const int delay=pr.v2==450 ? 45 : pr.v2;
-                p.blasts.push_back({frame_ + delay, loss.x, loss.y, pr.v3, int(int64_t(loss.maximumHealth) * pr.v1 / 10000)});
-                out.cues.push_back({h,Effect::DeathMarch,loss.x,loss.y,delay});
+                const int damage=int(int64_t(loss.maximumHealth) * pr.v1 / 10000);
+                if (delay<=0) {
+                    out.events.push_back({h,"Explode",loss.x,loss.y,damage,0,pr.v3,frame_,{}});
+                    out.cues.push_back({h,Effect::DeathMarch,loss.x,loss.y,0});
+                } else {
+                    p.blasts.push_back({frame_ + delay, loss.x, loss.y, pr.v3, damage});
+                    out.cues.push_back({h,Effect::DeathMarch,loss.x,loss.y,delay});
+                }
             }
         }
         if (loss.aircraft && loss.fighter) {

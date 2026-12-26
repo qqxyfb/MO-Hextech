@@ -147,13 +147,62 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
     }
     if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
 }
+struct IvanBlastCheck {
+    BombClass* bomb;
+    HouseClass* house;
+    hex::Key targetId;
+    CellStruct cell;
+};
+struct PendingIvanChain {
+    int seat;
+    CellStruct cell;
+};
+static std::vector<IvanBlastCheck> gIvanBlastChecks;
+static std::vector<PendingIvanChain> gPendingIvanChains;
+static void processIvanChains(hex::Frame) {
+    if(gPendingIvanChains.empty()) return;
+    auto pending=std::move(gPendingIvanChains);
+    gPendingIvanChains.clear();
+    for(const auto& job:pending) {
+        if(job.seat<0 || job.seat>=int(gHouses.size()) || !gDriver) continue;
+        auto* house=gHouses[job.seat];
+        if(!house || !alliedFor(house).has("HX_S_INF_05") || !inBounds(job.cell.X,job.cell.Y)) continue;
+        TechnoClass* best=nullptr;
+        int bestDist=0;
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || !t->GetTechnoType() || t->IsInAir() || t->AttachedBomb) continue;
+            const auto kind=t->WhatAmI();
+            if(kind!=AbstractType::Unit && kind!=AbstractType::Infantry && kind!=AbstractType::Building) continue;
+            if(!opponents(house,t->Owner)) continue;
+            const auto pos=t->GetMapCoords();
+            const int dx=pos.X-job.cell.X,dy=pos.Y-job.cell.Y,d2=dx*dx+dy*dy;
+            if(d2>36) continue;
+            if(!best || d2<bestDist || (d2==bestDist && t->UniqueID<best->UniqueID)) {best=t;bestDist=d2;}
+        }
+        if(!best) continue;
+        TechnoClass* source=nullptr;
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || t->Owner!=house || t->WhatAmI()!=AbstractType::Infantry || !t->GetTechnoType()) continue;
+            if(std::string_view(t->GetTechnoType()->ID)!="IVAN") continue;
+            if(!source || t->UniqueID<source->UniqueID) source=t;
+        }
+        if(!source) for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || t->Owner!=house || t->WhatAmI()!=AbstractType::Infantry) continue;
+            if(!source || t->UniqueID<source->UniqueID) source=t;
+        }
+        if(!source) continue;
+        BombListClass::Instance.Plant(source,best);
+        static int chainLogs=0;
+        if(chainLogs<20) {++chainLogs;log("ivan chain seat="+std::to_string(job.seat)+" target="+std::to_string(best->UniqueID));}
+    }
+}
 static void sovietKill(TechnoClass* k,TechnoClass* v) {
     if(!k->GetTechnoType()) return;
     const auto& a=alliedFor(k->Owner);
     const std::string_view id=k->GetTechnoType()->ID;
     auto& m=gUnitMods[k->UniqueID].soviet;
     if(m.overload>gDriver->current().frame() && m.magneticSeat>=0 &&
-       alliedSeats[m.magneticSeat].has("HX_USR_MAG_03")) m.overload+=60;
+       alliedSeats[m.magneticSeat].has("HX_USR_MAG_03")) m.overload+=75;
     if(id=="VOLKOV" && a.has("HX_USR_VOLK_03") && opponents(k->Owner,v->Owner))
         k->RearmTimer.Start(0);
     if(id=="NATEK" && a.has("HX_CN_BUNK_02") && v->WhatAmI()==AbstractType::Building) {

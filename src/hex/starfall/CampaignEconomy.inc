@@ -24,9 +24,9 @@ struct Campaign {
     std::vector<hex::Event> pending;
     std::vector<Box> boxes;
     std::array<std::vector<std::string>,8> available;
-    std::array<std::string,8> trialId,reverseId;
+    std::array<std::string,8> trialId,reverseId,reverseId2;
     std::array<int,8> quota{};
-    std::array<bool,8> reverseReady{};
+    std::array<bool,8> reverseReady{},reverseReady2{};
     std::array<int,8> spent{}, cash{};
     std::array<bool,8> sampled{}, needOptions{};
     bool batchActive=false;
@@ -53,22 +53,28 @@ static bool reverseFactory(HouseClass* owner,TechnoTypeClass* t) {
 }
 static void refreshReverse(int seat) {
     auto& st=gameCards;
-    if(st.quota[seat]==0 && !st.reverseReady[seat]) return;
     auto* owner=gHouses[seat];
-    auto* t=TechnoTypeClass::Find(st.reverseId[seat].c_str());
-    const bool ready=st.quota[seat]!=0 && t && reverseFactory(owner,t);
-    if(st.reverseReady[seat]==ready) return;
-    st.reverseReady[seat]=ready;
-    owner->RecheckTechTree=true;
-    if(ready) {
-        const auto kind=t->WhatAmI();
-        const int slot=kind==AbstractType::InfantryType ?
-            InfantryTypeClass::Array.FindItemIndex(static_cast<InfantryTypeClass*>(t)) :
-            UnitTypeClass::Array.FindItemIndex(static_cast<UnitTypeClass*>(t));
-        if(owner->IsCurrentPlayer() && slot>=0 && SidebarClass::Instance.AddCameo(kind,slot))
-            SidebarClass::Instance.RepaintSidebar(1);
-        log("reverse ready house="+std::to_string(seat)+" type="+t->ID+" slot="+std::to_string(slot)+
-            " factory="+std::to_string(t->FindFactory(true,false,false,owner)!=nullptr));
+    const std::array<std::pair<std::string*,bool*>,2> slots{{
+        {&st.reverseId[seat],&st.reverseReady[seat]},
+        {&st.reverseId2[seat],&st.reverseReady2[seat]}
+    }};
+    for(const auto& entry:slots) {
+        if(st.quota[seat]==0 && !*entry.second) continue;
+        auto* t=entry.first->empty()?nullptr:TechnoTypeClass::Find(entry.first->c_str());
+        const bool ready=st.quota[seat]!=0 && t && reverseFactory(owner,t);
+        if(*entry.second==ready) continue;
+        *entry.second=ready;
+        owner->RecheckTechTree=true;
+        if(ready) {
+            const auto kind=t->WhatAmI();
+            const int slot=kind==AbstractType::InfantryType ?
+                InfantryTypeClass::Array.FindItemIndex(static_cast<InfantryTypeClass*>(t)) :
+                UnitTypeClass::Array.FindItemIndex(static_cast<UnitTypeClass*>(t));
+            if(owner->IsCurrentPlayer() && slot>=0 && SidebarClass::Instance.AddCameo(kind,slot))
+                SidebarClass::Instance.RepaintSidebar(1);
+            log("reverse ready house="+std::to_string(seat)+" type="+t->ID+" slot="+std::to_string(slot)+
+                " factory="+std::to_string(t->FindFactory(true,false,false,owner)!=nullptr));
+        }
     }
 }
 static void initModels(HouseClass* house,unsigned seed,bool infantry) {
@@ -182,15 +188,13 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
             return false;
         }
         if(hex::epsilon::license(id)) {
-            bool factory=false,tech=id!="YURIX" && id!="RHAD";
+            bool factory=false,tech=false;
+            const std::string_view wantPlug=hex::epsilon::licenseTechPlug(id);
             for(auto* b:gHouses[seat]->Buildings) if(operational(b)) {
                 factory|=std::string_view(b->Type->ID)==(id=="HEPH"?"YAWEAP":"YABRCK");
-                if(std::string_view(b->Type->ID)=="YATECH")
-                    for(auto* upgrade:b->Upgrades) if(upgrade) {
-                        const std::string_view plug=upgrade->ID;
-                        tech|=(id=="YURIX" && plug=="YAPVLT") ||
-                            (id=="RHAD" && plug=="YACVLT");
-                    }
+                if(!wantPlug.empty() && std::string_view(b->Type->ID)=="YATECH")
+                    for(auto* upgrade:b->Upgrades) if(upgrade)
+                        tech|=std::string_view(upgrade->ID)==wantPlug;
             }
             return factory && tech;
         }
@@ -365,7 +369,7 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f) {
         st.available[seat].clear();
         const int side=owner->Type?owner->Type->SideIndex:-1;
         if(side>=0 && side<4) for(auto* t:st.trialSides[side])
-            if(t->TechLevel>=0 && st.trialId[seat]!=t->ID && !(st.quota[seat]!=0 && st.reverseId[seat]==t->ID) &&
+            if(t->TechLevel>=0 && st.trialId[seat]!=t->ID && !(st.quota[seat]!=0 && (st.reverseId[seat]==t->ID || st.reverseId2[seat]==t->ID)) &&
                owner->CanBuild(t,false,false)==CanBuildResult::Unbuildable) st.available[seat].emplace_back(t->ID);
         st.needOptions[seat]=false;
     }

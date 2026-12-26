@@ -342,19 +342,6 @@ void drawPanel() {
             auto* image=shp?shp->GetData():nullptr;
             if(image) sprite(fx.cell,image,FileSystem::ANIM_PAL,int((now-fx.start)*image->Frames/(fx.end-fx.start)));
         }
-        if(!gameCards.boxes.empty()) {
-            auto* crate=OverlayTypeClass::Find("CRATE");
-            auto* shp=crate?crate->GetImage():nullptr;
-            auto* image=shp?shp->GetData():nullptr;
-            if(!image || !image->Frames) {
-                auto* fallback=RulesClass::Instance->WoodCrateImg;
-                if(fallback && fallback->GetImage()) image=fallback->GetImage()->GetData();
-            }
-            // CRATE.SHP has multiple frames; cycling them makes the spawned
-            // box flicker. The native crate overlay uses its first frame.
-            for(const auto& item:gameCards.boxes)
-                sprite(item.cell,image,FileSystem::UNITx_PAL,0);
-        }
     }
     const int phase=int((GetTickCount64()/16)%180);
     const int pulse=std::abs(90-phase);
@@ -397,9 +384,15 @@ void drawPanel() {
             }
         }
         if(gameCards.quota[gLocal]!=0) {
-            auto model=gameCards.models.find(gameCards.reverseId[gLocal]);
-            if(model!=gameCards.models.end()) {
-                const std::string hint=gameCards.reverseReady[gLocal]?
+            const std::array<std::pair<std::string,bool>,2> unlocked{{
+                {gameCards.reverseId[gLocal],gameCards.reverseReady[gLocal]},
+                {gameCards.reverseId2[gLocal],gameCards.reverseReady2[gLocal]}
+            }};
+            for(const auto& item:unlocked) {
+                if(item.first.empty()) continue;
+                auto model=gameCards.models.find(item.first);
+                if(model==gameCards.models.end()) continue;
+                const std::string hint=item.second?
                     (gameCards.quota[gLocal]<0?"无限生产":"剩余 "+std::to_string(gameCards.quota[gLocal])):"等待生产设施";
                 const auto label=std::string("逆向工程  ")+model->second->name+"  "+hint;
                 const int w=std::min(360,int(ResearchText::maskFor(ConfigText::displayText(label).c_str(),14).w)+18);

@@ -1,3 +1,5 @@
+#include "hex/integration/UnitHealthRules.h"
+
 // Select the body's conversion table after the native or Phobos status tint.
 DEFINE_HOOK(0x7063E4,SF_PassiveTintShape,7) {
     R->EBX(bodyPalette(R->ESI<TechnoClass*>(),R->EBX<ConvertClass*>(),R->Stack<int>(0x80)));
@@ -136,9 +138,15 @@ DEFINE_HOOK(0x489280,SF_AreaSpreadEnter,6) {
     if(bombArea) {
         auto& impact=bombImpacts.back();impact.areaFrame=R->ESP()-sizeof(DWORD);
         R->EDX(ordnanceDamage(R->EDX<int>(),impact.snapshot.firepower));
-        if(impact.bomb) HexRuntime::ivanSplash(impact.bomb,R->ECX<CoordStruct*>(),
-            R->Stack<WarheadTypeClass*>(8),R->EDX<int>());
+        if(impact.bomb) HexRuntime::ivanBombBlastBegin(impact.bomb,R->ECX<CoordStruct*>(),
+            R->Stack<WarheadTypeClass*>(8));
         enterSpread(impact.areaFrame,R->Stack<WarheadTypeClass*>(8),impact.snapshot.scale*epsilon/100);
+        return 0;
+    }
+    const int ivanDeath=HexRuntime::ivanDeathSpread(R->Stack<WarheadTypeClass*>(8),
+        R->Stack<TechnoClass*>(4),R->Stack<HouseClass*>(0x10));
+    if(ivanDeath!=100) {
+        enterSpread(R->ESP()-sizeof(DWORD),R->Stack<WarheadTypeClass*>(8),ivanDeath);
         return 0;
     }
     if(R->Stack<DWORD>(0)==0x6632CC) {
@@ -250,6 +258,11 @@ void queueDeath(TechnoClass* victim,TechnoClass* killer) {
         e.snapshot=std::move(deathSkills);pending.push_back(std::move(e));
     }
     if(victim) stopAuraSources(victim->UniqueID);
+}
+// Track card-spawned native crate overlays: grant the fixed card reward and clear the
+// native overlay so the native body sees OverlayTypeIndex==-1 and exits without random loot.
+DEFINE_HOOK(0x481A00, HX_CrateCollect, 6) {
+    return HexRuntime::onCollectCrate(R->ECX<void*>(),R->Stack<void*>(4));
 }
 DEFINE_HOOK(0x702E4E, SF_Kill, 6) {
     auto killer=R->EDI<TechnoClass*>(), victim=R->ESI<TechnoClass*>();
@@ -946,10 +959,17 @@ DEFINE_HOOK(0x701900,SF_DamageInput,6) {
 DEFINE_HOOK(0x5F53E5,SF_DamageMaxHealth,6) {
     auto obj=R->ESI<ObjectClass*>();
     if(auto p=UnitHealth::find(obj->UniqueID)) {
+        auto* damagePtr=R->EDI<int*>();
+        auto* wh=R->Stack<WarheadTypeClass*>(0x30);
+        const bool directSelfKill=damagePtr==&obj->Health;
+        const bool localSelfKill=!directSelfKill && damagePtr &&
+            hex::runtime::isNativeSelfKillDamage(*damagePtr,obj->Health,p->current,
+                R->Stack8(0x38)!=0,R->Stack8(0x3C)!=0,
+                wh && wh==RulesClass::Instance->C4Warhead,wh && wh->Parasite);
         p->sync(static_cast<TechnoClass*>(obj),R->EAX<ObjectTypeClass*>()->Strength);
         R->Stack(0x14,p->current);
-        if(R->EDI<int*>()==&obj->Health) {
-            // Some forced kills pass &Health itself. Keep the damage operand separate.
+        if(directSelfKill || localSelfKill) {
+            // Forced kills pass &Health or a local copy of native Health as damage. Keep the operand separate.
             R->Stack(0x18,p->current);
             R->EDI(R->lea_Stack<int*>(0x18));
         }

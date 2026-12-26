@@ -9,6 +9,10 @@ namespace hex::epsilon {
 inline bool occupationLethal(int damage,int health,bool capturable,bool protectedTarget) {
     return health>0 && damage>=health && capturable && !protectedTarget;
 }
+// Covers both native area damage and deferred SecondaryBatch hits belonging to one cast.
+inline bool occupationWindowMatch(bool fired,Key castBuilding,Key victimId,Frame now,Frame start,Frame windowFrames=30) {
+    return fired && castBuilding!=0 && castBuilding==victimId && now>=start && now-start<=windowFrames;
+}
 // All native warheads that apply the TELEMAG magnetic slow/hold AttachEffect.
 // Weapon/shockwave damage warheads (e.g. MagneShakeWH) are deliberately excluded.
 inline bool isMagneticControlWarhead(std::string_view id) {
@@ -88,6 +92,11 @@ inline bool card(std::string_view id) {
 inline int omegaSlot(std::string_view id) {
     return id=="HXOmegaBlast"?0:id=="HXOmegaStorm"?1:-1;
 }
+// Both real LIBRA and Cloning Vat copies (LIBRA model with epsilon.clone) qualify
+// as Omega skill casters. LIBRC is a separate Libra Clone unit type, not included.
+inline bool omegaCasterModel(std::string_view model) {
+    return model=="LIBRA";
+}
 // One sidebar slot per power. Prefer a ready Libra, then the shortest wait.
 // Break ties by synchronized object ID, independent of enumeration order.
 struct OmegaChoice {
@@ -139,8 +148,13 @@ inline std::vector<Key> omegaTargets(std::vector<std::pair<int,Key>> candidates,
 }
 // Single source of truth for storm lock, damage reduction and visual lifetime:
 // the effect ends on the exact frame the caster can move again.
-inline bool omegaStormHolding(bool clone,bool usableNow,Frame now,Frame stormEnd) {
-    return !clone && usableNow && stormEnd>now;
+inline bool omegaStormHolding(bool usableNow,Frame now,Frame stormEnd) {
+    return usableNow && stormEnd>now;
+}
+// Real (non-clone) LIBRA keep storm immunity; a clone Libra is immune only while
+// its own cast storm zone is active.
+inline bool omegaStormImmuneTarget(bool isLibraModel,bool hasCard,bool cloneFlag,bool activeStormCaster) {
+    return isLibraModel && hasCard && (!cloneFlag || activeStormCaster);
 }
 inline bool adept(std::string_view id) {return id=="YURI" || id=="YURIPR";}
 inline bool controller(std::string_view id) {return id=="YURIPR" || id=="MIND" || id=="YAPSYT";}
@@ -149,6 +163,13 @@ inline bool shadow(std::string_view id) {return id=="SHADOW" || id=="SHADOWF";}
 inline bool trike(std::string_view id) {return id=="TRIKE" || id=="TRIKE2";}
 inline bool colossus(std::string_view id) {return id=="DEVO" || id=="DEVOD";}
 inline bool license(std::string_view id) {return id=="YURIX" || id=="RHAD" || id=="HEPH";}
+// T3 upgrade plug required on an operational YATECH Pandora Hub for Epsilon licenses.
+inline std::string_view licenseTechPlug(std::string_view id) {
+    if(id=="YURIX") return "YAPVLT";
+    if(id=="RHAD") return "YACVLT";
+    if(id=="HEPH") return "YAGVLT";
+    return "";
+}
 inline int scale(int n,int bp) {
     return int(std::clamp<std::int64_t>((std::int64_t(n)*bp+5000)/10000,0,2147483647));
 }

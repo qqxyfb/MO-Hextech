@@ -172,7 +172,7 @@ static void epZones(hex::Frame now) {
         }
         cast.controlled.clear();
     }
-    std::erase_if(w.dominations,[&](auto& x){return now-x.start>(x.fired?5:600);});
+    std::erase_if(w.dominations,[&](auto& x){return now-x.start>(x.fired?(x.building?30:5):600);});
     for(auto& z:w.zones) {
         if(z.kind!=EpsilonWorld::Magnetic || now<z.nextVisual) continue;
         auto* ground=MapClass::Instance.TryGetCellAt(z.cell);
