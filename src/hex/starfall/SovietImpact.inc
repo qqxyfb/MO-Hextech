@@ -159,10 +159,36 @@ struct PendingIvanChain {
 };
 static std::vector<IvanBlastCheck> gIvanBlastChecks;
 static std::vector<PendingIvanChain> gPendingIvanChains;
+// Ares's BombExt vector only receives bombs planted via Ares's own wrapper
+// (RVA 0x55AE0); its BombClass_GetCurrentFrame hook dereferences a missed lookup
+// unconditionally, so raw Plant creates bombs that crash once BombVisible draws.
+static bool aresIvanPlantVerified(const BYTE* module) {
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE) return false;
+    const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(module+dos->e_lfanew);
+    if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.TimeDateStamp!=0x5fc37ef6 ||
+       nt->OptionalHeader.SizeOfImage!=0xda000) return false;
+    static const BYTE findSig[]={0x83,0xEC,0x08,0x53,0x8B,0x5C,0x24,0x10};
+    static const BYTE plantSig[]={0x83,0xEC,0x08,0x56,0x57,0x8B,0x7C,0x24,0x18};
+    return memcmp(module+0x57C70,findSig,sizeof(findSig))==0 &&
+           memcmp(module+0x55AE0,plantSig,sizeof(plantSig))==0;
+}
 static void processIvanChains(hex::Frame) {
     if(gPendingIvanChains.empty()) return;
     auto pending=std::move(gPendingIvanChains);
     gPendingIvanChains.clear();
+    auto* aresModule=reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ares.dll"));
+    const bool aresLoaded=aresModule!=nullptr;
+    const bool aresVerified=aresLoaded && aresIvanPlantVerified(aresModule);
+    using AresWeaponExtFindFn=void* (__thiscall*)(void*,void*);
+    using AresPlantBombFn=void (__thiscall*)(void*,TechnoClass*,ObjectClass*);
+    const AresWeaponExtFindFn findWeaponExt=aresVerified
+        ? reinterpret_cast<AresWeaponExtFindFn>(aresModule+0x57C70) : nullptr;
+    const AresPlantBombFn plantAresBomb=aresVerified
+        ? reinterpret_cast<AresPlantBombFn>(aresModule+0x55AE0) : nullptr;
+    WeaponTypeClass* ivanType=aresVerified ? WeaponTypeClass::Find("IvanBomber") : nullptr;
+    void* weaponExt=(ivanType && findWeaponExt) ? findWeaponExt(aresModule+0xC1E04,ivanType) : nullptr;
+    if(weaponExt && (!ivanType || *reinterpret_cast<void**>(weaponExt)!=ivanType)) weaponExt=nullptr;
     for(const auto& job:pending) {
         if(job.seat<0 || job.seat>=int(gHouses.size()) || !gDriver) continue;
         auto* house=gHouses[job.seat];
@@ -191,9 +217,20 @@ static void processIvanChains(hex::Frame) {
             if(!source || t->UniqueID<source->UniqueID) source=t;
         }
         if(!source) continue;
-        BombListClass::Instance.Plant(source,best);
+        const auto mode=hex::soviet::ivanChainPlantMode(aresLoaded,aresVerified && weaponExt!=nullptr,best->AttachedBomb!=nullptr);
+        if(mode==hex::soviet::IvanChainPlant::Skip) {
+            static int skipLogs=0;
+            if(skipLogs<10) {++skipLogs;log("ivan chain skipped: no verified Ares bomb wrapper (weaponExt="+std::string(weaponExt?"ok":"null")+")");}
+            continue;
+        }
+        if(mode==hex::soviet::IvanChainPlant::AresRegistered) plantAresBomb(weaponExt,source,best);
+        else BombListClass::Instance.Plant(source,best);
         static int chainLogs=0;
-        if(chainLogs<20) {++chainLogs;log("ivan chain seat="+std::to_string(job.seat)+" target="+std::to_string(best->UniqueID));}
+        if(chainLogs<20 && best->AttachedBomb) {
+            ++chainLogs;
+            log("ivan chain seat="+std::to_string(job.seat)+" target="+std::to_string(best->UniqueID)+
+                " mode="+(mode==hex::soviet::IvanChainPlant::AresRegistered?"ares":"native"));
+        }
     }
 }
 static void sovietKill(TechnoClass* k,TechnoClass* v) {

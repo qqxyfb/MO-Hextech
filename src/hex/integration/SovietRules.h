@@ -127,4 +127,10 @@ inline Manifest tanks(bool reinforcement,bool heavy,bool rain) {
     int n=2+int(reinforcement);
     return {n,n+2*int(heavy),2*int(heavy),heavy};
 }
+enum class IvanChainPlant : unsigned char { Skip=0,AresRegistered=1,NativeOnly=2 };
+inline IvanChainPlant ivanChainPlantMode(bool aresLoaded,bool aresVerified,bool targetHasBomb) {
+    if(targetHasBomb) return IvanChainPlant::Skip;
+    if(aresLoaded) return aresVerified ? IvanChainPlant::AresRegistered : IvanChainPlant::Skip;
+    return IvanChainPlant::NativeOnly;
+}
 } // namespace hex::soviet

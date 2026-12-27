@@ -3427,6 +3427,11 @@ void sovietSuite() {
     CHECK(base.hydra==2 && base.killer==2 && !base.elite);
     CHECK(heavy.hydra==3 && heavy.killer==5 && heavy.tesla==2 && heavy.elite);
     CHECK(rain.hydra==4 && rain.killer==4 && !rain.tesla && rain.elite);
+    CHECK(ivanChainPlantMode(true,true,false)==IvanChainPlant::AresRegistered);
+    CHECK(ivanChainPlantMode(true,true,true)==IvanChainPlant::Skip);
+    CHECK(ivanChainPlantMode(true,false,false)==IvanChainPlant::Skip);
+    CHECK(ivanChainPlantMode(false,false,false)==IvanChainPlant::NativeOnly);
+    CHECK(ivanChainPlantMode(false,true,true)==IvanChainPlant::Skip);
 }
 void standaloneSuite() {
     // 规范门禁：每张可被动授予/复制的卡，在没有任何前置卡时也能独立授予并结算。
