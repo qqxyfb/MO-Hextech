@@ -109,7 +109,7 @@ static void foehnLicenses(int h) {
     auto& st=foehnHouses[h];
     int bits=0,bit=1;
     for(auto* id:{"ADOG","DOG","YUNRU","RHAD","TANY"}) {
-        auto* type=TechnoTypeClass::Find(id);
+        auto* type=gameCards.licenseModel(id);
         if(type && cardLicense(h,type)) {
             bits|=bit;
             if(!(st.licenses&bit)) {

@@ -63,6 +63,9 @@ private:
         bool aircraft = false, fighter = false, epic = false, t3 = false;
         bool deathConfirmed=false;
         Key generation = 0;
+        // Keep the previous frame's ownership even if a snapshot repeats an ID.
+        bool seen = false, existed = false, previousDeath = false;
+        int previousOwner = -1;
     };
     std::map<Key, Tracked> active_;
     std::map<Key, Key> generations_;

@@ -15,6 +15,8 @@
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
 #include "hex/world/FactsTracker.h"
+#include "hex/integration/SpatialIndex.h"
+#include "hex/integration/FrameTypeCache.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -1067,6 +1069,345 @@ void draft() {
         CHECK(sa.session.view(0).offer.locked.empty() && sa.session.view(1).offer.locked.empty());
     }
 }
+std::string qcStripPrereq(const std::string& s) {
+    std::string out, line;
+    std::istringstream in(s);
+    while (std::getline(in, line)) {
+        if (line.rfind("Prereq=", 0) == 0 || line.rfind("PrereqAny=", 0) == 0) continue;
+        out += line;
+        out += '\n';
+    }
+    return out;
+}
+
+void qcGrantOne(CardSession& s, std::vector<Facts>& facts, House h, const Id& id, Rarity rarity) {
+    for (const auto& g : s.view(h).grants) if (g.card == id) return;
+    if (!(s.view(h).used & TestUsed)) {
+        Intent cmd{h, s.view(h).lastSequence + 1, Operation::Test};
+        CHECK(s.step(facts, {cmd}).results.at(0).second == Result::Ok);
+    }
+    bool done = false;
+    for (int tokenTry = 0; tokenTry < 30 && !done; ++tokenTry) {
+        if (!s.view(h).offer.version) {
+            if (s.view(h).queue.empty()) break;
+            Intent cmd{h, s.view(h).lastSequence + 1, Operation::Open, s.view(h).queue.front().id, 0, 0};
+            CHECK(s.step(facts, {cmd}).results.at(0).second == Result::Ok);
+        }
+        const bool raritySlot = std::find(s.view(h).offer.rarities.begin(), s.view(h).offer.rarities.end(), rarity) !=
+                                s.view(h).offer.rarities.end();
+        for (int rr = 0; rr < (raritySlot ? 30 : 0) && !done; ++rr) {
+            const auto& ch = s.view(h).offer.choices;
+            auto it = std::find(ch.begin(), ch.end(), id);
+            if (it != ch.end()) {
+                Intent cmd{h, s.view(h).lastSequence + 1, Operation::Pick,
+                           s.view(h).queue.empty() ? 0 : s.view(h).queue.front().id,
+                           s.view(h).offer.version, static_cast<unsigned>(it - ch.begin())};
+                CHECK(s.step(facts, {cmd}).results.at(0).second == Result::Ok);
+                done = true;
+            } else {
+                if (!s.view(h).rerolls) break;
+                Intent cmd{h, s.view(h).lastSequence + 1, Operation::Reroll,
+                           s.view(h).queue.empty() ? 0 : s.view(h).queue.front().id,
+                           s.view(h).offer.version, 0};
+                if (s.step(facts, {cmd}).results.at(0).second != Result::Ok) break;
+            }
+        }
+        if (!done) {
+            Intent cmd{h, s.view(h).lastSequence + 1, Operation::Pick,
+                       s.view(h).queue.empty() ? 0 : s.view(h).queue.front().id,
+                       s.view(h).offer.version, 0};
+            CHECK(s.step(facts, {cmd}).results.at(0).second == Result::Ok);
+        }
+    }
+    if (!done) {
+        std::cerr << "qcGrantOne failed id=" << id << " house=" << h << " queue=" << s.view(h).queue.size()
+                  << " rerolls=" << s.view(h).rerolls << " grants=" << s.view(h).grants.size() << "\n";
+    }
+    CHECK(done);
+    CHECK(!s.view(h).offer.version);
+}
+
+void qcSameStats(const Stats& a, const Stats& b) {
+    CHECK(a.priceBP==b.priceBP && a.healthBP==b.healthBP && a.speedBP==b.speedBP && a.firepowerBP==b.firepowerBP &&
+          a.buildTimeBP==b.buildTimeBP && a.powerDrainBP==b.powerDrainBP && a.cooldownBP==b.cooldownBP &&
+          a.superCooldownBP==b.superCooldownBP && a.speedFlat==b.speedFlat && a.visionBonus==b.visionBonus &&
+          a.buildLimitBonus==b.buildLimitBonus && a.orePriceBP==b.orePriceBP &&
+          a.genericOrePriceBP==b.genericOrePriceBP && a.incomeBP==b.incomeBP &&
+          a.antiInfantry==b.antiInfantry && a.antiArmor==b.antiArmor &&
+          a.radarFull==b.radarFull && a.radarImmune==b.radarImmune && a.veteranInfantry==b.veteranInfantry &&
+          a.infantryRegen==b.infantryRegen && a.vehicleNanoRepair==b.vehicleNanoRepair &&
+          a.t2SupportSW==b.t2SupportSW && a.t2OffensiveSW==b.t2OffensiveSW &&
+          a.heroEpicMultiFactory==b.heroEpicMultiFactory && a.productionLimitOne==b.productionLimitOne &&
+          a.rapidDeployBP==b.rapidDeployBP && a.rapidDeployFrames==b.rapidDeployFrames);
+    CHECK(a.infantryAmmo.v1==b.infantryAmmo.v1 && a.infantryAmmo.v2==b.infantryAmmo.v2 && a.infantryAmmo.v3==b.infantryAmmo.v3);
+    CHECK(a.armorAmmo.v1==b.armorAmmo.v1 && a.armorAmmo.v2==b.armorAmmo.v2 && a.armorAmmo.v3==b.armorAmmo.v3);
+}
+
+void qcSameWeapon(const WeaponStats& a, const WeaponStats& b) {
+    CHECK(a.reloadBP==b.reloadBP && a.rangeAdd==b.rangeAdd && a.splashAdd==b.splashAdd &&
+          a.multiTargetAdd==b.multiTargetAdd && a.passengerSlotsAdd==b.passengerSlotsAdd &&
+          a.passengerWeaponBP==b.passengerWeaponBP && a.moveFire==b.moveFire && a.simultaneousFire==b.simultaneousFire);
+}
+
+WeaponStats qcRefWeapon(const Catalog& cat, const HouseState& p, const Id& model, const std::vector<Id>& traits) {
+    WeaponStats out;
+    for (const auto& g : p.grants) {
+        const auto& c = cat.at(g.card);
+        if (!c.target.matches(model, traits)) continue;
+        out.reloadBP = int(std::int64_t(out.reloadBP) * c.reloadBP / 10000);
+        out.passengerWeaponBP = int(std::int64_t(out.passengerWeaponBP) * c.passengerWeaponBP / 10000);
+        out.rangeAdd += c.weaponRangeAdd;
+        out.splashAdd += c.splashAdd;
+        out.multiTargetAdd += c.multiTargetAdd;
+        out.passengerSlotsAdd += c.passengerSlotsAdd;
+        out.moveFire = out.moveFire || c.moveFire;
+        out.simultaneousFire = out.simultaneousFire || c.simultaneousFire;
+    }
+    return out;
+}
+
+int qcRefLimit(const Catalog& cat, const HouseState& p, const Id& model, const std::vector<Id>& traits) {
+    int bonus = 0;
+    for (const auto& g : p.grants) {
+        const auto& c = cat.at(g.card);
+        if (!c.buildLimitAdd || !c.target.matches(model, traits)) continue;
+        bonus += c.buildLimitAdd;
+    }
+    return bonus;
+}
+
+CombatMods qcRefCombat(const Catalog& cat, const CardSession& s, House attacker, House defender, const CombatContext& ctx) {
+    CombatMods out;
+    const size_t houses = s.matchConfig().houses;
+    const auto attackerTraits = productTraits(ctx.attackerCategory, ctx.attackerTags);
+    const auto defenderTraits = productTraits(ctx.defenderCategory, ctx.defenderTags);
+    if (attacker < houses) {
+        for (const auto& g : s.view(attacker).grants) {
+            const auto& c = cat.at(g.card);
+            if (c.damageDealtBP == 10000) continue;
+            if (!c.source.matches(ctx.attackerModel, attackerTraits)) continue;
+            if (!c.target.matches(ctx.defenderModel, defenderTraits)) continue;
+            out.damageBP = int(std::int64_t(out.damageBP) * c.damageDealtBP / 10000);
+        }
+    }
+    if (defender < houses) {
+        for (const auto& g : s.view(defender).grants) {
+            const auto& c = cat.at(g.card);
+            if (c.damageTakenBP == 10000) continue;
+            if (!c.source.matches(ctx.attackerModel, attackerTraits)) continue;
+            if (!c.target.matches(ctx.defenderModel, defenderTraits)) continue;
+            out.damageTakenBP = int(std::int64_t(out.damageTakenBP) * c.damageTakenBP / 10000);
+        }
+    }
+    return out;
+}
+
+Stats qcRefDataQuery(const Catalog& cat, const HouseState& p, Category category, const Id& model, const ProductTags& tags) {
+    Stats s;
+    int64_t priceBP = 10000, timeBP = 10000, powerBP = 10000;
+    int healthAdd = 0, fireAdd = 0, speedAdd = 0;
+    auto mul = [](int64_t& acc, int factorBP) { acc = acc * factorBP / 10000; };
+    const auto traits = productTraits(category, tags);
+    for (const auto& g : p.grants) {
+        const auto& c = cat.at(g.card);
+        bool replaced = false;
+        for (const auto& g2 : p.grants) {
+            const auto& o = cat.at(g2.card);
+            if (std::find(o.replaces.begin(), o.replaces.end(), c.id) != o.replaces.end()) { replaced = true; break; }
+        }
+        if (replaced) continue;
+        if (!c.target.matches(model, traits)) continue;
+        mul(priceBP, c.priceBP);
+        mul(timeBP, c.buildTimeBP);
+        mul(powerBP, c.powerDrainBP);
+        healthAdd += c.healthBP - 10000;
+        fireAdd += c.firepowerBP - 10000;
+        speedAdd += c.speedBP - 10000;
+    }
+    priceBP = std::max<int64_t>(priceBP, 4000);
+    timeBP = std::max<int64_t>(timeBP, 1);
+    s.priceBP = int(priceBP);
+    s.buildTimeBP = int(timeBP);
+    s.powerDrainBP = int(std::max<int64_t>(powerBP, 0));
+    s.healthBP = int(std::max<int64_t>(1000, 10000 + healthAdd));
+    s.firepowerBP = int(std::max<int64_t>(1000, 10000 + fireAdd));
+    s.speedBP = int(std::max<int64_t>(1000, 10000 + speedAdd));
+    return s;
+}
+
+void queryCacheEquivalence() {
+    std::string dataIni;
+    const auto addData = [&](const std::string& id, const std::string& body) {
+        dataIni += "[" + id + "]\nName=" + id + "\nRarity=Common\nPool=Universal\nEffect=Data\n" + body + "\n";
+    };
+    addData("HX_QC_D01", "TargetModels=MTNK\nPriceBP=9000\nHealthBP=11000\nReloadBP=9000");
+    addData("HX_QC_D02", "TargetTags=vehicle\nSpeedBP=11000\nRangeAdd=1\nDamageDealtBP=11000");
+    addData("HX_QC_D03", "TargetTags=infantry\nBuildLimitAdd=1\nDamageTakenBP=9000\nFirepowerBP=10500");
+    addData("HX_QC_D04", "Replaces=HX_QC_D01\nTargetModels=MTNK\nPriceBP=8000\nBuildTimeBP=8500");
+    addData("HX_QC_D05", "Replaces=HX_QC_D04\nTargetModels=MTNK\nPriceBP=7500\nRangeAdd=2");
+    addData("HX_QC_D06", "TargetModels=MTNK\nBuildLimitAdd=2\nReloadBP=8000");
+    addData("HX_QC_D07", "TargetTags=vehicle\nPriceBP=7000\nSpeedBP=12000");
+    addData("HX_QC_D08", "TargetModels=GGI,E1\nHealthBP=11500\nDamageTakenBP=9500");
+
+    Match m;
+    m.houses = 2;
+    m.seed = 4242;
+    m.testMode = true;
+    m.aiMask = 0;
+
+    auto checkWeaponsCombat = [&](CardSession& s, const Catalog& cat) {
+        const std::vector<std::vector<Id>> traitSets{{}, {"vehicle"}, {"vehicle", "harvester"}, {"infantry"}, {"vehicle", "infantry"}};
+        for (const Id& model : {Id("MTNK"), Id("E1"), Id("GGI")}) {
+            for (const auto& traits : traitSets) {
+                for (House h = 0; h < 2; ++h) {
+                    const auto ref = qcRefWeapon(cat, s.view(h), model, traits);
+                    qcSameWeapon(s.weapon(h, model, traits), ref);
+                    qcSameWeapon(s.weapon(h, model, traits), ref);
+                    CHECK(s.buildLimitBonus(h, model, traits) == qcRefLimit(cat, s.view(h), model, traits));
+                    CHECK(s.buildLimitBonus(h, model, traits) == qcRefLimit(cat, s.view(h), model, traits));
+                }
+            }
+        }
+        for (House a = 0; a < 3; ++a) for (House d = 0; d < 3; ++d) {
+            CombatContext ctx;
+            ctx.attackerCategory = Category::Vehicle;
+            ctx.defenderCategory = Category::Vehicle;
+            ctx.attackerModel = "MTNK";
+            ctx.defenderModel = "E1";
+            ctx.attackerTags.traits = {"vehicle"};
+            ctx.defenderTags.traits = {"vehicle"};
+            const auto ref = qcRefCombat(cat, s, a, d, ctx);
+            CHECK(s.combat(a, d, ctx).totalBP() == ref.totalBP());
+            CHECK(s.combat(a, d, ctx).totalBP() == ref.totalBP());
+            const auto viaTraits = s.combatTraits(a, d, ctx.attackerModel, ctx.defenderModel,
+                productTraits(ctx.attackerCategory, ctx.attackerTags),
+                productTraits(ctx.defenderCategory, ctx.defenderTags));
+            CHECK(viaTraits.totalBP() == ref.totalBP());
+            CHECK(viaTraits.damageBP == ref.damageBP && viaTraits.damageTakenBP == ref.damageTakenBP);
+        }
+        CHECK(s.weapon(99, "MTNK").reloadBP == 10000 && s.weapon(99, "MTNK").rangeAdd == 0);
+        CHECK(s.buildLimitBonus(99, "MTNK") == 0);
+        bool threw = false;
+        try { (void)s.query(99, Category::Vehicle); } catch (const std::out_of_range&) { threw = true; }
+        CHECK(threw);
+    };
+
+    { // Pure Data cards: independent formula reference across supersession chain and repeated memo hits.
+        Catalog cat = parse(dataIni);
+        CardSession s(cat, m);
+        std::vector<Facts> facts(2);
+        for (auto& f : facts) f.balance = 100000;
+        checkWeaponsCombat(s, cat);
+        const std::vector<Id> order = {"HX_QC_D01","HX_QC_D04","HX_QC_D05","HX_QC_D02","HX_QC_D07","HX_QC_D03","HX_QC_D06","HX_QC_D08"};
+        for (const auto& id : order) {
+            qcGrantOne(s, facts, 0, id, Rarity::Common);
+            for (const Category catg : {Category::Vehicle, Category::Infantry}) {
+                for (const Id& model : {Id("MTNK"), Id("E1"), Id("GGI")}) {
+                    ProductTags tags;
+                    if (catg == Category::Vehicle) tags.traits = {"vehicle"};
+                    else tags.traits = {"infantry"};
+                    const auto ref = qcRefDataQuery(cat, s.view(0), catg, model, tags);
+                    qcSameStats(s.query(0, catg, model, nullptr, tags), ref);
+                    qcSameStats(s.query(0, catg, model, nullptr, tags), ref);
+                }
+            }
+        }
+        qcGrantOne(s, facts, 1, "HX_QC_D01", Rarity::Common);
+        qcGrantOne(s, facts, 1, "HX_QC_D04", Rarity::Common);
+        qcGrantOne(s, facts, 1, "HX_QC_D05", Rarity::Common);
+        for (const auto& model : {Id("MTNK"), Id("E1")}) {
+            ProductTags tags; tags.traits = {"vehicle"};
+            const auto ref = qcRefDataQuery(cat, s.view(1), Category::Vehicle, model, tags);
+            qcSameStats(s.query(1, Category::Vehicle, model, nullptr, tags), ref);
+            qcSameStats(s.query(1, Category::Vehicle, model, nullptr, tags), ref);
+        }
+    }
+
+    { // Mixed real + Data catalog: warm memo vs fresh cold restore on every state, plus restore failure and frame/Debt changes.
+        const std::string realSections =
+            qcStripPrereq(section("HX_U_STR_01")) + qcStripPrereq(section("HX_U_GAM_11")) +
+            qcStripPrereq(section("HX_U_UNI_11")) + qcStripPrereq(section("HX_U_STR_13")) + "Prereq=HX_U_UNI_11\n";
+        Catalog cat = parse(dataIni + realSections);
+        CardSession s(cat, m);
+        std::vector<Facts> facts(2);
+        for (auto& f : facts) f.balance = 100000;
+
+        struct QCase { Category c; Id model; bool hasRun; ProductionRun run; ProductTags tags; };
+        const std::vector<QCase> cases = {
+            {Category::Vehicle, "MTNK", false, {}, {}},
+            {Category::Vehicle, "MTNK", true, {"MTNK", 2, 3}, {}},
+            {Category::Vehicle, "MTNK", true, {"MTNK", 1, 1}, {}},
+            {Category::Vehicle, "MTNK", false, {}, []{ ProductTags t; t.traits={"vehicle"}; return t; }()},
+            {Category::Vehicle, "MTNK", false, {}, []{ ProductTags t; t.ace=true; t.epic=true; t.traits={"harvester","vehicle"}; t.factories=3; t.multipleBP=8000; return t; }()},
+            {Category::Infantry, "GGI", false, {}, {}},
+            {Category::Infantry, "E1", true, {"E1", 3, 2}, {}},
+            {Category::Building, "GAREFN", false, {}, {}},
+            {Category::Building, "GAREFN", false, {}, []{ ProductTags t; t.traits={"building"}; return t; }()},
+            {Category::Vehicle, "", false, {}, {}},
+        };
+        const auto checkAll = [&]() {
+            const std::string saved = s.save();
+            for (const auto& qc : cases) {
+                CardSession cold(cat, m);
+                CHECK(cold.restore(saved));
+                const auto expected = cold.query(0, qc.c, qc.model, qc.hasRun ? &qc.run : nullptr, qc.tags);
+                qcSameStats(s.query(0, qc.c, qc.model, qc.hasRun ? &qc.run : nullptr, qc.tags), expected);
+                qcSameStats(s.query(0, qc.c, qc.model, qc.hasRun ? &qc.run : nullptr, qc.tags), expected);
+                qcSameStats(s.query(0, qc.c, qc.model, qc.hasRun ? &qc.run : nullptr, qc.tags), expected);
+            }
+            for (House h = 0; h < 2; ++h) {
+                CardSession cold(cat, m);
+                CHECK(cold.restore(saved));
+                const auto we = cold.weapon(h, "MTNK", {"vehicle"});
+                const auto w1 = s.weapon(h, "MTNK", {"vehicle"});
+                const auto w2 = s.weapon(h, "MTNK", {"vehicle"});
+                qcSameWeapon(w1, we);
+                qcSameWeapon(w2, we);
+                CardSession coldQ(cat, m);
+                CHECK(coldQ.restore(saved));
+                const auto qe = coldQ.query(h, Category::Vehicle, "MTNK");
+                qcSameStats(s.query(h, Category::Vehicle, "MTNK"), qe);
+                qcSameStats(s.query(h, Category::Vehicle, "MTNK"), qe);
+            }
+            checkWeaponsCombat(s, cat);
+        };
+
+        checkAll();
+        qcGrantOne(s, facts, 0, "HX_QC_D01", Rarity::Common); checkAll();
+        qcGrantOne(s, facts, 0, "HX_QC_D04", Rarity::Common); checkAll();
+        qcGrantOne(s, facts, 0, "HX_QC_D05", Rarity::Common); checkAll();
+        qcGrantOne(s, facts, 0, "HX_U_UNI_11", cat.at("HX_U_UNI_11").rarity); checkAll();
+        qcGrantOne(s, facts, 0, "HX_U_STR_13", cat.at("HX_U_STR_13").rarity); checkAll();
+        qcGrantOne(s, facts, 0, "HX_U_STR_01", Rarity::Prismatic); checkAll();
+        qcGrantOne(s, facts, 0, "HX_U_GAM_11", Rarity::Rare); checkAll();
+        qcGrantOne(s, facts, 1, "HX_QC_D01", Rarity::Common); checkAll();
+        qcGrantOne(s, facts, 1, "HX_QC_D04", Rarity::Common); checkAll();
+        qcGrantOne(s, facts, 0, "HX_QC_D07", Rarity::Common); checkAll();
+
+        const std::string goodSave = s.save();
+        s.step(facts);
+        checkAll();
+        const Stats keepStats = s.query(0, Category::Vehicle, "MTNK");
+        const WeaponStats keepWeapon = s.weapon(0, "MTNK");
+        (void)keepStats; (void)keepWeapon;
+
+        const Stats beforeBadRestore = s.query(0, Category::Vehicle, "MTNK");
+        const WeaponStats beforeBadWeapon = s.weapon(0, "MTNK");
+        CHECK(!s.restore(goodSave.substr(0, goodSave.size() - 2) + "xx"));
+        qcSameStats(s.query(0, Category::Vehicle, "MTNK"), beforeBadRestore);
+        qcSameWeapon(s.weapon(0, "MTNK"), beforeBadWeapon);
+        checkAll();
+        CHECK(s.restore(goodSave));
+        checkAll();
+
+        // Bonds frame timing and Debt expiry change session fields without changing grants.
+        for (int chunk = 0; chunk < 12; ++chunk) {
+            for (int k = 0; k < 40; ++k) s.step(facts);
+            checkAll();
+        }
+    }
+}
+
 void effects() {
     { // 海克斯大师：立即获得两张随机未持有普通卡
         Game g({},subset({"HX_U_DRF_01","HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_03","HX_U_STR_15"}));
@@ -1147,6 +1488,7 @@ void effects() {
     CHECK(blood.session.query(0,Category::Vehicle).firepowerBP==12000);
     blood.until(first+4);
     CHECK(blood.session.query(0,Category::Vehicle).firepowerBP==10000);
+    queryCacheEquivalence();
 }
 void general() {
     { // 矿石提价
@@ -1571,7 +1913,14 @@ void general() {
     }
     { // 不动如山：所有步兵和载具免疫所有碾压
         Game g({},subset({"HX_U_STR_24"}));
+        CHECK(!g.session.hasEffect(0,Effect::CrushImmunity));
         prismaticPick(g,"HX_U_STR_24");
+        CHECK(g.session.hasEffect(0,Effect::CrushImmunity));
+        CHECK(!g.session.hasEffect(0,Effect::CaptureImmunity));
+        Game copy({},subset({"HX_U_STR_24"}));
+        CHECK(!copy.session.hasEffect(0,Effect::CrushImmunity));
+        CHECK(copy.session.restore(g.session.save()));
+        CHECK(copy.session.hasEffect(0,Effect::CrushImmunity));
         CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_STR_24");
         CHECK(catalog.at("HX_U_STR_24").rarity==Rarity::Prismatic);
     }
@@ -3853,7 +4202,89 @@ void capabilitiesSuite() {
         }
     }
 }
+static void spatialQueries() {
+    unsigned seed=7781;
+    auto coord=[&]() { seed=seed*1664525u+1013904223u; return int(seed>>23); };
+    for (int mode=0;mode<6;++mode) {
+        std::vector<std::pair<int,int>> points{{0,0},{7,8},{8,7},{8,8},{511,511},{8,8}};
+        if(mode!=0) for(int i=0;i<512;++i)
+            points.emplace_back(coord(),coord());
+        if(mode==2) points.back()={-1,5};
+        if(mode==3) std::fill(points.begin(),points.end(),std::make_pair(8,8));
+        if(mode==4) points.clear();
+        hex::runtime::SpatialIndex grid(points.size(),mode==5?1:512,[&](size_t i){return points[i];});
+        for(int q=0;q<512;++q) {
+            int x=coord(),y=coord(),r=coord()%36;
+            if(q<5) { x=y=q==0?0:q==1?511:q==2?8:q==3?-1:512; r=3; }
+            if(q==5) r=800;
+            if(q==6) { x=y=8; r=0; }
+            if(q>=7 && !points.empty()) {
+                x=points[q%points.size()].first;
+                y=points[q%points.size()].second;
+            }
+            for(size_t cap:{1u,2u,1000u}) {
+                std::vector<size_t> expected,actual;
+                auto match=[&](size_t i) {
+                    int dx=points[i].first-x, dy=points[i].second-y;
+                    return dx*dx+dy*dy<=r*r;
+                };
+                for(size_t i=0;i<points.size() && expected.size()<cap;++i)
+                    if(match(i)) expected.push_back(i);
+                grid.visit(x,y,r,[&](size_t i) {
+                    if(match(i)) actual.push_back(i);
+                    return actual.size()<cap;
+                });
+                CHECK(expected==actual);
+            }
+        }
+    }
+}
+
 void worldFacts() {
+    spatialQueries();
+    {
+        int types[200]{}, builds=0;
+        for(int frame=0;frame<2;++frame) {
+            hex::runtime::FrameTypeCache cache(2);
+            for(int pass=0;pass<3;++pass) for(int i=0;i<200;++i) for(int seat=0;seat<2;++seat) {
+                auto build=[&] {
+                    ++builds;
+                    hex::Stats stats;
+                    stats.speedFlat=frame*1000+seat*200+i;
+                    return hex::runtime::FrameTypeCache::Entry{hex::Category::Vehicle,stats};
+                };
+                auto local=cache.get(seat,&types[i],build);
+                CHECK(local.stats.speedFlat==frame*1000+seat*200+i);
+                local.stats.speedFlat=-1;
+                CHECK(cache.get(seat,&types[i],build).stats.speedFlat>=0);
+            }
+        }
+        CHECK(builds==800);
+    }
+    {
+        FactsTracker tracker;
+        WorldSnapshot s;
+        s.houses.resize(2);
+        s.houses[0].nodeTypes[1] = s.houses[1].nodeTypes[1] = "UP";
+        WorldObject a; a.owner=0; a.uniqueId=91; a.type="A";
+        a.kind=ObjectKind::Building; a.upgrades[2]="UP";
+        WorldObject b=a; b.uniqueId=5; b.type="B"; b.operational=false;
+        s.objects={a,b};
+        CHECK(tracker.step(s).facts[0].nodes[1]);
+        CHECK(tracker.step(s).notes.empty());
+        a.owner=1; s.objects={b,a};
+        auto captured=tracker.step(s);
+        CHECK(!captured.facts[0].nodes[1] && captured.facts[1].nodes[1]);
+        a.owner=0; a.x=42; s.objects={a,b}; tracker.step(s);
+        s.objects.clear();
+        auto gone=tracker.step(s);
+        CHECK(gone.facts[0].losses.size()==2);
+        CHECK(gone.facts[0].losses[0].type=="B" && gone.facts[0].losses[1].x==42);
+        CHECK(!tracker.tracked(91) && tracker.step(s).facts[0].losses.empty());
+        s.objects={a}; tracker.step(s); CHECK(tracker.generation(91)==2);
+        s.loadReset=true; tracker.step(s); CHECK(tracker.generation(91)==3);
+        tracker.reset(); CHECK(!tracker.tracked(91) && !tracker.generation(91));
+    }
     {
         FactsTracker tracker;
         WorldSnapshot s; s.houses.resize(1); s.confirmDeaths=true;

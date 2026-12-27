@@ -315,11 +315,9 @@ static bool unlockCloneLicense(int seat,TechnoTypeClass* t) {
     return false;
 }
 
-static std::array<TechnoTypeClass*,7> unlockCloneTypes() {
-    return {TechnoTypeClass::Find(kCloneDnoa),TechnoTypeClass::Find(kCloneYarock),
-        TechnoTypeClass::Find(kCloneLunr),TechnoTypeClass::Find(kCloneGrav),
-        TechnoTypeClass::Find(kCloneStatue),TechnoTypeClass::Find(kCloneShin),
-        TechnoTypeClass::Find(kCloneSThor)};
+static std::array<TechnoTypeClass*,7> unlockCloneTypes(auto find) {
+    return {find(kCloneDnoa),find(kCloneYarock),find(kCloneLunr),find(kCloneGrav),
+        find(kCloneStatue),find(kCloneShin),find(kCloneSThor)};
 }
 static std::array<int,8> unlockCameoMask{};
 static std::array<unsigned,8> crossLicenseCameoMask{};

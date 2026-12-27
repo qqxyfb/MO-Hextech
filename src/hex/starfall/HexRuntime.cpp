@@ -1,8 +1,15 @@
 // R03/R04/R05：场景判定、席位映射、只读帧序、战局事实转换与整帧命令提交。
+#include "FramePerf.h"
+#include "GpuBlit.h"
 #include "hex/starfall/HexRuntime.h"
+#ifdef HEX_TEST_INPUT
+#include "hex/starfall/BenchSupport.h"
+#endif
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/CryoFields.h"
+#include "hex/integration/SpatialIndex.h"
+#include "hex/integration/FrameTypeCache.h"
 #include "hex/integration/AlliedRules.h"
 #include "hex/integration/SovietRules.h"
 #include "hex/integration/FoehnRules.h"
@@ -96,6 +103,9 @@
 namespace Research::Detail { void installBuildLimitChecks(); }
 namespace Research::Detail::Runtime { bool transformUnit(TechnoClass*,TechnoTypeClass*); }
 namespace HexRuntime {
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+bool checkMountCards=true; // Fail open during startup and every card rebuild.
+#endif
 void processPhaseErasureJobs(hex::Frame now);
 bool installPainterGenericWarheadHook();
 namespace {
@@ -271,6 +281,7 @@ std::map<unsigned,int> kingsShots;
 #include "EpsilonState.inc"
 #include "UnlockClones.inc"
 struct UnitMods {
+    bool visited=false;
     EpsilonUnit epsilon;
     FoehnUnit foehn;
     SovietUnit soviet;
@@ -302,6 +313,12 @@ struct UnitMods {
     int sight=0, x=-1, y=-1;
     double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
 std::map<hex::Key, UnitMods> gUnitMods;
+struct TypeTraitsCacheEntry {
+    hex::Category category;
+    std::vector<hex::Id> traits;
+};
+std::unordered_map<const TechnoTypeClass*, TypeTraitsCacheEntry> gTypeTraitsCache;
+static const TypeTraitsCacheEntry& typeTraitsFor(int seat, TechnoTypeClass* type);
 std::map<hex::Key,hex::runtime::Order> gOrders;
 std::map<std::pair<hex::Key,WarheadTypeClass*>,hex::Frame> passengerShotUntil;
 struct CapturedBase {
@@ -332,18 +349,16 @@ int seatOf(const HouseClass* house) {
 static int tacticBonus(int seat,std::string_view code) {
     if(seat<0 || seat>=8 || !gDriver) return 0;
     const auto& tactics=gDriver->current().view(hex::House(seat)).tactics;
-    const auto it=tactics.find(std::string(code));
-    return it==tactics.end()?0:it->second;
+    for(const auto& kv:tactics)
+        if(std::string_view(kv.first)==code) return kv.second;
+    return 0;
 }
 
 bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
     if (!gDriver || !gCatalog || !owner) return false;
     const int seat = seatOf(owner);
     if (seat < 0) return false;
-    const auto& grants = gDriver->current().view(hex::House(seat)).grants;
-    return std::any_of(grants.begin(), grants.end(), [&](const hex::Grant& g) {
-        return gCatalog->all().count(g.card) && gCatalog->at(g.card).effect == effect;
-    });
+    return gDriver->current().hasEffect(hex::House(seat), effect);
 }
 
 hex::House gLocal{};
@@ -362,6 +377,20 @@ bool gDisplayV1 = false;
 // Performance: diagnostic logging and frame recording are opt-in via
 // environment variables. Both are pure local I/O and never feed simulation
 // state, so enabling them cannot affect network determinism.
+using hex::diagnostics::FramePerf;
+FramePerf gPerf;
+struct HexHookPerfScope {
+    long long t0 = 0;
+    bool damage;
+    explicit HexHookPerfScope(bool isDamage) : damage(isDamage) {
+        if (gPerf.enabled()) t0 = FramePerf::now();
+    }
+    ~HexHookPerfScope() {
+        if (!t0) return;
+        const long long dt = FramePerf::now() - t0;
+        if (damage) gPerf.addDamage(dt); else gPerf.addWeapon(dt);
+    }
+};
 bool gLogEnabled = false;
 bool gRecordEnabled = false;
 int gDisplaySamples = 0, gTimeSamples = 0;
@@ -570,6 +599,10 @@ void logFrameSummary(const char* tag) {
 
 #include "CampaignEconomy.inc"
 void closeSession() {
+    VisualScale::endGpuBlit();
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    checkMountCards=true;
+#endif
     gOnline=false; gSync={}; gHelloStart=gSentAt=gLastHelloSent=-1; gPeerKills={};
     gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
@@ -592,6 +625,7 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
+    gTypeTraitsCache.clear();
     epsilonWorld={};
     resetEpsilonExtraState();
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
@@ -640,6 +674,7 @@ void disable(const std::string& reason) {
 void loadTestCommands() {
     gTestCommands.clear();
     gTestCursor = 0;
+    if (gOnline || GetFileAttributesW(L".hex-isolated") == INVALID_FILE_ATTRIBUTES) return;
     std::ifstream in("HEXCore.testcmds");
     if (!in) return;
     std::string line;
@@ -663,6 +698,7 @@ void loadTestCommands() {
             else if (op == "buy") tc.intent.op = hex::Operation::Buy;
             else if (op == "gift") tc.intent.op = hex::Operation::Gift;
             else if (op == "return") tc.intent.op = hex::Operation::Return;
+            else if (op == "test" && !gOnline) tc.intent.op = hex::Operation::Test;
             else continue;
             tc.intent.argument = static_cast<unsigned>(std::stoul(tokens[4]));
             std::vector<std::string> rest;
@@ -811,6 +847,24 @@ static int lineOf(TechnoTypeClass* type) {
     }
 }
 #include "ProductionTags.inc"
+
+static const TypeTraitsCacheEntry& typeTraitsFor(int seat, TechnoTypeClass* type) {
+    auto it = gTypeTraitsCache.find(type);
+    if (it != gTypeTraitsCache.end()) return it->second;
+    TypeTraitsCacheEntry e;
+    e.category = categoryOf(type);
+    // productTraits() reads only type-static flags/traits; productTags() touches
+    // gHouses solely for epic/ace factory counts (unused by productTraits).
+    int safeSeat = seat;
+    if (!gHouses.empty()) {
+        if (safeSeat < 0 || safeSeat >= static_cast<int>(gHouses.size())) safeSeat = 0;
+        if (!gHouses[safeSeat]) safeSeat = 0;
+    }
+    e.traits = hex::productTraits(e.category, productTags(safeSeat, type));
+    const auto ins = gTypeTraitsCache.emplace(type, std::move(e));
+    return ins.first->second;
+}
+
 #include "StatusFields.inc"
 static void cardFlash(CellStruct pos,const char* animation,int duration=22) {
     auto& list=gameCards.pulses;
@@ -1242,9 +1296,13 @@ void applyStatsToEngine() {
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
     gCombatMods=false;
     gCryoSeats=0;
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    checkMountCards=true;
+#endif
     bool hasAuras=false;
     for(size_t h=0;h<gHouses.size();++h) {
         auto& active=alliedSeats[h].cards;
+        gAlliedCardHash[h].ready=false;
         active.clear();
         if(!session.view(hex::House(h)).tactics.empty()) gCombatMods=true;
         for(const auto& g:session.view(hex::House(h)).grants) {
@@ -1254,8 +1312,18 @@ void applyStatsToEngine() {
             hasAuras |= card.auraRadius>0;
             if(card.cryo.active()) gCryoSeats|=1u<<h;
         }
+        alliedSeats[h].hasMountRules = hasMountRules(active);
+        rebuildAlliedCardHash(h, active);
     }
-    for(auto& entry:gUnitMods) entry.second.haste=0;
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    // Same condition as alliedMount, over every seat. Never cache a weapon or owner.
+    checkMountCards=gOnline || std::any_of(std::begin(alliedSeats),std::end(alliedSeats),
+        [](const AlliedSeat& seat) { return seat.hasMountRules && !seat.cards.empty(); });
+#endif
+    for(auto& entry:gUnitMods) {
+        entry.second.haste=0;
+        entry.second.visited=false;
+    }
     updateSovietHouses();
     trackCapturedBases();
     updateFreeze(session.frame());
@@ -1272,48 +1340,37 @@ void applyStatsToEngine() {
     observeFactories();
     applyStatusFields(session.frame(),hasAuras);
     std::vector<hex::Key> produced,riderHosts;
-    std::map<hex::Key, bool> seen;
+    auto seen=[](hex::Key id) {
+        auto it=gUnitMods.find(id);
+        return it!=gUnitMods.end() && it->second.visited;
+    };
     // O(1) HouseClass* -> seat lookup, rebuilt each frame (array count is tiny).
     std::unordered_map<const HouseClass*, int> seatByHouse;
     seatByHouse.reserve(gHouses.size());
     for (size_t i = 0; i < gHouses.size(); ++i) seatByHouse[gHouses[i]] = int(i);
-    // query() is a pure read of the session; within one frame the result for a
-    // given (seat, category, typeId) is constant because run==nullptr and tags
-    // depend only on the type and seat. Cache it so a swarm of same-type units
-    // pays for one query instead of one per unit. Determinism is unaffected:
-    // this is the same value the original code computed for every such unit.
-    struct QueryKey { int seat; hex::Category category; std::string typeId;
-        bool operator==(const QueryKey& o) const {
-            return seat==o.seat && category==o.category && typeId==o.typeId;
-        }
-    };
-    struct QueryKeyHash {
-        size_t operator()(const QueryKey& k) const {
-            size_t h=std::hash<int>()(k.seat) ^ (std::hash<int>()(int(k.category))<<1);
-            h ^= std::hash<std::string>()(k.typeId) + 0x9e3779b9 + (h<<6) + (h>>2);
-            return h;
-        }
-    };
-    std::unordered_map<QueryKey, hex::Stats, QueryKeyHash> queryCache;
+    hex::runtime::FrameTypeCache queryCache(gHouses.size());
+    std::array<int,8> tacticB05{},tacticB04{},tacticB02{};
+    for(size_t h=0;h<gHouses.size() && h<8;++h) {
+        tacticB05[h]=tacticBonus(int(h),"B05");
+        tacticB04[h]=tacticBonus(int(h),"B04");
+        tacticB02[h]=tacticBonus(int(h),"B02");
+    }
     for (TechnoClass* unit : TechnoClass::Array) {
-        if (!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
+        if (!unit || !unit->IsAlive || !unit->Owner) continue;
         auto seatIt = seatByHouse.find(unit->Owner);
         if (seatIt == seatByHouse.end()) continue;
         const int mapped = seatIt->second;
         TechnoTypeClass* type = unit->GetTechnoType();
+        if (!type) continue;
         const int strength = type->Strength;
         if (strength <= 0) continue;
-        const auto category=categoryOf(type);
-        hex::Stats stats;
-        const QueryKey qk{mapped, category, type->ID};
-        auto qcIt = queryCache.find(qk);
-        if (qcIt != queryCache.end()) {
-            stats = qcIt->second;
-        } else {
-            hex::ProductTags tags=productTags(mapped,type);
-            stats = session.query(hex::House(mapped),category,type->ID,nullptr,tags);
-            queryCache.emplace(qk, stats);
-        }
+        const auto& base=queryCache.get(mapped,type,[&] {
+            const auto category=categoryOf(type);
+            return hex::runtime::FrameTypeCache::Entry{category,
+                session.query(hex::House(mapped),category,type->ID,nullptr,productTags(mapped,type))};
+        });
+        const auto category=base.category;
+        hex::Stats stats=base.stats;
         if(std::string_view(type->ID)=="PROME" && alliedSeats[mapped].has("HX_FL_V1P_09")) {
             if(auto it=gEffectMods.find(unit->UniqueID);it!=gEffectMods.end()) {
                 auto& mod=it->second;
@@ -1433,7 +1490,7 @@ void applyStatsToEngine() {
         }
         // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
         if(category==hex::Category::Defense) {
-            const int bonus=tacticBonus(mapped,"B05");
+            const int bonus=mapped<8?tacticB05[mapped]:tacticBonus(mapped,"B05");
             if(bonus>0) stats.healthBP += bonus*100;
         }
         const int baseStrength=std::string_view(type->ID)=="HEPH" && alliedSeats[mapped].has("HX_EH_HADES_01")?
@@ -1469,7 +1526,7 @@ void applyStatsToEngine() {
         }
         // 补位战术 B04：己方步兵低于半血立即回复 X% 最大生命，每单位 120 秒一次。
         if(category==hex::Category::Infantry) {
-            const int heal=tacticBonus(mapped,"B04");
+            const int heal=mapped<8?tacticB04[mapped]:tacticBonus(mapped,"B04");
             if(heal>0) {
                 const auto hp=UnitHealth::read(unit);
                 if(hp.current*2<hp.maximum && session.frame()>=mods.tacticHealReady) {
@@ -1480,7 +1537,7 @@ void applyStatsToEngine() {
         }
         // 补位战术 B02：非建筑单位脱战 30 秒后每 30 秒回复 X% 最大生命，受击重置。
         if(unit->WhatAmI()!=AbstractType::Building) {
-            const int heal=tacticBonus(mapped,"B02");
+            const int heal=mapped<8?tacticB02[mapped]:tacticBonus(mapped,"B02");
             if(heal>0) {
                 const auto now=session.frame();
                 if(!mods.tacticHealNext) mods.tacticHealNext=now+30*hex::TicksPerSecond;
@@ -1558,7 +1615,7 @@ void applyStatsToEngine() {
         }
         if(unit->Passengers.NumPassengers==2 && isIFV(type->ID) && nativeRider(unit))
             riderHosts.push_back(unit->UniqueID);
-        seen[unit->UniqueID] = true;
+        mods.visited=true;
     }
     for(auto id:produced) if(auto* unit=findLive(id)) {
         handleProduced(unit);
@@ -1575,16 +1632,16 @@ void applyStatsToEngine() {
     }
     for(auto id:riderHosts) if(auto* host=findLive(id)) fireRider(host,session.frame());
     for(auto it=gOrders.begin();it!=gOrders.end();) {
-        if(!seen.count(it->first) && (!it->second.queued || session.frame()-it->second.observed>90))
+        if(!seen(it->first) && (!it->second.queued || session.frame()-it->second.observed>90))
             it=gOrders.erase(it);
         else ++it;
     }
     for(auto it=passengerShotUntil.begin();it!=passengerShotUntil.end();) {
-        if(it->second<session.frame() || !seen.count(it->first.first)) it=passengerShotUntil.erase(it);
+        if(it->second<session.frame() || !seen(it->first.first)) it=passengerShotUntil.erase(it);
         else ++it;
     }
     for (auto it = gUnitMods.begin(); it != gUnitMods.end(); ) {
-        if (!seen.count(it->first)) it = gUnitMods.erase(it);
+        if (!it->second.visited) it = gUnitMods.erase(it);
         else ++it;
     }
 }
@@ -1640,7 +1697,7 @@ void applyRecon(std::int64_t frame, const hex::Report& report) {
 }
 
 void logQueryCache(std::int64_t frame) {
-    if (!gDriver) return;
+    if (!gLogEnabled || !gDriver) return;
     const auto& session = gDriver->current();
     for (size_t h = 0; h < gHouses.size() && h < 8; ++h) {
         const auto& st = session.view(hex::House(h));
@@ -1784,10 +1841,12 @@ struct EngineWorldPort final : hex::WorldPort {
             if (delta > 0) house->GiveMoney(static_cast<int>(delta));
             else house->TakeMoney(static_cast<int>(-delta));
             const long after = house->Available_Money();
-            std::ostringstream s;
-            s << "commit frame=" << frame << " house=" << h << " cash=" << delta
-              << " balance=" << before << "->" << after;
-            log(s.str());
+            if (gLogEnabled) {
+                std::ostringstream s;
+                s << "commit frame=" << frame << " house=" << h << " cash=" << delta
+                  << " balance=" << before << "->" << after;
+                log(s.str());
+            }
         }
 
         for(const auto& cue:report.cues) showTrigger(cue,frame);
@@ -1796,7 +1855,7 @@ struct EngineWorldPort final : hex::WorldPort {
     }
 };
 
-hex::WorldSnapshot sampleWorld() {
+hex::WorldSnapshot sampleWorld(std::array<std::vector<UnitClass*>,8>& miners) {
     hex::WorldSnapshot snap;
     std::map<int, int> ownerMap;
     for (size_t i = 0; i < gHouses.size(); ++i) ownerMap[gHouses[i]->ArrayIndex] = int(i);
@@ -1846,7 +1905,14 @@ hex::WorldSnapshot sampleWorld() {
         snap.objects.push_back(o);
     };
     for (BuildingClass* b : BuildingClass::Array) add(b, hex::ObjectKind::Building, false, false);
-    for (UnitClass* u : UnitClass::Array) add(u, hex::ObjectKind::Vehicle, false, false);
+    for (UnitClass* u : UnitClass::Array) {
+        add(u, hex::ObjectKind::Vehicle, false, false);
+        if (!u || !u->Type || !u->Type->Harvester || u->Type->Storage<=0 ||
+            !u->IsAlive || u->Health<=0 || !u->Owner) continue;
+        const auto it=ownerMap.find(u->Owner->ArrayIndex);
+        if (it!=ownerMap.end() && size_t(it->second)<miners.size() && gHouses[it->second]==u->Owner)
+            miners[it->second].push_back(u);
+    }
     for (AircraftClass* a : AircraftClass::Array) {
         if (!a) continue;
         const bool fighter = a->Type && a->Type->Fighter;
@@ -1966,6 +2032,7 @@ void activateScenario() {
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
     // Diagnostics are opt-in: default off so the 15 FPS simulation thread never
     // pays for file I/O or string building unless explicitly requested.
+    gPerf.reset(GetEnvironmentVariableA("HEX_PERF",trace,sizeof(trace))==1 && trace[0]=='1');
     gLogEnabled=GetEnvironmentVariableA("HEX_LOG",trace,sizeof(trace))==1 && trace[0]=='1';
     gRecordEnabled=GetEnvironmentVariableA("HEX_RECORD",trace,sizeof(trace))==1 && trace[0]=='1';
     gDefenseTest=!gOnline && traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
@@ -2032,12 +2099,17 @@ void activateScenario() {
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
-    pendingAllied.clear(); clearRecallFields(); alliedSeats={};
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    checkMountCards=true;
+#endif
+    pendingAllied.clear(); clearRecallFields(); alliedSeats={}; for(auto& t:gAlliedCardHash) t.ready=false;
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
+    VisualScale::beginGpuBlit(gOnline);
 #ifdef HEX_TEST_INPUT
     loadTestCommands();
+    bench::onScenarioStart();
 #endif
     if (gRecord.is_open()) gRecord.close();
     static unsigned scenarioNumber=0;
@@ -2366,22 +2438,34 @@ void onFrame() {
     try {
         if (!gDriver || !gTracker || driverFrame<=gDriver->current().frame()) return;
         if(driverFrame!=gDriver->current().frame()+1) {disable("frame-gap"); return;}
+        VisualScale::tickGpuBlit(gOnline);
+#ifdef HEX_TEST_INPUT
+        bench::onLogicFrame(driverFrame);
+#endif
+        gPerf.begin();
+        unsigned sampledObjects=0;
         {
-            hex::WorldSnapshot snap = sampleWorld();
+            std::array<std::vector<UnitClass*>,8> miners;
+            hex::WorldSnapshot snap = sampleWorld(miners);
+            sampledObjects=unsigned(snap.objects.size());
             snap.loadReset = gLoadReset;
             snap.confirmDeaths=true;
             snap.deaths=gDeaths;
 
-            const hex::WorldResult result = gTracker->step(snap);
+            gPerf.mark(FramePerf::Sample);
+            hex::WorldResult result = gTracker->step(snap);
+            gPerf.mark(FramePerf::Track);
             if(traceEnabled) for (const auto& note : result.notes) log("fact house=" + std::to_string(note.house) + " " + note.text);
-            gFrameFacts = result.facts;
+            gFrameFacts = std::move(result.facts);
             // Disappearance is ambiguous (sale, conversion, embarkation).
             for(size_t i=0;i<gFrameFacts.size();++i) gFrameFacts[i].losses=gLosses[i];
             for(size_t i=0;i<gFrameFacts.size();++i) {
                 if(gOnline) gFrameFacts[i].kills=gPeerKills[i];
                 else if(i==gLocal) gFrameFacts[i].kills=gKills;
             }
-            for(size_t i=0;i<gFrameFacts.size();++i) collectExtra(int(i),driverFrame,gFrameFacts[i]);
+            for(size_t i=0;i<gFrameFacts.size() && i<miners.size();++i)
+                collectExtra(int(i),driverFrame,gFrameFacts[i],miners[i]);
+            gPerf.mark(FramePerf::Extra);
         }
         if (gDriver) {
             std::vector<hex::Intent> commands;
@@ -2400,10 +2484,18 @@ void onFrame() {
                 }
             } else {
                 commands=collectCommands(driverFrame);
+#ifdef HEX_TEST_INPUT
+                bench::appendBenchIntents(driverFrame, commands);
+#endif
                 submit=gPanel.pending && commands.empty();
                 if(submit) commands.push_back(*gPanel.pending);
             }
+#ifdef HEX_TEST_INPUT
+            static const bool noAiAutoPick = GetEnvironmentVariableA("HEX_NO_AI_AUTOPICK", nullptr, 0) > 0;
+            if (!noAiAutoPick) gDriver->current().appendAiCommands(gFrameFacts,commands);
+#else
             gDriver->current().appendAiCommands(gFrameFacts,commands);
+#endif
             for(const auto& c:commands) if(c.op==hex::Operation::Activate && c.house<gHouses.size() &&
                c.targetX>=0 && alliedSeats[c.house].has("HX_F_V1P_02")) {
                 auto targets=reverseTargets(c.house,c.targetX,c.targetY);
@@ -2446,7 +2538,9 @@ void onFrame() {
                     gHouses[command.house]->RecheckTechTree=true;
                     gHouses[command.house]->RecheckPower=true;
                 }
+                gPerf.mark(FramePerf::Advance);
                 applyStatsToEngine();
+                gPerf.mark(FramePerf::Stats);
                 processAllied(gDriver->current().frame());
                 syncResearch();
                 syncUnlockCameos();
@@ -2512,6 +2606,7 @@ void onFrame() {
                         ++it;
                     }
                 }
+                gPerf.finish(driverFrame,sampledObjects);
             } else {
                 std::ostringstream s;
                 s << "advance rejected frame=" << driverFrame << " result=" << advanceName(adv);
@@ -2651,6 +2746,7 @@ void cancelCaptureEntry(void* actorPtr) {
     actor->Guard();
 }
 int adjustWeaponReload(const void* unitPtr,int frames) {
+    HexHookPerfScope hookPerf(false);
     if(!unitPtr || frames<=0 || !gDriver || !gCatalog || gState!=State::Active) return frames;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
     if(!unit->Owner) return frames;
@@ -2658,7 +2754,7 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return frames;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
-        hex::productTraits(categoryOf(type),productTags(seat,type)));
+        typeTraitsFor(seat,type).traits);
     const auto& a=alliedSeats[seat];
     const std::string_view id=type->ID;
     if((id=="AERO" || id=="AERO2") && gDriver->current().frame()<a.skyUntil) frames=std::max(1,frames*5/6);
@@ -2706,6 +2802,7 @@ int minimumRange(const void* ptr,int range) {
     return range;
 }
 int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) {
+    HexHookPerfScope hookPerf(false);
     if(!unitPtr || range<=0 || !gDriver || !gCatalog || gState!=State::Active) return range;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
     if(!unit->Owner) return range;
@@ -2713,7 +2810,7 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return range;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
-        hex::productTraits(categoryOf(type),productTags(seat,type)));
+        typeTraitsFor(seat,type).traits);
     const auto mit=gUnitMods.find(unit->UniqueID);
     const bool paladinAce=std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22") &&
         mit!=gUnitMods.end() && mit->second.factoryBorn;
@@ -2732,6 +2829,7 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     return out;
 }
 bool hasWeaponRangeModifier(const void* unitPtr) {
+    HexHookPerfScope hookPerf(false);
     if(!unitPtr || !gDriver || !gCatalog || gState!=State::Active) return false;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
     if(!unit->Owner) return false;
@@ -2746,7 +2844,7 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01")) return true;
     if(foehnRange(unit,type->ID,0,alliedSeats[seat])) return true;
     return gDriver->current().weapon(hex::House(seat),type->ID,
-        hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd!=0;
+        typeTraitsFor(seat,type).traits).rangeAdd!=0;
 }
 void onBuildingProduced(void* buildingPtr) {
     handleProduced(static_cast<TechnoClass*>(buildingPtr));
@@ -2754,10 +2852,12 @@ void onBuildingProduced(void* buildingPtr) {
 bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
     if(gState!=State::Active || !gDriver || !gCatalog) return false;
     auto* victim=static_cast<const TechnoClass*>(victimPtr);
-    if(!victim || !victim->Owner) return false;
+    if(!victim) return false;
     (void)crusherPtr;
+    // ObjectClass::IsCrushable also receives TerrainClass; check WhatAmI before TechnoClass fields.
     const auto kind=victim->WhatAmI();
     if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
+    if(!victim->Owner) return false;
     return ownsEffect(victim->Owner,hex::Effect::CrushImmunity);
 }
 bool occupyLethalBuilding(void* ptr,void* warhead,void* owner,int damage,int health) {
@@ -2872,7 +2972,7 @@ int buildLimit(const void* owner,void* ptr,int base) {
        ((model=="YAMREF" || model=="SMIN") && cards.has("HX_E_BLD_03"))) return INT_MAX;
     if(gDriver && gCatalog) {
         const int bonus=gDriver->current().buildLimitBonus(hex::House(seat),type->ID,
-            hex::productTraits(categoryOf(type),productTags(seat,type)));
+            typeTraitsFor(seat,type).traits);
         if(bonus>0) {
             if(base>0 && base<INT_MAX-bonus) base+=bonus;
             // Native unlimited units load BuildLimit as INT_MAX; a positive
@@ -2957,6 +3057,7 @@ bool damagePipelineActive() {
     return gState==State::Active && (gCombatMods || !gEffectMods.empty() || ammoActive());
 }
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner) {
+    HexHookPerfScope hookPerf(true);
     if(amount<=0 || !target || !damagePipelineActive()) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
@@ -3010,20 +3111,24 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         const int attacker=from && from->Owner?seatOf(from->Owner):-1;
         auto* fromType=from?from->GetTechnoType():nullptr;
         auto* toType=to->GetTechnoType();
-        hex::CombatContext ctx;
-        ctx.attackerCategory=fromType?categoryOf(fromType):hex::Category::Other;
-        ctx.defenderCategory=toType?categoryOf(toType):hex::Category::Other;
-        ctx.attackerModel=fromType?fromType->ID:"";
-        ctx.defenderModel=toType?toType->ID:"";
-        if(fromType && attacker>=0) ctx.attackerTags=productTags(attacker,fromType);
-        if(toType) ctx.defenderTags=productTags(defender,toType);
-        const auto mods=gDriver->current().combat(hex::House(attacker),hex::House(defender),ctx);
+        const std::string atkModel=fromType?fromType->ID:"";
+        const std::string defModel=toType?toType->ID:"";
+        static const std::vector<hex::Id> kOtherTraits=hex::productTraits(hex::Category::Other,hex::ProductTags{});
+        std::vector<hex::Id> atkFallback;
+        const std::vector<hex::Id>* atkT=&kOtherTraits;
+        if(fromType && attacker>=0) atkT=&typeTraitsFor(attacker,fromType).traits;
+        else if(fromType) {
+            atkFallback=hex::productTraits(categoryOf(fromType),hex::ProductTags{});
+            atkT=&atkFallback;
+        }
+        const auto& defT=typeTraitsFor(defender,toType).traits;
+        const auto mods=gDriver->current().combatTraits(hex::House(attacker),hex::House(defender),atkModel,defModel,*atkT,defT);
         if(mods.totalBP()!=10000) {
             damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*mods.totalBP()+5000)/10000,1,INT_MAX));
             if(traceEnabled && gAmmoSamples<30) {
                 ++gAmmoSamples;
                 log("combat defender="+std::to_string(defender)+" attacker="+std::to_string(attacker)+
-                    " model="+(ctx.defenderModel.empty()?std::string("-"):ctx.defenderModel)+
+                    " model="+(defModel.empty()?std::string("-"):defModel)+
                     " bp="+std::to_string(mods.totalBP())+" damage="+std::to_string(amount)+"->"+std::to_string(damage));
             }
         }
@@ -3039,7 +3144,7 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
             auto* carrierType=from->Transporter->GetTechnoType();
             if(carrierSeat>=0 && carrierType) {
                 const auto cw=gDriver->current().weapon(hex::House(carrierSeat),carrierType->ID,
-                    hex::productTraits(categoryOf(carrierType),productTags(carrierSeat,carrierType)));
+                    typeTraitsFor(carrierSeat,carrierType).traits);
                 if(cw.passengerWeaponBP!=10000)
                     damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*cw.passengerWeaponBP+5000)/10000,1,INT_MAX));
             }
@@ -3248,17 +3353,18 @@ static bool needsAirMissile(TechnoClass* u) {
 bool airSlot(void* unit,void* target) {
     if(gState!=State::Active || !unit || !target || !gDriver) return false;
     auto* u=static_cast<TechnoClass*>(unit);
-    if(u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="FASWPR" &&
-       alliedFor(u->Owner).has("HX_F_V1P_09") && closeTo(u,"FAMSA",9))
+    if(!u->Owner) return false;
+    const auto& seat=alliedFor(u->Owner);
+    if(!seat.hasMountRules || seat.cards.empty()) return false;
+    auto* type=u->GetTechnoType();
+    if(!type) return false;
+    const std::string_view model=type->ID;
+    if(model=="FASWPR" && seat.has("HX_F_V1P_09") && closeTo(u,"FAMSA",9))
         return static_cast<AbstractClass*>(target)->IsInAir();
-    if(u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="VIPER" &&
-       alliedFor(u->Owner).has("HX_FC_V1R_06"))
+    if((model=="VIPER" && seat.has("HX_FC_V1R_06")) ||
+       (model=="CTNK" && seat.has("HX_CN_QILIN_02")))
         return static_cast<AbstractClass*>(target)->IsInAir() && WeaponTypeClass::Find("MammothTusk");
-    if(u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="CTNK" &&
-        alliedFor(u->Owner).has("HX_CN_QILIN_02"))
-        return static_cast<AbstractClass*>(target)->IsInAir() && WeaponTypeClass::Find("MammothTusk");
-    if(!u->Owner || !alliedFor(u->Owner).has("HX_A_AIR_01") || !u->GetTechnoType() ||
-       !hex::runtime::airTrainingFlier(u->GetTechnoType()->ID)) return false;
+    if(!seat.has("HX_A_AIR_01") || !hex::runtime::airTrainingFlier(model)) return false;
     auto* t=static_cast<AbstractClass*>(target);
     return t->IsInAir() && needsAirMissile(u) && WeaponTypeClass::Find("MammothTusk");
 }
@@ -3393,7 +3499,7 @@ void* alliedMount(void* ptr,int slot) {
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || slot<0 || slot>=12 || !gDriver) return nullptr;
     const auto& a=alliedFor(u->Owner);
-    if(a.cards.empty()) return nullptr;
+    if(a.cards.empty() || !a.hasMountRules) return nullptr;
     auto* type=u->GetTechnoType();
     if(!type) return nullptr;
     const std::string_view id=type->ID;
@@ -4393,7 +4499,18 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     return adjusted;
 }
 
+#ifdef HEX_GAP_DIAG
+bool allowParityProbe() { return !gOnline && gState==State::Active && gDriver; }
+#endif
 } // namespace HexRuntime
+
+#ifdef HEX_TEST_INPUT
+#include "hex/starfall/BenchDriver.inc"
+// Per-frame diagnostics now use the separate HEX_GAP_DIAG build.
+#ifndef HEX_NO_BENCH_HOOKS
+#include "hex/starfall/BenchHooks.inc"
+#endif
+#endif
 
 
 

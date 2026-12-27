@@ -37,7 +37,7 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant };
 inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
 inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));
@@ -311,15 +311,20 @@ public:
     Report step(const std::vector<Facts>& world, std::vector<Intent> commands = {});
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
+    bool hasEffect(House h, Effect effect) const {
+        return h < players_.size() && owns(players_[h], effect);
+    }
     bool techEnabled() const { return !match_.noBases; }
     bool enabled() const { return !players_.empty(); }
     const Match& matchConfig() const { return match_; }
     bool testMode() const { return match_.testMode; }
     Result validateBuy(House h, unsigned argument, const Facts& facts, std::int64_t cash) const;
     void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
-    Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, ProductTags tags={}) const;
+    Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, const ProductTags& tags={}) const;
     PowerStats queryPower(House h, const Id& power) const;
     CombatMods combat(House attacker, House defender, const CombatContext& context) const;
+    CombatMods combatTraits(House attacker, House defender, const Id& attackerModel, const Id& defenderModel,
+                            const std::vector<Id>& attackerTraits, const std::vector<Id>& defenderTraits) const;
     DeathMods death(House killer, House victim, const DeathContext& context) const;
     bool unlocks(House h, const Id& model) const;
     int buildLimitBonus(House h, const Id& model, const std::vector<Id>& traits = {}) const;
@@ -361,5 +366,63 @@ private:
     std::vector<Id> commonGrantPool(const HouseState&, const Facts*, const Id& exclude = {}) const;
     void tick(House, const Facts&, Report&);
     bool validState() const;
+
+    // Read-only memoization of pure card queries. Grant lists are immutable per
+    // grant id; any push/erase on players_[*].grants and restore bumps
+    // grantsVersion_. Cached entries are compared against all inputs the query
+    // function reads before being reused, so results stay bit-identical.
+    struct WeaponMemo {
+        Id model;
+        std::vector<Id> traits;
+        WeaponStats value;
+    };
+    struct LimitMemo {
+        Id model;
+        std::vector<Id> traits;
+        int value;
+    };
+    struct QueryMemo {
+        Category category = Category::Other;
+        Id model;
+        bool hasRun = false;
+        Id runModel;
+        int runCompleted = 0, runBatch = 0;
+        Id streakType;
+        int streak = 0;
+        bool batchReady = false;
+        size_t debtCount = 0;
+        Frame frame = 0;
+        ProductTags tags;
+        Stats value;
+    };
+    struct GrantCache {
+        uint64_t version = 0;
+        std::vector<const Card*> cards;
+        std::vector<uint8_t> superseded;
+        std::array<int, static_cast<size_t>(Effect::Count)> effectFirst{};
+        std::vector<WeaponMemo> weapons;
+        std::vector<LimitMemo> limits;
+        std::vector<QueryMemo> queries;
+    };
+    struct CombatMemo {
+        House attacker = 0, defender = 0;
+        Id attackerModel, defenderModel;
+        std::vector<Id> attackerTraits, defenderTraits;
+        CombatMods value;
+    };
+    mutable std::vector<GrantCache> grantCache_;
+    uint64_t grantsVersion_ = 1;
+    mutable std::vector<CombatMemo> combatMemo_;
+    mutable uint64_t combatMemoVersion_ = 0;
+
+    GrantCache& cacheFor(House h) const;
+    const GrantCache* cachedForState(const HouseState& p) const;
+    void resetCaches() const;
+    Stats queryUncached(House, Category, const Id&, const ProductionRun*, const ProductTags&,
+                        const std::vector<Id>& queryTraits, const GrantCache&) const;
+    WeaponStats weaponUncached(House, const Id&, const std::vector<Id>&, const GrantCache&) const;
+    int buildLimitBonusUncached(House, const Id&, const std::vector<Id>&, const GrantCache&) const;
+    CombatMods combatTraitsUncached(House, House, const Id&, const Id&,
+                                    const std::vector<Id>&, const std::vector<Id>&) const;
 };
 } // namespace hex

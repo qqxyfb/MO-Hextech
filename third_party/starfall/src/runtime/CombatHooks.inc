@@ -395,10 +395,39 @@ DEFINE_HOOK(0x418BAE,SF_AircraftAttackDelayRange,5) {
     R->EAX(adjustedWeaponRange(R->ESI<AircraftClass*>(),R->EAX<int>()));
     return 0;
 }
+// Only the two HEX card lookups share this predicate. Always process Starfall
+// rules, pass through the native weapon and preserve original decision order.
+static inline bool needMountCardLookup() {
+#if defined(HEX_GAP_DIAG) && defined(HEX_MOUNT_AUDIT)
+    return true; // Audit the original result without evaluating either query twice.
+#elif defined(HEX_GAP_DIAG)
+    return !ParityProbe::useSummary || HexRuntime::checkMountCards;
+#elif defined(HEX_MOUNT_SUMMARY)
+    return HexRuntime::checkMountCards;
+#else
+    return true;
+#endif
+}
+
 // Standard units, infantry, aircraft, and the base path used by buildings.
 // EAX already contains the mount chosen by the engine (including elite FLH).
 DEFINE_HOOK(0x70E190,SF_WeaponMount,5) {
-    if(auto alt=HexRuntime::alliedMount(R->ESI<TechnoClass*>(),R->EDI<int>())) R->EAX(alt);
+#if defined(HEX_GAP_DIAG) && defined(HEX_HOOK_COST)
+    ParityProbe::Sample sampleCost(0, &ParityProbe::Row::mount,R);
+#elif defined(HEX_GAP_DIAG)
+    if(ParityProbe::current) ++ParityProbe::current->mount;
+#endif
+    if(needMountCardLookup()) {
+        auto alt=HexRuntime::alliedMount(R->ESI<TechnoClass*>(),R->EDI<int>());
+#if defined(HEX_GAP_DIAG) && defined(HEX_MOUNT_AUDIT)
+        ParityProbe::audit(0,alt!=nullptr);
+#endif
+        if(alt) R->EAX(alt);
+    }
+#if defined(HEX_GAP_DIAG) && defined(HEX_HOOK_COST)
+    sampleCost.prefix();
+    if(ParityProbe::current && (!weaponRules.empty() || !volleyWeapons.empty())) ++ParityProbe::current->overrides;
+#endif
     if(!weaponRules.empty() || !volleyWeapons.empty()) applyMount(R,R->ESI<TechnoClass*>()->UniqueID,R->EDI<int>());
     return 0;
 }
@@ -429,7 +458,17 @@ DEFINE_HOOK(0x4527BC,SF_BuildingMountEnd,7) {
 // For a conventional primary/secondary loadout, select the remaining weapon.
 // Native fire checks still enforce range, ammunition and targeting restrictions.
 DEFINE_HOOK(0x6F3330,SF_SelectEnabledSlot,5) {
-    if(HexRuntime::airSlot(R->ECX<TechnoClass*>(),R->Stack<AbstractClass*>(4))) {
+#if defined(HEX_GAP_DIAG) && defined(HEX_HOOK_COST)
+    ParityProbe::Sample sampleCost(1, &ParityProbe::Row::select,R);
+#elif defined(HEX_GAP_DIAG)
+    if(ParityProbe::current) ++ParityProbe::current->select;
+#endif
+    const bool air=needMountCardLookup() &&
+        HexRuntime::airSlot(R->ECX<TechnoClass*>(),R->Stack<AbstractClass*>(4));
+#if defined(HEX_GAP_DIAG) && defined(HEX_MOUNT_AUDIT)
+    ParityProbe::audit(1,air);
+#endif
+    if(air) {
         R->EAX(1);return 0x6F3813;
     }
     if(weaponRules.empty() && !ActSp::Decoys::enabled()) return 0;
@@ -472,6 +511,11 @@ TechnoClass* attackTarget(TechnoClass* source,AbstractClass* candidate) {
 }}
 // Skip attached objects before the native threat evaluator picks a weapon.
 DEFINE_HOOK(0x6F7CB1,SF_MountThreatCandidate,6) {
+#if defined(HEX_GAP_DIAG) && defined(HEX_HOOK_COST)
+    ParityProbe::Sample sampleCost(2, &ParityProbe::Row::candidate,R);
+#elif defined(HEX_GAP_DIAG)
+    if(ParityProbe::current) ++ParityProbe::current->candidate;
+#endif
     return UnitMount::mounted(R->Stack<AbstractClass*>(0x4C))?0x6F894F:0;
 }
 // ReceiveDamage reloads the attacker twice. Keep its original stack slot
@@ -610,6 +654,11 @@ DEFINE_HOOK(0x65B31D,HX_FalloutEnd,9) {
     return HexRuntime::forgetFallout(R->ESI<void*>())?0x65B326:0;
 }
 DEFINE_HOOK(0x6FC0B0,SF_DisabledSlotCheck,8) {
+#if defined(HEX_GAP_DIAG) && defined(HEX_HOOK_COST)
+    ParityProbe::Sample sampleCost(3, &ParityProbe::Row::fire,R);
+#elif defined(HEX_GAP_DIAG)
+    if(ParityProbe::current) ++ParityProbe::current->fire;
+#endif
     if(HexRuntime::assaultTransport(R->ECX<TechnoClass*>())) {
         auto* target=R->Stack<AbstractClass*>(4);
         // Normal ground auto-targets stay illegal for the AA-only mount, but

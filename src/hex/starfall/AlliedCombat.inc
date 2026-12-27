@@ -1,6 +1,7 @@
 // Runtime effects are looked up per owner. Never store engine pointers across frames.
 struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
+    bool hasMountRules=true;
     bool station=false;
     int docksAdded=0;
     bool paladinReady=false,futureReady=false,mercuryReady=false;
@@ -12,9 +13,85 @@ struct AlliedSeat {
     std::map<hex::Key,CellStruct> warpTargets;
     int saved[2]{},progress[2]{},oreFraction=0;
     hex::Frame skyUntil=0, airUntil=0, mercuryUntil=0, painterUntil=0;
-    bool has(std::string_view id) const {return cards.find(id)!=cards.end();}
+    bool has(std::string_view id) const;
+    bool has(const char* s) const { return has(std::string_view(s)); }
+    template<size_t N> bool has(const char (&lit)[N]) const;
 };
+
+// Keep in sync with alliedMount, sovietMount and foehnMount.
+// Only skip the card layer. Starfall still resolves its own weapon overrides.
+static bool hasMountRules(const std::set<std::string,std::less<>>& active) {
+    static constexpr const char* keys[]={
+        "HX_A_AIR_01","HX_A_INF_01","HX_CN_CENT_03","HX_CN_QILIN_02",
+        "HX_EH_COLOSSUS_04","HX_EH_HADES_01","HX_EH_LARIN_03","HX_EP_YURI_01",
+        "HX_EU_ARM_21","HX_FC_V1P_10","HX_FC_V1P_11","HX_FC_V1R_06",
+        "HX_FH_V1P_06","HX_F_V1P_09","HX_F_V1R_03","HX_S_APC_03",
+        "HX_USR_HERO_02","HX_USR_HERO_03","HX_USR_RHINO_01","HX_USR_VOLK_03"
+    };
+    for(auto key:keys) if(active.contains(key)) return true;
+    return false;
+}
+
+constexpr uint32_t cardFnv32(const char* s, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; ++i) { h ^= static_cast<unsigned char>(s[i]); h *= 16777619u; }
+    return h ? h : 1;
+}
 std::array<AlliedSeat,8> alliedSeats;
+
+// Sidecar hash index for AlliedSeat::has; keys stored inline and verified by string compare.
+// Falls back to cards.find whenever the index has not been rebuilt for current cards.
+struct AlliedCardHashIdx {
+    static constexpr unsigned Cap=512, KeyCap=40;
+    uint32_t h[Cap]{};
+    uint16_t len[Cap]{};
+    unsigned count=0;
+    bool ready=false;
+    char key[Cap][KeyCap]{};
+};
+static AlliedCardHashIdx gAlliedCardHash[8];
+static void rebuildAlliedCardHash(size_t seat, const std::set<std::string,std::less<>>& cards) {
+    auto& tab=gAlliedCardHash[seat];
+    tab.ready=false;
+    tab.count=0;
+    if(cards.empty() || cards.size()>AlliedCardHashIdx::Cap/2) return;
+    for(const auto& s:cards) if(s.size()>=AlliedCardHashIdx::KeyCap) return;
+    for(auto& x:tab.h) x=0;
+    for(const auto& s:cards) {
+        const uint32_t h=cardFnv32(s.data(),s.size());
+        unsigned i=h&(AlliedCardHashIdx::Cap-1);
+        while(tab.h[i]!=0) i=(i+1)&(AlliedCardHashIdx::Cap-1);
+        tab.h[i]=h; tab.len[i]=static_cast<uint16_t>(s.size());
+        std::memcpy(tab.key[i],s.data(),s.size());
+        tab.key[i][s.size()]='\0';
+        ++tab.count;
+    }
+    tab.ready=true;
+}
+static bool alliedCardHasHash(const AlliedSeat* self, const char* data, size_t len, uint32_t h) {
+    // alliedFor may return a standalone empty seat. Never subtract
+    // pointers belonging to unrelated objects.
+    const auto offset=reinterpret_cast<uintptr_t>(self)-reinterpret_cast<uintptr_t>(alliedSeats.data());
+    const auto s=offset/sizeof(AlliedSeat);
+    if(s>=alliedSeats.size() || &alliedSeats[s]!=self) return self->cards.find(std::string_view(data,len))!=self->cards.end();
+    const auto& tab=gAlliedCardHash[s];
+    if(!tab.ready || tab.count!=self->cards.size() || len>=AlliedCardHashIdx::KeyCap)
+        return self->cards.find(std::string_view(data,len))!=self->cards.end();
+    unsigned i=h&(AlliedCardHashIdx::Cap-1);
+    while(tab.h[i]!=0) {
+        if(tab.h[i]==h && tab.len[i]==len && std::string_view(tab.key[i],tab.len[i])==std::string_view(data,len)) return true;
+        i=(i+1)&(AlliedCardHashIdx::Cap-1);
+    }
+    return false;
+}
+inline bool AlliedSeat::has(std::string_view id) const {
+    if(cards.empty()) return false;
+    return alliedCardHasHash(this,id.data(),id.size(),cardFnv32(id.data(),id.size()));
+}
+template<size_t N> inline bool AlliedSeat::has(const char (&lit)[N]) const {
+    if(cards.empty()) return false;
+    return alliedCardHasHash(this,lit,N-1,cardFnv32(lit,N-1));
+}
 static std::set<hex::Key> erasedUnits;
 // Manual explosion hiding removed: native Temporal::Update handles erasure visuals natively.
 static const AlliedSeat& alliedFor(const HouseClass* owner) {
@@ -67,9 +144,44 @@ struct SecondaryBatch {
     bool dot=false;
 };
 static std::vector<SecondaryBatch> secondaryHits;
-static TechnoClass* findLive(hex::Key id) {
+static TechnoClass* findLiveLinear(hex::Key id) {
     for(auto* t:TechnoClass::Array) if(t && t->UniqueID==id && usable(t)) return t;
     return nullptr;
+}
+// Flat per-frame UniqueID cache; only dereferences pointers read from the live array and falls back to a linear scan.
+static TechnoClass* findLive(hex::Key id) {
+    constexpr int Cap=4096;
+    static int sIdx[Cap];
+    static unsigned builtFrame=~0u;
+    const unsigned nowFrame=static_cast<unsigned>(Unsorted::CurrentFrame);
+    auto& arr=TechnoClass::Array;
+    if(nowFrame!=builtFrame) {
+        builtFrame=nowFrame;
+        if(arr.Count>0 && arr.Count<=Cap/2 && arr.Items) {
+            for(int i=0;i<Cap;++i) sIdx[i]=-1;
+            for(int i=0;i<arr.Count;++i) {
+                auto* t=arr.Items[i];
+                if(!t) continue;
+                unsigned h=(static_cast<unsigned>(t->UniqueID)*2654435761u)&(Cap-1);
+                while(sIdx[h]!=-1) h=(h+1)&(Cap-1);
+                sIdx[h]=i;
+            }
+        } else {
+            builtFrame=~0u; // too large for table: always linear this frame
+        }
+    }
+    if(builtFrame==nowFrame && arr.Items) {
+        unsigned h=(static_cast<unsigned>(id)*2654435761u)&(Cap-1);
+        while(sIdx[h]!=-1) {
+            const int ai=sIdx[h];
+            if(ai>=0 && ai<arr.Count) {
+                auto* live=arr.Items[ai];
+                if(live && live->UniqueID==id && usable(live)) return live;
+            }
+            h=(h+1)&(Cap-1);
+        }
+    }
+    return findLiveLinear(id);
 }
 // One pass per original impact. Apply secondary damage directly, never launch a recursive volley.
 static void alliedImpact(BulletClass* b,const CoordStruct& pos) {

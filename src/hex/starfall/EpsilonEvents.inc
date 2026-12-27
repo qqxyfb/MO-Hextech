@@ -33,7 +33,7 @@ static void epLicenses(int h) {
     }
     int licenses=0,bit=1;
     for(auto* id:{"YURIX","RHAD","HEPH"}) {
-        auto* type=TechnoTypeClass::Find(id);
+        auto* type=gameCards.licenseModel(id);
         if(type && cardLicense(h,type)) {
             licenses|=bit;
             // As for the Soviet mission models, the factory mask only routes
@@ -123,8 +123,8 @@ static void epZones(hex::Frame now) {
     }
     std::set<hex::Key> claimedTrailers;
     for(const auto& z:w.zones) for(auto key:z.extraAnims) claimedTrailers.insert(key);
-    auto* stormTrail=AnimTypeClass::Find("LIBRALIGHTX2");
-    if(stormTrail && !stormIdx.empty()) {
+    auto* stormTrail=stormIdx.empty()?nullptr:AnimTypeClass::Find("LIBRALIGHTX2");
+    if(stormTrail) {
         for(auto* fx:AnimClass::Array) {
             if(!fx || fx->Type!=stormTrail || claimedTrailers.count(fx->UniqueID)) continue;
             const auto p=fx->GetCoords();
@@ -204,6 +204,9 @@ static void epsilonTick(hex::Frame now) {
     // Independent emitters for HX_E_STL_01. Rebuilt for every seat before any
     // early return so the +2 radius applies to both stealth and friendly reduction.
     w.quietEmitters.clear();
+    const bool hasQuiet=std::any_of(alliedSeats.begin(),alliedSeats.end(),
+        [](const AlliedSeat& seat){return seat.has("HX_E_STL_01");});
+    if(hasQuiet)
     for(auto* u:TechnoClass::Array) {
         if(!u || u->WhatAmI()!=AbstractType::Building || !usable(u) || u->Deactivated || !u->Owner) continue;
         const int h=seatOf(u->Owner);
