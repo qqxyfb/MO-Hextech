@@ -185,6 +185,9 @@ def brief(m):
     flags = m.get("env_hex", {})
     if flags.get("HEX_FAST_BLIT") == "1" and not s["selftest_pass"]:
         out["complete"] = False
+    if flags.get("HEX_VXL_RUNS") == "1":
+        out["voxel_verified"] = s.get("voxel_pass", False) and not s.get("voxel_fail", False)
+        out["complete"] &= out["voxel_verified"]
     if flags.get("HEX_GPU_BLIT") == "1":
         samples = s.get("gpu_writes", [])
         last = samples[-1] if samples else {}
@@ -241,6 +244,7 @@ if __name__ == "__main__":
                     help="Foreground diagnostic only, enables fast blit and native verification")
     ap.add_argument("--gpu-check", action="store_true",
                     help="Single foreground hardware check, requires HEX_GPU_DIAGNOSTIC build")
+    ap.add_argument("--voxel-runs", action="store_true", help="verify cached indexed and shadow VXL writes")
     ap.add_argument("--gpu-blit", action="store_true", help="opt-in GPU cached slot 36 writes")
     ap.add_argument("--gpu-blit-verify", action="store_true", help="compare each cached write to native")
     ap.add_argument("--game-speed", type=int, default=1)
@@ -259,6 +263,9 @@ if __name__ == "__main__":
              "HEX_PERF_SELFTEST": "1"} if args.capture_rows else {}
     if args.gpu_check:
         flags["HEX_GPU_CHECK"] = "1"
+    if args.voxel_runs:
+        flags["HEX_VXL_RUNS"] = "1"
+        args.fast_blits = True
     if args.gpu_blit:
         flags.update(HEX_GPU_BLIT="1", HEX_GPU_BLIT_VERIFY=str(int(args.gpu_blit_verify)))
         args.fast_blits = True

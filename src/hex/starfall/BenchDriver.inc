@@ -61,6 +61,18 @@ long long s_probeStartQpc = 0;
 StageStat s_stages[P_Count];
 long long s_vxlSegLast = 0;
 long long s_vxlSegTicks[6]{};
+struct VoxelTiming {
+    long long start=0, elapsed=0;
+    unsigned calls=0;
+    void begin() { start=qpcNowImpl(); }
+    void finish() {
+        if(start) { elapsed+=qpcNowImpl()-start; ++calls; start=0; }
+    }
+    void clear() { elapsed=0; calls=0; }
+    static long long qpcNowImpl() { LARGE_INTEGER v{}; QueryPerformanceCounter(&v); return v.QuadPart; }
+};
+VoxelTiming s_hitTime,s_projectTime,s_cacheCopy;
+std::map<unsigned,unsigned> s_cacheVtables;
 long long s_presentT0 = 0, s_presentQpc = 0, s_uiQpc = 0;
 unsigned s_presentN = 0;
 unsigned s_unbalanced = 0;
@@ -143,7 +155,13 @@ void flushProbeIfDue(bool force) {
         std::snprintf(hexbuf, sizeof(hexbuf), "%08X", bcs[i].first);
         os << hexbuf << ':' << bcs[i].second;
     }
+    os << " hitN=" << s_hitTime.calls << " hitUs=" << us(s_hitTime.elapsed)
+       << " projectN=" << s_projectTime.calls << " projectUs=" << us(s_projectTime.elapsed)
+       << " copyN=" << s_cacheCopy.calls << " copyUs=" << us(s_cacheCopy.elapsed)
+       << " cacheVt=";
+    for(auto [vt,n]:s_cacheVtables) os << std::hex << vt << ':' << std::dec << n << ',';
     writeBenchLine(os.str());
+    s_hitTime.clear(); s_projectTime.clear(); s_cacheCopy.clear(); s_cacheVtables.clear();
 
     for (auto& st : s_stages) { st.calls = 0; st.totalQpc = 0; st.maxDepth = 0; }
     s_unbalanced = 0;
@@ -649,6 +667,15 @@ void appendBenchIntents(std::int64_t driverFrame, std::vector<hex::Intent>& comm
     std::ostringstream os;
     os << "BENCH grant-submit frame=" << driverFrame << " commands=" << submitted;
     writeBenchLine(os.str());
+}
+
+void probeVoxelStage(int stage,bool enter,void* blitter) {
+    if(!s_probeActive || s_stages[P_Vxl].depth!=1) return;
+    auto& stat=stage==0?s_hitTime:stage==1?s_projectTime:s_cacheCopy;
+    if(enter) {
+        if(blitter) ++s_cacheVtables[hex::benchdetail::readU32(blitter)];
+        stat.begin();
+    } else stat.finish();
 }
 
 void probeVxlEnter() {

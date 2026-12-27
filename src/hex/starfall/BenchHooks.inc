@@ -1,6 +1,29 @@
 // Included at global scope at the end of HexRuntime.cpp under HEX_TEST_INPUT.
 #include <Syringe.h>
 
+// 0x706640 selects native cache replay or fresh voxel projection.
+DEFINE_HOOK(0x70684E, HXProbe_VoxelHitBegin, 8) {
+    HexRuntime::bench::probeVoxelStage(0,true);
+    return 0;
+}
+DEFINE_HOOK(0x70686B, HXProbe_VoxelHitEnd, 7) {
+    HexRuntime::bench::probeVoxelStage(0,false);
+    return 0;
+}
+DEFINE_HOOK(0x706891, HXProbe_VoxelProjectBegin, 8) {
+    HexRuntime::bench::probeVoxelStage(1,true);
+    return 0;
+}
+DEFINE_HOOK(0x7068C0, HXProbe_VoxelProjectEnd, 8) {
+    HexRuntime::bench::probeVoxelStage(1,false);
+    return 0;
+}
+DEFINE_HOOK(0x437A10, HXProbe_VoxelCopyBegin, 7) {
+    if(R->Stack<DWORD>(0)==0x70773B)
+        HexRuntime::bench::probeVoxelStage(2,true,R->Stack<void*>(0x14));
+    return 0;
+}
+
 DEFINE_HOOK(0x73B470, HXProbe_VxlEnter, 6) {
     HexRuntime::bench::probeVxlEnter();
     return 0;

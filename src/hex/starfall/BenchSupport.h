@@ -16,6 +16,7 @@ void onScenarioStart();
 void onLogicFrame(std::int64_t driverFrame);
 void appendBenchIntents(std::int64_t driverFrame, std::vector<hex::Intent>& commands);
 
+void probeVoxelStage(int stage,bool enter,void* blitter=nullptr);
 void probeVxlEnter();
 void probeVxlExit();
 void probeVxlSegMark(int segIdx, bool skipAccum);

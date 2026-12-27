@@ -55,7 +55,9 @@ bool envOne(const char* name) {
 }
 }
 
+static bool voxelRunsEnabled=false;
 void endGpuBlit() {
+    voxelRunsEnabled=false;
     if(!gpuBlit) return;
     gpuBlit->report("end");
     delete gpuBlit;
@@ -63,6 +65,7 @@ void endGpuBlit() {
 }
 void beginGpuBlit(bool online) {
     endGpuBlit();
+    voxelRunsEnabled=!online && envOne("HEX_VXL_RUNS") && envOne("HEX_FAST_BLIT");
     if(online || !envOne("HEX_GPU_BLIT") || !envOne("HEX_FAST_BLIT") ||
        envOne("HEX_GPU_CAPTURE")) return;
     auto* s=new(std::nothrow) GpuBlitSession;
@@ -74,6 +77,7 @@ void beginGpuBlit(bool online) {
     s->report("ready");
 }
 void tickGpuBlit(bool online) {
+    if(online) voxelRunsEnabled=false;
     if(!gpuBlit) return;
     if(!online && !gpuBlit->failed) gpuBlit->advance();
     if(online || gpuBlit->failed) endGpuBlit();

@@ -2,6 +2,7 @@
 #define HEX_RUNTIME_GPU_BLIT
 #include "FastVxlBlit.h"
 #include "GpuBlit.inc"
+#include "VoxelRuns.inc"
 #ifdef HEX_TEST_INPUT
 #include "hex/starfall/BenchSupport.h"
 #endif

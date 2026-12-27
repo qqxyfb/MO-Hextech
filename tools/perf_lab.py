@@ -335,6 +335,9 @@ def summarize_logs(out_dir, skip=2):
         "selftest_fail": ("fastblit-selftest FAIL" in hex_text
                           or "FastBlit init self=FAIL" in hex_text
                           or "FastBlit live-verify FAIL" in hex_text),
+        "voxel_pass": all("VoxelRuns " + kind + " PASS rows=100000" in hex_text
+                          for kind in ("indexed", "shadow")),
+        "voxel_fail": any("VoxelRuns " in l and "FAIL" in l for l in hex_text.splitlines()),
         "fastblit_init": [l.strip() for l in hex_text.splitlines() if "FastBlit" in l][:10],
         "live_verify_pass": "FastBlit live-verify PASS rows=100000" in hex_text,
         "gpu_checks": [parse_kv_line(l) for l in hex_text.splitlines() if "GPU check PASS " in l],
@@ -405,7 +408,7 @@ def summarize_logs(out_dir, skip=2):
 def aggregate_rprobe(lines):
     num_keys = ("ms", "wallUs", "vxlN", "vxlUs", "objN", "objUs", "objVN", "objVUs",
                 "objSN", "objSUs", "objON", "objOUs", "blitN", "blitUs", "shadN", "shadUs", "shpN", "shpUs",
-                "presentN", "presentUs", "uiDrawUs")
+                "presentN", "presentUs", "uiDrawUs", "hitN", "hitUs", "projectN", "projectUs", "copyN", "copyUs")
     sums = {k: 0 for k in num_keys}
     n = 0
     unb = 0
@@ -427,6 +430,10 @@ def aggregate_rprobe(lines):
         out[label + "_share_wall_pct"] = round(100.0 * sums[us_key] / sums["wallUs"], 2)
         out[label + "_us_per_call"] = round(sums[us_key] / sums[n_key], 2) if sums[n_key] else 0
         out[label + "_ms_per_s"] = round(sums[us_key] / (sums["wallUs"] / 1e6) / 1000.0, 2)
+    for key in ("hit", "project", "copy"):
+        if any(key + "N" in d for d in lines):
+            out[key + "_calls"] = sums[key + "N"]
+            out[key + "_ms_per_s"] = round(1000 * sums[key + "Us"] / sums["wallUs"], 2)
     out["blit_us_per_s"] = round(sums["blitUs"] / (sums["wallUs"] / 1e6) / 1000.0, 1)
     out["present_share_wall_pct"] = round(100.0 * sums.get("presentUs", 0) / sums["wallUs"], 2)
     out["uiDraw_share_wall_pct"] = round(100.0 * sums.get("uiDrawUs", 0) / sums["wallUs"], 2)

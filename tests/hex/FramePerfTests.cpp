@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "../../third_party/starfall/src/VoxelRuns.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -134,7 +135,41 @@ static void benchmark(unsigned count) {
     std::printf("FactsTracker n=%u p50=%.3f p95=%.3f ms\n", count, times[199], times[379]);
 }
 
+static void voxelRuns() {
+    std::mt19937 rng(12345);
+    for(int i=0;i<10000;++i) {
+        int n=1+rng()%510, z=i%4==0?127:i%4==1?65407:127+rng()%65281;
+        uint8_t colors[256],encoded[1024]{},idx[512],ref[512];
+        int8_t bias[512];
+        uint16_t depth[512],image[512],expected[512];
+        for(auto& c:colors) c=uint8_t(rng());
+        int pos=2;
+        uint16_t mask=i&1?0x7bef:0x3def;
+        for(int x=0;x<n;) {
+            bool gap=rng()%((i%7)*8+2)==0;
+            int count=gap?1+int(rng()%80):1;
+            uint8_t value=uint8_t(1+rng()%255);
+            if(gap) {encoded[pos++]=0;encoded[pos++]=uint8_t(count);}
+            else encoded[pos++]=value;
+            for(int j=0;j<count && x<n;++j,++x) {
+                idx[x]=uint8_t(rng());
+                ref[x]=gap?idx[x]:colors[value];
+                bias[x]=int8_t(rng());
+                depth[x]=uint16_t(x%4?rng():z-bias[x]);
+                image[x]=uint16_t(rng());
+                expected[x]=!gap && z-bias[x]<depth[x]?uint16_t((image[x]>>1)&mask):image[x];
+            }
+        }
+        encoded[0]=uint8_t(pos);encoded[1]=uint8_t(pos>>8);
+        VoxelRuns::compose<false>(idx,encoded+2,n,colors,z,nullptr,nullptr,0);
+        VoxelRuns::compose<true>(reinterpret_cast<uint8_t*>(image),encoded+2,n,nullptr,z,depth,bias,mask);
+        CHECK(!std::memcmp(idx,ref,n) && !std::memcmp(image,expected,2*n));
+    }
+    std::puts("PASS 10000 cached VXL indexed/shadow rows");
+}
+
 int main() {
+    voxelRuns();
     intervals();
     viewTiming();
     spatialCorrectness();
