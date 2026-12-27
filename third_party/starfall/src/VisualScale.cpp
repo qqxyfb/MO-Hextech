@@ -1,5 +1,6 @@
 #include "VisualScale.h"
 #define HEX_RUNTIME_GPU_BLIT
+#include "hex/starfall/StageProbe.h"
 #include "FastVxlBlit.h"
 #include "GpuBlit.inc"
 #include "VoxelRuns.inc"
@@ -634,10 +635,16 @@ namespace {
 __declspec(naked) void SF_FastBlit36Ret20() { __asm { ret 0x20 } }
 }
 DEFINE_HOOK(0x494B60, SF_FastVxlBlit36, 5) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    if(auto* f=StageProbe::current) f->draw(0).add(R->Stack<int>(12));
+#endif
     if (VisualScale::FastBlit::tryBlit(
             R->ECX<DWORD>(),
             R->Stack<DWORD>(4), R->Stack<DWORD>(8), R->Stack<int>(12), R->Stack<int>(16),
             R->Stack<DWORD>(20), R->Stack<DWORD>(24), R->Stack<int>(28))) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    if(auto* f=StageProbe::current) ++f->draw(0).accepted;
+#endif
         return reinterpret_cast<DWORD>(&SF_FastBlit36Ret20);
     }
     return 0;

@@ -1,4 +1,5 @@
 // R03/R04/R05：场景判定、席位映射、只读帧序、战局事实转换与整帧命令提交。
+#include "hex/starfall/StageProbe.h"
 #include "FramePerf.h"
 #include "GpuBlit.h"
 #include "hex/starfall/HexRuntime.h"
@@ -2811,6 +2812,12 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     if(seat<0 || !type) return range;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
         typeTraitsFor(seat,type).traits);
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    if(auto* f=StageProbe::current) {
+        ++f->ranges;
+        if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22")) ++f->needMods;
+    }
+#endif
     const auto mit=gUnitMods.find(unit->UniqueID);
     const bool paladinAce=std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22") &&
         mit!=gUnitMods.end() && mit->second.factoryBorn;

@@ -328,6 +328,10 @@ DEFINE_HOOK(0x6FD1FA,SF_FixedRearmFireRate,6) {
 // InRange performs a separate calculation. EDI now holds the maximum in
 // leptons, including native bonuses. MinimumRange is checked independently.
 DEFINE_HOOK(0x6F72E3,SF_WeaponRangeCheck,6) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    StageProbe::RangeScope rangeScope;
+    if(auto* f=StageProbe::current) ++f->viaCheck;
+#endif
     // EDI already includes AirRangeBonus, height and transport modifiers.
     // Use the same target and weapon as the native InRange call.
     auto* target=R->Base<AbstractClass*>(0xC);
@@ -412,6 +416,9 @@ static inline bool needMountCardLookup() {
 // Standard units, infantry, aircraft, and the base path used by buildings.
 // EAX already contains the mount chosen by the engine (including elite FLH).
 DEFINE_HOOK(0x70E190,SF_WeaponMount,5) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    if(auto* f=StageProbe::current; f && f->rangeDepth) ++f->nestedMounts;
+#endif
 #if defined(HEX_GAP_DIAG) && defined(HEX_HOOK_COST)
     ParityProbe::Sample sampleCost(0, &ParityProbe::Row::mount,R);
 #elif defined(HEX_GAP_DIAG)

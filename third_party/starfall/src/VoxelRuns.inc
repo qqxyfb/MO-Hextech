@@ -17,14 +17,24 @@ void __fastcall row(Proxy* proxy,void*,uint8_t* dst,const uint8_t* src,int n,int
     auto fallback=[&](uint8_t* out) {
         native(original,out,src,n,skip,z,depth,seventh,eighth,ninth,bias);
     };
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    auto* stat=StageProbe::current ? &StageProbe::current->draw(Shadow?2:1) : nullptr;
+    if(stat) { stat->add(n); stat->clipped+=(skip!=0); }
+#endif
     if(proxy->disabled || !dst || !src || n<=0 || n>1024 || skip!=0 || word(src-2)<3) {
         fallback(dst); return;
     }
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    if(stat) stat->transparentStart+=(*src==0);
+#endif
     auto* map=*reinterpret_cast<const uint8_t**>(static_cast<uint8_t*>(original)+4);
     if constexpr(Shadow) {
         auto* zb=ZBuffer::Instance;
         if(!depth || !bias || !zb || !zb->BufferTail || z<127 || z>65407 ||
            !VisualScale::FastBlit::noWrapSpan(uintptr_t(depth),uintptr_t(zb->BufferTail),n)) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+            if(stat) ++stat->depthFallback;
+#endif
             fallback(dst); return;
         }
     } else if(!map) {fallback(dst);return;}
@@ -33,7 +43,12 @@ void __fastcall row(Proxy* proxy,void*,uint8_t* dst,const uint8_t* src,int n,int
         alignas(16) uint8_t check[2048];
         size_t size=Shadow?2*n:n;
         std::memcpy(check,dst,size);
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+        // Validate the new span path during warmup, before the timed split.
+        compose<Shadow,true>(check,src,n,map,z,depth,bias,mask);
+#else
         compose<Shadow>(check,src,n,map,z,depth,bias,mask);
+#endif
         fallback(dst);
         if(std::memcmp(dst,check,size)) {
             proxy->disabled=true;
@@ -43,6 +58,13 @@ void __fastcall row(Proxy* proxy,void*,uint8_t* dst,const uint8_t* src,int n,int
         }
         return;
     }
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    if(stat) ++stat->accepted;
+    if(StageProbe::current && StageProbe::current->trial) {
+        compose<Shadow,true>(dst,src,n,map,z,depth,bias,mask);
+        return;
+    }
+#endif
     compose<Shadow>(dst,src,n,map,z,depth,bias,mask);
 }
 

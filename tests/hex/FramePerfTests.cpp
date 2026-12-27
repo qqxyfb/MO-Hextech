@@ -161,11 +161,18 @@ static void voxelRuns() {
             }
         }
         encoded[0]=uint8_t(pos);encoded[1]=uint8_t(pos>>8);
-        VoxelRuns::compose<false>(idx,encoded+2,n,colors,z,nullptr,nullptr,0);
-        VoxelRuns::compose<true>(reinterpret_cast<uint8_t*>(image),encoded+2,n,nullptr,z,depth,bias,mask);
+        uint8_t trialIndex[512];
+        uint16_t trialImage[512];
+        std::memcpy(trialIndex,idx,n);
+        std::memcpy(trialImage,image,2*n);
+        VoxelRuns::compose<false,true>(trialIndex,encoded+2,n,colors,z,nullptr,nullptr,0);
+        VoxelRuns::compose<true,true>(reinterpret_cast<uint8_t*>(trialImage),encoded+2,n,nullptr,z,depth,bias,mask);
+        CHECK(!std::memcmp(trialIndex,ref,n) && !std::memcmp(trialImage,expected,2*n));
+        VoxelRuns::compose<false,false>(idx,encoded+2,n,colors,z,nullptr,nullptr,0);
+        VoxelRuns::compose<true,false>(reinterpret_cast<uint8_t*>(image),encoded+2,n,nullptr,z,depth,bias,mask);
         CHECK(!std::memcmp(idx,ref,n) && !std::memcmp(image,expected,2*n));
     }
-    std::puts("PASS 10000 cached VXL indexed/shadow rows");
+    std::puts("PASS 10000 cached VXL indexed/shadow rows (original and spans)");
 }
 
 int main() {

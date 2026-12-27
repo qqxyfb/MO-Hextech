@@ -6,6 +6,7 @@
 #include "UnitHealth.h"
 #include "Research.h"
 #include "StarfallVersion.h"
+#include "hex/starfall/StageProbe.h"
 #include "hex/starfall/HexRuntime.h"
 #include "ResearchInternal.h"
 #include "RegisteredTypes.h"
@@ -197,6 +198,10 @@ int adjustedWeaponRange(const TechnoClass* unit,int range,const WeaponTypeClass*
 using RangeGetter=int(__thiscall*)(const TechnoClass*,int);
 template<class T> RangeGetter originalRangeGetter=nullptr;
 template<class T> int __fastcall queryWeaponRange(const TechnoClass* unit,void*,int slot) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    StageProbe::RangeScope rangeScope;
+    if(auto* f=StageProbe::current) ++f->viaGetter;
+#endif
     return adjustedWeaponRange(unit,originalRangeGetter<T>(unit,slot));
 }
 template<class T> void installRangeGetter() {
@@ -2192,11 +2197,17 @@ DEFINE_HOOK(0x4A192D,SF_CheckCrateCellForPickup,6) {
 }
 // The tactical draw surface has been selected; render before the native object layers.
 DEFINE_HOOK(0x6D465F,SF_DrawGroundPickups,5) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    StageProbe::layer(1);
+#endif
     drawGroundPickups();
     return 0;
 }
 // Share the tactical flying-string draw pass used by Ares and Phobos.
 DEFINE_HOOK(0x6D4684,SF_DrawRewardText,6) {
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    StageProbe::layer(2);
+#endif
     GuardPoints::drawRanges();
     PlacementExclusion::draw();
     PlacementRotations::drawTurretDirection();
@@ -2206,6 +2217,9 @@ DEFINE_HOOK(0x6D4684,SF_DrawRewardText,6) {
     ArtSp::TipsLabel::draw(StatusHUD::rows.empty()?nullptr:StatusHUD::lift);
     Logistics::draw();
     RewardText::draw();
+#if defined(HEX_STAGE_COST) && defined(HEX_GAP_DIAG)
+    StageProbe::layer(3);
+#endif
     return 0;
 }
 

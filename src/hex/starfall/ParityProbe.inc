@@ -15,6 +15,9 @@ struct Cost {
 };
 #endif
 struct Row {
+#ifdef HEX_STAGE_COST
+    StageProbe::Frame stages;
+#endif
 #ifdef HEX_MOUNT_AUDIT
     unsigned checked[2], conflicts[2];
 #endif
@@ -32,6 +35,9 @@ static Row* current=nullptr;
 static long long freq=0;
 static bool active=false, useSummary=false;
 static int experiment=0;
+#ifdef HEX_STAGE_COST
+static int voxelOrder=0;
+#endif
 #ifdef HEX_MOUNT_AUDIT
 static void audit(unsigned which,bool changed) {
     if(!current || HexRuntime::checkMountCards) return;
@@ -112,6 +118,17 @@ static void save() {
                 std::fprintf(f,"HXS %d %x %u\n",loop,s.address,s.hits);
 #endif
         for(const auto& r:rows) {
+#ifdef HEX_STAGE_COST
+            const auto& s=r.stages;
+            std::fprintf(f,"HXL %d %d %lld %u",r.frame,int(s.trial),s.rangeTicks,s.nestedMounts);
+            for(auto t:s.layers) std::fprintf(f," %lld",t ? t-s.begin[2] : -1LL);
+            std::fputc('\n',f);
+            std::fprintf(f,"HXD %d %d %u %u %u %u",r.frame,s.invalid || s.depth,s.ranges,s.viaGetter,s.viaCheck,s.needMods);
+            for(int p=0;p<3;++p) std::fprintf(f," %lld %lld",s.begin[p]-r.point[Start].qpc,s.end[p]-r.point[Start].qpc);
+            for(auto& pass:s.rows) for(auto& v:pass)
+                std::fprintf(f," %u %u %u %u %u %u %u",v.calls,v.accepted,v.shortRows,v.pixels,v.transparentStart,v.clipped,v.depthFallback);
+            std::fputc('\n',f);
+#endif
 #ifdef HEX_MOUNT_AUDIT
             std::fprintf(f,"HXA %d %u %u %u %u\n",r.frame,r.checked[0],r.checked[1],r.conflicts[0],r.conflicts[1]);
 #endif
@@ -146,6 +163,10 @@ static void boundary() {
             value[0]=='1' && QueryPerformanceFrequency(&f);
         if(!active) return;
         experiment=GetEnvironmentVariableA("HEX_MOUNT_AB",value,sizeof(value))==1 ? value[0]-'0' : 0;
+#ifdef HEX_STAGE_COST
+        voxelOrder=GetEnvironmentVariableA("HEX_VOX_AB",value,sizeof(value))==1 ? value[0]-'0' : 0;
+        if(voxelOrder) experiment=0;
+#endif
         freq=f.QuadPart;
         for(auto& r:rows) r={};
 #ifdef HEX_HOOK_COST
@@ -153,6 +174,9 @@ static void boundary() {
 #endif
     }
     if(!active) return;
+#ifdef HEX_STAGE_COST
+    StageProbe::current=nullptr;
+#endif
     if(!HexRuntime::allowParityProbe() || frame<559 || frame>800) {
         active=false;useSummary=false;current=nullptr;return;
     }
@@ -162,9 +186,15 @@ static void boundary() {
     if(frame<799) {
         current=&rows[frame-559];
         current->frame=frame+1;
+#ifdef HEX_STAGE_COST
+        StageProbe::current=&current->stages;
+#endif
         // AABB/BBAA pairs, balanced within each 8 frames. No game RNG.
         int i=frame-559;
         bool b=((i+2)%8)<4;
+#ifdef HEX_STAGE_COST
+        current->stages.trial=(voxelOrder==1 && b) || (voxelOrder==2 && !b);
+#endif
         useSummary=(experiment==1 && b) || (experiment==2 && !b);
 #ifdef HEX_MOUNT_AUDIT
         useSummary=false;
@@ -181,6 +211,39 @@ static void boundary() {
     }
 }
 }
+#ifdef HEX_STAGE_COST
+DEFINE_HOOK(0x6D462C,HXD_LayerStart,5) { StageProbe::layer(0); return 0; }
+DEFINE_HOOK(0x6D46F4,HXD_LayerLate,5) { StageProbe::layer(4); return 0; }
+DEFINE_HOOK(0x6D4941,HXD_LayerEnd,6) { StageProbe::layer(5); return 0; }
+// The three calls share one entry and one epilogue. Reject nested views
+// and non-main return sites rather than attributing their work twice.
+DEFINE_HOOK(0x6D3D10,HXD_MapEnter,6) {
+    if(auto* s=StageProbe::current) {
+        int p=R->Stack<int>(12);
+        static constexpr unsigned callers[]={0x4F44E4,0x4F44F9,0x4F451A};
+        if(++s->depth!=1 || unsigned(p)>=3 || R->Stack<unsigned>(0)!=callers[p] || s->begin[p]) {
+            s->invalid=1;
+        } else {
+            s->pass=p;
+            LARGE_INTEGER t;
+            QueryPerformanceCounter(&t);
+            s->begin[p]=t.QuadPart;
+        }
+    }
+    return 0;
+}
+DEFINE_HOOK(0x6D4B42,HXD_MapLeave,6) {
+    if(auto* s=StageProbe::current) {
+        if(--s->depth!=0) s->invalid=1;
+        else {
+            LARGE_INTEGER t;
+            QueryPerformanceCounter(&t);
+            s->end[s->pass]=t.QuadPart;
+        }
+    }
+    return 0;
+}
+#endif
 DEFINE_HOOK(0x55DE73,HXQ_Frame,6) { ParityProbe::boundary(); return 0; }
 DEFINE_HOOK(0x4F4547,HXQ_UI,6) { ParityProbe::mark(ParityProbe::Ui); return 0; }
 DEFINE_HOOK(0x4F4562,HXQ_Msg,6) { ParityProbe::mark(ParityProbe::Msg); return 0; }
