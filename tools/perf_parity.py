@@ -9,10 +9,10 @@ STAGES = 'toUI msg radar present displayTail preLogic logicPreSF hex starfall te
 COUNTS = 'entries mount select candidate fire'.split()
 
 
-def read_trace(folder):
+def read_trace(folder, *, internal_only=False):
     lines = (folder / 'HEXCore.log').read_text(errors='replace').splitlines()
     freq, = [int(m[1]) for line in lines if (m := re.search(r'PARITY1 freq=(\d+)', line))]
-    times = dict(json.loads((folder / 'frame_times.json').read_text()))
+    times = None if internal_only else dict(json.loads((folder / 'frame_times.json').read_text()))
     stamps = [list(map(int, line.split()[1:])) for line in lines if line.startswith('HXSTAT ')]
     samples = [line.split()[1:] for line in lines if line.startswith('HXQ ')]
     if freq <= 0 or len(samples) != 240 or len(stamps) != 240:
@@ -39,7 +39,8 @@ def read_trace(folder):
             _, row['eligible'], row['variant'] = variants[f-560]
         row['frame'] = f
         row['total'] = points[-1]*1000/freq
-        row['external'] = (times[f+1]-times[f])/1e6
+        if times is not None:
+            row['external'] = (times[f+1]-times[f])/1e6
         row['afterMsg'] = row['total']-row['toUI']-row['msg']
         rows.append(row)
     return rows
@@ -54,6 +55,8 @@ def report(rows):
     total = col('total')
     result = {}
     for key in ['total','external','afterMsg',*STAGES,*COUNTS,'objects_Mcycles']:
+        if key == 'external' and key not in rows[0]:
+            continue
         v = col(key)
         result[key] = dict(mean=round(st.mean(v),3), odd_minus_even=round(delta(v),3),
                            corr_total=round(st.correlation(v,total),3) if min(v)!=max(v) and min(total)!=max(total) else None,

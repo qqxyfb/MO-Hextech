@@ -113,6 +113,10 @@ def analyze(folder):
             raise ValueError('Incomplete MOEE windows')
         stats = pl.metrics(rows[lo:hi])
         result[phase + '_fps'] = stats['fps']
+        result[phase + '_windows'] = stats['windows']
+        result[phase + '_below11_windows'] = sum(
+            r['f']*1000 < 11*r['ms'] for r in rows[lo:hi] if r.get('ms') and r.get('f'))
+        result[phase + '_p95_window_median_ms'] = stats['p95_med_ms']
         result[phase + '_gt100_pct'] = round(100 * stats['gt100'] / stats['frames'], 2)
         result[phase + '_min_window_fps'] = min(pl.metrics([r])['fps'] for r in rows[lo:hi])
         result[phase + '_tps'] = round(1000*(b-a)/elapsed, 3)
@@ -151,6 +155,10 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--experimental-threat', action='store_true', help='Test candidate threat shortcut in a test build')
     mode.add_argument('--reference', action='store_true', help='Alias for --combat-ref 1')
+    parser.add_argument('--no-hex-perf', action='store_true',
+                        help='Disable runtime HEX_PERF counters for a light baseline or candidate')
+    parser.add_argument('--mount-ab', type=int, choices=(0, 1, 2),
+                        help='Enable isolated diagnostic tracing, 0 observes and 1/2 reverse the split')
     parser.add_argument('--compare', help='Compare spawned unit states with a saved reference run')
     args = parser.parse_args()
     folder = pl.DEFAULT_RUNS / args.name
@@ -165,14 +173,25 @@ if __name__ == '__main__':
         extra_env = {'HEX_VXL_RUNS': vr, 'HEX_GPU_BLIT': '0',
                      'HEX_COMBAT_REF': combat_ref,
                      'HEX_THREAT_TEST': '1' if args.experimental_threat else '0'}
+        if args.mount_ab is not None:
+            extra_env.update(HEX_GAP_PROBE='1', HEX_MOUNT_AB=str(args.mount_ab))
         if not args.no_combat_trace:
             extra_env['HEX_COMBAT_TRACE'] = '1'
         pl.run_bench(name=args.name, core_dir=args.core_dir,
                      moee_dll=ps.ROOT/'build/release/artifacts/integrated/MOExperience.dll',
                      bench_text=bench, testcmds_text=commands, short_game=False, fast_blit=fb,
                      timeout_s=235, stop_tags=('end',), extra_seconds_after_tags=1.5,
-                     extra_env=extra_env)
+                     hex_perf=not args.no_hex_perf and args.mount_ab is None, extra_env=extra_env)
     result = analyze(folder)
+    if args.mount_ab is not None:
+        from perf_hook_cost import summarize
+        from perf_parity import read_trace
+        rows = read_trace(folder, internal_only=True)
+        for i, row in enumerate(rows):
+            expected = args.mount_ab != 0 and (((i+2)%8 < 4) == (args.mount_ab == 1))
+            if row.get('variant') != expected:
+                raise ValueError('Unexpected mount experiment order')
+        result['hook_report'] = summarize(folder)
     expected_ref = args.reference or args.combat_ref == '1'
     if args.run and result.get('reference') is not None and result.get('reference') != expected_ref:
         raise ValueError('Run did not confirm the requested combat mode')

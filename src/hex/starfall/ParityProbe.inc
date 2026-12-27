@@ -1,11 +1,27 @@
-﻿// Compiled only into the dedicated offline profile build. No per-object timers.
+﻿// Dedicated offline profile build. HEX_HOOK_COST samples callbacks separately.
+#if defined(HEX_MOUNT_AUDIT) && defined(HEX_HOOK_COST)
+#error Audit and timing must use separate builds
+#endif
 // Start just before CurrentFrame changes. A row ending at counter F measures
 // the transition F -> F+1 (same indexing as the external poller).
 namespace ParityProbe {
 enum Stage { Start, Render, Ui, Msg, Present, DisplayDone, RenderDone, Logic,
              Sf, AfterHex, AfterSf, Objects, ObjectsDone, LogicDone, End, Count };
 struct Stamp { long long qpc; unsigned long long cycles; };
+#ifdef HEX_HOOK_COST
+struct Cost {
+    unsigned samples;
+    long long blank, body;
+};
+#endif
 struct Row {
+#ifdef HEX_MOUNT_AUDIT
+    unsigned checked[2], conflicts[2];
+#endif
+#ifdef HEX_HOOK_COST
+    Cost cost[5]; // mount, select, candidate, fire, mount through card lookup
+    unsigned inLoop, overrides;
+#endif
     Stamp point[Count];
     int frame, objects, repeats, mismatch, eligible, variant;
     unsigned mount, select, candidate, fire;
@@ -16,6 +32,63 @@ static Row* current=nullptr;
 static long long freq=0;
 static bool active=false, useSummary=false;
 static int experiment=0;
+#ifdef HEX_MOUNT_AUDIT
+static void audit(unsigned which,bool changed) {
+    if(!current || HexRuntime::checkMountCards) return;
+    ++current->checked[which];
+    if(changed) ++current->conflicts[which];
+}
+#endif
+#ifdef HEX_HOOK_COST
+// The getter saves ESI and EDI before arriving at its common epilogue.
+// Store only caller addresses in the game image. No game RNG or allocation.
+struct Source { unsigned address, hits; };
+static Source sources[2][256];
+static long long ticks() {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+struct Sample {
+    Cost* cost=nullptr;
+    long long start;
+    Sample(int kind, unsigned Row::*counter, REGISTERS* regs) {
+        auto* r=current;
+        if(!r) return;
+        const unsigned call=++(r->*counter);
+        const bool loop=r->point[Objects].qpc && !r->point[ObjectsDone].qpc;
+        if(kind==0 && loop) ++r->inLoop;
+        // Sample disjoint mount visits for the full callback and its prefix.
+        const unsigned index=(call+unsigned(r->frame)*173u)&511u;
+        if(index && (kind || index!=256)) return;
+        if(!kind) {
+            const unsigned caller=regs->Stack<unsigned>(8);
+            auto& table=sources[int(loop)];
+            unsigned key=caller>=0x400000 && caller<0x800000 ? caller : 1;
+            for(auto& slot:table) {
+                if(!slot.address || slot.address==key) {
+                    slot.address=key;
+                    ++slot.hits;
+                    break;
+                }
+            }
+        }
+        cost=&r->cost[index ? 4 : kind];
+        ++cost->samples;
+        const auto t=ticks();
+        cost->blank+=ticks()-t;
+        start=ticks();
+    }
+    void finish() {
+        cost->body+=ticks()-start;
+        cost=nullptr;
+    }
+    void prefix() {
+        if(cost && cost==&current->cost[4]) finish();
+    }
+    ~Sample() { if(cost) finish(); }
+};
+#endif
 static Stamp now() {
     LARGE_INTEGER t{};
     QueryPerformanceCounter(&t);
@@ -33,7 +106,20 @@ static void mark(Stage stage) {
 static void save() {
     if(auto* f=std::fopen("HEXCore.log","a")) {
         std::fprintf(f,"HEXCore: PARITY1 freq=%lld\n",freq);
+#ifdef HEX_HOOK_COST
+        for(int loop=0;loop<2;++loop)
+            for(auto s:sources[loop]) if(s.hits)
+                std::fprintf(f,"HXS %d %x %u\n",loop,s.address,s.hits);
+#endif
         for(const auto& r:rows) {
+#ifdef HEX_MOUNT_AUDIT
+            std::fprintf(f,"HXA %d %u %u %u %u\n",r.frame,r.checked[0],r.checked[1],r.conflicts[0],r.conflicts[1]);
+#endif
+#ifdef HEX_HOOK_COST
+            std::fprintf(f,"HXC %d %u %u",r.frame,r.inLoop,r.overrides);
+            for(auto c:r.cost) std::fprintf(f," %u %lld %lld",c.samples,c.blank,c.body);
+            std::fputc('\n',f);
+#endif
             std::fprintf(f,"HXM %d %d %d\n",r.frame,r.eligible,r.variant);
             std::fprintf(f,"HXSTAT %d %d %d",r.frame,r.repeats,r.mismatch);
             for(auto t:r.point) std::fprintf(f," %lld",t.qpc ? t.qpc-r.point[0].qpc : -1LL);
@@ -62,6 +148,9 @@ static void boundary() {
         experiment=GetEnvironmentVariableA("HEX_MOUNT_AB",value,sizeof(value))==1 ? value[0]-'0' : 0;
         freq=f.QuadPart;
         for(auto& r:rows) r={};
+#ifdef HEX_HOOK_COST
+        for(auto& table:sources) for(auto& s:table) s={};
+#endif
     }
     if(!active) return;
     if(!HexRuntime::allowParityProbe() || frame<559 || frame>800) {
@@ -77,6 +166,9 @@ static void boundary() {
         int i=frame-559;
         bool b=((i+2)%8)<4;
         useSummary=(experiment==1 && b) || (experiment==2 && !b);
+#ifdef HEX_MOUNT_AUDIT
+        useSummary=false;
+#endif
         current->variant=int(useSummary);
         current->point[Start]=t;
         current->point[Render]=t; // Reserved in PARITY1. Render entry is bypassed by some builds.

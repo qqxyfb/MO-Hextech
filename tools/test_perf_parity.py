@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import perf_parity as p
+import perf_hook_cost as hc
 
 
 class Trace(unittest.TestCase):
@@ -33,6 +34,30 @@ class Trace(unittest.TestCase):
         rows[0]['variant'] = 0
         with self.assertRaises(ValueError):
             p.compare(rows)
+
+    def test_audit(self):
+        self.lines = [line.replace(' 1 1', ' 1 0') if line.startswith('HXM ') else line
+                      for line in self.lines]
+        self.lines.extend(f'HXA {i} 11 12 0 0' for i in range(560,800))
+        self.read()
+        self.assertEqual(hc.summarize(self.folder)['mount_checked'],2640)
+        self.lines[-1] = 'HXA 799 11 12 0 1'
+        self.read()
+        with self.assertRaises(ValueError):
+            hc.summarize(self.folder)
+
+    def test_cost(self):
+        self.lines.append('HXS 1 6f3a00 480')
+        self.lines.extend(f'HXC {i} 10 0' + ' 1 2 3'*5 for i in range(560,800))
+        self.read()
+        (self.folder/'frame_times.json').unlink()
+        result = hc.summarize(self.folder)
+        self.assertEqual(result['A']['mount']['estimated_ms_per_frame'],11)
+        self.assertEqual(result['B']['mount_prefix']['samples'],120)
+        self.lines.pop()
+        (self.folder/'HEXCore.log').write_text('\n'.join(self.lines))
+        with self.assertRaises(ValueError):
+            hc.summarize(self.folder)
 
     def test_reject_missing(self):
         self.lines.pop()
