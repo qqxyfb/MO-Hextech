@@ -2170,14 +2170,12 @@ DEFINE_HOOK(0x4C757D,SF_ApplyStopOrder,6) {
 }
 #include "runtime/AudioHooks.inc"
 #include "runtime/TimeStasis.inc"
+#ifdef HEX_GAP_DIAG
+namespace HexRuntime { bool allowParityProbe(); }
+#include "hex/starfall/ParityProbe.inc"
+#endif
 #include "runtime/CombatHooks.inc"
 
-#ifdef HEX_TEST_INPUT
-WeaponStruct* HX_ThreatMount(TechnoClass* unit,int slot) {
-    return ordinaryMount(unit,slot,false);
-}
-
-#endif
 // PlacePowerupCrate has chosen a cell but has not allocated a crate slot yet.
 DEFINE_HOOK(0x56BF6E,SF_RedirectCrateFromPickup,9) {
     if(!groundPickups.empty() && !redirectCrateFromPickup(*R->EAX<CellStruct*>())) return 0x56C00A;
@@ -2218,8 +2216,65 @@ DEFINE_HOOK(0x55DE9A,SF_MountFinalPose,5) {
     return 0;
 }
 
+#ifdef HEX_TEST_INPUT
+namespace {
+struct SfFrameSegTimer {
+    bool active = false;
+    unsigned n = 0;
+    unsigned long long us[4]{};
+    long long freq = 0;
+    long long t0 = 0, last = 0;
+    SfFrameSegTimer() {
+        LARGE_INTEGER f{};
+        if (QueryPerformanceFrequency(&f)) freq = f.QuadPart;
+    }
+    void begin() {
+        active = false;
+        if (!freq || GetEnvironmentVariableA("HEX_PERF", nullptr, 0) == 0) return;
+        LARGE_INTEGER t{};
+        QueryPerformanceCounter(&t);
+        t0 = last = t.QuadPart;
+        active = true;
+    }
+    void mark(int idx) {
+        if (!active || idx < 0 || idx > 3) return;
+        LARGE_INTEGER t{};
+        QueryPerformanceCounter(&t);
+        const long long now = t.QuadPart;
+        us[idx] += static_cast<unsigned long long>((now - last) * 1000000LL / freq);
+        last = now;
+    }
+    void finish() {
+        if (!active) return;
+        if (++n < 120) return;
+        const double k = 1.0 / n;
+        std::FILE* f = std::fopen("HEXCore.log", "a");
+        if (f) {
+            std::fprintf(f, "HEXCore: SFFRAME n=%u avgUs onFrame=%llu sfEarly=%llu sfMid=%llu sfLate=%llu\n",
+                         n, (unsigned long long)(us[0] * k), (unsigned long long)(us[1] * k),
+                         (unsigned long long)(us[2] * k), (unsigned long long)(us[3] * k));
+            std::fclose(f);
+        }
+        n = 0;
+        for (auto& v : us) v = 0;
+    }
+} s_sfFrameTimer;
+}
+#endif
 DEFINE_HOOK(0x55B4E1, SF_Frame, 5) {
+#ifdef HEX_GAP_DIAG
+    ParityProbe::mark(ParityProbe::Sf);
+#endif
+#ifdef HEX_TEST_INPUT
+    s_sfFrameTimer.begin();
     HexRuntime::onFrame();
+    s_sfFrameTimer.mark(0);
+#else
+    HexRuntime::onFrame();
+#endif
+#ifdef HEX_GAP_DIAG
+    ParityProbe::mark(ParityProbe::AfterHex);
+#endif
     ResearchLab::tick();
     if(ActSp::Decoys::pendingMapBind) {
         TypeRecipes::bindPlacementRules();
@@ -2251,6 +2306,9 @@ DEFINE_HOOK(0x55B4E1, SF_Frame, 5) {
             Research::Detail::checkBonds(house);Research::Detail::checkStages(house);
         }
     }
+#ifdef HEX_TEST_INPUT
+    s_sfFrameTimer.mark(1);
+#endif
     refreshSpawnGrants();
     expireWarheadGrants();
     refreshAuras();
@@ -2266,12 +2324,22 @@ DEFINE_HOOK(0x55B4E1, SF_Frame, 5) {
     Taunt::tick();
     tickIntervals();
     collectPickups();
+#ifdef HEX_TEST_INPUT
+    s_sfFrameTimer.mark(2);
+#endif
     dispatch();
     tickScriptTimers();
     ActSp::tick();
     UnitOrders::tick();
     Training::tick();
     Logistics::tick();
+#ifdef HEX_GAP_DIAG
+    ParityProbe::mark(ParityProbe::AfterSf);
+#endif
+#ifdef HEX_TEST_INPUT
+    s_sfFrameTimer.mark(3);
+    s_sfFrameTimer.finish();
+#endif
     return 0;
 }
 

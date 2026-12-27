@@ -30,7 +30,7 @@
 // noWrapSpan against the live BufferTail pointers and delegates all other rows to native.
 //
 // Gating (all builds):
-//   - Default OFF. Enabled only when environment variable HEX_FAST_BLIT=1 is set.
+//   - Offline sessions default on. HEX_FAST_BLIT=0 forces the native path.
 //   - Even with HEX_FAST_BLIT=1, activates only after runSelfTest passes against a private
 //     copy of the native machine code (never re-entering Syringe's inline-hook trampoline).
 //   - Any failure (env off, guard mismatch, self-test mismatch, optional live-verify mismatch)
@@ -40,6 +40,15 @@
 //     against native (native still draws every real destination row during verification).
 //   - Display-local only; never touches simulation state or network determinism.
 namespace VisualScale::FastBlit {
+// No accelerated rows before session classification or after teardown.
+inline bool sessionEnabled=false;
+inline bool defaultOn(const char* name) {
+    char value[8]{};
+    SetLastError(ERROR_SUCCESS);
+    const DWORD n=GetEnvironmentVariableA(name,value,sizeof(value));
+    return n==0 ? GetLastError()==ERROR_ENVVAR_NOT_FOUND : n==1 && value[0]=='1';
+}
+
 
 inline uint16_t load16(const void* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
 inline void store16(void* p, uint16_t v) { std::memcpy(p, &v, 2); }
@@ -259,10 +268,9 @@ inline void ensureInit() {
     if (s.initState == 2) return;
     if (InterlockedCompareExchange(&s.initState, 1, 0) != 0) return;
 
-    char val[8]{};
-    s.envOn = GetEnvironmentVariableA("HEX_FAST_BLIT", val, sizeof(val)) == 1 && val[0] == '1';
+    s.envOn = defaultOn("HEX_FAST_BLIT");
     if (!s.envOn) {
-        writeLogLine("FastBlit init enabled=0 active=0 (default off; set HEX_FAST_BLIT=1 to enable)");
+        writeLogLine("FastBlit init enabled=0 active=0");
         InterlockedExchange(&s.initState, 2);
         return;
     }
@@ -299,6 +307,7 @@ bool gpuDraw(uint32_t,uint16_t*,const uint8_t*,int,int,uint16_t*,uint16_t*,int);
 #endif
 inline bool tryBlit(uint32_t selfAddr, uint32_t dstAddr, uint32_t srcAddr, int n, int zval,
                     uint32_t zbufAddr, uint32_t abufAddr, int alvl) {
+    if (!sessionEnabled) return false;
     auto& s = state();
     if (!s.active) {
         ensureInit();

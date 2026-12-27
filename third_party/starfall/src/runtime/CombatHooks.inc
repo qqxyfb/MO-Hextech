@@ -382,66 +382,22 @@ DEFINE_HOOK(0x418BAE,SF_AircraftAttackDelayRange,5) {
     R->EAX(adjustedWeaponRange(R->ESI<AircraftClass*>(),R->EAX<int>()));
     return 0;
 }
-#ifdef HEX_TEST_INPUT
-static void logDamageLookup(bool elite,bool ok) {
-    if(auto* f=std::fopen("HEXCore.log","a")) {
-        std::fprintf(f,"HEXCore: CombatDamage elite=%d %s\n",elite,ok?"PASS":"FAIL");
-        std::fclose(f);
-    }
-}
-#endif
-
-// CombatDamage(-1), ordinary two-slot branch. Native reads the same
-// mount up to three times per slot. Keep the original sum/divide tail,
-// including its no-weapon path. Never retain a mount across slot lookups.
-DEFINE_HOOK(0x6F39F4,HX_CombatDamageSlots,6) {
-    auto* unit=R->ESI<TechnoClass*>();
-    if(!weaponRules.empty() || !volleyWeapons.empty() || !unit ||
-       (*reinterpret_cast<const uintptr_t* const*>(unit))[0x3F8/4]!=0x70E140u ||
-       !HexRuntime::canReuseMount(unit)) return 0;
-    static_assert(offsetof(WeaponTypeClass,AmbientDamage)==0x98);
-    static_assert(offsetof(WeaponTypeClass,Damage)==0xA4);
-    // Validate the type lookup against the live getter before bypassing
-    // its hook. Elite and regular lookups must qualify independently.
-    static unsigned remaining[2]={100000,100000};
-    static bool mismatch=false;
-    if(mismatch) return 0;
-    auto* type=unit->GetTechnoType();
-    if(!type) return 0;
-    const bool elite=unit->Veterancy.IsElite();
-    auto& checks=remaining[elite];
-    unsigned sum=0, count=0;
-    for(int slot=0;slot<2;++slot) {
-        auto* mount=elite?type->GetEliteWeapon(slot):nullptr;
-        if(!mount || !mount->WeaponType) mount=type->GetWeapon(slot);
-        if(!mount || (checks && mount!=unit->GetWeapon(slot))) {
-            mismatch=true;
-#ifdef HEX_TEST_INPUT
-            logDamageLookup(elite,false);
-#endif
-            return 0;
-        }
-        if(auto* gun=mount->WeaponType) {
-            sum+=unsigned(gun->Damage)+unsigned(gun->AmbientDamage);
-            ++count;
-        }
-    }
-    if(checks) {
-        --checks;
-#ifdef HEX_TEST_INPUT
-        if(!checks) logDamageLookup(elite,true);
-#endif
-        return 0;
-    }
-    R->EDI(sum);
-    R->EBX(count);
-    return 0x6F3A70;
-}
-
 // Standard units, infantry, aircraft, and the base path used by buildings.
 // EAX already contains the mount chosen by the engine (including elite FLH).
 DEFINE_HOOK(0x70E190,SF_WeaponMount,5) {
-    if(auto alt=HexRuntime::alliedMount(R->ESI<TechnoClass*>(),R->EDI<int>())) R->EAX(alt);
+#ifdef HEX_GAP_DIAG
+    if(ParityProbe::current) ++ParityProbe::current->mount;
+#endif
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    if(HexRuntime::checkMountCards
+#ifdef HEX_GAP_DIAG
+        || !ParityProbe::useSummary
+#endif
+    )
+#endif
+    {
+        if(auto alt=HexRuntime::alliedMount(R->ESI<TechnoClass*>(),R->EDI<int>())) R->EAX(alt);
+    }
     if(!weaponRules.empty() || !volleyWeapons.empty()) applyMount(R,R->ESI<TechnoClass*>()->UniqueID,R->EDI<int>());
     return 0;
 }
@@ -469,67 +425,12 @@ DEFINE_HOOK(0x4527BC,SF_BuildingMountEnd,7) {
     }
     return 0;
 }
-#ifdef HEX_TEST_INPUT
-// Only abbreviate the base getter. Never reuse a target, score or weapon
-// pointer across calls. A changed engine or an alternate getter opts out.
-static unsigned combatBytes(uintptr_t address,int size) {
-    unsigned hash=2166136261u;
-    auto bytes=reinterpret_cast<const unsigned char*>(address);
-    for(int i=0;i<size;++i) hash=(hash^bytes[i])*16777619u;
-    return hash;
-}
-static WeaponStruct* ordinaryMount(TechnoClass* unit,int slot,bool selecting) {
-    if(!HexRuntime::experimentalThreat || unsigned(slot)>1 || !unit || !weaponRules.empty() || !volleyWeapons.empty() ||
-       !HexRuntime::canReuseMount(unit) || unit->Transporter) return nullptr;
-    const auto vt=*reinterpret_cast<const uintptr_t* const*>(unit);
-    if(vt[0x3F8/4]!=0x70E140u) return nullptr;
-    static const bool getter=combatBytes(0x70E140,80)==0xca5e70c5u &&
-        combatBytes(0x750010,24)==0x55dc1300u;
-    static const bool selector=combatBytes(0x6F3335,112)==0xb95125ffu &&
-        !std::memcmp(reinterpret_cast<void*>(0x41BFB0),"\x32\xc0\xc3",3) &&
-        !std::memcmp(reinterpret_cast<void*>(0x6F37AD),"\x33\xc0\x5f\x5e\x5d\x5b\x83\xc4\x08\xc2\x04\x00",12);
-    static const bool threat=!std::memcmp(reinterpret_cast<void*>(0x6F7CC9),
-        "\x8b\xcf\x89\x5c\x24\x18\xff\x90\xf8\x03\x00\x00",12);
-    static bool reported=false;
-    if(!reported) {
-        reported=true;
-        if(auto* f=std::fopen("HEXCore.log","a")) {
-            std::fprintf(f,"HEXCore: Combat guards getter=%d selector=%d threat=%d\n",getter,selector,threat);
-            std::fclose(f);
-        }
-    }
-    if(!getter || (selecting ? (!selector || vt[0x400/4]!=0x41BFB0u) : !threat)) return nullptr;
-    auto* type=unit->GetTechnoType();
-    if(!type || type->Gunner || type->IsGattling || type->WeaponCount>2 ||
-       type->HasMultipleTurrets()) return nullptr;
-    const bool elite=unit->Veterancy.IsElite();
-    // The type-level getters can be extended by Ares. Use the live functions.
-    auto* mount=elite?type->GetEliteWeapon(slot):nullptr;
-    if(!mount || !mount->WeaponType) mount=type->GetWeapon(slot);
-    if(!mount || (selecting && mount->WeaponType)) return nullptr;
-    static unsigned verified[2][2][2]{};
-    static bool failed=false;
-    if(failed) return nullptr;
-    auto& count=verified[selecting][elite][slot];
-    if(count<100000) {
-        failed=mount!=unit->GetWeapon(slot);
-        ++count;
-        if(failed || count==100000) {
-            if(auto* f=std::fopen("HEXCore.log","a")) {
-                std::fprintf(f,"HEXCore: OrdinaryMount select=%d elite=%d slot=%d %s\n",
-                    selecting,elite,slot,failed?"FAIL":"PASS");
-                std::fclose(f);
-            }
-        }
-        return nullptr;
-    }
-    return mount;
-}
-
-#endif
 // For a conventional primary/secondary loadout, select the remaining weapon.
 // Native fire checks still enforce range, ammunition and targeting restrictions.
 DEFINE_HOOK(0x6F3330,SF_SelectEnabledSlot,5) {
+#ifdef HEX_GAP_DIAG
+    if(ParityProbe::current) ++ParityProbe::current->select;
+#endif
     if(HexRuntime::airSlot(R->ECX<TechnoClass*>(),R->Stack<AbstractClass*>(4))) {
         R->EAX(1);return 0x6F3813;
     }
@@ -571,61 +472,12 @@ TechnoClass* attackTarget(TechnoClass* source,AbstractClass* candidate) {
     return hull;
 }
 }}
-#ifdef HEX_TEST_INPUT
-bool HX_GarrisonFiring();
-// Observe the actual return at the next hook; never invoke SelectWeapon twice.
-static unsigned observedSelections=0;
-static bool selectionMismatch=false;
-static TechnoClass* predictedUnit=nullptr;
-static AbstractClass* predictedTarget=nullptr;
-void HX_ObserveSelection(TechnoClass* unit,AbstractClass* target,int slot) {
-    if(!predictedUnit) return;
-    bool matches=predictedUnit==unit && predictedTarget==target;
-    predictedUnit=nullptr;
-    predictedTarget=nullptr;
-    if(!matches) return;
-    selectionMismatch=slot!=0;
-    ++observedSelections;
-    if(selectionMismatch || observedSelections==100000) {
-        if(auto* f=std::fopen("HEXCore.log","a")) {
-            std::fprintf(f,"HEXCore: ThreatSelect %s\n",selectionMismatch?"FAIL":"PASS");
-            std::fclose(f);
-        }
-    }
-}
-#endif
 // Skip attached objects before the native threat evaluator picks a weapon.
 DEFINE_HOOK(0x6F7CB1,SF_MountThreatCandidate,6) {
-#ifdef HEX_TEST_INPUT
-    auto* target=R->Stack<AbstractClass*>(0x4C);
-    if(UnitMount::mounted(target)) return 0x6F894F;
-    auto* unit=R->EDI<TechnoClass*>();
-    if(!HexRuntime::experimentalThreat || !target || !unit || HX_GarrisonFiring() || ActSp::Decoys::enabled()) return 0;
-    // Only base SelectWeapon or the vehicle wrapper's exact tail call.
-    // The wrapper has a different result for deployed units.
-    static const bool common=combatBytes(0x6F7CB7,13)==0xbdfa8149u;
-    static const bool vehicle=combatBytes(0x746CD0,48)==0xd7940c34u;
-    const auto select=(*reinterpret_cast<const uintptr_t* const*>(unit))[0x2E4/4];
-    if(!common || (select!=0x6F3330u && !(vehicle && select==0x746CD0u &&
-       !reinterpret_cast<const unsigned char*>(unit)[0x6E0]))) return 0;
-    if(selectionMismatch || !ordinaryMount(unit,1,true)) return 0;
-    auto* primary=ordinaryMount(unit,0,false);
-    if(!primary) return 0;
-    if(observedSelections<100000) {
-        predictedUnit=unit;
-        predictedTarget=target;
-        return 0;
-    }
-    // 6F7CB7 pushes the target before saving AL at ESP+17.
-    R->Stack<unsigned char>(0x13,R->AL());
-    R->ESI(target);
-    R->EBX(0);
-    R->Stack<int>(0x14,0);
-    R->EAX(primary);
-    return 0x6F7CD5;
-#else
-    return UnitMount::mounted(R->Stack<AbstractClass*>(0x4C))?0x6F894F:0;
+#ifdef HEX_GAP_DIAG
+    if(ParityProbe::current) ++ParityProbe::current->candidate;
 #endif
+    return UnitMount::mounted(R->Stack<AbstractClass*>(0x4C))?0x6F894F:0;
 }
 // ReceiveDamage reloads the attacker twice. Keep its original stack slot
 // intact for the rest of damage processing, including passive events.
@@ -763,6 +615,9 @@ DEFINE_HOOK(0x65B31D,HX_FalloutEnd,9) {
     return HexRuntime::forgetFallout(R->ESI<void*>())?0x65B326:0;
 }
 DEFINE_HOOK(0x6FC0B0,SF_DisabledSlotCheck,8) {
+#ifdef HEX_GAP_DIAG
+    if(ParityProbe::current) ++ParityProbe::current->fire;
+#endif
     if(HexRuntime::assaultTransport(R->ECX<TechnoClass*>())) {
         auto* target=R->Stack<AbstractClass*>(4);
         // Normal ground auto-targets stay illegal for the AA-only mount, but

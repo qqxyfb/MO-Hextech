@@ -85,12 +85,21 @@ def analyze(folder):
             windows[d['tag']] = int(d['windows'])
             marks[d['tag']] = (int(d['frame']), int(d['tick']))
     result = ps.brief(m)
+    env_hex = m.get('env_hex', {})
+    fast_blit_on = env_hex.get('HEX_FAST_BLIT') == '1'
+    vxl_runs_on = env_hex.get('HEX_VXL_RUNS') == '1'
+    result['fast_blit_on'] = fast_blit_on
+    result['vxl_runs_on'] = vxl_runs_on
+    result['voxel_verified'] = (m['summary'].get('voxel_pass', False) and not m['summary'].get('voxel_fail', False)) if vxl_runs_on else None
+    result['fastblit_init_lines'] = m['summary'].get('fastblit_init', [])
+    result['voxel_fail'] = m['summary'].get('voxel_fail', False)
+    selftest_ok = m['summary']['selftest_pass'] if fast_blit_on else not m['summary']['selftest_fail']
     if result.get('deck') != {'count': 30, 'hash': '120275ee'}:
         raise ValueError('Unexpected deck')
-    if (not result['complete'] or not m['summary']['selftest_pass']
+    if (not result['complete'] or not selftest_ok
             or sum(result['spawn'].values()) != 1137 or marks.get('end', (0,))[0] != 990
             or 'CRASH:' in logs['MOExperience'] or 'Exception handler fired' in logs['debug']
-            or 'C0000005' in logs['syringe'] or ' FAIL' in hx):
+            or 'C0000005' in logs['syringe'] or ' FAIL' in hx or m['summary'].get('voxel_fail', False)):
         raise ValueError('Incomplete or invalid 1137-unit run')
     for phase, first, last in [('battle',180,960), ('dense',560,800)]:
         a, start = marks[phase + '_start']
@@ -120,31 +129,55 @@ def analyze(folder):
     return result
 
 
+RENDER_CONFIGS = {
+    'A': (False, '0'),  # FastBlit off, VoxelRuns off
+    'B': (True, '0'),   # FastBlit only (VoxelRuns requires FastBlit)
+    'C': (True, '1'),   # FastBlit + VoxelRuns
+}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('name')
     parser.add_argument('--run', action='store_true', help='Start one isolated foreground match')
+    parser.add_argument('--render-config', choices=sorted(RENDER_CONFIGS), default='C',
+                        help='A: both render opts off; B: FastBlit only; C: both on (default C preserves legacy)')
+    parser.add_argument('--core-dir', default=str(ps.ROOT / 'work/builds/gpucheck'),
+                        help='Directory with HEXCore.dll/.mix/.ini for --run')
+    parser.add_argument('--combat-ref', choices=['0', '1'], default='1',
+                        help='1 = original combat (combat shortcuts off, P0 default); 0 = candidate combat shortcuts')
+    parser.add_argument('--no-combat-trace', action='store_true',
+                        help='Leave HEX_COMBAT_TRACE unset so per-frame state hashing is not built')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--experimental-threat', action='store_true', help='Test candidate shortcuts offline')
-    mode.add_argument('--reference', action='store_true', help='Use original combat paths in a test build')
+    mode.add_argument('--experimental-threat', action='store_true', help='Test candidate threat shortcut in a test build')
+    mode.add_argument('--reference', action='store_true', help='Alias for --combat-ref 1')
     parser.add_argument('--compare', help='Compare spawned unit states with a saved reference run')
     args = parser.parse_args()
     folder = pl.DEFAULT_RUNS / args.name
     if args.run:
+        if args.experimental_threat or args.combat_ref != '1':
+            parser.error('Combat shortcuts were removed. Use the original combat path.')
         if folder.exists() or pl.running_procs():
             parser.error('Use a new run name with no active game')
         bench, commands = build_large_bench()
-        pl.run_bench(name=args.name, core_dir=ps.ROOT/'work/builds/gpucheck',
+        fb, vr = RENDER_CONFIGS[args.render_config]
+        combat_ref = '1' if (args.reference or args.combat_ref == '1') else '0'
+        extra_env = {'HEX_VXL_RUNS': vr, 'HEX_GPU_BLIT': '0',
+                     'HEX_COMBAT_REF': combat_ref,
+                     'HEX_THREAT_TEST': '1' if args.experimental_threat else '0'}
+        if not args.no_combat_trace:
+            extra_env['HEX_COMBAT_TRACE'] = '1'
+        pl.run_bench(name=args.name, core_dir=args.core_dir,
                      moee_dll=ps.ROOT/'build/release/artifacts/integrated/MOExperience.dll',
-                     bench_text=bench, testcmds_text=commands, short_game=False, fast_blit=True,
+                     bench_text=bench, testcmds_text=commands, short_game=False, fast_blit=fb,
                      timeout_s=235, stop_tags=('end',), extra_seconds_after_tags=1.5,
-                     extra_env={'HEX_VXL_RUNS':'1', 'HEX_COMBAT_TRACE':'1',
-                                'HEX_COMBAT_REF':str(int(args.reference)),
-                                'HEX_THREAT_TEST':str(int(args.experimental_threat))})
+                     extra_env=extra_env)
     result = analyze(folder)
-    if args.run and (result.get('reference') != args.reference or
-                     result.get('experimental_threat') != args.experimental_threat):
+    expected_ref = args.reference or args.combat_ref == '1'
+    if args.run and result.get('reference') is not None and result.get('reference') != expected_ref:
         raise ValueError('Run did not confirm the requested combat mode')
+    if args.run and result.get('experimental_threat') is not None and result.get('experimental_threat') != bool(args.experimental_threat):
+        raise ValueError('Run did not confirm the requested threat mode')
     if args.compare:
         ref = pl.DEFAULT_RUNS / args.compare
         analyze(ref)

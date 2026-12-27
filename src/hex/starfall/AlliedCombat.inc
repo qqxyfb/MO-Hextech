@@ -2,7 +2,6 @@
 struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
     bool hasMountRules=true;
-    bool assaultCard=false, freezeCards=false;
     bool station=false;
     int docksAdded=0;
     bool paladinReady=false,futureReady=false,mercuryReady=false;
@@ -39,7 +38,6 @@ constexpr uint32_t cardFnv32(const char* s, size_t n) {
     return h ? h : 1;
 }
 std::array<AlliedSeat,8> alliedSeats;
-static bool anyMountCard=true, anyFreezeCard=true, anyAssaultCard=true;
 
 // Sidecar hash index for AlliedSeat::has; keys stored inline and verified by string compare.
 // Falls back to cards.find whenever the index has not been rebuilt for current cards.
@@ -71,8 +69,11 @@ static void rebuildAlliedCardHash(size_t seat, const std::set<std::string,std::l
     tab.ready=true;
 }
 static bool alliedCardHasHash(const AlliedSeat* self, const char* data, size_t len, uint32_t h) {
-    const ptrdiff_t s=self-alliedSeats.data();
-    if(s<0 || s>=8) return self->cards.find(std::string_view(data,len))!=self->cards.end();
+    // alliedFor may return a standalone empty seat. Never subtract
+    // pointers belonging to unrelated objects.
+    const auto offset=reinterpret_cast<uintptr_t>(self)-reinterpret_cast<uintptr_t>(alliedSeats.data());
+    const auto s=offset/sizeof(AlliedSeat);
+    if(s>=alliedSeats.size() || &alliedSeats[s]!=self) return self->cards.find(std::string_view(data,len))!=self->cards.end();
     const auto& tab=gAlliedCardHash[s];
     if(!tab.ready || tab.count!=self->cards.size() || len>=AlliedCardHashIdx::KeyCap)
         return self->cards.find(std::string_view(data,len))!=self->cards.end();
@@ -84,9 +85,11 @@ static bool alliedCardHasHash(const AlliedSeat* self, const char* data, size_t l
     return false;
 }
 inline bool AlliedSeat::has(std::string_view id) const {
+    if(cards.empty()) return false;
     return alliedCardHasHash(this,id.data(),id.size(),cardFnv32(id.data(),id.size()));
 }
 template<size_t N> inline bool AlliedSeat::has(const char (&lit)[N]) const {
+    if(cards.empty()) return false;
     return alliedCardHasHash(this,lit,N-1,cardFnv32(lit,N-1));
 }
 static std::set<hex::Key> erasedUnits;

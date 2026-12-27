@@ -101,6 +101,9 @@
 namespace Research::Detail { void installBuildLimitChecks(); }
 namespace Research::Detail::Runtime { bool transformUnit(TechnoClass*,TechnoTypeClass*); }
 namespace HexRuntime {
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+bool checkMountCards=true; // Fail open during startup and every card rebuild.
+#endif
 void processPhaseErasureJobs(hex::Frame now);
 bool installPainterGenericWarheadHook();
 namespace {
@@ -595,6 +598,9 @@ void logFrameSummary(const char* tag) {
 #include "CampaignEconomy.inc"
 void closeSession() {
     VisualScale::endGpuBlit();
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    checkMountCards=true;
+#endif
     gOnline=false; gSync={}; gHelloStart=gSentAt=gLastHelloSent=-1; gPeerKills={};
     gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
@@ -1288,6 +1294,9 @@ void applyStatsToEngine() {
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
     gCombatMods=false;
     gCryoSeats=0;
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    checkMountCards=true;
+#endif
     bool hasAuras=false;
     for(size_t h=0;h<gHouses.size();++h) {
         auto& active=alliedSeats[h].cards;
@@ -1303,16 +1312,12 @@ void applyStatsToEngine() {
         }
         alliedSeats[h].hasMountRules = hasMountRules(active);
         rebuildAlliedCardHash(h, active);
-        auto& seat=alliedSeats[h];
-        seat.assaultCard=seat.has("HX_S_APC_03");
-        seat.freezeCards=seat.has("HX_FL_V1P_09") || seat.has("HX_CN_YUN_03");
     }
-    anyMountCard=anyFreezeCard=anyAssaultCard=false;
-    for(const auto& seat:alliedSeats) {
-        anyMountCard |= !seat.cards.empty() && seat.hasMountRules;
-        anyFreezeCard |= seat.freezeCards;
-        anyAssaultCard |= seat.assaultCard;
-    }
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    // Same condition as alliedMount, over every seat. Never cache a weapon or owner.
+    checkMountCards=gOnline || std::any_of(std::begin(alliedSeats),std::end(alliedSeats),
+        [](const AlliedSeat& seat) { return seat.hasMountRules && !seat.cards.empty(); });
+#endif
     for(auto& entry:gUnitMods) {
         entry.second.haste=0;
         entry.second.visited=false;
@@ -2021,12 +2026,6 @@ void activateScenario() {
         }
     }
     char trace[2]{};
-#ifdef HEX_TEST_INPUT
-    combatReference=!(GetEnvironmentVariableA("HEX_COMBAT_REF",trace,sizeof(trace))==1 &&
-        trace[0]=='0' && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES);
-    experimentalThreat=!combatReference && GetEnvironmentVariableA("HEX_THREAT_TEST",trace,sizeof(trace))==1 &&
-        trace[0]=='1';
-#endif
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
     // Diagnostics are opt-in: default off so the 15 FPS simulation thread never
     // pays for file I/O or string building unless explicitly requested.
@@ -2096,7 +2095,10 @@ void activateScenario() {
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
-    pendingAllied.clear(); clearRecallFields(); alliedSeats={}; anyMountCard=anyFreezeCard=anyAssaultCard=true; for(auto& t:gAlliedCardHash) t.ready=false;
+#if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
+    checkMountCards=true;
+#endif
+    pendingAllied.clear(); clearRecallFields(); alliedSeats={}; for(auto& t:gAlliedCardHash) t.ready=false;
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
@@ -2468,7 +2470,12 @@ void onFrame() {
                 submit=gPanel.pending && commands.empty();
                 if(submit) commands.push_back(*gPanel.pending);
             }
+#ifdef HEX_TEST_INPUT
+            static const bool noAiAutoPick = GetEnvironmentVariableA("HEX_NO_AI_AUTOPICK", nullptr, 0) > 0;
+            if (!noAiAutoPick) gDriver->current().appendAiCommands(gFrameFacts,commands);
+#else
             gDriver->current().appendAiCommands(gFrameFacts,commands);
+#endif
             for(const auto& c:commands) if(c.op==hex::Operation::Activate && c.house<gHouses.size() &&
                c.targetX>=0 && alliedSeats[c.house].has("HX_F_V1P_02")) {
                 auto targets=reverseTargets(c.house,c.targetX,c.targetY);
@@ -3322,7 +3329,6 @@ static bool needsAirMissile(TechnoClass* u) {
     return hex::runtime::needsAirSlot(aa(0),aa(1));
 }
 bool airSlot(void* unit,void* target) {
-    if(!combatReference && !gOnline && !anyMountCard) return false;
     if(gState!=State::Active || !unit || !target || !gDriver) return false;
     auto* u=static_cast<TechnoClass*>(unit);
     if(!u->Owner) return false;
@@ -3467,18 +3473,7 @@ void prepareShot(void* unit,void* projectile,int slot) {
         }
     }
 }
-#ifdef HEX_TEST_INPUT
-bool combatReference=true, experimentalThreat=false;
-#endif
-bool canReuseMount(void* ptr) {
-    if(gOnline || gState!=State::Active || !gDriver || !ptr) return false;
-    if(!combatReference && !anyMountCard) return true;
-    const auto& a=alliedFor(static_cast<TechnoClass*>(ptr)->Owner);
-    return a.cards.empty() || !a.hasMountRules;
-}
-
 void* alliedMount(void* ptr,int slot) {
-    if(!combatReference && !gOnline && !anyMountCard) return nullptr;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || slot<0 || slot>=12 || !gDriver) return nullptr;
     const auto& a=alliedFor(u->Owner);
@@ -3694,12 +3689,10 @@ bool sovietDeploy(void* ptr,bool execute) {
 bool frozen(void* ptr) {
     auto* t=static_cast<TechnoClass*>(ptr);
     if(!t || gState!=State::Active || !gDriver) return false;
-    if(combatReference || gOnline || (anyFreezeCard && alliedFor(t->Owner).freezeCards)) {
-        if(t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="PROME" &&
-           alliedFor(t->Owner).has("HX_FL_V1P_09")) return false;
-        if(t->Transporter && t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="YUNRU" &&
-           alliedFor(t->Owner).has("HX_CN_YUN_03")) return true;
-    }
+    if(t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="PROME" &&
+       alliedFor(t->Owner).has("HX_FL_V1P_09")) return false;
+    if(t->Transporter && t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="YUNRU" &&
+       alliedFor(t->Owner).has("HX_CN_YUN_03")) return true;
     auto it=gUnitMods.find(t->UniqueID);
     if(it==gUnitMods.end()) return false;
     const auto now=gDriver->current().frame();
@@ -4183,8 +4176,7 @@ void onDirectBlast(void* firer,const void* coords,void* warhead) {
 }
 bool assaultTransport(void* ptr) {
     auto* u=static_cast<TechnoClass*>(ptr);
-    if(gState!=State::Active || !u || (!combatReference && !gOnline && (!anyAssaultCard || !alliedFor(u->Owner).assaultCard))) return false;
-    return u->GetTechnoType() && hex::soviet::apc(u->GetTechnoType()->ID) &&
+    return gState==State::Active && u && u->GetTechnoType() && hex::soviet::apc(u->GetTechnoType()->ID) &&
         alliedFor(u->Owner).has("HX_S_APC_03");
 }
 bool sovietPassengerTarget(void* ptr,void* target) {
@@ -4460,11 +4452,17 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     return adjusted;
 }
 
+#ifdef HEX_GAP_DIAG
+bool allowParityProbe() { return !gOnline && gState==State::Active && gDriver; }
+#endif
 } // namespace HexRuntime
 
 #ifdef HEX_TEST_INPUT
 #include "hex/starfall/BenchDriver.inc"
+// Per-frame diagnostics now use the separate HEX_GAP_DIAG build.
+#ifndef HEX_NO_BENCH_HOOKS
 #include "hex/starfall/BenchHooks.inc"
+#endif
 #endif
 
 

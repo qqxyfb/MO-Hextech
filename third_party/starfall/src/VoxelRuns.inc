@@ -64,6 +64,7 @@ Proxy* select(void* original) {
 
 // Ares may wrap the internal blit return site. Mark the exact receiver
 // during the cached draw call, and never match by a relocated return address.
+#ifndef HEX_NO_VXLRUNS_HOOKS
 static thread_local void* cachedVoxelReceiver=nullptr;
 DEFINE_HOOK(0x707730, SF_VoxelRunsBegin, 6) {
     if(VisualScale::voxelRunsEnabled && VisualScale::FastBlit::state().active) cachedVoxelReceiver=R->Stack<void*>(0x10);
@@ -71,7 +72,7 @@ DEFINE_HOOK(0x707730, SF_VoxelRunsBegin, 6) {
 }
 DEFINE_HOOK(0x707744, SF_VoxelRunsEnd, 7) {
     cachedVoxelReceiver=nullptr;
-#ifdef HEX_TEST_INPUT
+#if defined(HEX_TEST_INPUT) && !defined(HEX_NO_BENCH_HOOKS)
     HexRuntime::bench::probeVoxelStage(2,false,nullptr);
 #endif
     return 0;
@@ -89,3 +90,4 @@ DEFINE_HOOK(0x437D8F, SF_VoxelCachedRuns, 7) {
     if(proxy) R->Stack<void*>(0x90,proxy);
     return 0;
 }
+#endif

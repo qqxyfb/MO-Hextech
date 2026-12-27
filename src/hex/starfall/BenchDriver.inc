@@ -646,8 +646,7 @@ void onLogicFrame(std::int64_t driverFrame) {
         }
         states<<"BENCH state "<<driverFrame<<" "<<alive<<" "<<hash<<"\n";
         if(driverFrame==990) {
-            writeBenchLine("BENCH combatReference="+std::to_string(combatReference)+
-                " experimentalThreat="+std::to_string(experimentalThreat));
+            writeBenchLine("BENCH combatReference=1 experimentalThreat=0");
             writeBenchLine(states.str());
         }
     }

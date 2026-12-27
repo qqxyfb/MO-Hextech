@@ -1227,7 +1227,7 @@ DEFINE_HOOK(0x5BDAB0, SF_OrderTargetCursorMinimap, 7) {
     return 0;
 }
 DEFINE_HOOK(0x4F4583, SF_ResearchDraw, 6) {
-#ifdef HEX_TEST_INPUT
+#if defined(HEX_TEST_INPUT) && !defined(HEX_NO_BENCH_HOOKS)
     HexRuntime::bench::probeUiDrawBegin();
 #endif
     SonicRipple::draw(DSurface::Composite,DSurface::ViewBounds,Unsorted::CurrentFrame);
@@ -1236,7 +1236,7 @@ DEFINE_HOOK(0x4F4583, SF_ResearchDraw, 6) {
     else cardAnimation=CardAnimation{};
     ActiveHUD::draw();
     HexRuntime::drawPanel();
-#ifdef HEX_TEST_INPUT
+#if defined(HEX_TEST_INPUT) && !defined(HEX_NO_BENCH_HOOKS)
     HexRuntime::bench::probeUiDrawEnd();
 #endif
     return 0;

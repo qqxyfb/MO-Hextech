@@ -516,7 +516,7 @@ DEFINE_HOOK(0x73B5DB, SF_ShrinkUnitVoxel, 9) {
 }
 // The unit drawer composites body, turret and barrel before this call.
 DEFINE_HOOK(0x4373B0, SF_UnitScaleBlit, 7) {
-#ifdef HEX_TEST_INPUT
+#if defined(HEX_TEST_INPUT) && !defined(HEX_NO_BENCH_HOOKS)
     HexRuntime::bench::probeBlitEnter(R->Stack<void*>(20),R->Stack<DWORD>(0));
 #endif
     auto caller=R->Stack<DWORD>(0);
@@ -551,7 +551,7 @@ DEFINE_HOOK(0x706640, SF_BuildingVoxelScaleKey, 7) {
     return 0;
 }
 DEFINE_HOOK(0x706BD0, SF_ScaleShadowKey, 5) {
-#ifdef HEX_TEST_INPUT
+#if defined(HEX_TEST_INPUT) && !defined(HEX_NO_BENCH_HOOKS)
     HexRuntime::bench::probeShadEnter();
 #endif
     if(VisualScale::percent(R->ECX<TechnoClass*>()->UniqueID)!=100) {
@@ -629,6 +629,7 @@ DEFINE_HOOK(0x705E00, SF_SpriteDrawScale, 7) {
     return 0;
 }
 
+#ifndef HEX_NO_FASTBLIT_HOOK
 namespace {
 __declspec(naked) void SF_FastBlit36Ret20() { __asm { ret 0x20 } }
 }
@@ -641,3 +642,4 @@ DEFINE_HOOK(0x494B60, SF_FastVxlBlit36, 5) {
     }
     return 0;
 }
+#endif

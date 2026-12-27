@@ -19,6 +19,7 @@ if /i "%~1"=="gpucheck" (
     set "BIN=build\gpucheck"
     set "HEX_RUNTIME_FLAGS=/DHEX_TEST_INPUT /DHEX_GPU_DIAGNOSTIC"
 )
+if defined HEX_EXTRA_FLAGS set "HEX_RUNTIME_FLAGS=%HEX_RUNTIME_FLAGS% %HEX_EXTRA_FLAGS%"
 set "LOGS=%OUT%\logs"
 set "VENDOR=%ROOT%\third_party\starfall"
 

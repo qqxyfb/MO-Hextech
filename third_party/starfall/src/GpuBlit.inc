@@ -57,6 +57,7 @@ bool envOne(const char* name) {
 
 static bool voxelRunsEnabled=false;
 void endGpuBlit() {
+    FastBlit::sessionEnabled=false;
     voxelRunsEnabled=false;
     if(!gpuBlit) return;
     gpuBlit->report("end");
@@ -65,8 +66,11 @@ void endGpuBlit() {
 }
 void beginGpuBlit(bool online) {
     endGpuBlit();
-    voxelRunsEnabled=!online && envOne("HEX_VXL_RUNS") && envOne("HEX_FAST_BLIT");
-    if(online || !envOne("HEX_GPU_BLIT") || !envOne("HEX_FAST_BLIT") ||
+    FastBlit::sessionEnabled=!online && FastBlit::defaultOn("HEX_FAST_BLIT");
+    voxelRunsEnabled=FastBlit::sessionEnabled && FastBlit::defaultOn("HEX_VXL_RUNS");
+    FastBlit::writeLogLine(!FastBlit::sessionEnabled ? "FastBlit session=off VoxelRuns=off" :
+        (voxelRunsEnabled ? "FastBlit session=on VoxelRuns=on" : "FastBlit session=on VoxelRuns=off"));
+    if(!FastBlit::sessionEnabled || !envOne("HEX_GPU_BLIT") ||
        envOne("HEX_GPU_CAPTURE")) return;
     auto* s=new(std::nothrow) GpuBlitSession;
     if(!s) { FastBlit::writeLogLine("GpuBlit allocation failed"); return; }
@@ -77,7 +81,10 @@ void beginGpuBlit(bool online) {
     s->report("ready");
 }
 void tickGpuBlit(bool online) {
-    if(online) voxelRunsEnabled=false;
+    if(online) {
+        FastBlit::sessionEnabled=false;
+        voxelRunsEnabled=false;
+    }
     if(!gpuBlit) return;
     if(!online && !gpuBlit->failed) gpuBlit->advance();
     if(online || gpuBlit->failed) endGpuBlit();
