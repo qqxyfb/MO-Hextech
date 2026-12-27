@@ -630,6 +630,27 @@ void onLogicFrame(std::int64_t driverFrame) {
         writeBenchLine(os.str());
     }
     if (!s_benchActive || s_actions.empty()) return;
+    static const bool traceCombat=GetEnvironmentVariableA("HEX_COMBAT_TRACE",nullptr,0)>0;
+    if(traceCombat && !gOnline && driverFrame>=0 && driverFrame<=990) {
+        // Keep per-frame diagnostics in memory until after the timed phases.
+        static std::ostringstream states;
+        if(!driverFrame) { states.str(""); states.clear(); }
+        unsigned hash=2166136261u, alive=0;
+        auto mix=[&](unsigned value) { hash=(hash^value)*16777619u; };
+        for(auto* u:TechnoClass::Array) {
+            if(!u || !u->IsAlive || !s_spawnedIds.count(u->UniqueID)) continue;
+            ++alive;
+            mix(u->UniqueID); mix(u->Target?u->Target->UniqueID:0);
+            mix(unsigned(u->CurrentMission)); mix(u->Health); mix(u->Ammo);
+            mix(u->Location.X); mix(u->Location.Y); mix(u->Location.Z);
+        }
+        states<<"BENCH state "<<driverFrame<<" "<<alive<<" "<<hash<<"\n";
+        if(driverFrame==990) {
+            writeBenchLine("BENCH combatReference="+std::to_string(combatReference)+
+                " experimentalThreat="+std::to_string(experimentalThreat));
+            writeBenchLine(states.str());
+        }
+    }
     int skipped = 0;
     while (s_actionCursor < s_actions.size() && s_actions[s_actionCursor].frame < driverFrame) {
         ++s_actionCursor;

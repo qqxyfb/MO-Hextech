@@ -1,6 +1,7 @@
 """Analyze a saved 1137-unit match or explicitly start one foreground run."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 import perf_lab as pl
@@ -62,6 +63,14 @@ def build_large_bench():
     return "\n".join(lines) + "\n", "# large battle\n"
 
 
+def states(folder):
+    hx = (folder / 'HEXCore.log').read_text(encoding='utf-8', errors='replace')
+    records = re.findall(r'BENCH state (\d+) (\d+) (\d+)', hx)
+    if [int(row[0]) for row in records] != list(range(991)):
+        raise ValueError('Expected one state per frame from 0 to 990')
+    return records
+
+
 def analyze(folder):
     m = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
     logs = {key: (folder / (key + '.log')).read_text(encoding='utf-8', errors='replace')
@@ -93,9 +102,21 @@ def analyze(folder):
         lo, hi = windows[phase + '_start'] + 1, windows[phase + '_end']
         if not 0 <= lo < hi <= len(rows):
             raise ValueError('Incomplete MOEE windows')
-        result[phase + '_fps'] = pl.metrics(rows[lo:hi])['fps']
+        stats = pl.metrics(rows[lo:hi])
+        result[phase + '_fps'] = stats['fps']
+        result[phase + '_gt100_pct'] = round(100 * stats['gt100'] / stats['frames'], 2)
+        result[phase + '_min_window_fps'] = min(pl.metrics([r])['fps'] for r in rows[lo:hi])
         result[phase + '_tps'] = round(1000*(b-a)/elapsed, 3)
     result['mount_verified'] = 'CombatDamage elite=0 PASS' in hx
+    result['init_seeds'] = re.findall(r'Seed is ([0-9a-fA-F]+)', logs['debug'])
+    mode = re.search(r'BENCH combatReference=([01])', hx)
+    if mode:
+        result['reference'] = mode[1] == '1'
+        experiment = re.search(r'experimentalThreat=([01])', hx)
+        result['experimental_threat'] = experiment[1] == '1' if experiment else None
+        result['selection_verified'] = 'ThreatSelect PASS' in hx
+        result['ordinary_verified'] = 'OrdinaryMount select=0 elite=0 slot=0 PASS' in hx
+        result['alive_at_560'] = int(states(folder)[560][1])
     return result
 
 
@@ -103,6 +124,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('name')
     parser.add_argument('--run', action='store_true', help='Start one isolated foreground match')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--experimental-threat', action='store_true', help='Test candidate shortcuts offline')
+    mode.add_argument('--reference', action='store_true', help='Use original combat paths in a test build')
+    parser.add_argument('--compare', help='Compare spawned unit states with a saved reference run')
     args = parser.parse_args()
     folder = pl.DEFAULT_RUNS / args.name
     if args.run:
@@ -113,5 +138,19 @@ if __name__ == '__main__':
                      moee_dll=ps.ROOT/'build/release/artifacts/integrated/MOExperience.dll',
                      bench_text=bench, testcmds_text=commands, short_game=False, fast_blit=True,
                      timeout_s=235, stop_tags=('end',), extra_seconds_after_tags=1.5,
-                     extra_env={'HEX_VXL_RUNS':'1'})
-    print(json.dumps(analyze(folder), indent=2))
+                     extra_env={'HEX_VXL_RUNS':'1', 'HEX_COMBAT_TRACE':'1',
+                                'HEX_COMBAT_REF':str(int(args.reference)),
+                                'HEX_THREAT_TEST':str(int(args.experimental_threat))})
+    result = analyze(folder)
+    if args.run and (result.get('reference') != args.reference or
+                     result.get('experimental_threat') != args.experimental_threat):
+        raise ValueError('Run did not confirm the requested combat mode')
+    if args.compare:
+        ref = pl.DEFAULT_RUNS / args.compare
+        analyze(ref)
+        expected, actual = states(ref), states(folder)
+        for a, b in zip(expected, actual):
+            if a != b:
+                raise ValueError(f'First state mismatch at frame {a[0]}: {a} vs {b}')
+        result['matched_frames'] = len(actual)
+    print(json.dumps(result, indent=2))

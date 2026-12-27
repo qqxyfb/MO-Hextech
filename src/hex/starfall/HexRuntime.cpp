@@ -1303,6 +1303,15 @@ void applyStatsToEngine() {
         }
         alliedSeats[h].hasMountRules = hasMountRules(active);
         rebuildAlliedCardHash(h, active);
+        auto& seat=alliedSeats[h];
+        seat.assaultCard=seat.has("HX_S_APC_03");
+        seat.freezeCards=seat.has("HX_FL_V1P_09") || seat.has("HX_CN_YUN_03");
+    }
+    anyMountCard=anyFreezeCard=anyAssaultCard=false;
+    for(const auto& seat:alliedSeats) {
+        anyMountCard |= !seat.cards.empty() && seat.hasMountRules;
+        anyFreezeCard |= seat.freezeCards;
+        anyAssaultCard |= seat.assaultCard;
     }
     for(auto& entry:gUnitMods) {
         entry.second.haste=0;
@@ -2012,6 +2021,12 @@ void activateScenario() {
         }
     }
     char trace[2]{};
+#ifdef HEX_TEST_INPUT
+    combatReference=!(GetEnvironmentVariableA("HEX_COMBAT_REF",trace,sizeof(trace))==1 &&
+        trace[0]=='0' && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES);
+    experimentalThreat=!combatReference && GetEnvironmentVariableA("HEX_THREAT_TEST",trace,sizeof(trace))==1 &&
+        trace[0]=='1';
+#endif
     traceEnabled=GetEnvironmentVariableA("HEX_TRACE",trace,sizeof(trace))==1 && trace[0]=='1';
     // Diagnostics are opt-in: default off so the 15 FPS simulation thread never
     // pays for file I/O or string building unless explicitly requested.
@@ -2081,7 +2096,7 @@ void activateScenario() {
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
-    pendingAllied.clear(); clearRecallFields(); alliedSeats={}; for(auto& t:gAlliedCardHash) t.ready=false;
+    pendingAllied.clear(); clearRecallFields(); alliedSeats={}; anyMountCard=anyFreezeCard=anyAssaultCard=true; for(auto& t:gAlliedCardHash) t.ready=false;
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
@@ -3307,6 +3322,7 @@ static bool needsAirMissile(TechnoClass* u) {
     return hex::runtime::needsAirSlot(aa(0),aa(1));
 }
 bool airSlot(void* unit,void* target) {
+    if(!combatReference && !gOnline && !anyMountCard) return false;
     if(gState!=State::Active || !unit || !target || !gDriver) return false;
     auto* u=static_cast<TechnoClass*>(unit);
     if(!u->Owner) return false;
@@ -3451,13 +3467,18 @@ void prepareShot(void* unit,void* projectile,int slot) {
         }
     }
 }
+#ifdef HEX_TEST_INPUT
+bool combatReference=true, experimentalThreat=false;
+#endif
 bool canReuseMount(void* ptr) {
     if(gOnline || gState!=State::Active || !gDriver || !ptr) return false;
+    if(!combatReference && !anyMountCard) return true;
     const auto& a=alliedFor(static_cast<TechnoClass*>(ptr)->Owner);
     return a.cards.empty() || !a.hasMountRules;
 }
 
 void* alliedMount(void* ptr,int slot) {
+    if(!combatReference && !gOnline && !anyMountCard) return nullptr;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || slot<0 || slot>=12 || !gDriver) return nullptr;
     const auto& a=alliedFor(u->Owner);
@@ -3673,10 +3694,12 @@ bool sovietDeploy(void* ptr,bool execute) {
 bool frozen(void* ptr) {
     auto* t=static_cast<TechnoClass*>(ptr);
     if(!t || gState!=State::Active || !gDriver) return false;
-    if(t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="PROME" &&
-       alliedFor(t->Owner).has("HX_FL_V1P_09")) return false;
-    if(t->Transporter && t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="YUNRU" &&
-       alliedFor(t->Owner).has("HX_CN_YUN_03")) return true;
+    if(combatReference || gOnline || (anyFreezeCard && alliedFor(t->Owner).freezeCards)) {
+        if(t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="PROME" &&
+           alliedFor(t->Owner).has("HX_FL_V1P_09")) return false;
+        if(t->Transporter && t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="YUNRU" &&
+           alliedFor(t->Owner).has("HX_CN_YUN_03")) return true;
+    }
     auto it=gUnitMods.find(t->UniqueID);
     if(it==gUnitMods.end()) return false;
     const auto now=gDriver->current().frame();
@@ -4160,7 +4183,8 @@ void onDirectBlast(void* firer,const void* coords,void* warhead) {
 }
 bool assaultTransport(void* ptr) {
     auto* u=static_cast<TechnoClass*>(ptr);
-    return gState==State::Active && u && u->GetTechnoType() && hex::soviet::apc(u->GetTechnoType()->ID) &&
+    if(gState!=State::Active || !u || (!combatReference && !gOnline && (!anyAssaultCard || !alliedFor(u->Owner).assaultCard))) return false;
+    return u->GetTechnoType() && hex::soviet::apc(u->GetTechnoType()->ID) &&
         alliedFor(u->Owner).has("HX_S_APC_03");
 }
 bool sovietPassengerTarget(void* ptr,void* target) {

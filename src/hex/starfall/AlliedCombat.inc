@@ -2,6 +2,7 @@
 struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
     bool hasMountRules=true;
+    bool assaultCard=false, freezeCards=false;
     bool station=false;
     int docksAdded=0;
     bool paladinReady=false,futureReady=false,mercuryReady=false;
@@ -38,6 +39,7 @@ constexpr uint32_t cardFnv32(const char* s, size_t n) {
     return h ? h : 1;
 }
 std::array<AlliedSeat,8> alliedSeats;
+static bool anyMountCard=true, anyFreezeCard=true, anyAssaultCard=true;
 
 // Sidecar hash index for AlliedSeat::has; keys stored inline and verified by string compare.
 // Falls back to cards.find whenever the index has not been rebuilt for current cards.

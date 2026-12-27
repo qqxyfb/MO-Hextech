@@ -19,6 +19,11 @@
 #include "BetterGarrison.h"
 #include "HighPlatforms.h"
 
+#ifdef HEX_TEST_INPUT
+WeaponStruct* HX_ThreatMount(TechnoClass*,int);
+void HX_ObserveSelection(TechnoClass*,AbstractClass*,int);
+
+#endif
 namespace BetterGarrison {
 std::map<DWORD,Order> orders;
 
@@ -364,6 +369,10 @@ void tick() {
 
 using namespace BetterGarrison;
 
+#ifdef HEX_TEST_INPUT
+bool HX_GarrisonFiring() { return firing!=nullptr; }
+#endif
+
 bool BetterGarrison::isOccupant(TechnoClass* unit) {
     if(!unit || !unit->InLimbo || unit->WhatAmI()!=AbstractType::Infantry) return false;
     auto found=occupied.find(unit->UniqueID);
@@ -406,7 +415,22 @@ DEFINE_HOOK(0x51C9B8,ActSp_GarrisonStationaryFire,6) {
 // EvaluateObject must inspect the same weapon the occupant will fire. The native
 // selector has already run here and the engine has consumed its target argument.
 DEFINE_HOOK(0x6F7CC4,ActSp_GarrisonEvaluateWeapon,5) {
-    if(!firing || firing->unit!=R->EDI<InfantryClass*>()) return 0;
+#ifdef HEX_TEST_INPUT
+    if(!firing) {
+        const int slot=R->EAX<int>();
+        HX_ObserveSelection(R->EDI<TechnoClass*>(),R->ESI<AbstractClass*>(),slot);
+        auto* mount=HX_ThreatMount(R->EDI<TechnoClass*>(),slot);
+        if(!mount) return 0;
+        // Replay 6F7CC4..6F7CD4. ESP+18 after push is ESP+14 here.
+        R->EBX(slot);
+        R->Stack<int>(0x14,slot);
+        R->EAX(mount);
+        return 0x6F7CD5;
+    }
+#else
+    if(!firing) return 0;
+#endif
+    if(firing->unit!=R->EDI<InfantryClass*>()) return 0;
     if(evaluatedSlot>=0) {
         R->EAX(evaluatedSlot);
     } else if(scanning && scanning->unit==firing->unit) {

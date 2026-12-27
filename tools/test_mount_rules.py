@@ -13,6 +13,16 @@ def function(file, name):
 
 
 class MountRules(unittest.TestCase):
+    def test_fire_card_guards(self):
+        text = (SRC / 'HexRuntime.cpp').read_text(encoding='utf8')
+        for name, flag in [('bool frozen', 'freezeCards'), ('bool assaultTransport', 'assaultCard')]:
+            body = function('HexRuntime.cpp', name)
+            init = re.search(r'seat\.' + flag + r'=(.*?);', text).group(1)
+            keys = lambda code: set(re.findall(r'\.has\("([^"]+)"\)', code))
+            self.assertTrue(keys(body))
+            self.assertEqual(keys(body), keys(init))
+            self.assertIn('gOnline', body)
+
     def test_coverage(self):
         actual = set()
         for file, name in [('HexRuntime.cpp', 'void* alliedMount'),

@@ -67,6 +67,11 @@ void* secondaryOrb(void* unit,void* projectile);
 int extraShots(void* unit,int slot);
 void onHealed(void* unit,int amount);
 bool canReuseMount(void* unit);
+#ifdef HEX_TEST_INPUT
+extern bool combatReference, experimentalThreat;
+#else
+inline constexpr bool combatReference=false;
+#endif
 void* alliedMount(void* unit,int slot);
 bool skipAuxiliaryStep(void* beam);
 bool finishAuxiliary(void* beam);

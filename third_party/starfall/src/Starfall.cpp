@@ -2172,6 +2172,12 @@ DEFINE_HOOK(0x4C757D,SF_ApplyStopOrder,6) {
 #include "runtime/TimeStasis.inc"
 #include "runtime/CombatHooks.inc"
 
+#ifdef HEX_TEST_INPUT
+WeaponStruct* HX_ThreatMount(TechnoClass* unit,int slot) {
+    return ordinaryMount(unit,slot,false);
+}
+
+#endif
 // PlacePowerupCrate has chosen a cell but has not allocated a crate slot yet.
 DEFINE_HOOK(0x56BF6E,SF_RedirectCrateFromPickup,9) {
     if(!groundPickups.empty() && !redirectCrateFromPickup(*R->EAX<CellStruct*>())) return 0x56C00A;
