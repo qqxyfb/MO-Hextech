@@ -1294,6 +1294,7 @@ void applyStatsToEngine() {
     bool hasAuras=false;
     for(size_t h=0;h<gHouses.size();++h) {
         auto& active=alliedSeats[h].cards;
+        gAlliedCardHash[h].ready=false;
         active.clear();
         if(!session.view(hex::House(h)).tactics.empty()) gCombatMods=true;
         for(const auto& g:session.view(hex::House(h)).grants) {
@@ -1303,6 +1304,7 @@ void applyStatsToEngine() {
             hasAuras |= card.auraRadius>0;
             if(card.cryo.active()) gCryoSeats|=1u<<h;
         }
+        rebuildAlliedCardHash(h, active);
     }
     for(auto& entry:gUnitMods) {
         entry.second.haste=0;
@@ -2081,7 +2083,7 @@ void activateScenario() {
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
-    pendingAllied.clear(); clearRecallFields(); alliedSeats={};
+    pendingAllied.clear(); clearRecallFields(); alliedSeats={}; for(auto& t:gAlliedCardHash) t.ready=false;
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
