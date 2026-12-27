@@ -68,7 +68,9 @@ public static class HexBridge
     private const string IniHexExtraKey = "HexExtraTimeCards";
     private const string IniHexBuyKey = "HexBuyRounds";
     private const string IniHexRerollKey = "HexRerollCount";
+#if !HEX_NO_TEST_MODE
     private const string IniHexTestKey = "HexTestMode";
+#endif
 
     private static readonly ChoiceSpec[] Choices = new ChoiceSpec[]
     {
@@ -473,7 +475,9 @@ public static class HexBridge
                 setStr.Invoke(iniFile, new object[] { "Settings", IniHexExtraKey, extra.ToString(CultureInfo.InvariantCulture) });
                 setStr.Invoke(iniFile, new object[] { "Settings", IniHexBuyKey, buy.ToString(CultureInfo.InvariantCulture) });
                 setStr.Invoke(iniFile, new object[] { "Settings", IniHexRerollKey, rerolls.ToString(CultureInfo.InvariantCulture) });
+#if !HEX_NO_TEST_MODE
                 setStr.Invoke(iniFile, new object[] { "Settings", IniHexTestKey, test ? "1" : "0" });
+#endif
             }
         }
         catch (Exception ex)
@@ -502,9 +506,11 @@ public static class HexBridge
                 if (setStr == null || writeIni == null) return;
 
                 int buy = Clamp(Convert.ToInt32(GetProp(entry.BuyDrop, "SelectedIndex")), 0, 4);
-                bool test = Convert.ToBoolean(GetProp(entry.TestCb, "Checked"));
                 setStr.Invoke(ini, new object[] { "GameOptions", GetProp(entry.BuyDrop, "Name") as string, buy.ToString(CultureInfo.InvariantCulture) });
+#if !HEX_NO_TEST_MODE
+                bool test = Convert.ToBoolean(GetProp(entry.TestCb, "Checked"));
                 setStr.Invoke(ini, new object[] { "GameOptions", GetProp(entry.TestCb, "Name") as string, test.ToString() });
+#endif
                 foreach (ChoiceSpec spec in Choices)
                 {
                     ChoiceBinding b = Bindings.FirstOrDefault(x => ReferenceEquals(x.Lobby, __instance) && x.Spec == spec);
@@ -1020,6 +1026,7 @@ public static class HexBridge
         }
         entry.BuyDrop = buyDrop;
 
+#if !HEX_NO_TEST_MODE
         string testName = pref + "HexTestMode";
         object cb = children.ContainsKey(testName) ? children[testName] : null;
         if (cb == null)
@@ -1037,6 +1044,7 @@ public static class HexBridge
             SetToolTip(cb, "开启后本局显示“测试 +30”按钮（每席位限1次，发30张卡并加60次重抽）；联机开启需房主同步、全员一致");
         }
         entry.TestCb = cb;
+#endif
 
         for (int idx = 0; idx < Choices.Length; idx++)
         {

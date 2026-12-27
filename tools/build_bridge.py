@@ -402,8 +402,10 @@ def build(out_dir=None, cache_dir=None):
 
     bridge_src = ROOT / "src" / "launcher_bridge" / "HexBridge.cs"
     bridge_out = out / "HEX.SkirmishBridge.dll"
+    defines = [d if d.startswith("/define:") else "/define:" + d
+               for d in os.environ.get("HEX_BRIDGE_DEFINES", "").split()]
     args = [csc, "/nologo", "/target:library", "/platform:anycpu", "/optimize+", *refs,
-            f"/out:{bridge_out}", str(bridge_src)]
+            *defines, f"/out:{bridge_out}", str(bridge_src)]
     run_csc_args(args, log_lines)
 
     injector_src = ROOT / "src" / "launcher_injector" / "Program.cs"
