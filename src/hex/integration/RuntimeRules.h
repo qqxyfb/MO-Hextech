@@ -128,7 +128,7 @@ inline constexpr Binding bindings[] = {
     {Effect::Blitz,"闪","载具移速 +%1%，伤害 +%2%，血量 %3%。"},
     {Effect::Heavy,"重","载具血量 +%1%，移速 %2%。"},
     {Effect::CaptureMCV,"援","在己方基地附近获得一辆其他阵营的基地车。"},
-    {Effect::Bonds,"债","立即获得 $%1。%2 分钟后生产与建造的价格翻倍，持续至本局结束。"},
+    {Effect::Bonds,"债","立即获得 $%1。%2 分钟后生产与建造的价格上涨 %3%，持续至本局结束。"},
     {Effect::ChosenOne,"选","另看一手炫彩。可返回原页，最终只选一张。"},
     {Effect::FateReforge,"铸","选一张已持有的普通卡，随机替换为另一张未持有的普通卡。",4},
     {Effect::CardRefine,"炼","选一张未持有的普通卡，直接加入手牌。",4},
@@ -250,7 +250,7 @@ inline std::string describe(const Binding& b, const Params& p) {
         case Effect::AirSuperiority: if(i==2) divisor=1; break;
         case Effect::WarBehemoth: if(i==1) divisor=1; break;
         case Effect::Allowance: case Effect::Intuition: divisor=1; break;
-        case Effect::Bonds: divisor=i==1 ? 60*TicksPerSecond : 1; break;
+        case Effect::Bonds: divisor=i==1 ? 60*TicksPerSecond : (i==2?100:1); break;
         case Effect::LogisticsEngine: if(i==0) divisor=1; break;
         case Effect::Immortal: if(i==2) divisor=1; break;
         case Effect::Mantis: if(i==1) divisor=1; break;

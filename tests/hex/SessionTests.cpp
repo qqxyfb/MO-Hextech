@@ -1106,7 +1106,14 @@ void effects() {
     g.until(due-1);
     CHECK(g.session.query(0,Category::Vehicle).price(1000)==1000);
     g.step();
-    CHECK(g.session.query(0,Category::Vehicle).price(1000)==2000);
+    CHECK(g.session.query(0,Category::Vehicle).price(1000)==1300);
+    CHECK(g.session.query(0,Category::Vehicle).priceBP==13000);
+    CHECK(catalog.at("HX_U_STR_01").base.v3==3000);
+    {
+        const auto* b=hex::runtime::binding(Effect::Bonds);
+        CHECK(b && hex::runtime::describe(*b,catalog.at("HX_U_STR_01").base)==
+              "立即获得 $45000。10 分钟后生产与建造的价格上涨 30%，持续至本局结束。");
+    }
     g.act(Operation::Buy,1,Result::Used);
     Game e({},subset({"HX_U_UNI_06","HX_U_UNI_11","HX_U_STR_13"}));
     initPick(e,"HX_U_UNI_06");
@@ -4075,7 +4082,8 @@ void saveSuite() {
         game->until(10810);
     }
     CHECK(a.session.save()==b.session.save() && a.facts[0].balance==b.facts[0].balance);
-    CHECK(b.session.query(0,Category::Vehicle).price(1000)==1700);
+    CHECK(b.session.query(0,Category::Vehicle).price(1000)==1105);
+    CHECK(b.session.query(0,Category::Vehicle).priceBP==11050);
     // 通用卡扩展状态往返：直觉、补给箱计时、海克斯大师授予
     auto ext=subset({"HX_U_ECO_02","HX_U_ECO_11","HX_U_DRF_01","HX_U_UNI_06","HX_U_STR_15"});
     Game x({},ext),y({},ext);
