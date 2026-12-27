@@ -308,6 +308,12 @@ struct UnitMods {
     int sight=0, x=-1, y=-1;
     double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
 std::map<hex::Key, UnitMods> gUnitMods;
+struct TypeTraitsCacheEntry {
+    hex::Category category;
+    std::vector<hex::Id> traits;
+};
+std::unordered_map<const TechnoTypeClass*, TypeTraitsCacheEntry> gTypeTraitsCache;
+static const TypeTraitsCacheEntry& typeTraitsFor(int seat, TechnoTypeClass* type);
 std::map<hex::Key,hex::runtime::Order> gOrders;
 std::map<std::pair<hex::Key,WarheadTypeClass*>,hex::Frame> passengerShotUntil;
 struct CapturedBase {
@@ -338,8 +344,9 @@ int seatOf(const HouseClass* house) {
 static int tacticBonus(int seat,std::string_view code) {
     if(seat<0 || seat>=8 || !gDriver) return 0;
     const auto& tactics=gDriver->current().view(hex::House(seat)).tactics;
-    const auto it=tactics.find(std::string(code));
-    return it==tactics.end()?0:it->second;
+    for(const auto& kv:tactics)
+        if(std::string_view(kv.first)==code) return kv.second;
+    return 0;
 }
 
 bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
@@ -370,6 +377,18 @@ bool gDisplayV1 = false;
 // state, so enabling them cannot affect network determinism.
 using hex::diagnostics::FramePerf;
 FramePerf gPerf;
+struct HexHookPerfScope {
+    long long t0 = 0;
+    bool damage;
+    explicit HexHookPerfScope(bool isDamage) : damage(isDamage) {
+        if (gPerf.enabled()) t0 = FramePerf::now();
+    }
+    ~HexHookPerfScope() {
+        if (!t0) return;
+        const long long dt = FramePerf::now() - t0;
+        if (damage) gPerf.addDamage(dt); else gPerf.addWeapon(dt);
+    }
+};
 bool gLogEnabled = false;
 bool gRecordEnabled = false;
 int gDisplaySamples = 0, gTimeSamples = 0;
@@ -601,6 +620,7 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
+    gTypeTraitsCache.clear();
     epsilonWorld={};
     resetEpsilonExtraState();
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
@@ -822,6 +842,24 @@ static int lineOf(TechnoTypeClass* type) {
     }
 }
 #include "ProductionTags.inc"
+
+static const TypeTraitsCacheEntry& typeTraitsFor(int seat, TechnoTypeClass* type) {
+    auto it = gTypeTraitsCache.find(type);
+    if (it != gTypeTraitsCache.end()) return it->second;
+    TypeTraitsCacheEntry e;
+    e.category = categoryOf(type);
+    // productTraits() reads only type-static flags/traits; productTags() touches
+    // gHouses solely for epic/ace factory counts (unused by productTraits).
+    int safeSeat = seat;
+    if (!gHouses.empty()) {
+        if (safeSeat < 0 || safeSeat >= static_cast<int>(gHouses.size())) safeSeat = 0;
+        if (!gHouses[safeSeat]) safeSeat = 0;
+    }
+    e.traits = hex::productTraits(e.category, productTags(safeSeat, type));
+    const auto ins = gTypeTraitsCache.emplace(type, std::move(e));
+    return ins.first->second;
+}
+
 #include "StatusFields.inc"
 static void cardFlash(CellStruct pos,const char* animation,int duration=22) {
     auto& list=gameCards.pulses;
@@ -1294,6 +1332,12 @@ void applyStatsToEngine() {
     seatByHouse.reserve(gHouses.size());
     for (size_t i = 0; i < gHouses.size(); ++i) seatByHouse[gHouses[i]] = int(i);
     hex::runtime::FrameTypeCache queryCache(gHouses.size());
+    std::array<int,8> tacticB05{},tacticB04{},tacticB02{};
+    for(size_t h=0;h<gHouses.size() && h<8;++h) {
+        tacticB05[h]=tacticBonus(int(h),"B05");
+        tacticB04[h]=tacticBonus(int(h),"B04");
+        tacticB02[h]=tacticBonus(int(h),"B02");
+    }
     for (TechnoClass* unit : TechnoClass::Array) {
         if (!unit || !unit->IsAlive || !unit->Owner) continue;
         auto seatIt = seatByHouse.find(unit->Owner);
@@ -1429,7 +1473,7 @@ void applyStatsToEngine() {
         }
         // 最大生命：经 Starfall UnitHealth 池换算，按原生命比例限制在存活范围
         if(category==hex::Category::Defense) {
-            const int bonus=tacticBonus(mapped,"B05");
+            const int bonus=mapped<8?tacticB05[mapped]:tacticBonus(mapped,"B05");
             if(bonus>0) stats.healthBP += bonus*100;
         }
         const int baseStrength=std::string_view(type->ID)=="HEPH" && alliedSeats[mapped].has("HX_EH_HADES_01")?
@@ -1465,7 +1509,7 @@ void applyStatsToEngine() {
         }
         // 补位战术 B04：己方步兵低于半血立即回复 X% 最大生命，每单位 120 秒一次。
         if(category==hex::Category::Infantry) {
-            const int heal=tacticBonus(mapped,"B04");
+            const int heal=mapped<8?tacticB04[mapped]:tacticBonus(mapped,"B04");
             if(heal>0) {
                 const auto hp=UnitHealth::read(unit);
                 if(hp.current*2<hp.maximum && session.frame()>=mods.tacticHealReady) {
@@ -1476,7 +1520,7 @@ void applyStatsToEngine() {
         }
         // 补位战术 B02：非建筑单位脱战 30 秒后每 30 秒回复 X% 最大生命，受击重置。
         if(unit->WhatAmI()!=AbstractType::Building) {
-            const int heal=tacticBonus(mapped,"B02");
+            const int heal=mapped<8?tacticB02[mapped]:tacticBonus(mapped,"B02");
             if(heal>0) {
                 const auto now=session.frame();
                 if(!mods.tacticHealNext) mods.tacticHealNext=now+30*hex::TicksPerSecond;
@@ -2660,6 +2704,7 @@ void cancelCaptureEntry(void* actorPtr) {
     actor->Guard();
 }
 int adjustWeaponReload(const void* unitPtr,int frames) {
+    HexHookPerfScope hookPerf(false);
     if(!unitPtr || frames<=0 || !gDriver || !gCatalog || gState!=State::Active) return frames;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
     if(!unit->Owner) return frames;
@@ -2667,7 +2712,7 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return frames;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
-        hex::productTraits(categoryOf(type),productTags(seat,type)));
+        typeTraitsFor(seat,type).traits);
     const auto& a=alliedSeats[seat];
     const std::string_view id=type->ID;
     if((id=="AERO" || id=="AERO2") && gDriver->current().frame()<a.skyUntil) frames=std::max(1,frames*5/6);
@@ -2715,6 +2760,7 @@ int minimumRange(const void* ptr,int range) {
     return range;
 }
 int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) {
+    HexHookPerfScope hookPerf(false);
     if(!unitPtr || range<=0 || !gDriver || !gCatalog || gState!=State::Active) return range;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
     if(!unit->Owner) return range;
@@ -2722,7 +2768,7 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return range;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
-        hex::productTraits(categoryOf(type),productTags(seat,type)));
+        typeTraitsFor(seat,type).traits);
     const auto mit=gUnitMods.find(unit->UniqueID);
     const bool paladinAce=std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22") &&
         mit!=gUnitMods.end() && mit->second.factoryBorn;
@@ -2741,6 +2787,7 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     return out;
 }
 bool hasWeaponRangeModifier(const void* unitPtr) {
+    HexHookPerfScope hookPerf(false);
     if(!unitPtr || !gDriver || !gCatalog || gState!=State::Active) return false;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
     if(!unit->Owner) return false;
@@ -2755,7 +2802,7 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01")) return true;
     if(foehnRange(unit,type->ID,0,alliedSeats[seat])) return true;
     return gDriver->current().weapon(hex::House(seat),type->ID,
-        hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd!=0;
+        typeTraitsFor(seat,type).traits).rangeAdd!=0;
 }
 void onBuildingProduced(void* buildingPtr) {
     handleProduced(static_cast<TechnoClass*>(buildingPtr));
@@ -2763,10 +2810,12 @@ void onBuildingProduced(void* buildingPtr) {
 bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
     if(gState!=State::Active || !gDriver || !gCatalog) return false;
     auto* victim=static_cast<const TechnoClass*>(victimPtr);
-    if(!victim || !victim->Owner) return false;
+    if(!victim) return false;
     (void)crusherPtr;
+    // ObjectClass::IsCrushable also receives TerrainClass; check WhatAmI before TechnoClass fields.
     const auto kind=victim->WhatAmI();
     if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
+    if(!victim->Owner) return false;
     return ownsEffect(victim->Owner,hex::Effect::CrushImmunity);
 }
 bool occupyLethalBuilding(void* ptr,void* warhead,void* owner,int damage,int health) {
@@ -2879,7 +2928,7 @@ int buildLimit(const void* owner,void* ptr,int base) {
        ((model=="YAMREF" || model=="SMIN") && cards.has("HX_E_BLD_03"))) return INT_MAX;
     if(gDriver && gCatalog) {
         const int bonus=gDriver->current().buildLimitBonus(hex::House(seat),type->ID,
-            hex::productTraits(categoryOf(type),productTags(seat,type)));
+            typeTraitsFor(seat,type).traits);
         if(bonus>0) {
             if(base>0 && base<INT_MAX-bonus) base+=bonus;
             // Native unlimited units load BuildLimit as INT_MAX; a positive
@@ -2964,6 +3013,7 @@ bool damagePipelineActive() {
     return gState==State::Active && (gCombatMods || !gEffectMods.empty() || ammoActive());
 }
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner) {
+    HexHookPerfScope hookPerf(true);
     if(amount<=0 || !target || !damagePipelineActive()) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
@@ -3017,20 +3067,24 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         const int attacker=from && from->Owner?seatOf(from->Owner):-1;
         auto* fromType=from?from->GetTechnoType():nullptr;
         auto* toType=to->GetTechnoType();
-        hex::CombatContext ctx;
-        ctx.attackerCategory=fromType?categoryOf(fromType):hex::Category::Other;
-        ctx.defenderCategory=toType?categoryOf(toType):hex::Category::Other;
-        ctx.attackerModel=fromType?fromType->ID:"";
-        ctx.defenderModel=toType?toType->ID:"";
-        if(fromType && attacker>=0) ctx.attackerTags=productTags(attacker,fromType);
-        if(toType) ctx.defenderTags=productTags(defender,toType);
-        const auto mods=gDriver->current().combat(hex::House(attacker),hex::House(defender),ctx);
+        const std::string atkModel=fromType?fromType->ID:"";
+        const std::string defModel=toType?toType->ID:"";
+        static const std::vector<hex::Id> kOtherTraits=hex::productTraits(hex::Category::Other,hex::ProductTags{});
+        std::vector<hex::Id> atkFallback;
+        const std::vector<hex::Id>* atkT=&kOtherTraits;
+        if(fromType && attacker>=0) atkT=&typeTraitsFor(attacker,fromType).traits;
+        else if(fromType) {
+            atkFallback=hex::productTraits(categoryOf(fromType),hex::ProductTags{});
+            atkT=&atkFallback;
+        }
+        const auto& defT=typeTraitsFor(defender,toType).traits;
+        const auto mods=gDriver->current().combatTraits(hex::House(attacker),hex::House(defender),atkModel,defModel,*atkT,defT);
         if(mods.totalBP()!=10000) {
             damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*mods.totalBP()+5000)/10000,1,INT_MAX));
             if(traceEnabled && gAmmoSamples<30) {
                 ++gAmmoSamples;
                 log("combat defender="+std::to_string(defender)+" attacker="+std::to_string(attacker)+
-                    " model="+(ctx.defenderModel.empty()?std::string("-"):ctx.defenderModel)+
+                    " model="+(defModel.empty()?std::string("-"):defModel)+
                     " bp="+std::to_string(mods.totalBP())+" damage="+std::to_string(amount)+"->"+std::to_string(damage));
             }
         }
@@ -3046,7 +3100,7 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
             auto* carrierType=from->Transporter->GetTechnoType();
             if(carrierSeat>=0 && carrierType) {
                 const auto cw=gDriver->current().weapon(hex::House(carrierSeat),carrierType->ID,
-                    hex::productTraits(categoryOf(carrierType),productTags(carrierSeat,carrierType)));
+                    typeTraitsFor(carrierSeat,carrierType).traits);
                 if(cw.passengerWeaponBP!=10000)
                     damage=int(std::clamp<std::int64_t>((std::int64_t(damage)*cw.passengerWeaponBP+5000)/10000,1,INT_MAX));
             }

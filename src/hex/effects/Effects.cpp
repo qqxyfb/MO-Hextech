@@ -4,6 +4,28 @@
 
 namespace hex {
 
+namespace {
+bool sameProductTags(const ProductTags& a, const ProductTags& b) {
+    return a.ace == b.ace && a.epic == b.epic && a.flying == b.flying &&
+           a.logistics == b.logistics && a.nonCombat == b.nonCombat &&
+           a.factories == b.factories && a.multipleBP == b.multipleBP && a.traits == b.traits;
+}
+
+template <class Vec, class Pred, class Make>
+const typename Vec::value_type& memoHit(Vec& v, size_t capacity, Pred match, Make make) {
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (match(v[i])) {
+            if (i != 0) std::swap(v[i], v[0]);
+            return v[0];
+        }
+    }
+    if (v.size() >= capacity) v.resize(capacity - 1);
+    v.push_back(make());
+    std::swap(v[0], v.back());
+    return v[0];
+}
+} // namespace
+
 // Preflight the entire exchange against the post-removal state. No RNG, cash
 // or inventory changes unless a complete replacement can actually be granted.
 CardSession::Exchanges CardSession::exchanges(const HouseState& p,Effect effect,const Grant& lost,const Facts* facts) const {
@@ -38,10 +60,53 @@ int Stats::ammoBP(bool vsInfantry,int originalBP) const {
     return int(std::int64_t(originalBP)*ammoPercent(vsInfantry,originalBP)/100);
 }
 
-Stats CardSession::query(House h, Category category,const Id& model,const ProductionRun* run,ProductTags tags) const {
-    Stats s;
-    if (players_.empty()) return s;
+Stats CardSession::query(House h, Category category,const Id& model,const ProductionRun* run,const ProductTags& tags) const {
+    if (players_.empty()) return Stats{};
     const auto& p = players_.at(h);
+    auto& gc = cacheFor(h);
+    const bool hasRun = run != nullptr;
+    const bool checkFrame = gc.effectFirst[static_cast<size_t>(Effect::Bonds)] >= 0;
+    const bool checkDebt = gc.effectFirst[static_cast<size_t>(Effect::Debt)] >= 0;
+    const Stats value = memoHit(gc.queries, 64,
+        [&](const QueryMemo& e) {
+            if (e.category != category || e.model != model || e.hasRun != hasRun) return false;
+            if (hasRun) {
+                if (e.runModel != run->model || e.runCompleted != run->completed || e.runBatch != run->batch) return false;
+            } else if (e.streak != p.streak || e.streakType != p.streakType || e.batchReady != p.batchReady) {
+                return false;
+            }
+            if (checkFrame && e.frame != frame_) return false;
+            if (checkDebt && e.debtCount != p.debtExpiry.size()) return false;
+            return sameProductTags(e.tags, tags);
+        },
+        [&]() {
+            QueryMemo m;
+            m.category = category;
+            m.model = model;
+            m.hasRun = hasRun;
+            if (hasRun) {
+                m.runModel = run->model;
+                m.runCompleted = run->completed;
+                m.runBatch = run->batch;
+            }
+            m.streakType = p.streakType;
+            m.streak = p.streak;
+            m.batchReady = p.batchReady;
+            m.debtCount = p.debtExpiry.size();
+            m.frame = frame_;
+            m.tags = tags;
+            const auto queryTraits = productTraits(category, tags);
+            m.value = queryUncached(h, category, model, run, tags, queryTraits, gc);
+            return m;
+        }).value;
+    return value;
+}
+
+Stats CardSession::queryUncached(House h, Category category,const Id& model,const ProductionRun* run,
+                                 const ProductTags& tags,const std::vector<Id>& queryTraits,
+                                 const GrantCache& gc) const {
+    Stats s;
+    const auto& p = players_[h];
     int64_t priceBP = 10000, timeBP = 10000, powerBP = 10000, cdBP = 10000, superCdBP = 10000, incomeBP = 10000;
     int64_t genericOreBP = 10000;
     int healthAdd = 0, fireAdd = 0, speedAdd = 0, vision = 0;
@@ -50,10 +115,10 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     const bool matches=product && !model.empty() && model==(run?run->model:p.streakType);
     const bool continuous=matches && (run ? run->completed>=2 : p.streak>=3);
     const bool batch=matches && (run ? run->batch==3 : p.batchReady);
-    const auto queryTraits = productTraits(category, tags);
-    for (const auto& g : p.grants) {
-        const auto& c = rules_->at(g.card);
-        if (superseded(p, c)) continue;
+    const auto& gs = p.grants;
+    for (size_t i = 0; i < gs.size(); ++i) {
+        if (gc.superseded[i]) continue;
+        const auto& c = *gc.cards[i];
         if(model=="YAPLN" && c.id.rfind("HX_EP_HELI_",0)==0) {
             if(c.id=="HX_EP_HELI_02") fireAdd+=c.base.v1;
             else healthAdd+=c.base.v1;
@@ -290,25 +355,63 @@ PowerStats CardSession::queryPower(House h, const Id& power) const {
 }
 
 CombatMods CardSession::combat(House attacker, House defender, const CombatContext& context) const {
+    if (players_.empty()) return CombatMods{};
+    return combatTraits(attacker, defender, context.attackerModel, context.defenderModel,
+                        productTraits(context.attackerCategory, context.attackerTags),
+                        productTraits(context.defenderCategory, context.defenderTags));
+}
+
+CombatMods CardSession::combatTraits(House attacker, House defender, const Id& attackerModel,
+                                     const Id& defenderModel, const std::vector<Id>& attackerTraits,
+                                     const std::vector<Id>& defenderTraits) const {
+    if (players_.empty()) return CombatMods{};
+    if (combatMemoVersion_ != grantsVersion_) {
+        combatMemo_.clear();
+        combatMemoVersion_ = grantsVersion_;
+    }
+    const CombatMods value = memoHit(combatMemo_, 128,
+        [&](const CombatMemo& e) {
+            return e.attacker == attacker && e.defender == defender &&
+                   e.attackerModel == attackerModel && e.defenderModel == defenderModel &&
+                   e.attackerTraits == attackerTraits && e.defenderTraits == defenderTraits;
+        },
+        [&]() {
+            CombatMemo m;
+            m.attacker = attacker;
+            m.defender = defender;
+            m.attackerModel = attackerModel;
+            m.defenderModel = defenderModel;
+            m.attackerTraits = attackerTraits;
+            m.defenderTraits = defenderTraits;
+            m.value = combatTraitsUncached(attacker, defender, attackerModel, defenderModel, attackerTraits, defenderTraits);
+            return m;
+        }).value;
+    return value;
+}
+
+CombatMods CardSession::combatTraitsUncached(House attacker, House defender, const Id& attackerModel,
+                                             const Id& defenderModel, const std::vector<Id>& attackerTraits,
+                                             const std::vector<Id>& defenderTraits) const {
     CombatMods out;
-    if (players_.empty()) return out;
-    const auto attackerTraits = productTraits(context.attackerCategory, context.attackerTags);
-    const auto defenderTraits = productTraits(context.defenderCategory, context.defenderTags);
     if (attacker < players_.size()) {
-        for (const auto& g : players_[attacker].grants) {
-            const auto& c = rules_->at(g.card);
+        const auto& gc = cacheFor(attacker);
+        const auto& gs = players_[attacker].grants;
+        for (size_t i = 0; i < gs.size(); ++i) {
+            const auto& c = *gc.cards[i];
             if (c.damageDealtBP == 10000) continue;
-            if (!c.source.matches(context.attackerModel, attackerTraits)) continue;
-            if (!c.target.matches(context.defenderModel, defenderTraits)) continue;
+            if (!c.source.matches(attackerModel, attackerTraits)) continue;
+            if (!c.target.matches(defenderModel, defenderTraits)) continue;
             out.damageBP = int(std::int64_t(out.damageBP) * c.damageDealtBP / 10000);
         }
     }
     if (defender < players_.size()) {
-        for (const auto& g : players_[defender].grants) {
-            const auto& c = rules_->at(g.card);
+        const auto& gc = cacheFor(defender);
+        const auto& gs = players_[defender].grants;
+        for (size_t i = 0; i < gs.size(); ++i) {
+            const auto& c = *gc.cards[i];
             if (c.damageTakenBP == 10000) continue;
-            if (!c.source.matches(context.attackerModel, attackerTraits)) continue;
-            if (!c.target.matches(context.defenderModel, defenderTraits)) continue;
+            if (!c.source.matches(attackerModel, attackerTraits)) continue;
+            if (!c.target.matches(defenderModel, defenderTraits)) continue;
             out.damageTakenBP = int(std::int64_t(out.damageTakenBP) * c.damageTakenBP / 10000);
         }
     }
@@ -340,6 +443,13 @@ DeathMods CardSession::death(House killer, House victim, const DeathContext& con
 }
 
 bool CardSession::superseded(const HouseState& p,const Card& c) const {
+    if (const auto* gc = cachedForState(p)) {
+        for (size_t i = 0; i < gc->cards.size(); ++i) {
+            const auto& reps = gc->cards[i]->replaces;
+            if (std::find(reps.begin(), reps.end(), c.id) != reps.end()) return true;
+        }
+        return false;
+    }
     for (const auto& g : p.grants) {
         const auto& o = rules_->at(g.card);
         if (std::find(o.replaces.begin(), o.replaces.end(), c.id) != o.replaces.end()) return true;
@@ -358,9 +468,24 @@ bool CardSession::unlocks(House h,const Id& model) const {
 
 int CardSession::buildLimitBonus(House h,const Id& model,const std::vector<Id>& traits) const {
     if (players_.empty() || h >= players_.size()) return 0;
+    auto& gc = cacheFor(h);
+    return memoHit(gc.limits, 64,
+        [&](const LimitMemo& e) { return e.model == model && e.traits == traits; },
+        [&]() {
+            LimitMemo m;
+            m.model = model;
+            m.traits = traits;
+            m.value = buildLimitBonusUncached(h, model, traits, gc);
+            return m;
+        }).value;
+}
+
+int CardSession::buildLimitBonusUncached(House h, const Id& model, const std::vector<Id>& traits,
+                                         const GrantCache& gc) const {
     int bonus = 0;
-    for (const auto& g : players_[h].grants) {
-        const auto& c = rules_->at(g.card);
+    const auto& gs = players_[h].grants;
+    for (size_t i = 0; i < gs.size(); ++i) {
+        const auto& c = *gc.cards[i];
         if (!c.buildLimitAdd || !c.target.matches(model, traits)) continue;
         bonus += c.buildLimitAdd;
     }
@@ -368,10 +493,25 @@ int CardSession::buildLimitBonus(House h,const Id& model,const std::vector<Id>& 
 }
 
 WeaponStats CardSession::weapon(House h,const Id& model,const std::vector<Id>& traits) const {
+    if (players_.empty() || h >= players_.size()) return WeaponStats{};
+    auto& gc = cacheFor(h);
+    return memoHit(gc.weapons, 64,
+        [&](const WeaponMemo& e) { return e.model == model && e.traits == traits; },
+        [&]() {
+            WeaponMemo m;
+            m.model = model;
+            m.traits = traits;
+            m.value = weaponUncached(h, model, traits, gc);
+            return m;
+        }).value;
+}
+
+WeaponStats CardSession::weaponUncached(House h, const Id& model, const std::vector<Id>& traits,
+                                        const GrantCache& gc) const {
     WeaponStats out;
-    if (players_.empty() || h >= players_.size()) return out;
-    for (const auto& g : players_[h].grants) {
-        const auto& c = rules_->at(g.card);
+    const auto& gs = players_[h].grants;
+    for (size_t i = 0; i < gs.size(); ++i) {
+        const auto& c = *gc.cards[i];
         if (!c.target.matches(model, traits)) continue;
         out.reloadBP = int(std::int64_t(out.reloadBP) * c.reloadBP / 10000);
         out.passengerWeaponBP = int(std::int64_t(out.passengerWeaponBP) * c.passengerWeaponBP / 10000);
@@ -412,6 +552,7 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         return;
     }
     p.grants.push_back({nextGrant_++, id, frame_});
+    ++grantsVersion_;
     if(id=="HX_F_V1C_25" && !p.miteGiftGranted) {
         p.miteGiftGranted=true;
         out.events.push_back({h,"MiteDelivery",0,0,0,3,0,frame_,"NMIN"});
@@ -453,6 +594,7 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         if (lost == p.grants.end()) throw std::logic_error("FateReforge target lost");
         const Id removed = lost->card;
         p.grants.erase(lost);
+        ++grantsVersion_;
         const auto pool = commonGrantPool(p, &facts, removed);
         if (pool.empty()) throw std::logic_error("FateReforge preflight mismatch");
         grantCard(h, pool[draw(unsigned(pool.size()))], Intent{}, facts, out);
@@ -489,6 +631,7 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         if(options.empty()) throw std::logic_error("exchange preflight mismatch");
         const auto& selected=options[draw(unsigned(options.size()))];
         p.grants.erase(lost);
+        ++grantsVersion_;
         for(const auto& replacement:selected) grantCard(h,replacement,Intent{},facts,out);
         break;
     }

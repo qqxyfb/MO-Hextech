@@ -20,6 +20,59 @@ CardSession::CardSession(Catalog rules, Match match)
             if (h < match.subfactions.size()) players_[h].subfaction = match.subfactions[h];
         }
     }
+    grantCache_.resize(players_.size());
+}
+
+void CardSession::resetCaches() const {
+    grantCache_.clear();
+    grantCache_.resize(players_.size());
+    combatMemo_.clear();
+    combatMemoVersion_ = 0;
+}
+
+CardSession::GrantCache& CardSession::cacheFor(House h) const {
+    if (grantCache_.size() != players_.size()) grantCache_.resize(players_.size());
+    auto& gc = grantCache_[h];
+    const auto& gs = players_[h].grants;
+    if (gc.version == grantsVersion_ && gc.cards.size() == gs.size()) return gc;
+
+    gc.cards.clear();
+    gc.superseded.clear();
+    gc.weapons.clear();
+    gc.limits.clear();
+    gc.queries.clear();
+    gc.effectFirst.fill(-1);
+    gc.cards.reserve(gs.size());
+    gc.superseded.reserve(gs.size());
+    for (size_t i = 0; i < gs.size(); ++i) {
+        const Card* c = &rules_->at(gs[i].card);
+        gc.cards.push_back(c);
+        gc.superseded.push_back(uint8_t{0});
+        const size_t e = static_cast<size_t>(c->effect);
+        if (e < gc.effectFirst.size() && gc.effectFirst[e] < 0) gc.effectFirst[e] = static_cast<int>(i);
+    }
+    for (size_t i = 0; i < gs.size(); ++i) {
+        for (size_t j = 0; j < gs.size(); ++j) {
+            const auto& reps = gc.cards[j]->replaces;
+            if (std::find(reps.begin(), reps.end(), gs[i].card) != reps.end()) {
+                gc.superseded[i] = 1;
+                break;
+            }
+        }
+    }
+    gc.version = grantsVersion_;
+    return gc;
+}
+
+const CardSession::GrantCache* CardSession::cachedForState(const HouseState& p) const {
+    if (players_.empty()) return nullptr;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(&p);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(players_.data());
+    if (addr < base) return nullptr;
+    const size_t delta = static_cast<size_t>(addr - base);
+    const size_t span = players_.size() * sizeof(HouseState);
+    if (delta >= span || delta % sizeof(HouseState) != 0) return nullptr;
+    return &cacheFor(static_cast<House>(delta / sizeof(HouseState)));
 }
 
 // xorshift32 over nonzero states. Rejection removes the modulo bias.
@@ -56,6 +109,14 @@ bool CardSession::owns(const HouseState& p, Effect effect) const {
 }
 
 const Grant* CardSession::grantOf(const HouseState& p, Effect effect) const {
+    if (const auto* gc = cachedForState(p)) {
+        const size_t e = static_cast<size_t>(effect);
+        if (e < gc->effectFirst.size()) {
+            const int idx = gc->effectFirst[e];
+            if (idx < 0) return nullptr;
+            return &p.grants[static_cast<size_t>(idx)];
+        }
+    }
     for (const auto& g : p.grants)
         if (rules_->at(g.card).effect == effect) return &g;
     return nullptr;

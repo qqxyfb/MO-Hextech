@@ -176,6 +176,7 @@ bool CardSession::restore(const std::string& bytes) {
     }
     if (tmp.save() != bytes || !tmp.validState()) return false;
     *this = std::move(tmp);
+    resetCaches();
     return true;
 }
 

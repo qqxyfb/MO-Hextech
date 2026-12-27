@@ -23,6 +23,7 @@ static hex::ProductTags productTags(int seat, TechnoTypeClass* type) {
     }
     if(t.epic || t.ace) {
         int n=0;
+        if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat])
         for(auto* b:gHouses[seat]->Buildings) {
             if(!b || !b->Type || !b->IsAlive || b->Health<=0 || b->InLimbo || !b->IsOnMap ||
                b->Deactivated || b->BeingWarpedOut || b->Type->Factory!=kind ||
@@ -48,7 +49,7 @@ static void updateFieldUnit(TechnoClass* unit,TechnoTypeClass* type,const hex::S
             inf?rules->SelfHealInfantryFrames:rules->SelfHealUnitFrames,
             inf?rules->SelfHealInfantryAmount:rules->SelfHealUnitAmount,hp.current,hp.maximum);
         if(delta) {
-            if(gUnitMods[unit->UniqueID].noHeal<=gDriver->current().frame()) UnitHealth::heal(unit,hp.current+delta);
+            if(mods.noHeal<=gDriver->current().frame()) UnitHealth::heal(unit,hp.current+delta);
             unit->MarkForRedraw();
             if(traceEnabled) log("recover type="+std::string(type->ID)+" id="+std::to_string(unit->UniqueID)+
                 " hp="+std::to_string(hp.current)+" delta="+std::to_string(delta)+" frame="+std::to_string(now));
