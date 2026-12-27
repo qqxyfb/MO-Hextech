@@ -311,6 +311,9 @@ public:
     Report step(const std::vector<Facts>& world, std::vector<Intent> commands = {});
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
+    bool hasEffect(House h, Effect effect) const {
+        return h < players_.size() && owns(players_[h], effect);
+    }
     bool techEnabled() const { return !match_.noBases; }
     bool enabled() const { return !players_.empty(); }
     const Match& matchConfig() const { return match_; }

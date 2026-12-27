@@ -353,10 +353,7 @@ bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
     if (!gDriver || !gCatalog || !owner) return false;
     const int seat = seatOf(owner);
     if (seat < 0) return false;
-    const auto& grants = gDriver->current().view(hex::House(seat)).grants;
-    return std::any_of(grants.begin(), grants.end(), [&](const hex::Grant& g) {
-        return gCatalog->all().count(g.card) && gCatalog->at(g.card).effect == effect;
-    });
+    return gDriver->current().hasEffect(hex::House(seat), effect);
 }
 
 hex::House gLocal{};
@@ -1304,6 +1301,7 @@ void applyStatsToEngine() {
             hasAuras |= card.auraRadius>0;
             if(card.cryo.active()) gCryoSeats|=1u<<h;
         }
+        alliedSeats[h].hasMountRules = hasMountRules(active);
         rebuildAlliedCardHash(h, active);
     }
     for(auto& entry:gUnitMods) {
@@ -3311,17 +3309,18 @@ static bool needsAirMissile(TechnoClass* u) {
 bool airSlot(void* unit,void* target) {
     if(gState!=State::Active || !unit || !target || !gDriver) return false;
     auto* u=static_cast<TechnoClass*>(unit);
-    if(u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="FASWPR" &&
-       alliedFor(u->Owner).has("HX_F_V1P_09") && closeTo(u,"FAMSA",9))
+    if(!u->Owner) return false;
+    const auto& seat=alliedFor(u->Owner);
+    if(!seat.hasMountRules || seat.cards.empty()) return false;
+    auto* type=u->GetTechnoType();
+    if(!type) return false;
+    const std::string_view model=type->ID;
+    if(model=="FASWPR" && seat.has("HX_F_V1P_09") && closeTo(u,"FAMSA",9))
         return static_cast<AbstractClass*>(target)->IsInAir();
-    if(u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="VIPER" &&
-       alliedFor(u->Owner).has("HX_FC_V1R_06"))
+    if((model=="VIPER" && seat.has("HX_FC_V1R_06")) ||
+       (model=="CTNK" && seat.has("HX_CN_QILIN_02")))
         return static_cast<AbstractClass*>(target)->IsInAir() && WeaponTypeClass::Find("MammothTusk");
-    if(u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="CTNK" &&
-        alliedFor(u->Owner).has("HX_CN_QILIN_02"))
-        return static_cast<AbstractClass*>(target)->IsInAir() && WeaponTypeClass::Find("MammothTusk");
-    if(!u->Owner || !alliedFor(u->Owner).has("HX_A_AIR_01") || !u->GetTechnoType() ||
-       !hex::runtime::airTrainingFlier(u->GetTechnoType()->ID)) return false;
+    if(!seat.has("HX_A_AIR_01") || !hex::runtime::airTrainingFlier(model)) return false;
     auto* t=static_cast<AbstractClass*>(target);
     return t->IsInAir() && needsAirMissile(u) && WeaponTypeClass::Find("MammothTusk");
 }
@@ -3452,11 +3451,17 @@ void prepareShot(void* unit,void* projectile,int slot) {
         }
     }
 }
+bool canReuseMount(void* ptr) {
+    if(gOnline || gState!=State::Active || !gDriver || !ptr) return false;
+    const auto& a=alliedFor(static_cast<TechnoClass*>(ptr)->Owner);
+    return a.cards.empty() || !a.hasMountRules;
+}
+
 void* alliedMount(void* ptr,int slot) {
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || slot<0 || slot>=12 || !gDriver) return nullptr;
     const auto& a=alliedFor(u->Owner);
-    if(a.cards.empty()) return nullptr;
+    if(a.cards.empty() || !a.hasMountRules) return nullptr;
     auto* type=u->GetTechnoType();
     if(!type) return nullptr;
     const std::string_view id=type->ID;

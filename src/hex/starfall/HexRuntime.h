@@ -66,6 +66,7 @@ int secondaryDamage(void* unit,void* projectile);
 void* secondaryOrb(void* unit,void* projectile);
 int extraShots(void* unit,int slot);
 void onHealed(void* unit,int amount);
+bool canReuseMount(void* unit);
 void* alliedMount(void* unit,int slot);
 bool skipAuxiliaryStep(void* beam);
 bool finishAuxiliary(void* beam);

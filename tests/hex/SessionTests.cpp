@@ -1869,7 +1869,14 @@ void general() {
     }
     { // 不动如山：所有步兵和载具免疫所有碾压
         Game g({},subset({"HX_U_STR_24"}));
+        CHECK(!g.session.hasEffect(0,Effect::CrushImmunity));
         prismaticPick(g,"HX_U_STR_24");
+        CHECK(g.session.hasEffect(0,Effect::CrushImmunity));
+        CHECK(!g.session.hasEffect(0,Effect::CaptureImmunity));
+        Game copy({},subset({"HX_U_STR_24"}));
+        CHECK(!copy.session.hasEffect(0,Effect::CrushImmunity));
+        CHECK(copy.session.restore(g.session.save()));
+        CHECK(copy.session.hasEffect(0,Effect::CrushImmunity));
         CHECK(g.state().grants.size()==1 && g.state().grants.front().card=="HX_U_STR_24");
         CHECK(catalog.at("HX_U_STR_24").rarity==Rarity::Prismatic);
     }

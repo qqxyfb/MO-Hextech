@@ -1,6 +1,7 @@
 // Runtime effects are looked up per owner. Never store engine pointers across frames.
 struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
+    bool hasMountRules=true;
     bool station=false;
     int docksAdded=0;
     bool paladinReady=false,futureReady=false,mercuryReady=false;
@@ -16,6 +17,20 @@ struct AlliedSeat {
     bool has(const char* s) const { return has(std::string_view(s)); }
     template<size_t N> bool has(const char (&lit)[N]) const;
 };
+
+// Keep in sync with alliedMount, sovietMount and foehnMount.
+// Only skip the card layer. Starfall still resolves its own weapon overrides.
+static bool hasMountRules(const std::set<std::string,std::less<>>& active) {
+    static constexpr const char* keys[]={
+        "HX_A_AIR_01","HX_A_INF_01","HX_CN_CENT_03","HX_CN_QILIN_02",
+        "HX_EH_COLOSSUS_04","HX_EH_HADES_01","HX_EH_LARIN_03","HX_EP_YURI_01",
+        "HX_EU_ARM_21","HX_FC_V1P_10","HX_FC_V1P_11","HX_FC_V1R_06",
+        "HX_FH_V1P_06","HX_F_V1P_09","HX_F_V1R_03","HX_S_APC_03",
+        "HX_USR_HERO_02","HX_USR_HERO_03","HX_USR_RHINO_01","HX_USR_VOLK_03"
+    };
+    for(auto key:keys) if(active.contains(key)) return true;
+    return false;
+}
 
 constexpr uint32_t cardFnv32(const char* s, size_t n) {
     uint32_t h = 2166136261u;

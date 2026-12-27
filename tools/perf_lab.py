@@ -457,7 +457,7 @@ def run_bench(name, core_dir, moee_dll, bench_text="", testcmds_text="",
               timeout_s=120, stop_tags=(), extra_seconds_after_tags=4,
               hex_perf=True, hex_log=False, extra_env=None, cloud_mode=None,
               game=DEFAULT_GAME, lab=DEFAULT_LAB, runs_dir=DEFAULT_RUNS,
-              fail_on_disable=True, stop_on_text=""):
+              fail_on_disable=True, stop_on_text="", short_game=True):
     lab = Path(lab).resolve()
     game = Path(game).resolve()
     core_dir = Path(core_dir).resolve()
@@ -488,7 +488,10 @@ def run_bench(name, core_dir, moee_dll, bench_text="", testcmds_text="",
     clean_lab_logs(lab)
 
     # Always start from clean template so prior runs never mutate spawn.ini settings
-    spawn_ini = DEFAULT_SPAWN_INI.encode("utf-8")
+    settings = DEFAULT_SPAWN_INI
+    if not short_game:
+        settings = settings.replace("ShortGame=True", "ShortGame=False")
+    spawn_ini = settings.encode("utf-8")
     spawn_ini = set_ini_key(spawn_ini, "Settings", "Seed", str(seed))
     spawn_ini = set_ini_key(spawn_ini, "Settings", "GameSpeed", str(game_speed))
     (lab / "spawn.ini").write_bytes(spawn_ini)

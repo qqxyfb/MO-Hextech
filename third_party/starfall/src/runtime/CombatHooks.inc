@@ -382,6 +382,62 @@ DEFINE_HOOK(0x418BAE,SF_AircraftAttackDelayRange,5) {
     R->EAX(adjustedWeaponRange(R->ESI<AircraftClass*>(),R->EAX<int>()));
     return 0;
 }
+#ifdef HEX_TEST_INPUT
+static void logDamageLookup(bool elite,bool ok) {
+    if(auto* f=std::fopen("HEXCore.log","a")) {
+        std::fprintf(f,"HEXCore: CombatDamage elite=%d %s\n",elite,ok?"PASS":"FAIL");
+        std::fclose(f);
+    }
+}
+#endif
+
+// CombatDamage(-1), ordinary two-slot branch. Native reads the same
+// mount up to three times per slot. Keep the original sum/divide tail,
+// including its no-weapon path. Never retain a mount across slot lookups.
+DEFINE_HOOK(0x6F39F4,HX_CombatDamageSlots,6) {
+    auto* unit=R->ESI<TechnoClass*>();
+    if(!weaponRules.empty() || !volleyWeapons.empty() || !unit ||
+       (*reinterpret_cast<const uintptr_t* const*>(unit))[0x3F8/4]!=0x70E140u ||
+       !HexRuntime::canReuseMount(unit)) return 0;
+    static_assert(offsetof(WeaponTypeClass,AmbientDamage)==0x98);
+    static_assert(offsetof(WeaponTypeClass,Damage)==0xA4);
+    // Validate the type lookup against the live getter before bypassing
+    // its hook. Elite and regular lookups must qualify independently.
+    static unsigned remaining[2]={100000,100000};
+    static bool mismatch=false;
+    if(mismatch) return 0;
+    auto* type=unit->GetTechnoType();
+    if(!type) return 0;
+    const bool elite=unit->Veterancy.IsElite();
+    auto& checks=remaining[elite];
+    unsigned sum=0, count=0;
+    for(int slot=0;slot<2;++slot) {
+        auto* mount=elite?type->GetEliteWeapon(slot):nullptr;
+        if(!mount || !mount->WeaponType) mount=type->GetWeapon(slot);
+        if(!mount || (checks && mount!=unit->GetWeapon(slot))) {
+            mismatch=true;
+#ifdef HEX_TEST_INPUT
+            logDamageLookup(elite,false);
+#endif
+            return 0;
+        }
+        if(auto* gun=mount->WeaponType) {
+            sum+=unsigned(gun->Damage)+unsigned(gun->AmbientDamage);
+            ++count;
+        }
+    }
+    if(checks) {
+        --checks;
+#ifdef HEX_TEST_INPUT
+        if(!checks) logDamageLookup(elite,true);
+#endif
+        return 0;
+    }
+    R->EDI(sum);
+    R->EBX(count);
+    return 0x6F3A70;
+}
+
 // Standard units, infantry, aircraft, and the base path used by buildings.
 // EAX already contains the mount chosen by the engine (including elite FLH).
 DEFINE_HOOK(0x70E190,SF_WeaponMount,5) {
