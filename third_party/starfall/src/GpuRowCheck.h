@@ -1,17 +1,26 @@
 #pragma once
-// Shared by the isolated diagnostic build and the standalone replay test.
+// Shared by optional runtime rendering, diagnostic builds and replay tests.
 // Never accesses engine memory or writes to a game surface.
 #include "GpuRows.h"
 #include <memory>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
-#pragma comment(lib,"d3d11.lib")
-#pragma comment(lib,"d3dcompiler.lib")
+
 
 namespace GpuRows {
 using Microsoft::WRL::ComPtr;
+struct Rendered { P pixels[Count][Width]; };
 class RowCheck {
+    // Keep the runtime loadable on systems without a compatible D3D stack.
+    struct Library {
+        HMODULE handle=nullptr;
+        ~Library() { if(handle) FreeLibrary(handle); }
+        FARPROC load(const wchar_t* name,const char* entry) {
+            if(!handle) handle=LoadLibraryExW(name,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            return handle?GetProcAddress(handle,entry):nullptr;
+        }
+    } runtime,compiler; // released after all COM references
     static_assert(Width==256 && Count==512);
     static constexpr UINT MaxWords=Count*(5+2*Width);
     static constexpr UINT OutputBytes=Count*Width*2;
@@ -84,11 +93,16 @@ public:
     HRESULT init(bool warp=false) {
         if(device) return E_UNEXPECTED;
         D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_11_0;
-        HRESULT hr=D3D11CreateDevice(nullptr,warp?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_HARDWARE,
+        const auto createDevice=reinterpret_cast<decltype(&D3D11CreateDevice)>(
+            runtime.load(L"d3d11.dll","D3D11CreateDevice"));
+        const auto compileShader=reinterpret_cast<decltype(&D3DCompile)>(
+            compiler.load(L"d3dcompiler_47.dll","D3DCompile"));
+        if(!createDevice || !compileShader) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+        HRESULT hr=createDevice(nullptr,warp?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_HARDWARE,
             nullptr,0,&level,1,D3D11_SDK_VERSION,&device,nullptr,&context);
         if(FAILED(hr)) return hr;
         ComPtr<ID3DBlob> code;
-        hr=D3DCompile(source,sizeof(source)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
+        hr=compileShader(source,sizeof(source)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
                       D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,nullptr);
         if(FAILED(hr)) return hr;
         hr=device->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shader);
@@ -172,7 +186,7 @@ public:
 
     // Caller retains the same immutable trace until completion. S_FALSE means
     // retry on a subsequent frame. No spinning or synchronous readback.
-    HRESULT poll(const Trace& t) {
+    HRESULT poll(const Trace& t,Rendered* rendered=nullptr) {
         if(!busy || !t.valid()) return E_UNEXPECTED;
         D3D11_MAPPED_SUBRESOURCE m{};
         HRESULT hr=context->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
@@ -190,6 +204,7 @@ public:
                 }
                 changed+=r.native[j]!=r.before[j];
             }
+            if(rendered && SUCCEEDED(hr)) std::memcpy(rendered->pixels[i],colors,r.n*2);
             colors+=(r.n+1)&~1;
         }
         context->Unmap(staging.Get(),0);

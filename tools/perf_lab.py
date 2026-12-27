@@ -338,6 +338,9 @@ def summarize_logs(out_dir, skip=2):
         "fastblit_init": [l.strip() for l in hex_text.splitlines() if "FastBlit" in l][:10],
         "live_verify_pass": "FastBlit live-verify PASS rows=100000" in hex_text,
         "gpu_checks": [parse_kv_line(l) for l in hex_text.splitlines() if "GPU check PASS " in l],
+        "gpu_writes": [parse_kv_line(l) for l in hex_text.splitlines() if "GpuBlit sample " in l],
+        "gpu_write_errors": [l.strip() for l in hex_text.splitlines()
+                             if "GpuBlit " in l and ("failed" in l or "mismatch" in l)],
         "gpu_errors": [l.strip() for l in hex_text.splitlines()
                        if "GPU check " in l and ("FAIL" in l or "cancelled" in l)],
         "decks": [],

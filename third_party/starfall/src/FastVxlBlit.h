@@ -294,6 +294,9 @@ inline void ensureInit() {
 
 // Returns true when the row was drawn by the fast path and the caller must return
 // directly to the ret 0x20 epilogue stub; false delegates to native unchanged.
+#ifdef HEX_RUNTIME_GPU_BLIT
+bool gpuDraw(uint32_t,uint16_t*,const uint8_t*,int,int,uint16_t*,uint16_t*,int);
+#endif
 inline bool tryBlit(uint32_t selfAddr, uint32_t dstAddr, uint32_t srcAddr, int n, int zval,
                     uint32_t zbufAddr, uint32_t abufAddr, int alvl) {
     auto& s = state();
@@ -349,6 +352,9 @@ inline bool tryBlit(uint32_t selfAddr, uint32_t dstAddr, uint32_t srcAddr, int n
         return false;
     }
 
+#ifdef HEX_RUNTIME_GPU_BLIT
+    if(gpuDraw(selfAddr,dst,src,n,zval,zbuf,abuf,alvl)) return true;
+#endif
     bodyBlitCore(selfAddr, dst, src, n, zval, zbuf, abuf, alvl);
     return true;
 }

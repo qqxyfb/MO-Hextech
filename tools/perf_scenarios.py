@@ -185,6 +185,16 @@ def brief(m):
     flags = m.get("env_hex", {})
     if flags.get("HEX_FAST_BLIT") == "1" and not s["selftest_pass"]:
         out["complete"] = False
+    if flags.get("HEX_GPU_BLIT") == "1":
+        samples = s.get("gpu_writes", [])
+        last = samples[-1] if samples else {}
+        out["gpu_write"] = last
+        out["gpu_write_errors"] = s.get("gpu_write_errors", [])
+        out["complete"] &= not out["gpu_write_errors"] and int(last.get("hits", 0)) > 0
+        if flags.get("HEX_GPU_BLIT_VERIFY") == "1":
+            out["diagnostic"] = True
+            out["complete"] &= last.get("hits") == last.get("verified")
+            return out
     if flags.get("HEX_GPU_CAPTURE") == "1":
         out["diagnostic"] = True
         out["complete"] &= bool(m.get("gpu_rows_sha256") and s.get("live_verify_pass") and s["selftest_pass"])
@@ -231,10 +241,16 @@ if __name__ == "__main__":
                     help="Foreground diagnostic only, enables fast blit and native verification")
     ap.add_argument("--gpu-check", action="store_true",
                     help="Single foreground hardware check, requires HEX_GPU_DIAGNOSTIC build")
+    ap.add_argument("--gpu-blit", action="store_true", help="opt-in GPU cached slot 36 writes")
+    ap.add_argument("--gpu-blit-verify", action="store_true", help="compare each cached write to native")
     ap.add_argument("--game-speed", type=int, default=1)
     args = ap.parse_args()
     if args.gpu_check:
         args.capture_rows = True
+    if args.gpu_blit_verify:
+        args.gpu_blit = True
+    if args.gpu_blit and (args.capture_rows or args.runs != 1):
+        ap.error("GPU blit requires one foreground run without capture")
     if not args.core_dir:
         args.core_dir = str(ROOT / "work" / "builds" / "gpucheck")
     if args.capture_rows and args.runs != 1:
@@ -243,6 +259,9 @@ if __name__ == "__main__":
              "HEX_PERF_SELFTEST": "1"} if args.capture_rows else {}
     if args.gpu_check:
         flags["HEX_GPU_CHECK"] = "1"
+    if args.gpu_blit:
+        flags.update(HEX_GPU_BLIT="1", HEX_GPU_BLIT_VERIFY=str(int(args.gpu_blit_verify)))
+        args.fast_blits = True
     res = run_case(args.name, args.scenario, args.core_dir, args.moee, runs=args.runs,
                    probe=args.probe, fast_blit=args.fast_blits or args.capture_rows,
                    extra_env=flags, game_speed=args.game_speed)

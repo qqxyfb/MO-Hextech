@@ -1,5 +1,6 @@
 // R03/R04/R05：场景判定、席位映射、只读帧序、战局事实转换与整帧命令提交。
 #include "FramePerf.h"
+#include "GpuBlit.h"
 #include "hex/starfall/HexRuntime.h"
 #ifdef HEX_TEST_INPUT
 #include "hex/starfall/BenchSupport.h"
@@ -577,6 +578,7 @@ void logFrameSummary(const char* tag) {
 
 #include "CampaignEconomy.inc"
 void closeSession() {
+    VisualScale::endGpuBlit();
     gOnline=false; gSync={}; gHelloStart=gSentAt=gLastHelloSent=-1; gPeerKills={};
     gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
@@ -2039,6 +2041,7 @@ void activateScenario() {
     gCryoSeats=0; gCryoShots.clear(); gCryoFields.clear();
     gStatuses.clear(); gFields.clear(); gEffectMods.clear(); gStatusLogs=0;
     gLoadReset = true;
+    VisualScale::beginGpuBlit(gOnline);
 #ifdef HEX_TEST_INPUT
     loadTestCommands();
     bench::onScenarioStart();
@@ -2354,6 +2357,7 @@ void onFrame() {
     try {
         if (!gDriver || !gTracker || driverFrame<=gDriver->current().frame()) return;
         if(driverFrame!=gDriver->current().frame()+1) {disable("frame-gap"); return;}
+        VisualScale::tickGpuBlit(gOnline);
 #ifdef HEX_TEST_INPUT
         bench::onLogicFrame(driverFrame);
 #endif

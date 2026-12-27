@@ -1,5 +1,7 @@
 #include "VisualScale.h"
+#define HEX_RUNTIME_GPU_BLIT
 #include "FastVxlBlit.h"
+#include "GpuBlit.inc"
 #ifdef HEX_TEST_INPUT
 #include "hex/starfall/BenchSupport.h"
 #endif

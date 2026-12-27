@@ -9,7 +9,7 @@
 #include <string_view>
 #include "FastVxlBlit.h"
 #include "GpuRows.h"
-#include "GpuRowCheck.h"
+#include "GpuBlitCache.h"
 #include <memory>
 #include <map>
 
@@ -440,6 +440,7 @@ static void replayOrdered(Device& gpu,const GpuRows::Trace& t,bool refresh) {
 static void replay(Device& gpu,FILE* file) {
     auto trace=std::make_unique<GpuRows::Trace>();
     if(!trace->read(file)) throw std::runtime_error("invalid HXR1/HXR2 trace");
+    auto cache=std::make_unique<GpuRows::BlitCache>();
     GpuRows::RowCheck check;
     HR(check.init(gpu.software));
     for(int batch=0;batch<3;++batch) {
@@ -449,7 +450,7 @@ static void replay(Device& gpu,FILE* file) {
         if(check.submit(*trace)!=E_UNEXPECTED) throw std::runtime_error("busy check");
         const auto until=steady_clock::now()+seconds(5);
         HRESULT status;
-        while((status=check.poll(*trace))==S_FALSE) {
+        while((status=check.poll(*trace,&cache->rendered))==S_FALSE) {
             if(steady_clock::now()>until) throw std::runtime_error("row timeout");
             Sleep(1);
         }
@@ -457,6 +458,49 @@ static void replay(Device& gpu,FILE* file) {
     }
     std::printf("async PASS batches=3 pixels=%u changed=%u input_bytes=%u\n",
                 check.pixels,check.changed,check.bytes);
+    cache->index(*trace);
+    unsigned hits=0;
+    auto stale=std::make_unique<GpuRows::Trace>(*trace);
+    for(auto& r:trace->rows) {
+        Pixel dst[GpuRows::Width], expected[GpuRows::Width];
+        for(int j=0;j<r.n;++j) {
+            dst[j]=r.before[j]^0xffff;
+            expected[j]=r.src[j] && r.z<r.depth[j]?r.native[j]:dst[j];
+        }
+        auto draw=[&]{return cache->draw(*trace,trace->palette,trace->shades,dst,
+                             r.src,r.n,r.z,r.depth,r.light,r.level);};
+        if(!draw()) continue;
+        ++hits;
+        if(std::memcmp(dst,expected,r.n*2)) throw std::runtime_error("cached background mismatch");
+        int j=0;
+        while(j<r.n && (!r.src[j] || r.z>=r.depth[j])) ++j;
+        if(j==r.n) throw std::runtime_error("empty cache hit");
+        // A single new occluder must prevent the old opaque pixel being drawn.
+        Pixel newDepth[GpuRows::Width];
+        std::fill_n(newDepth,r.n,65535);
+        newDepth[j]=32768;
+        dst[j]^=0xffff;
+        if(cache->draw(*trace,trace->palette,trace->shades,dst,r.src,r.n,32768,newDepth,r.light,r.level)
+           || dst[j]==expected[j]) throw std::runtime_error("stale depth write");
+        dst[j]^=0xffff;
+        // A visible cache entry may use a different Z only if the mask matches.
+        if(cache->draw(*trace,trace->palette,trace->shades,dst,r.src,r.n,32767,newDepth,r.light,r.level)) {
+            for(int k=0;k<r.n;++k)
+                if(r.src[k] && r.z>=r.depth[k]) throw std::runtime_error("hidden pixel revived");
+        }
+        int a=std::min(254,261*std::max(0,r.level)/2048)*256+r.light[j];
+        int b=trace->shades[a]|r.src[j];
+        auto miss=[&] {
+            dst[j]^=0xffff;
+            if(cache->draw(*trace,stale->palette,stale->shades,dst,r.src,r.n,r.z,r.depth,r.light,r.level)
+               || dst[j]==expected[j]) throw std::runtime_error("stale cached pixels");
+            dst[j]^=0xffff;
+        };
+        stale->palette[b]^=1; miss(); stale->palette[b]^=1;
+        stale->shades[a]^=1; miss(); stale->shades[a]^=1;
+    }
+    if(!hits) throw std::runtime_error("no visible cache candidate");
+    std::puts("GPU cached write and table invalidation PASS");
     constexpr int w=GpuRows::Width,h=GpuRows::Count;
     Scene scene({w,h,w,1},h,false,true);
     std::copy_n(trace->palette,65536,scene.palette.begin());
