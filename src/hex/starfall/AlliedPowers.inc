@@ -15,7 +15,8 @@ static void protectArrivals(hex::Frame now) {
 }
 struct Burn {int seat; CellStruct center; hex::Frame start;};
 static std::vector<Burn> burns;
-struct Beacon {CellStruct center; hex::Frame until; int durationBP; hex::Key building=0;};
+static std::map<hex::Key,hex::runtime::ZephyrDecay> beaconDecay;
+struct Beacon {hex::Key building; hex::Frame until; int durationBP;};
 static std::vector<Beacon> beacons;
 static int mercuryPeriod(SuperClass* sw,int seat) {
     auto bp=gDriver->current().query(hex::House(seat),hex::Category::Superweapon).cooldownBP;
@@ -170,10 +171,6 @@ static void tickZones(hex::Frame now) {
         if(now>=it->start+150) it=burns.erase(it);else ++it;
     }
     for(auto it=beacons.begin();it!=beacons.end();) {
-        if(!it->building) for(auto* b:BuildingClass::Array) if(b && b->Type && b->IsAlive &&
-           std::string_view(b->Type->ID)=="ZTARGET" && b->GetMapCoords()==it->center) {
-            it->building=b->UniqueID;break;
-        }
         bool done=now>=it->until;
         if(it->building) for(auto* anim:AnimClass::Array)
             if(anim && anim->Type && anim->OwnerObject && anim->OwnerObject->UniqueID==it->building &&
@@ -286,7 +283,13 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     }
     if(cast.warpKind) expandWarp(cast,now);
     if(id=="HunterSeekerSpecial") launchSeekers(cast.seat,p.countAdd,cast.cell);
-    if(id=="ZephyrBeaconSpecial" && p.durationBP>10000) beacons.push_back({cast.cell,now+150,p.durationBP});
+    if(id=="ZephyrBeaconSpecial" && p.durationBP>10000) {
+        // Bind only new deliveries after a spent charge, including displaced drops.
+        state.beaconCell=cast.cell;
+        state.beaconUntil=now+150;
+        state.beaconDurationBP=p.durationBP;
+        state.oldBeacons=cast.existing;
+    }
     if(id=="ChronoboostSpecial" && (a.has("HX_A_CHR_03") || a.has("HX_A_CHR_20"))) {
         for(auto* t:TechnoClass::Array) if(usable(t) && (t->Owner==owner || owner->IsAlliedWith(t->Owner)) &&
             t->WhatAmI()!=AbstractType::Building && around(cast.cell,t->GetMapCoords(),4)) {

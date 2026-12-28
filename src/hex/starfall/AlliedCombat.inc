@@ -293,6 +293,11 @@ static void resolveSecondaryHits() {
         }
     }
 }
+static int charonInterval(TechnoClass* u) {
+    auto* type=u->GetTechnoType();
+    auto* gun=type->GetWeapon(size_t(0),u->Veterancy.IsElite()).WeaponType;
+    return adjustWeaponReload(u,std::max(1,gun?gun->ROF:type->EmptyReload));
+}
 static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,UnitMods& state,hex::Frame now) {
     if(!usable(u)) return;
     const auto& a=alliedFor(u->Owner);
@@ -300,7 +305,13 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
     if((id=="SIEG" && a.has("HX_EU_INF_20")) || (id=="CHRTNK" && a.has("HX_EU_ARM_11") && !a.has("HX_EU_ARM_22"))) {
         auto& reload=u->ReloadTimer;
         int left=reload.GetTimeLeft();
-        if(left>state.reloadLeft && u->Ammo==0) reload.TimeLeft-=left*(id=="SIEG"?30:50)/100;
+        if(left>state.reloadLeft && u->Ammo==0) {
+            if(id=="SIEG") reload.TimeLeft-=left*30/100;
+            else {
+                const int elapsed=std::max(0,reload.TimeLeft-left);
+                reload.Start(std::max(0,charonInterval(u)-elapsed));
+            }
+        }
         state.reloadLeft=reload.GetTimeLeft();
     }
     if(u->WhatAmI()==AbstractType::Infantry && a.has("HX_A_INF_20")) {

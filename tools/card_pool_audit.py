@@ -160,6 +160,18 @@ ini.read_string(ini_text)
 ini_cards = {s for s in ini.sections() if s.startswith('HX_')}
 ini_deferred = {s for s in ini_cards if ini[s].get('Deferred', '0') == '1'}
 require(set(cards) == ini_cards, ('card ID mismatch between docs and INI', sorted(set(cards) ^ ini_cards)))
+# The two generators replace consecutive blocks at the end of the INI.
+block = None
+for section in ini.sections():
+    if section == 'HX_E_MIND_01':
+        require(block is None, 'Epsilon catalog must precede Foehn')
+        block = 14
+    elif section == 'HX_F_V1C_02':
+        require(block == 14, 'Foehn catalog must follow Epsilon')
+        block = 15
+    source = cards[section][0] if section in cards else None
+    expected = source if source in (14, 15) else None
+    require(block == expected, f'Unexpected catalog position for [{section}] in HEXCore.ini')
 require(deferred_keys == ini_deferred, ('Deferred mismatch between docs and INI', sorted(deferred_keys ^ ini_deferred)))
 checks = 0
 for tier in 'CRP':

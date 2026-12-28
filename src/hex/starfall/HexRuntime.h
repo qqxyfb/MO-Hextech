@@ -46,6 +46,7 @@ void cardStillUncloak(void* unit,unsigned long returnAddress);
 void onMindPaybackInput(void* unit,unsigned long key,void* warhead,void* attacker,void* sourceHouse,unsigned long callerReturn);
 void onMindPaybackResult(unsigned long key);
 void onBuildingProduced(void* building);
+bool canSellTechBuildingWithoutBuildup(const void* building);
 int adjustWeaponReload(const void* unit,int frames);
 int minimumRange(const void* unit,int range);
 int adjustWeaponRange(const void* unit,int range,const void* weapon=nullptr,int air=-1);

@@ -155,7 +155,7 @@ inline constexpr Binding bindings[] = {
     {Effect::CardCopy,"摹","自选任意其他玩家已持有的一张你未持有的海克斯卡，获得一张无视前置条件的复制；本卡不入手，每局一次；不可复制选牌/目标选择类卡。",6},
     {Effect::CardStrip,"破","选择一名其他玩家的一张普通卡，将其移除。",6},
     {Effect::CardStripRare,"爆","选择一名其他玩家的一张普通或稀有卡，将其移除。",6},
-    {Effect::FateGift,"抽","给予一名玩家一次抽卡机会，首格固定为稀有卡，其余格概率为普通 20%、稀有 70%、炫彩 10%。",6},
+    {Effect::FateGift,"抽","给予一名其他玩家一次抽卡机会，首格固定为稀有卡，其余格概率为普通 20%、稀有 70%、炫彩 10%。",6},
     {Effect::Data,"数","数据驱动卡牌效果。",6}
 };
 inline const Binding* binding(Effect effect) {

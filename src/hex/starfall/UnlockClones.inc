@@ -645,13 +645,15 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
 
 
     // Universal tech building clones (25 types). Source INI keys (Power, weapons, TurretAnim, Superweapon,
-    // ProduceCash*, SelfHeal, Academy.*, SecretLab, occupant keys) are inherited; only license/cost/time/tab/flags overridden.
+    // Periodic cash, SelfHeal, Academy.*, SecretLab and occupant keys are inherited.
+    // Factory-built clones need no engineer and never pay a capture bonus.
     for(const auto& s:kTechBuildingClones) {
         auto* b=cloneUnlockIni<BuildingTypeClass>(s.id,s.src,{
             {"Image",s.image},{"TechLevel","11"},{"Prerequisite",""},
             {"Cost",std::to_string(s.cost)},{"BuildLimit",std::to_string(s.limit)},
             {"BuildTimeMultiplier","1.0"},{"BuildCat",s.buildCat},
             {"IsBaseDefense",s.baseDefense?"yes":"no"},{"BaseNormal","no"},
+            {"NeedsEngineer","no"},{"ProduceCashStartup","0"},
             {"Unsellable","no"},{"Insignificant","no"},{"Nominal","no"},
             {"Selectable","yes"},{"IsSelectableCombatant","yes"},
             {"AIBuildThis","no"},{"AllowedToStartInMultiplayer","no"}});
@@ -669,6 +671,14 @@ static bool unlockBuildingActive(BuildingClass* b) {
     return b && b->Type && b->IsAlive && b->Health>0 && b->IsOnMap && !b->InLimbo &&
         b->CurrentMission!=Mission::Construction && b->CurrentMission!=Mission::Selling &&
         !b->Deactivated;
+}
+// Native AI owns payouts and restarts. Never reset a ticking, elapsed or paused timer.
+static void startTechBuildingIncome(BuildingClass* b) {
+    if(!b->Type || b->Type->ProduceCashAmount<=0 || b->Type->ProduceCashDelay<=0 ||
+       b->CashProductionTimer.HasStarted() || !unlockBuildingActive(b)) return;
+    const std::string_view id=b->Type->ID;
+    if(id=="HXCAOILD" || id=="HXCABANK")
+        b->CashProductionTimer.Start(b->Type->ProduceCashDelay);
 }
 static bool unlockHasBuilding(HouseClass* owner,std::initializer_list<const char*> ids) {
     if(!owner) return false;

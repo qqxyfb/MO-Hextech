@@ -230,19 +230,34 @@ inline int legionDamage(int fired,int original,int paradox) {
     return fired>0 && original>0 && paradox>0 ?
         std::max(1,int(std::int64_t(fired)*paradox/(2*original))) : fired;
 }
-// LTNK reloads one round every 45 frames, with a longer empty cycle.
+// Preserve fractional damage even when a native timer tick deals just one HP.
+struct ZephyrDecay {
+    int durationBP=10000;
+    std::int64_t carry=0;
+    int apply(int amount,std::string_view warhead) {
+        if(amount<=0 || durationBP<=10000 || (warhead!="Fire2" && warhead!="ZTargetKill")) return amount;
+        carry+=std::int64_t(amount)*10000;
+        const int dealt=int(carry/durationBP);
+        carry%=durationBP;
+        return dealt;
+    }
+};
+// Burst spacing and replenishment are independent. Emptying the clip
+// gates the next shot on the very same deadline as the next refill.
 struct CharonClip {
     int rounds=4;
     Frame due=0,ready=0;
+    int interval=1;
     void tick(Frame now) {
-        while(rounds<4 && now>=due) { ++rounds; due+=45; }
+        while(rounds<4 && now>=due) { ++rounds; due+=interval; }
     }
-    void fire(Frame now) {
+    void fire(Frame now,int reload) {
         tick(now);
         if(rounds<=0) return;
         --rounds;
-        due=now+(rounds?45:60);
-        ready=now+(rounds?3:60);
+        interval=std::max(1,reload);
+        due=now+interval;
+        ready=rounds?now+3:due;
     }
 };
 inline int rankInterval(int normal,int& remaining) {

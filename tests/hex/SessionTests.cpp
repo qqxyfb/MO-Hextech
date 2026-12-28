@@ -288,7 +288,7 @@ void catalogSuite() {
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
               catalog.at("HX_EU_ARM_24").unlockModels==std::vector<Id>{"HXSTHOR"} &&
               catalog.at("HX_EU_ARM_24").base.v1==3500 && catalog.at("HX_EU_ARM_24").base.v2==2700);
-        CHECK(catalog.at("HX_EU_ARM_24").base.v3==1500);
+        CHECK(catalog.at("HX_EU_ARM_24").base.v3==1500 && catalog.at("HX_EU_ARM_24").base.v4==2);
         CHECK(!catalog.at("HX_PA_ROB_22").deferred && catalog.at("HX_PA_ROB_22").rarity==Rarity::Prismatic &&
               catalog.at("HX_PA_ROB_22").pool=="SubFaction:Pacific" &&
               catalog.at("HX_PA_ROB_22").unlockModels==std::vector<Id>{"HXSHINBT"} &&
@@ -300,7 +300,7 @@ void catalogSuite() {
               catalog.at("HX_F_V1R_20").pool=="Faction:Foehn" &&
               catalog.at("HX_F_V1R_20").unlockModels==std::vector<Id>({"DESOR","EMPR"}));
         CHECK(catalog.at("HX_PA_ROB_22").summary=="解锁史诗单位新型长剑毁灭装甲的建造权限（需要 T3 科技）。");
-        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技）。");
+        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技），舱内载员对外开火射程 +2 格。");
         for(auto id:{"HX_EU_ARM_24","HX_PA_ROB_22","HX_F_V1C_29","HX_F_V1R_20"}) {
             const auto& c=catalog.at(id);
             CHECK(c.effect==Effect::Data && c.all.empty() && c.any.empty() &&
@@ -2312,7 +2312,7 @@ void draftOps() {
               catalog.at("HX_U_DRF_14").all.empty() && catalog.at("HX_U_DRF_14").any.empty());
         CHECK(ui::cardFace(catalog.at("HX_U_DRF_13")).summary=="选择一名其他玩家的一张普通卡，将其移除。");
         CHECK(ui::cardFace(catalog.at("HX_U_STR_26")).summary=="选择一名其他玩家的一张普通或稀有卡，将其移除。");
-        CHECK(ui::cardFace(catalog.at("HX_U_DRF_14")).summary=="给予一名玩家一次抽卡机会，首格固定为稀有卡，其余格概率为普通 20%、稀有 70%、炫彩 10%。");
+        CHECK(ui::cardFace(catalog.at("HX_U_DRF_14")).summary=="给予一名其他玩家一次抽卡机会，首格固定为稀有卡，其余格概率为普通 20%、稀有 70%、炫彩 10%。");
         CHECK(ui::cardFace(catalog.at("HX_U_DRF_12")).summary=="追加一次普通选牌。");
         CHECK(ui::cardFace(catalog.at("HX_U_STR_15")).summary=="立即获得两张随机未持有的普通卡（不受前置限制）。");
         const auto copySummary=ui::cardFace(catalog.at("HX_U_STR_25")).summary;
@@ -2450,7 +2450,7 @@ void draftOps() {
               holdsCard(g2.session,1,"HX_U_STR_24") && holdsCard(g2.session,0,"HX_U_STR_26"));
         CHECK(g2.session.query(1,Category::Vehicle).healthBP==10000 && g2.session.query(1,Category::Vehicle).priceBP==8500);
     }
-    { // 命运馈赠：目标范围（自己/跨队敌方/排除淘汰席位）、固定稀有档令牌、不占 p.used、不可手动转赠、多人重复入队存档
+    { // 命运馈赠：目标范围（排除本人和淘汰席位，允许跨队）、固定稀有档令牌、不占 p.used、不可手动转赠、多人重复入队存档
         const std::initializer_list<Id> ids={"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_05","HX_U_DRF_14","HX_U_DRF_13","HX_U_DRF_12"};
         auto defs=subset(ids);
         Match m; m.houses=3; m.testMode=true; m.seed=7;
@@ -2464,21 +2464,29 @@ void draftOps() {
         stepIntent(g,0,Operation::Pick,slot,{},2,Result::Invalid);   // 淘汰席位不可给
         g.facts[2].active=true;
         g.facts[0].team=0; g.facts[1].team=1;
-        const unsigned usedBefore=g.session.view(0).used;
-        const size_t queueBefore=g.session.view(0).queue.size();
-        stepIntent(g,0,Operation::Pick,slot,{},0,Result::Ok); // 给自己：跨队限制不适用，直接发给自己队列尾
-        const auto& selfState=g.session.view(0);
-        CHECK(selfState.used==usedBefore && selfState.queue.size()==queueBefore && selfState.offer.version==0);
-        CHECK(selfState.queue.back().source==Source::FateGift && selfState.queue.back().rarity==Rarity::Rare &&
-              selfState.queue.back().origin==0);
+        const auto available=g.session.crossChoicesFor(0,"HX_U_DRF_14",&g.facts);
+        CHECK(available.size()==2 && available[0].house==1 && available[1].house==2);
+        auto alone=g.facts;
+        alone[1].active=alone[2].active=false;
+        CHECK(g.session.crossChoicesFor(0,"HX_U_DRF_14",&alone).empty());
+        const auto senderQueue=g.session.view(0).queue.size();
+        stepIntent(g,0,Operation::Pick,slot,{},0,Result::Invalid);
+        CHECK(g.session.view(0).queue.size()==senderQueue && !holdsCard(g.session,0,"HX_U_DRF_14"));
+        const unsigned usedBefore=g.session.view(2).used;
+        const size_t queueBefore=g.session.view(2).queue.size();
+        stepIntent(g,0,Operation::Pick,slot,{},2,Result::Ok);
+        const auto& recipient=g.session.view(2);
+        CHECK(recipient.used==usedBefore && recipient.queue.size()==queueBefore+1);
+        CHECK(recipient.queue.back().source==Source::FateGift && recipient.queue.back().rarity==Rarity::Rare &&
+              recipient.queue.back().origin==2);
         CHECK(holdsCard(g.session,0,"HX_U_DRF_14"));
 
-        // 席位1跨队伍再给席位0发一次：同一接收者队列可叠加多张命运馈赠令牌（非手动 Gift 限收一次）
+        // 两名不同玩家可向同一席位赠送令牌。
         openForNewCard(g,1,"HX_U_DRF_14");
-        stepIntent(g,1,Operation::Pick,slotOf(g,1,"HX_U_DRF_14"),{},0,Result::Ok);
-        CHECK(g.session.view(0).used==usedBefore);
+        stepIntent(g,1,Operation::Pick,slotOf(g,1,"HX_U_DRF_14"),{},2,Result::Ok);
+        CHECK(g.session.view(2).used==usedBefore);
         Key fateToken=0; unsigned fateCount=0;
-        for(const auto& t:g.session.view(0).queue) if(t.source==Source::FateGift) { ++fateCount; if(!fateToken) fateToken=t.id; }
+        for(const auto& t:g.session.view(2).queue) if(t.source==Source::FateGift) { ++fateCount; if(!fateToken) fateToken=t.id; }
         CHECK(fateCount==2 && fateToken!=0);
         const auto snap=g.session.save();
         Game restored(m,defs);
@@ -2486,8 +2494,8 @@ void draftOps() {
 
         // 手动 Gift 禁止转赠 FateGift 令牌
         {
-            const auto& st=g.session.view(0);
-            Intent cmd{0,st.lastSequence+1,Operation::Gift,fateToken,0,1};
+            const auto& st=g.session.view(2);
+            Intent cmd{2,st.lastSequence+1,Operation::Gift,fateToken,0,1};
             CHECK(g.session.step(g.facts,{cmd}).results.at(0).second==Result::Invalid);
         }
 
@@ -2818,6 +2826,22 @@ void networkDraft() {
         auto rb=sb.session.step(sb.facts,syncB.inbox);
         CHECK(ra.results.at(0).second==Result::Ok && rb.results.at(0).second==Result::Ok);
         CHECK(sa.session.save()==sb.session.save() && !holdsCard(sa.session,1,"HX_U_ECO_04"));
+
+        // A self-targeted packet must fail even when it bypasses the panel.
+        auto giftDefs=subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_05","HX_U_DRF_14","HX_U_DRF_13","HX_U_ARM_11"});
+        Game giftGame(crossMatch,giftDefs);
+        openForNewCard(giftGame,0,"HX_U_DRF_14");
+        const auto& giver=giftGame.session.view(0);
+        Intent giftPick{0,giver.lastSequence+1,Operation::Pick,giver.queue.front().id,
+                        giver.offer.version,slotOf(giftGame,0,"HX_U_DRF_14")};
+        giftPick.targetHouse=0;
+        auto giftPacket=net::encode(giftPick,&giftDefs);
+        CHECK(giftPacket);
+        net::Sync giftSync;
+        giftSync.humans=giftSync.received=1;
+        CHECK(giftSync.accept(0,*giftPacket,giver,&giftDefs));
+        CHECK(giftGame.session.step(giftGame.facts,giftSync.inbox).results.at(0).second==Result::Invalid);
+        CHECK(!holdsCard(giftGame.session,0,"HX_U_DRF_14"));
     }
 }
 void replayRecording(std::istream& f) {
@@ -3310,21 +3334,31 @@ void panelSuite() {
         for(unsigned i=0;i<uiView.cards.size();++i) if(uiView.cards[i].id=="HX_U_DRF_13") cardIdx=i;
         const auto& tl=uiView.targets[cardIdx];
         CHECK(tl.mode==TargetMode::StripCommon && tl.limit==1 && !tl.options.empty());
-        // 同时包含席位1与席位2的两张装甲折扣，且选项复合键互不相同
-        CHECK(tl.options.size()==2);
-        bool hasFrom1=false, hasFrom2=false;
-        for(const auto& opt:tl.options) {
-            hasFrom1=hasFrom1 || opt.id==crossCardKey(1,"HX_U_ECO_04");
-            hasFrom2=hasFrom2 || opt.id==crossCardKey(2,"HX_U_ECO_04");
-            CHECK(opt.title.find("装甲折扣")!=std::string::npos);
+        CHECK(tl.options.size()==2 && tl.options[0].id==crossPlayerKey(1) && tl.options[1].id==crossPlayerKey(2));
+        for(House h:{1u,2u}) {
+            CHECK(tl.stripCards.at(h).size()==1);
+            CHECK(tl.stripCards.at(h).front().id==crossCardKey(h,"HX_U_ECO_04"));
         }
-        CHECK(hasFrom1 && hasFrom2);
         ui::Controller pc;
         const auto lay=ui::layout({0,0,1280,720},int(uiView.cards.size()));
         pc.select(uiView,int(cardIdx));
         CHECK(!pc.submit(uiView,Operation::Pick) && pc.targeting && !pc.pending); // 首次确认进入选目标态
         pc.choose(tl,0);
-        CHECK(pc.submit(uiView,Operation::Pick) && pc.pending);
+        CHECK(!pc.submit(uiView,Operation::Pick) && !pc.pending && pc.stripHouse==1u);
+        CHECK(pc.choices.empty() && pc.options(tl).size()==1);
+        pc.choose(tl,0);
+        auto staleTarget=pc;
+        auto remaining=uiGame.facts;
+        remaining[1].active=false;
+        const auto updated=ui::present(uiGame.session,uiDefs,0,100000,&remaining[0],&remaining);
+        CHECK(!staleTarget.submit(updated,Operation::Pick) && !staleTarget.pending && !staleTarget.stripHouse);
+        CHECK(staleTarget.choices.empty() && staleTarget.options(updated.targets[cardIdx]).size()==1);
+        pc.click(uiView,lay,lay.action.x+1,lay.action.y+1);
+        CHECK(pc.targeting && !pc.stripHouse && pc.choices.empty() && !pc.pending);
+        pc.choose(tl,1);
+        CHECK(!pc.submit(uiView,Operation::Pick) && pc.stripHouse==2u && !pc.pending);
+        pc.choose(tl,0);
+        CHECK(pc.submit(uiView,Operation::Pick) && pc.pending && pc.pending->targetHouse==2);
         CHECK(pc.pending->op==Operation::Pick && pc.pending->argument==cardIdx &&
               pc.pending->targets==std::vector<Id>{"HX_U_ECO_04"} && pc.pending->targetHouse!=-1 && pc.pending->targetHouse!=0);
         const House chosenHouse=House(pc.pending->targetHouse);
@@ -3334,7 +3368,7 @@ void panelSuite() {
         const House otherHouse=chosenHouse==1?2u:1u;
         CHECK(holdsCard(uiGame.session,otherHouse,"HX_U_ECO_04")); // 另一名玩家的同名卡不受影响
 
-        // 命运馈赠 UI：包含自己选项，提交后 targets 为空、targetHouse 为所选玩家
+        // 命运馈赠 UI：排除自己，提交后 targets 为空、targetHouse 为所选玩家
         openForNewCard(uiGame,0,"HX_U_DRF_14");
         auto vg=ui::present(uiGame.session,uiDefs,0,100000,&uiGame.facts[0],&uiGame.facts);
         unsigned giftIdx=0;
@@ -3344,10 +3378,10 @@ void panelSuite() {
         unsigned pickOtherIdx=0;
         for(unsigned i=0;i<vg.targets[giftIdx].options.size();++i) {
             const auto& opt=vg.targets[giftIdx].options[i];
-            if(opt.id==crossPlayerKey(0) && opt.title.find("自己")!=std::string::npos) hasSelf=true;
+            if(opt.id==crossPlayerKey(0)) hasSelf=true;
             if(opt.id==crossPlayerKey(2)) { hasOther=true; pickOtherIdx=i; }
         }
-        CHECK(hasSelf && hasOther);
+        CHECK(!hasSelf && hasOther);
         ui::Controller gc;
         gc.select(vg,int(giftIdx));
         gc.submit(vg,Operation::Pick);
@@ -3368,11 +3402,23 @@ void panelSuite() {
         for(unsigned i=0;i<v2.cards.size();++i) if(v2.cards[i].id=="HX_U_STR_26") sIdx=i;
         CHECK(v2.targets[sIdx].mode==TargetMode::StripRare && v2.targets[sIdx].limit==1);
         bool hasRareOpt=false, hasPrismOpt=false;
-        for(const auto& opt:v2.targets[sIdx].options) {
+        ui::Controller rarePanel;
+        rarePanel.select(v2,int(sIdx));
+        CHECK(!rarePanel.submit(v2,Operation::Pick) && rarePanel.targeting);
+        const auto& rareList=v2.targets[sIdx];
+        CHECK(rareList.options.size()==1 && rareList.options.front().id==crossPlayerKey(1));
+        rarePanel.choose(rareList,0);
+        CHECK(!rarePanel.submit(v2,Operation::Pick) && rarePanel.stripHouse==1u && !rarePanel.pending);
+        for(const auto& opt:rarePanel.options(rareList)) {
             hasRareOpt=hasRareOpt || opt.title.find("重型装甲")!=std::string::npos;
             hasPrismOpt=hasPrismOpt || opt.title.find("不动如山")!=std::string::npos;
         }
         CHECK(hasRareOpt && !hasPrismOpt);
+        const auto& rows=rarePanel.options(rareList);
+        for(unsigned i=0;i<rows.size();++i)
+            if(rows[i].id==crossCardKey(1,"HX_U_ARM_11")) rarePanel.choose(rareList,i);
+        CHECK(rarePanel.submit(v2,Operation::Pick) && rarePanel.pending);
+        CHECK(rarePanel.pending->targetHouse==1 && rarePanel.pending->targets==std::vector<Id>{"HX_U_ARM_11"});
     }
 }
 void universalRuntime() {
@@ -4354,6 +4400,25 @@ void alliedSuite() {
         CHECK(g.session.queryPower(0,"ZephyrBeaconSpecial").countAdd==0);
     }
     {
+        Match m; m.factions={"Allied"}; m.subfactions={"Pacific"};
+        Game g(m,subset({"HX_PA_ART_01","HX_PA_ART_10","HX_PA_ART_20"}));
+        initPick(g,"HX_PA_ART_01");
+        CHECK(g.session.queryPower(0,"ZephyrBeaconSpecial").durationBP==15000);
+        reliefToken(g);g.open();g.pick("HX_PA_ART_10");
+        buyTier(g,3);g.open();g.pick("HX_PA_ART_20");
+        CHECK(g.session.queryPower(0,"ZephyrBeaconSpecial").durationBP==30000);
+    }
+    {
+        Match m; m.factions={"Allied"}; m.subfactions={"EU"};
+        Game g(m,subset({"HX_EU_ARM_02","HX_EU_ARM_11","HX_EU_ARM_22"}));
+        initPick(g,"HX_EU_ARM_02");
+        reliefToken(g);g.open();g.pick("HX_EU_ARM_11");
+        const int rareBP=g.session.weapon(0,"CHRTNK").reloadBP;
+        CHECK(rareBP==4000);
+        buyTier(g,3);g.open();g.pick("HX_EU_ARM_22");
+        CHECK(g.session.weapon(0,"CHRTNK").reloadBP==rareBP);
+    }
+    {
         Match m; m.factions={"Allied"};m.subfactions={"USA"};
         Game g(m,subset({"HX_US_SAT_01","HX_US_SAT_10","HX_US_SAT_20"}));
         initPick(g,"HX_US_SAT_01");
@@ -4453,11 +4518,21 @@ void alliedSuite() {
     CHECK(laserTargetDamage(1,true,2500)==1 && laserTargetDamage(0,true,2500)==0);
     CHECK(legionDamage(100,100,220)==110 && legionDamage(120,100,220)==132);
     CharonClip clip;
-    for(int i=0;i<4;++i) {clip.fire(i*3);CHECK(clip.rounds==3-i);}
-    CHECK(clip.ready==69);
-    clip.tick(68);CHECK(clip.rounds==0);
-    clip.tick(69);CHECK(clip.rounds==1);
-    clip.tick(204);CHECK(clip.rounds==4);
+    for(int i=0;i<4;++i) {clip.fire(i*3,196);CHECK(clip.rounds==3-i);}
+    CHECK(clip.ready==205);
+    clip.tick(204);CHECK(clip.rounds==0);
+    clip.tick(205);CHECK(clip.rounds==1);
+    clip.fire(205,196);CHECK(clip.ready==401 && clip.rounds==0);
+    clip.tick(400);CHECK(clip.rounds==0);
+    clip.tick(401);CHECK(clip.rounds==1);
+    clip.tick(989);CHECK(clip.rounds==4);
+    ZephyrDecay storm{30000}, baseBeacon{15000};
+    int timed=0, strengthened=0;
+    for(int i=0;i<450;++i) {
+        timed+=storm.apply(4,"Fire2");
+        strengthened+=baseBeacon.apply(1,"ZTargetKill");
+    }
+    CHECK(timed==600 && strengthened==300 && storm.apply(20,"HowitzerBeaconWH")==20);
     int rounds=4;
     for(int i=0;i<8;++i) CHECK(rankInterval(100,rounds)==(i%4==3?100:3));
     CHECK(passengerRescue(50,35,35) && !passengerRescue(50,35,36));

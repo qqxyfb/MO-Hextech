@@ -253,6 +253,7 @@ struct FoehnHouse {
     };
     std::map<hex::Key,Sweeper> sweep;
     hex::Frame sweepUntil=0,decoyAt=0,beaconUntil=0;
+    int beaconDurationBP=10000;
     std::set<hex::Key> planes,airdrop,oldBeacons,beacons;
     CellStruct decoy{},beaconCell{};
     std::vector<std::pair<CoordStruct,hex::Frame>> reveal;
@@ -1910,6 +1911,7 @@ hex::WorldSnapshot sampleWorld(std::array<std::vector<UnitClass*>,8>& miners) {
         if(kind==hex::ObjectKind::Building) {
             auto* b=static_cast<BuildingClass*>(t);
             o.operational=operational(b);
+            if(o.operational) startTechBuildingIncome(b);
             for(unsigned i=0;i<3;++i)
                 if(b->Upgrades[i]) o.upgrades[i]=b->Upgrades[i]->ID;
         }
@@ -2103,7 +2105,7 @@ void activateScenario() {
     gFrameFacts.clear();
     eagleReloads.clear(); arrivals.clear(); freezeLight={}; passengerShotUntil.clear();
     erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr;
-    secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear();
+    secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear(); beaconDecay.clear();
     secondaryHits.clear();
     gIvanBlastChecks.clear();gPendingIvanChains.clear();
     resetEpsilonExtraState();
@@ -2827,6 +2829,12 @@ int minimumRange(const void* ptr,int range) {
        std::string_view(u->GetTechnoType()->ID)=="PROME" && alliedFor(u->Owner).has("HX_FL_V1C_05")) return 256;
     return range;
 }
+static int thorPassengerRange(const TechnoClass* unit) {
+    if(!unit->InOpenToppedTransport || !unit->Transporter) return 0;
+    const auto* carrier=unit->Transporter->GetTechnoType();
+    if(!carrier || std::string_view(carrier->ID)!=kCloneSThor) return 0;
+    return unlockCardValue("HX_EU_ARM_24",4,2);
+}
 int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) {
     HexHookPerfScope hookPerf(false);
     if(!unitPtr || range<=0 || !gDriver || !gCatalog || gState!=State::Active) return range;
@@ -2854,10 +2862,11 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     }
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v3*256;
     range+=foehnRange(unit,type->ID,range,alliedSeats[seat],static_cast<const WeaponTypeClass*>(weapon),air);
-    if(w.rangeAdd==0) return range;
-    const int out=int(std::clamp<std::int64_t>(std::int64_t(range)+std::int64_t(w.rangeAdd)*256,1,INT_MAX/2));
+    const auto extra=std::int64_t(w.rangeAdd)+thorPassengerRange(unit);
+    if(!extra) return range;
+    const int out=int(std::clamp<std::int64_t>(std::int64_t(range)+extra*256,1,INT_MAX/2));
     if(traceEnabled) log("weapon range type="+std::string(type->ID)+" range="+std::to_string(range)+
-        "->"+std::to_string(out)+" add="+std::to_string(w.rangeAdd));
+        "->"+std::to_string(out)+" add="+std::to_string(extra));
     return out;
 }
 bool hasWeaponRangeModifier(const void* unitPtr) {
@@ -2868,6 +2877,7 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     const int seat=seatOf(unit->Owner);
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return false;
+    if(thorPassengerRange(unit)) return true;
     if(std::string_view(type->ID)=="SREF" && alliedSeats[seat].has("HX_EU_ARM_20")) return true;
     if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22")) {
         const auto mit=gUnitMods.find(unit->UniqueID);
@@ -2877,6 +2887,11 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     if(foehnRange(unit,type->ID,0,alliedSeats[seat])) return true;
     return gDriver->current().weapon(hex::House(seat),type->ID,
         typeTraitsFor(seat,type).traits).rangeAdd!=0;
+}
+bool canSellTechBuildingWithoutBuildup(const void* buildingPtr) {
+    const auto* b=static_cast<const BuildingClass*>(buildingPtr);
+    return gState==State::Active && b && b->Type && !b->Type->Unsellable &&
+        b->Owner && b->Owner==b->InitialOwner && isTechBuildingUnlockModel(b->Type->ID);
 }
 void onBuildingProduced(void* buildingPtr) {
     handleProduced(static_cast<TechnoClass*>(buildingPtr));
@@ -3088,7 +3103,7 @@ bool ammoActive() {
     return false;
 }
 bool damagePipelineActive() {
-    return gState==State::Active && (gCombatMods || !gEffectMods.empty() || ammoActive());
+    return gState==State::Active && (gCombatMods || !beaconDecay.empty() || !gEffectMods.empty() || ammoActive());
 }
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner) {
     HexHookPerfScope hookPerf(true);
@@ -3103,6 +3118,13 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
             auto* house=gHouses[hit.seat];
             if(house==to->Owner || house->IsAlliedWith(to->Owner)) return 0;
         }
+    }
+    // Delivered robots are neutral, so apply their cast-specific clock before
+    // the defender-seat early return. Direct artillery hits stay unscaled.
+    if(!beaconDecay.empty() && warhead && to->WhatAmI()==AbstractType::Building) {
+        auto it=beaconDecay.find(to->UniqueID);
+        if(it!=beaconDecay.end())
+            return it->second.apply(amount,static_cast<WarheadTypeClass*>(warhead)->ID);
     }
     if(erasedUnits.count(to->UniqueID)) return amount;
     // Buildings may be neutral and have no draft seat. Attribute the 0.8-cell
@@ -3797,8 +3819,12 @@ void alliedPower(void* ptr,const void* target) {
     if(alliedSeats[seat].cards.empty()) return;
     for(auto& cast:alliedPowers) if(cast.seat==seat && cast.index==sw->Type->ArrayIndex) return;
     alliedPowers.push_back({seat,sw->Type->ArrayIndex,*static_cast<const CellStruct*>(target)});
-    if(id=="ZephyrBeaconSpecial" && a.has("HX_FC_V1P_11"))
-        watchZephyr(seat,*static_cast<const CellStruct*>(target));
+    if(id=="ZephyrBeaconSpecial") {
+        if(a.has("HX_FC_V1P_11")) watchZephyr(seat,*static_cast<const CellStruct*>(target));
+        else for(auto* b:BuildingClass::Array)
+            if(usable(b) && std::string_view(b->Type->ID)=="ZTARGET")
+                alliedPowers.back().existing.insert(b->UniqueID);
+    }
     if(id=="BlackoutMissileSpecial" && a.has("HX_FH_V1P_07")) {
         const auto cell=*static_cast<const CellStruct*>(target);
         for(auto* t:BuildingClass::Array) if(usable(t) && opponents(sw->Owner,t->Owner) &&
@@ -3859,7 +3885,7 @@ void shotCommitted(void* ptr) {
     if(id=="THOR" && a.has("HX_EU_ARM_23") && closeTo(u,"GAROD",10)) healBy(u,UnitHealth::read(u).maximum/20);
     if(id=="CHRTNK" && a.has("HX_EU_ARM_22")) {
         const auto now=gDriver->current().frame();
-        m.clip.fire(now);
+        m.clip.fire(now,charonInterval(u));
         m.clipActive=true;
         u->RearmTimer.Start(int(m.clip.ready-now));
     }
@@ -4363,6 +4389,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     auto* v=static_cast<TechnoClass*>(victimPtr);
     auto* k=static_cast<TechnoClass*>(killerPtr);
     if(!v || !v->Owner || gDeaths.count(v->UniqueID)) return;
+    if(!beaconDecay.empty()) beaconDecay.erase(v->UniqueID);
     const auto local=gHouses[gLocal];
     const auto victim=std::find(gHouses.begin(),gHouses.end(),v->Owner);
     if(victim==gHouses.end()) return;

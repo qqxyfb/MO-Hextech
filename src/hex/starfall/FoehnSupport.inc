@@ -108,9 +108,7 @@ static void foehnProjection(int h,FoehnHouse& st,hex::Frame now) {
         });
     }
 }
-static void foehnTracker(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
-    sweepers(h,st,a,now);
-    if(a.has("HX_F_V1C_19")) foehnProjection(h,st,now);
+static void trackZephyrDelivery(int h,FoehnHouse& st,hex::Frame now) {
     if(st.beaconUntil && now<=st.beaconUntil) {
         BuildingClass* best=nullptr;
         int nearest=10;
@@ -134,10 +132,18 @@ static void foehnTracker(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now
         }
         if(best) {
             st.beacons.insert(best->UniqueID);
+            if(st.beaconDurationBP>10000) {
+                beaconDecay.emplace(best->UniqueID,hex::runtime::ZephyrDecay{st.beaconDurationBP});
+                beacons.push_back({hex::Key(best->UniqueID),now+150,st.beaconDurationBP});
+            }
             st.beaconUntil=0;
             log("Zephyr seat="+std::to_string(h)+" robot="+std::to_string(best->UniqueID));
         }
     }
+}
+static void foehnTracker(int h,FoehnHouse& st,const AlliedSeat& a,hex::Frame now) {
+    sweepers(h,st,a,now);
+    if(a.has("HX_F_V1C_19")) foehnProjection(h,st,now);
     if(st.detonations.empty()) return;
     auto blasts=std::move(st.detonations);st.detonations.clear();
     auto* weapon=WeaponTypeClass::Find("MadBlastStart");

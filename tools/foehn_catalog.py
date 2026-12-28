@@ -81,10 +81,14 @@ def render():
     return '\n\n'.join(sections)+'\n'
 if __name__=='__main__':
     config=ROOT/'config/HEXCore.ini'
-    prefix, _, current=config.read_text('utf8').partition('[HX_F_V1C_02]')
-    if any(not m.startswith(('HX_F_V1','HX_FH_V1','HX_FC_V1','HX_FL_V1'))
-           for m in re.findall(r'^\[([^]]+)\]',current,re.M)):
-        raise SystemExit("Unexpected non-Foehn sections after the generated catalog")
+    content = config.read_text('utf8')
+    prefix, marker, current = content.partition('[HX_F_V1C_02]')
+    if not marker:
+        raise SystemExit("Missing Foehn catalog start [HX_F_V1C_02]")
+    for line_no, line in enumerate(current.splitlines(), prefix.count('\n') + 1):
+        section = re.match(r'^\[([^]]+)\]', line.lstrip())
+        if section and not section[1].startswith(('HX_F_V1','HX_FH_V1','HX_FC_V1','HX_FL_V1')):
+            raise SystemExit(f"HEXCore.ini:{line_no}: unexpected non-Foehn section [{section[1]}] after catalog start")
     base=prefix.rstrip()
     rendered=render()
     config.write_text(base+'\n\n'+rendered,'utf8')

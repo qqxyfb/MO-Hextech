@@ -154,7 +154,7 @@ std::vector<CrossChoice> CardSession::crossTargets(House viewer, Effect effect, 
     if (viewer >= players_.size()) return out;
     if (effect == Effect::FateGift) {
         for (House t = 0; t < players_.size(); ++t)
-            if (seatTargetActive(t, world)) out.push_back({t, Id{}});
+            if (t != viewer && seatTargetActive(t, world)) out.push_back({t, Id{}});
         return out;
     }
     if (effect != Effect::CardStrip && effect != Effect::CardStripRare) return out;
@@ -248,7 +248,7 @@ bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent&
     }
     case Effect::FateGift:
         return cmd.targets.empty() && cmd.targetHouse >= 0 &&
-               unsigned(cmd.targetHouse) < players_.size() &&
+               unsigned(cmd.targetHouse) != cmd.house && unsigned(cmd.targetHouse) < players_.size() &&
                seatTargetActive(unsigned(cmd.targetHouse), world);
     case Effect::FateReforge: case Effect::CardRefine:
     case Effect::FateAscension: case Effect::AllIn:

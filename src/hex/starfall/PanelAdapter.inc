@@ -533,22 +533,33 @@ void drawPanel() {
     if(gPanel.targeting && gPanel.selected>=0) {
         const auto& list=gView.targets[gPanel.selected];
         const auto page=gPanel.page;
-        const auto pages=(list.options.size()+3)/4;
+        const auto& rows=gPanel.options(list);
+        const auto pages=(rows.size()+3)/4;
+        const bool pickingPlayer=list.strip() && !gPanel.stripHouse;
+        const std::string stripTitle=pickingPlayer?"   选择玩家":
+            gPanel.stripHouse?"   选择 P"+std::to_string(*gPanel.stripHouse+1)+" 的卡片":"";
         text(p.x+16,p.y+12,p.w-170,16,gold,gView.cards[gPanel.selected].title+
-             (list.trial?"   选择型号":list.mirror?"   选择复制目标":list.copy?"   选择摹本目标":list.reforge?"   选择重铸目标":list.tutor?"   选择精炼目标":list.exchange?"   选择弃牌":list.mode==hex::TargetMode::PlayerGift?"   选择玩家":list.mode==hex::TargetMode::StripCommon||list.mode==hex::TargetMode::StripRare?"   选择其他玩家的卡":"   选择目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
-        for(int i=0;i<4 && page*4+i<list.options.size();++i) {
+             (list.trial?"   选择型号":list.mirror?"   选择复制目标":list.copy?"   选择摹本目标":list.reforge?"   选择重铸目标":list.tutor?"   选择精炼目标":list.exchange?"   选择弃牌":list.mode==hex::TargetMode::PlayerGift?"   选择玩家":list.strip()?stripTitle:"   选择目标")+"   "+std::to_string(gPanel.choices.size())+"/"+std::to_string(list.limit));
+        for(int i=0;i<4 && page*4+i<rows.size();++i) {
             const auto r=l.option(i);
-            const auto& f=list.options[page*4+i];
+            const auto& f=rows[page*4+i];
             const bool picked=std::find(gPanel.choices.begin(),gPanel.choices.end(),f.id)!=gPanel.choices.end();
             const bool hover=r.contains(pointer.X,pointer.Y);
             box(r,picked?color(14,65,71):hover?color(34,64,82):color(15,35,52),picked?gold:hover?cyan:muted);
             const auto side=std::min(r.h-6,38);
             paintIcon(r.x+6,r.y+(r.h-side)/2,side,f.icon.c_str(),picked?gold:cyan);
             text(r.x+52,r.y+4,r.w-62,14,picked?gold:ink,(picked?"◆  ":"◇  ")+f.title);
+            hex::House seat=0;
+            if((pickingPlayer || list.mode==hex::TargetMode::PlayerGift) &&
+               hex::parseCrossPlayerKey(f.id,seat) && seat<gHouses.size() && gHouses[seat]) {
+                const auto* name=gHouses[seat]->UIName;
+                const std::wstring label(name,wcsnlen_s(name,20));
+                ResearchText::draw(label.c_str(),r.x+118,r.y+4,picked?gold:ink,14,r.w-130,surface);
+            }
             text(r.x+52,r.y+22,r.w-60,12,muted,f.summary);
         }
-        button(l.action,"返回候选");
-        button(l.confirm,list.trial?"确认试产":list.mirror?"确认复制":list.copy?"确认摹制":list.reforge?"确认重铸":list.tutor?"确认精炼":list.exchange?"确认置换":list.mode==hex::TargetMode::PlayerGift?"确认给予":list.mode==hex::TargetMode::StripCommon||list.mode==hex::TargetMode::StripRare?"确认移除":"确认",!gPanel.choices.empty(),gold);
+        button(l.action,gPanel.stripHouse?"返回玩家":"返回候选");
+        button(l.confirm,list.trial?"确认试产":list.mirror?"确认复制":list.copy?"确认摹制":list.reforge?"确认重铸":list.tutor?"确认精炼":list.exchange?"确认置换":list.mode==hex::TargetMode::PlayerGift?"确认给予":pickingPlayer?"下一步":list.strip()?"确认移除":"确认",!gPanel.choices.empty(),gold);
         if(pages>1) {
             button(l.buy[0],"上一页",page>0);
             center(l.buy[1],std::to_string(page+1)+" / "+std::to_string(pages),14,ink);
@@ -556,9 +567,10 @@ void drawPanel() {
         }
         text(p.x+16,p.y+p.h-27,p.w-32,13,muted,list.trial?"本局可持续生产所选型号，仍受限造约束。":list.mirror?"复制一张符合条件的敌方持续卡。":list.copy?
             "复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不入手。":list.mode==hex::TargetMode::PlayerGift?
-            "给予一名玩家一次抽卡机会：首格固定稀有，其余格普通 20%、稀有 70%、炫彩 10%。":list.mode==hex::TargetMode::StripCommon?
-            "移除该其他玩家的一张普通卡（仅移出当前持有），本卡置入己方持卡。":list.mode==hex::TargetMode::StripRare?
-            "移除该其他玩家的一张普通或稀有卡（仅移出当前持有），本卡置入己方持卡。":list.reforge?
+            "给予一名其他玩家一次抽卡机会：首格固定稀有，其余格普通 20%、稀有 70%、炫彩 10%。":pickingPlayer?
+            "选择一名玩家，点击下一步查看可移除的卡片。":list.mode==hex::TargetMode::StripCommon?
+            "移除该玩家的一张普通卡（仅移出当前持有），本卡置入己方持卡。":list.mode==hex::TargetMode::StripRare?
+            "移除该玩家的一张普通或稀有卡（仅移出当前持有），本卡置入己方持卡。":list.reforge?
             "选一张已有普通卡，随机替换为另一张未持有的普通卡。":list.tutor?
             "选一张未持有的普通卡，直接加入手牌（忽略前置，保留互斥与阵营）。":list.exchange?
             "确认后失去所选卡牌，随机获得符合条件的新卡。":"再次点击可取消勾选。");
@@ -760,7 +772,7 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
             }
         }
         else if(gPanel.targeting && gPanel.selected>=0) {
-            const auto count=gView.targets[gPanel.selected].options.size();
+            const auto count=gPanel.options(gView.targets[gPanel.selected]).size();
             if(GET_WHEEL_DELTA_WPARAM(key)>0) {
                 if(gPanel.page) --gPanel.page;
             } else if((gPanel.page+1)*4<count) ++gPanel.page;

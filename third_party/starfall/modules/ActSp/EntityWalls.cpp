@@ -1,4 +1,5 @@
 #include "EntityWalls.h"
+#include "../../src/hex/starfall/HexRuntime.h"
 #include "GroundGuards.h"
 #include "../../src/BuildingResearch.h"
 #include "../../src/BuildingSpawn.h"
@@ -152,18 +153,24 @@ static bool noSellRefund(BuildingClass* building) {
     return ini && rules(building->Type) && ini->ReadBool(building->Type->ID,"EntityWall.NoSellRefund",false);
 }
 
-// Stock wall art has no buildup. Skip just the HasBuildUp check, after
+// Share only the animation exception. Zero refunds remain exclusive to opted-in walls.
+static bool canSellWithoutBuildup(BuildingClass* building) {
+    return !building->HasBuildUp && !building->Type->Unsellable &&
+        (HexRuntime::canSellTechBuildingWithoutBuildup(building) || noSellRefund(building));
+}
+
+// Skip just the HasBuildUp check, after
 // Unsellable and before the native construction and selling mission checks.
 DEFINE_HOOK(0x4494DC,ActSp_EntityWallSellWithoutBuildup,6) {
     auto building=R->ESI<BuildingClass*>();
-    return !building->HasBuildUp && noSellRefund(building) ? 0x4494E6 : 0;
+    return canSellWithoutBuildup(building) ? 0x4494E6 : 0;
 }
 
 // BuildingClass::Sell checks HasBuildUp again when executing the command.
 // Retain normal sell controls and mission handling for walls without buildup art.
 DEFINE_HOOK(0x447113,ActSp_EntityWallExecuteSale,6) {
     auto building=R->ESI<BuildingClass*>();
-    return !building->HasBuildUp && !building->Type->Unsellable && noSellRefund(building) ? 0x447121 : 0;
+    return canSellWithoutBuildup(building) ? 0x447121 : 0;
 }
 
 // BuildingClass::Mi_Selling, after GetRefund and before HouseClass::GiveMoney.

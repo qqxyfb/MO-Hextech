@@ -1,6 +1,7 @@
 #pragma once
 #include "hex/integration/RuntimeRules.h"
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -218,6 +219,8 @@ struct TargetList {
     bool exchange=false,trial=false,mirror=false,copy=false,reforge=false,tutor=false;
     TargetMode mode=TargetMode::None;
     std::vector<Face> options;
+    std::map<House,std::vector<Face>> stripCards;
+    bool strip() const { return mode==TargetMode::StripCommon || mode==TargetMode::StripRare; }
 };
 struct View {
     House house=0;
@@ -274,17 +277,21 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             list.mirror=target==TargetMode::Mirror;
             list.copy=target==TargetMode::Copy;
             list.mode=target;
-            if(target==TargetMode::StripCommon || target==TargetMode::StripRare || target==TargetMode::PlayerGift) {
+            if(list.strip() || target==TargetMode::PlayerGift) {
                 for(const auto& choice:game.crossChoicesFor(h,id,world)) {
                     if(target==TargetMode::PlayerGift) {
-                        const std::string title="P"+std::to_string(choice.house+1)+(choice.house==h?"（自己）":"");
+                        const std::string title="P"+std::to_string(choice.house+1);
                         list.options.push_back({crossPlayerKey(choice.house),title,"给予一次抽卡机会（首格稀有，其余按稀有档概率）。","抽",Rarity::Rare});
                     } else {
                         Face f=cardFace(catalog.at(choice.card));
                         f.id=crossCardKey(choice.house,choice.card);
-                        f.title="P"+std::to_string(choice.house+1)+" "+f.title;
-                        list.options.push_back(std::move(f));
+                        list.stripCards[choice.house].push_back(std::move(f));
                     }
+                }
+                for(const auto& [seat,cards]:list.stripCards) {
+                    list.options.push_back({crossPlayerKey(seat),"P"+std::to_string(seat+1),
+                        "可移除 "+std::to_string(cards.size())+" 张"+(target==TargetMode::StripCommon?"普通卡":"普通或稀有卡"),
+                        target==TargetMode::StripCommon?"破":"爆",c.rarity});
                 }
                 list.limit=std::min<unsigned>(unsigned(list.options.size()),1u);
             } else if(list.exchange || list.reforge || list.tutor || list.trial || list.mirror || list.copy) {
@@ -325,10 +332,21 @@ struct Controller {
     bool targeting=false;
     unsigned page=0;
     std::vector<Id> choices;
-    void clear() {selected=-1; targeting=false; page=0; choices.clear();}
+    std::optional<House> stripHouse;
+    unsigned playerPage=0;
+    const std::vector<Face>& options(const TargetList& list) const {
+        if(stripHouse) {
+            const auto it=list.stripCards.find(*stripHouse);
+            if(it!=list.stripCards.end()) return it->second;
+        }
+        return list.options;
+    }
+    void backToPlayers() {stripHouse.reset(); page=playerPage; choices.clear();}
+    void clear() {selected=-1; targeting=false; playerPage=0; backToPlayers();}
     void choose(const TargetList& list,unsigned index) {
-        if(index>=list.options.size()) return;
-        const auto& id=list.options[index].id;
+        const auto& rows=options(list);
+        if(index>=rows.size()) return;
+        const auto& id=rows[index].id;
         auto it=std::find(choices.begin(),choices.end(),id);
         if(it!=choices.end()) choices.erase(it);
         else if(list.limit==1) choices={id};
@@ -339,10 +357,13 @@ struct Controller {
         if(v.token!=selectedToken || v.version!=selectedVersion || selected>=int(v.cards.size())) clear();
         if(targeting && selected>=0) {
             const auto& list=v.targets[selected];
-            if(!list.limit || page*4>=list.options.size()) {clear();return;}
+            if(!list.limit || list.options.empty()) {clear();return;}
+            if(stripHouse && !list.stripCards.count(*stripHouse)) backToPlayers();
+            const auto& rows=options(list);
+            if(page*4>=rows.size()) page=unsigned((rows.size()-1)/4);
             for(const auto& id:choices) {
-                if(std::none_of(list.options.begin(),list.options.end(),[&](const Face& f){return f.id==id;})) {
-                    clear(); return;
+                if(std::none_of(rows.begin(),rows.end(),[&](const Face& f){return f.id==id;})) {
+                    choices.clear(); return;
                 }
             }
         }
@@ -383,7 +404,16 @@ struct Controller {
                 if(choices.size()!=1 || !parseCrossPlayerKey(choices[0],dest)) return false;
                 next.targetHouse=int(dest);
             } else if(mode==TargetMode::StripCommon || mode==TargetMode::StripRare) {
-                if(choices.size()!=1 || !parseCrossCardKey(choices[0],dest,card)) return false;
+                if(!stripHouse) {
+                    if(choices.size()!=1 || !parseCrossPlayerKey(choices[0],dest) ||
+                       !v.targets[arg].stripCards.count(dest)) return false;
+                    stripHouse=dest;
+                    playerPage=page;
+                    page=0;
+                    choices.clear();
+                    return false;
+                }
+                if(choices.size()!=1 || !parseCrossCardKey(choices[0],dest,card) || dest!=*stripHouse) return false;
                 next.targetHouse=int(dest);
                 next.targets={card};
             } else {
@@ -412,10 +442,12 @@ struct Controller {
         refresh(v);
         if(targeting) {
             const auto& list=v.targets[selected];
-            if(l.action.contains(x,y)) clear();
+            if(l.action.contains(x,y)) {
+                if(stripHouse) backToPlayers(); else clear();
+            }
             else if(l.confirm.contains(x,y)) submit(v,Operation::Pick);
             else if(l.buy[0].contains(x,y) && page) --page;
-            else if(l.buy[2].contains(x,y) && (page+1)*4<list.options.size()) ++page;
+            else if(l.buy[2].contains(x,y) && (page+1)*4<options(list).size()) ++page;
             else for(int i=0;i<4;++i) if(l.option(i).contains(x,y)) choose(list,page*4+i);
             return;
         }
