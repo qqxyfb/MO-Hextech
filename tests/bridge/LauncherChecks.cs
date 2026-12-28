@@ -14,6 +14,9 @@ internal static class LauncherChecks
 
     public static void Main()
     {
+        if (!Launch.RequiresAdmin("~ HIGHDPIAWARE  runasadmin") ||
+            Launch.RequiresAdmin(null) || Launch.RequiresAdmin("~ NOTRUNASADMIN"))
+            throw new Exception("Invalid compatibility flag detection");
         using (var client = System.Diagnostics.Process.GetCurrentProcess())
         using (var observer = new BridgeStatus(client))
         using (var sender = new BridgeStatus(client))

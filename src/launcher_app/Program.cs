@@ -98,6 +98,7 @@ internal sealed class LauncherWindow : Form
             message.Visible = copy.Visible = close.Visible = true;
             logs.Visible = Directory.Exists(Path.Combine(root, Launch.Bridge));
             CenterToScreen();
+            Activate();
             close.Focus();
         };
         Shown += delegate { worker.RunWorkerAsync(); };

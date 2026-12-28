@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32;
 
 internal static class Launch
 {
@@ -27,15 +29,48 @@ internal static class Launch
         {
             case 2: return "安装不完整，请核对下列文件并重新解压完整的同版插件包。";
             case 3: return "没有找到本目录的 DirectX 客户端。请先打开客户端，或直接双击启动器。";
-            case 4: return "等待客户端超时。请检查 DirectX 客户端是否正常打开。";
+            case 4: return "未能连接 DirectX 客户端。若客户端已打开但大厅缺少海克斯选项，请检查双方运行权限是否一致。";
             case 5: return "桥接初始化失败或客户端已退出。请查看桥接日志并确认客户端版本。";
             case 6: return "无法启动官方客户端。请检查文件、系统兼容性设置及双方运行权限。";
             case 10: return "只支持双击启动，或使用 -Attach 连接本目录的客户端。";
             case 11: return "安装目录异常。请检查冲突文件或使用干净的游戏目录。";
             case 12: return "已有启动任务或对局正在运行，请稍后再试。";
             case 13: return "客户端可能已打开，但尚未确认面板就绪。请检查大厅选项与桥接日志。";
+            case 15: return "启动器以普通权限运行，以下程序要求管理员权限。海克斯选项可能无法显示。";
             default: return "启动未完成，请检查目录权限和日志。";
         }
+    }
+
+    internal static bool RequiresAdmin(string flags)
+    {
+        return (flags ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
+            .Contains("RUNASADMIN", StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string PermissionConflict(string root, bool attach)
+    {
+        using (var user = WindowsIdentity.GetCurrent())
+            if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) return null;
+
+        const string layers = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+        foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            try
+            {
+                using (var key = hive.OpenSubKey(layers))
+                {
+                    if (key == null) continue;
+                    foreach (var file in new[] { @"Resources\clientdx.exe", "MentalOmegaClient.exe" })
+                    {
+                        if (attach && file == "MentalOmegaClient.exe") continue;
+                        if (RequiresAdmin(key.GetValue(Path.Combine(root, file)) as string)) return file;
+                    }
+                }
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Security.SecurityException) { }
+        }
+        return null;
     }
 
     private static string Digest(Stream stream)
@@ -105,6 +140,12 @@ internal static class Launch
             foreach (string name in new[] { "MOExperience.dll", "HEXCore.dll" })
                 if (File.Exists(Path.Combine(root, name))) throw new IOException("发现旧版插件 " + name);
             Verify(root);
+            string conflict = PermissionConflict(root, attach);
+            if (conflict != null)
+            {
+                detail = conflict + "\r\n请关闭客户端，检查该文件的“属性 → 兼容性 → 以管理员身份运行此程序”，确保双方权限一致后重新启动。";
+                return 15;
+            }
             string oldEntry = Path.Combine(root, "MO-Hextech-Play.cmd");
             if (File.Exists(oldEntry) && !confirm("发现旧启动脚本 MO-Hextech-Play.cmd。请核对后手动清理，今后使用 EXE 启动。\r\n\r\n要继续吗？")) return 14;
             if (CountRunning(root, "gamemd.exe") > 0 || CountRunning(root, Helper) > 0) return 12;
@@ -132,10 +173,15 @@ internal static class Launch
             };
             using (var helper = Process.Start(start))
             {
-                if (!helper.WaitForExit(1200)) progress("正在等待客户端和大厅桥接就绪…");
+                if (!helper.WaitForExit(1200)) progress("正在连接… 参数位于遭遇战或联机大厅的游戏选项区");
                 if (!helper.WaitForExit(80000)) return 13;
                 return helper.ExitCode;
             }
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            detail = "Windows " + ex.NativeErrorCode + " · " + ex.Message;
+            return ex.NativeErrorCode == 5 || ex.NativeErrorCode == 740 ? 6 : 11;
         }
         catch (Exception ex) { detail = ex.Message; return 11; }
     }
