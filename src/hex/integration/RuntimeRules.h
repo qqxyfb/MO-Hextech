@@ -134,8 +134,8 @@ inline constexpr Binding bindings[] = {
     {Effect::ChosenOne,"选","另看一手炫彩。可返回原页，最终只选一张。"},
     {Effect::FateReforge,"铸","选一张已持有的普通卡，随机替换为另一张未持有的普通卡。",4},
     {Effect::CardRefine,"炼","选一张未持有的普通卡，直接加入手牌。",4},
-    {Effect::HexSupply,"补","追加一次普通选牌，不占基础槽。",4},
-    {Effect::Master,"师","立即获得两张随机未持有的普通卡（不受前置限制），不占基础槽。",4},
+    {Effect::HexSupply,"补","追加一次普通选牌。",4},
+    {Effect::Master,"师","立即获得两张随机未持有的普通卡（不受前置限制）。",4},
     {Effect::FateAscension,"升","弃一张稀有卡，随机获得一张炫彩卡（忽略前置，保留互斥与阵营限制）。",4},
     {Effect::AllIn,"赌","弃一张普通或稀有卡，随机获得两张同品质卡（忽略前置，保留互斥与阵营限制）。",4},
     {Effect::LogisticsEngine,"运","采矿车固定移速 +%1 点，气垫运输艇移速 +%2%。",4},
@@ -152,7 +152,10 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponGrant,"权","立即随机获得一次支援型和一次攻击型超级武器的使用权（无需超武建筑）。",6},
     {Effect::CyborgUnlock,"械","解锁半机械特种兵的建造，仍需兵营。",6},
     {Effect::CrushImmunity,"稳","己方所有步兵和载具免疫所有碾压。",6},
-    {Effect::CardCopy,"摹","复制任意玩家一张你未持有的卡（忽略前置，保留互斥与阵营），本卡不入手，不计入卡片上限。",6},
+    {Effect::CardCopy,"摹","自选任意其他玩家已持有的一张你未持有的海克斯卡，获得一张无视前置条件的复制；本卡不入手，每局一次；不可复制选牌/目标选择类卡。",6},
+    {Effect::CardStrip,"破","选择一名其他玩家的一张普通卡，将其移除。",6},
+    {Effect::CardStripRare,"爆","选择一名其他玩家的一张普通或稀有卡，将其移除。",6},
+    {Effect::FateGift,"抽","给予一名玩家一次抽卡机会，首格固定为稀有卡，其余格概率为普通 20%、稀有 70%、炫彩 10%。",6},
     {Effect::Data,"数","数据驱动卡牌效果。",6}
 };
 inline const Binding* binding(Effect effect) {

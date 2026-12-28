@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 namespace hex {
-bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) const {
+bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts, const std::vector<Facts>* world) const {
     if (c.deferred) return false;
     if(c.id=="HX_F_V1C_25" && (p.extensionBuilt || p.miteDeliveries>=5)) return false;
     if (!sideAllows(c.effect, p.side)) return false;
@@ -41,6 +41,11 @@ bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts) 
         return facts && !targetsFor(p,c.effect,facts).empty();
     case Effect::CardCopy:
         return !p.cardCopyUsed && facts && !targetsFor(p,c.effect,facts).empty();
+    case Effect::CardStrip: case Effect::CardStripRare: case Effect::FateGift: {
+        for (House i = 0; i < players_.size(); ++i)
+            if (&players_[i] == &p) return !crossTargets(i, c.effect, world).empty();
+        return false;
+    }
     case Effect::T4Trial:
         return facts && !facts->t4Options.empty();
     case Effect::ReverseEngineering:
@@ -180,7 +185,7 @@ Rarity CardSession::rollSlotRarity(HouseState&, Rarity tier, unsigned slot) {
     return Rarity::Prismatic;
 }
 
-void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const std::set<Id>& extraExcluded) {
+void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const std::set<Id>& extraExcluded, const std::vector<Facts>* world) {
     auto& offer = p.offer;
     const auto& token = p.queue.front();
     const auto seat=std::find_if(players_.begin(),players_.end(),[&](const HouseState& s){return &s==&p;});
@@ -203,7 +208,7 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const st
     for (const auto& entry : rules_->all()) {
         auto& c = entry.second;
         if (ai && !effectSpec(c.effect).ai) continue;
-        if (!legal(p,c,facts)) continue;
+        if (!legal(p,c,facts,world)) continue;
         pools[unsigned(c.rarity)].push_back(&c);
     }
     const DraftWeights weights = draftWeights(token.source);
@@ -261,14 +266,14 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const st
     offer.version = ++p.offerSerial;
 }
 
-void CardSession::repairHand(HouseState& p, const Facts* facts) {
+void CardSession::repairHand(HouseState& p, const Facts* facts, const std::vector<Facts>* world) {
     bool changed = false;
     for (auto& id : p.offer.choices) {
-        if (id.empty() || (rules_->all().count(id) && !legal(p,rules_->at(id),facts))) {
+        if (id.empty() || (rules_->all().count(id) && !legal(p,rules_->at(id),facts,world))) {
             id.clear();
             changed = true;
         }
     }
-    if (changed) fill(p,false,facts);
+    if (changed) fill(p,false,facts,{},world);
 }
 } // namespace hex

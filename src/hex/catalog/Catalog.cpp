@@ -62,7 +62,9 @@ const std::map<std::string, Effect> handlers{
     {"MirrorProtocol",Effect::MirrorProtocol}, {"AllIn",Effect::AllIn},
     {"ChosenOne",Effect::ChosenOne}, {"SuperweaponGrant",Effect::SuperweaponGrant},
     {"CyborgUnlock",Effect::CyborgUnlock}, {"CrushImmunity",Effect::CrushImmunity},
-    {"CardCopy",Effect::CardCopy}, {"Data",Effect::Data}
+    {"CardCopy",Effect::CardCopy},
+    {"CardStrip",Effect::CardStrip}, {"CardStripRare",Effect::CardStripRare},
+    {"FateGift",Effect::FateGift}, {"Data",Effect::Data}
 };
 Params defaultsFor(Effect e) {
     switch (e) {

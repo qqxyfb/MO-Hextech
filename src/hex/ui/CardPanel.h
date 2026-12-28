@@ -216,6 +216,7 @@ struct Collection {
 struct TargetList {
     unsigned limit=0;
     bool exchange=false,trial=false,mirror=false,copy=false,reforge=false,tutor=false;
+    TargetMode mode=TargetMode::None;
     std::vector<Face> options;
 };
 struct View {
@@ -231,7 +232,7 @@ struct View {
     std::vector<bool> locked; // 与 cards 平行：当前格是否锁定防重抽
     std::array<TargetList,4> targets;
 };
-inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr) {
+inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr,const std::vector<Facts>* world=nullptr) {
     const auto& p=game.view(h);
     View v;
     v.house=h; v.balance=cash; v.sequence=p.lastSequence+1;
@@ -272,7 +273,21 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
             list.trial=target==TargetMode::Trial;
             list.mirror=target==TargetMode::Mirror;
             list.copy=target==TargetMode::Copy;
-            if(list.exchange || list.reforge || list.tutor || list.trial || list.mirror || list.copy) {
+            list.mode=target;
+            if(target==TargetMode::StripCommon || target==TargetMode::StripRare || target==TargetMode::PlayerGift) {
+                for(const auto& choice:game.crossChoicesFor(h,id,world)) {
+                    if(target==TargetMode::PlayerGift) {
+                        const std::string title="P"+std::to_string(choice.house+1)+(choice.house==h?"（自己）":"");
+                        list.options.push_back({crossPlayerKey(choice.house),title,"给予一次抽卡机会（首格稀有，其余按稀有档概率）。","抽",Rarity::Rare});
+                    } else {
+                        Face f=cardFace(catalog.at(choice.card));
+                        f.id=crossCardKey(choice.house,choice.card);
+                        f.title="P"+std::to_string(choice.house+1)+" "+f.title;
+                        list.options.push_back(std::move(f));
+                    }
+                }
+                list.limit=std::min<unsigned>(unsigned(list.options.size()),1u);
+            } else if(list.exchange || list.reforge || list.tutor || list.trial || list.mirror || list.copy) {
                 for(const auto& option:game.choicesFor(h,id,facts)) {
                     if(list.trial) {
                         list.options.push_back({option,option,"解锁本局生产权限，仍需对应生产建筑。","研",Rarity::Prismatic});
@@ -360,7 +375,22 @@ struct Controller {
             if(!v.locked.empty() && !anyUnlocked) return false;
             arg=0;
         } else if(op!=Operation::Return || !v.alt) return false;
-        pending=Intent{v.house,v.sequence,op,v.token,v.version,arg,choices};
+        Intent next{v.house,v.sequence,op,v.token,v.version,arg};
+        if(op==Operation::Pick && arg<v.targets.size()) {
+            const auto mode=v.targets[arg].mode;
+            House dest=0; Id card;
+            if(mode==TargetMode::PlayerGift) {
+                if(choices.size()!=1 || !parseCrossPlayerKey(choices[0],dest)) return false;
+                next.targetHouse=int(dest);
+            } else if(mode==TargetMode::StripCommon || mode==TargetMode::StripRare) {
+                if(choices.size()!=1 || !parseCrossCardKey(choices[0],dest,card)) return false;
+                next.targetHouse=int(dest);
+                next.targets={card};
+            } else {
+                next.targets=choices;
+            }
+        }
+        pending=std::move(next);
         clear();
         return true;
     }

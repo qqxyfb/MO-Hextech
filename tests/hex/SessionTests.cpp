@@ -121,7 +121,7 @@ std::string section(const Id& id) {
     auto end = rawConfig.find("\n[", pos + 1);
     return rawConfig.substr(pos, end == std::string::npos ? std::string::npos : end - pos) + "\n";
 }
-Catalog subset(std::initializer_list<Id> ids) {
+Catalog subset(std::initializer_list<Id> ids, const std::string& draftIni = kFixedDraftIni) {
     std::set<Id> have(ids.begin(), ids.end());
     std::string text;
     for (const auto& id : ids) {
@@ -150,7 +150,7 @@ Catalog subset(std::initializer_list<Id> ids) {
         }
         text += s;
     }
-    return parse(text);
+    return parseRaw(text + "\n" + draftIni);
 }
 const Catalog& testCatalog() {
     static const Catalog fixed = []() {
@@ -214,11 +214,75 @@ void prismaticPick(Game& g, const Id& id) {
     g.open();
     g.pick(id);
 }
+void stepIntent(Game& g, House h, Operation op, unsigned arg=0, std::vector<Id> targets={}, int targetHouse=-1, Result expected=Result::Ok) {
+    const auto& st = g.session.view(h);
+    Intent cmd{h, st.lastSequence + 1, op, st.queue.empty() ? 0 : st.queue.front().id, st.offer.version, arg, std::move(targets)};
+    cmd.targetHouse = targetHouse;
+    auto out = g.session.step(g.facts, {cmd});
+    if (out.results.at(0).second != expected)
+        std::cerr << "stepIntent mismatch h=" << h << " op=" << int(op) << " expected=" << int(expected) << " actual=" << int(out.results.at(0).second) << '\n';
+    CHECK(out.results.at(0).second == expected);
+}
+void giveTestTokens(Game& g, House h) {
+    if (g.session.view(h).used & TestUsed) return;
+    stepIntent(g, h, Operation::Test, 0, {}, -1, Result::Ok);
+}
+void pickAnyConsumable(Game& g, House h) {
+    const auto& st = g.session.view(h);
+    for (unsigned i = 0; i < st.offer.choices.size(); ++i) {
+        if (isTactic(st.offer.choices[i])) {
+            stepIntent(g, h, Operation::Pick, i, {}, -1, Result::Ok);
+            return;
+        }
+    }
+    for (unsigned i = 0; i < st.offer.choices.size(); ++i) {
+        const auto& id = st.offer.choices[i];
+        if (catalog.all().count(id) && effectSpec(catalog.at(id).effect).target == TargetMode::None) {
+            stepIntent(g, h, Operation::Pick, i, {}, -1, Result::Ok);
+            return;
+        }
+    }
+    stepIntent(g, h, Operation::Pick, 0, {}, -1, Result::Ok);
+}
+void openForNewCard(Game& g, House h, const Id& target) {
+    giveTestTokens(g, h);
+    const Rarity want = catalog.at(target).rarity;
+    for (int guard = 0; guard < 200; ++guard) {
+        const auto& st = g.session.view(h);
+        CHECK(!st.queue.empty());
+        if (!st.offer.version) stepIntent(g, h, Operation::Open);
+        const auto& cur = g.session.view(h);
+        const auto& ch = cur.offer.choices;
+        if (std::find(ch.begin(), ch.end(), target) != ch.end()) return;
+        const bool allLocked = !cur.offer.locked.empty() &&
+            std::all_of(cur.offer.locked.begin(), cur.offer.locked.end(), [](bool l){ return l; });
+        if (cur.queue.front().rarity == want && cur.rerolls > 0 && !allLocked) stepIntent(g, h, Operation::Reroll);
+        else pickAnyConsumable(g, h);
+    }
+    throw std::runtime_error("openForNewCard could not find " + target);
+}
+unsigned slotOf(Game& g, House h, const Id& id) {
+    const auto& ch = g.session.view(h).offer.choices;
+    auto it = std::find(ch.begin(), ch.end(), id);
+    CHECK(it != ch.end());
+    return unsigned(it - ch.begin());
+}
+void draftFor(Game& g, House h, const Id& target) {
+    openForNewCard(g, h, target);
+    stepIntent(g, h, Operation::Pick, slotOf(g, h, target), {}, -1, Result::Ok);
+}
+bool crossHas(const std::vector<CrossChoice>& list, House house, const Id& card) {
+    return std::any_of(list.begin(), list.end(), [&](const CrossChoice& c){ return c.house == house && c.card == card; });
+}
+bool holdsCard(const CardSession& s, House h, const Id& id) {
+    const auto& gs = s.view(h).grants;
+    return std::any_of(gs.begin(), gs.end(), [&](const Grant& g){ return g.card == id; });
+}
 void catalogSuite() {
-    CHECK(catalog.all().size()==562);
+    CHECK(catalog.all().size()==565);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==193 && count[1]==177 && count[2]==192);
+    CHECK(count[0]==193 && count[1]==179 && count[2]==193);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -2177,6 +2241,235 @@ void draftOps() {
         g.pickTargets("HX_U_STR_18",{lost});
         CHECK(!hasCard(lost) && hasCard(other) && hasCard("HX_U_ECO_04"));
     }
+    { // 三张新通用独立卡：卡面文本、关系与元数据登记，以及旧卡“基础槽/卡片上限”文案清理
+        CHECK(catalog.at("HX_U_DRF_13").name=="卡牌剥离" && catalog.at("HX_U_DRF_13").rarity==Rarity::Rare &&
+              catalog.at("HX_U_DRF_13").effect==Effect::CardStrip && catalog.at("HX_U_DRF_13").pool=="Universal" &&
+              catalog.at("HX_U_DRF_13").all.empty() && catalog.at("HX_U_DRF_13").any.empty());
+        CHECK(catalog.at("HX_U_STR_26").name=="构筑崩解" && catalog.at("HX_U_STR_26").rarity==Rarity::Prismatic &&
+              catalog.at("HX_U_STR_26").effect==Effect::CardStripRare && catalog.at("HX_U_STR_26").pool=="Universal" &&
+              catalog.at("HX_U_STR_26").all.empty() && catalog.at("HX_U_STR_26").any.empty());
+        CHECK(catalog.at("HX_U_DRF_14").name=="命运馈赠" && catalog.at("HX_U_DRF_14").rarity==Rarity::Rare &&
+              catalog.at("HX_U_DRF_14").effect==Effect::FateGift && catalog.at("HX_U_DRF_14").pool=="Universal" &&
+              catalog.at("HX_U_DRF_14").all.empty() && catalog.at("HX_U_DRF_14").any.empty());
+        CHECK(ui::cardFace(catalog.at("HX_U_DRF_13")).summary=="选择一名其他玩家的一张普通卡，将其移除。");
+        CHECK(ui::cardFace(catalog.at("HX_U_STR_26")).summary=="选择一名其他玩家的一张普通或稀有卡，将其移除。");
+        CHECK(ui::cardFace(catalog.at("HX_U_DRF_14")).summary=="给予一名玩家一次抽卡机会，首格固定为稀有卡，其余格概率为普通 20%、稀有 70%、炫彩 10%。");
+        CHECK(ui::cardFace(catalog.at("HX_U_DRF_12")).summary=="追加一次普通选牌。");
+        CHECK(ui::cardFace(catalog.at("HX_U_STR_15")).summary=="立即获得两张随机未持有的普通卡（不受前置限制）。");
+        const auto copySummary=ui::cardFace(catalog.at("HX_U_STR_25")).summary;
+        CHECK(copySummary.find("卡片上限")==std::string::npos && copySummary.find("本卡不入手，每局一次")!=std::string::npos);
+        CHECK(runtime::describe(*runtime::binding(Effect::CardCopy),catalog.at("HX_U_STR_25").base)==catalog.at("HX_U_STR_25").summary);
+        for(auto e:{Effect::CardStrip,Effect::CardStripRare,Effect::FateGift}) {
+            const auto& s=effectSpec(e);
+            CHECK(!s.ai && !s.copyable && !s.revocable && s.exchangeExcluded && s.target!=TargetMode::None);
+        }
+    }
+    { // 卡牌剥离 / 构筑崩解：跨玩家枚举、不排除前置依赖、只移出当前持有、被动回落与自卡留置
+        const std::initializer_list<Id> ids={"HX_U_ECO_04","HX_U_UNI_06","HX_U_DRF_01","HX_U_DRF_13","HX_U_DRF_14",
+                                             "HX_U_ARM_11","HX_U_DRF_11","HX_U_STR_26","HX_U_STR_24"};
+        auto defs=subset(ids);
+        Match m; m.houses=3; m.testMode=true; m.seed=42;
+        Game g(m,defs);
+        draftFor(g,1,"HX_U_ECO_04");  // 装甲折扣：普通，被重型装甲前置依赖
+        draftFor(g,1,"HX_U_UNI_06");  // 步兵体格：普通，同时让另一名玩家也持有它验证跨玩家区分
+        draftFor(g,1,"HX_U_ARM_11");  // 重型装甲：稀有，前置←装甲折扣
+        draftFor(g,1,"HX_U_DRF_01");  // 海克斯直觉：普通但 revocable=false（DRF_11 仅在目录中用于精炼候选查询，无需持有）
+        draftFor(g,2,"HX_U_STR_24");  // 玩家2只持炫彩
+        draftFor(g,0,"HX_U_UNI_06");  // 施卡者自己持普通卡，也不能作为目标
+
+        auto expectedCount=[&](House viewer,bool allowRare) {
+            size_t n=0;
+            for(House other=0;other<3;++other) {
+                if(other==viewer || !g.facts[other].active) continue;
+                for(const auto& gr:g.session.view(other).grants) {
+                    const auto& c=defs.at(gr.card);
+                    if(!effectSpec(c.effect).revocable) continue;
+                    if(allowRare ? (c.rarity==Rarity::Common || c.rarity==Rarity::Rare) : c.rarity==Rarity::Common) ++n;
+                }
+            }
+            return n;
+        };
+        auto commonStrip=g.session.crossChoicesFor(0,"HX_U_DRF_13",&g.facts);
+        CHECK(crossHas(commonStrip,1,"HX_U_ECO_04") && crossHas(commonStrip,1,"HX_U_UNI_06"));
+        CHECK(!crossHas(commonStrip,1,"HX_U_DRF_01"));   // 不可撤销普通卡排除
+        CHECK(!crossHas(commonStrip,1,"HX_U_ARM_11"));   // 稀有卡不在卡牌剥离范围
+        CHECK(!crossHas(commonStrip,1,"HX_U_STR_24"));
+        std::set<std::pair<House,Id>> uniq;
+        for(const auto& c:commonStrip) {
+            CHECK(c.house!=0 && g.facts[c.house].active && !c.card.empty());
+            CHECK(defs.at(c.card).rarity==Rarity::Common && effectSpec(defs.at(c.card).effect).revocable);
+            CHECK(uniq.insert({c.house,c.card}).second);
+        }
+        CHECK(commonStrip.size()==expectedCount(0,false) && !commonStrip.empty());
+        auto rareStrip=g.session.crossChoicesFor(0,"HX_U_STR_26",&g.facts);
+        CHECK(crossHas(rareStrip,1,"HX_U_ECO_04") && crossHas(rareStrip,1,"HX_U_ARM_11"));
+        CHECK(!crossHas(rareStrip,1,"HX_U_DRF_01") && !crossHas(rareStrip,1,"HX_U_STR_24"));
+        for(const auto& c:rareStrip) CHECK(c.house!=0 && defs.at(c.card).rarity!=Rarity::Prismatic);
+        CHECK(rareStrip.size()==expectedCount(0,true));
+
+        // 目标席位淘汰（active=false）时不进入候选；恢复活跃后重新出现
+        g.facts[1].active=false;
+        CHECK(g.session.crossChoicesFor(0,"HX_U_DRF_13",&g.facts).size()==expectedCount(0,false));
+        for(const auto& c:g.session.crossChoicesFor(0,"HX_U_DRF_13",&g.facts)) CHECK(c.house!=1);
+        g.facts[1].active=true;
+        CHECK(g.session.crossChoicesFor(0,"HX_U_DRF_13",&g.facts).size()==commonStrip.size());
+
+        // 全场其他玩家均无可拆普通卡时，卡牌剥离 legal=false 不进候选手牌
+        {
+            Match m2; m2.houses=2; m2.testMode=true; m2.seed=5;
+            auto cleanDefs=subset({"HX_U_DRF_13","HX_U_STR_24"});
+            Game gc(m2,cleanDefs);
+            draftFor(gc,1,"HX_U_STR_24");
+            CHECK(gc.session.crossChoicesFor(0,"HX_U_DRF_13",&gc.facts).empty());
+            stepIntent(gc,0,Operation::Open);
+            const auto& ch=gc.session.view(0).offer.choices;
+            CHECK(std::find(ch.begin(),ch.end(),"HX_U_DRF_13")==ch.end());
+        }
+
+        // 打开卡牌剥离手牌，负例拒绝不消耗令牌、不改目标持卡
+        openForNewCard(g,0,"HX_U_DRF_13");
+        const unsigned stripSlot=slotOf(g,0,"HX_U_DRF_13");
+        const auto openVer=g.session.view(0).offer.version;
+        const auto frontToken=g.session.view(0).queue.front().id;
+        auto badPick=[&](int th,std::vector<Id> targets) {
+            const auto& st=g.session.view(0);
+            Intent cmd{0,st.lastSequence+1,Operation::Pick,frontToken,openVer,stripSlot,std::move(targets)};
+            cmd.targetHouse=th;
+            auto out=g.session.step(g.facts,{cmd});
+            CHECK(out.results.at(0).second==Result::Invalid);
+            CHECK(g.session.view(0).offer.version==openVer && g.session.view(0).queue.front().id==frontToken);
+            CHECK(holdsCard(g.session,1,"HX_U_ECO_04"));
+        };
+        badPick(-1,{"HX_U_ECO_04"});
+        badPick(0,{"HX_U_ECO_04"});                 // 不能选自己
+        badPick(2,{"HX_U_STR_24"});                 // 炫彩不能拆
+        badPick(1,{"HX_U_ARM_11"});                 // 卡牌剥离不能拆稀有
+        badPick(1,{"HX_U_DRF_01"});                 // 海克斯直觉不可撤销不能拆
+        badPick(1,{"HX_U_ECO_03"});                 // 目标未持有的卡
+        badPick(1,{});                              // 缺少目标卡
+        badPick(1,{"HX_U_ECO_04","HX_U_UNI_06"});   // 只能选 1 张
+        badPick(99,{"HX_U_ECO_04"});                // 越界席位
+        // 非跨玩家卡携带 targetHouse 也拒绝
+        for(unsigned j=0;j<g.session.view(0).offer.choices.size();++j) {
+            const auto& id=g.session.view(0).offer.choices[j];
+            if(isTactic(id) || (catalog.all().count(id) && effectSpec(catalog.at(id).effect).target==TargetMode::None)) {
+                const auto& st=g.session.view(0);
+                Intent cmd{0,st.lastSequence+1,Operation::Pick,frontToken,openVer,j};
+                cmd.targetHouse=1;
+                CHECK(g.session.step(g.facts,{cmd}).results.at(0).second==Result::Invalid);
+                break;
+            }
+        }
+        // 正例：剥离被依赖的普通前置卡 ECO_04；重型装甲保留且独立生效，价格倍率立即回落
+        {
+            const auto beforeRefine=g.session.choicesFor(1,"HX_U_DRF_11",&g.facts[1]);
+            CHECK(std::find(beforeRefine.begin(),beforeRefine.end(),"HX_U_ECO_04")==beforeRefine.end()); // 移除前因持有不可再选
+        }
+        CHECK(g.session.query(1,Category::Vehicle).priceBP==8500);
+        stepIntent(g,0,Operation::Pick,stripSlot,{"HX_U_ECO_04"},1,Result::Ok);
+        CHECK(!holdsCard(g.session,1,"HX_U_ECO_04") && holdsCard(g.session,1,"HX_U_ARM_11"));
+        CHECK(g.session.query(1,Category::Vehicle).priceBP==10000 && g.session.query(1,Category::Vehicle).healthBP==13000);
+        CHECK(holdsCard(g.session,0,"HX_U_DRF_13") && g.session.view(0).offer.version==0);
+        // 不进入永久黑名单：被移除的 ECO_04 重新出现在玩家1的合法精炼选择列表中
+        const auto refineOptions=g.session.choicesFor(1,"HX_U_DRF_11",&g.facts[1]);
+        CHECK(std::find(refineOptions.begin(),refineOptions.end(),"HX_U_ECO_04")!=refineOptions.end());
+        CHECK(g.session.choicesFor(0,"HX_U_DRF_13",&g.facts[0]).empty()); // 跨玩家卡不返回纯卡 ID 列表，走 crossChoicesFor
+
+        // 构筑崩解：普通与稀有均可拆，炫彩不可拆；跨队伍不限制
+        Game g2(m,defs);
+        draftFor(g2,1,"HX_U_ECO_04");
+        draftFor(g2,1,"HX_U_ARM_11");
+        draftFor(g2,1,"HX_U_STR_24");
+        g2.facts[0].team=1; g2.facts[1].team=2;
+        auto sr=g2.session.crossChoicesFor(0,"HX_U_STR_26",&g2.facts);
+        CHECK(crossHas(sr,1,"HX_U_ECO_04") && crossHas(sr,1,"HX_U_ARM_11") && !crossHas(sr,1,"HX_U_STR_24"));
+        openForNewCard(g2,0,"HX_U_STR_26");
+        const unsigned sSlot=slotOf(g2,0,"HX_U_STR_26");
+        stepIntent(g2,0,Operation::Pick,sSlot,{"HX_U_STR_24"},1,Result::Invalid); // 炫彩不可被拆
+        stepIntent(g2,0,Operation::Pick,sSlot,{"HX_U_ARM_11"},1,Result::Ok);      // 跨队伍拆稀有卡
+        CHECK(!holdsCard(g2.session,1,"HX_U_ARM_11") && holdsCard(g2.session,1,"HX_U_ECO_04") &&
+              holdsCard(g2.session,1,"HX_U_STR_24") && holdsCard(g2.session,0,"HX_U_STR_26"));
+        CHECK(g2.session.query(1,Category::Vehicle).healthBP==10000 && g2.session.query(1,Category::Vehicle).priceBP==8500);
+    }
+    { // 命运馈赠：目标范围（自己/跨队敌方/排除淘汰席位）、固定稀有档令牌、不占 p.used、不可手动转赠、多人重复入队存档
+        const std::initializer_list<Id> ids={"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_05","HX_U_DRF_14","HX_U_DRF_13","HX_U_DRF_12"};
+        auto defs=subset(ids);
+        Match m; m.houses=3; m.testMode=true; m.seed=7;
+        Game g(m,defs);
+        openForNewCard(g,0,"HX_U_DRF_14");
+        const unsigned slot=slotOf(g,0,"HX_U_DRF_14");
+        stepIntent(g,0,Operation::Pick,slot,{},-1,Result::Invalid);  // 必须指定目标玩家
+        stepIntent(g,0,Operation::Pick,slot,{},9,Result::Invalid);   // 越界
+        stepIntent(g,0,Operation::Pick,slot,{"HX_U_ECO_04"},1,Result::Invalid); // 不能携带卡 targets
+        g.facts[2].active=false;
+        stepIntent(g,0,Operation::Pick,slot,{},2,Result::Invalid);   // 淘汰席位不可给
+        g.facts[2].active=true;
+        g.facts[0].team=0; g.facts[1].team=1;
+        const unsigned usedBefore=g.session.view(0).used;
+        const size_t queueBefore=g.session.view(0).queue.size();
+        stepIntent(g,0,Operation::Pick,slot,{},0,Result::Ok); // 给自己：跨队限制不适用，直接发给自己队列尾
+        const auto& selfState=g.session.view(0);
+        CHECK(selfState.used==usedBefore && selfState.queue.size()==queueBefore && selfState.offer.version==0);
+        CHECK(selfState.queue.back().source==Source::FateGift && selfState.queue.back().rarity==Rarity::Rare &&
+              selfState.queue.back().origin==0);
+        CHECK(holdsCard(g.session,0,"HX_U_DRF_14"));
+
+        // 席位1跨队伍再给席位0发一次：同一接收者队列可叠加多张命运馈赠令牌（非手动 Gift 限收一次）
+        openForNewCard(g,1,"HX_U_DRF_14");
+        stepIntent(g,1,Operation::Pick,slotOf(g,1,"HX_U_DRF_14"),{},0,Result::Ok);
+        CHECK(g.session.view(0).used==usedBefore);
+        Key fateToken=0; unsigned fateCount=0;
+        for(const auto& t:g.session.view(0).queue) if(t.source==Source::FateGift) { ++fateCount; if(!fateToken) fateToken=t.id; }
+        CHECK(fateCount==2 && fateToken!=0);
+        const auto snap=g.session.save();
+        Game restored(m,defs);
+        CHECK(restored.session.restore(snap) && restored.session.save()==snap);
+
+        // 手动 Gift 禁止转赠 FateGift 令牌
+        {
+            const auto& st=g.session.view(0);
+            Intent cmd{0,st.lastSequence+1,Operation::Gift,fateToken,0,1};
+            CHECK(g.session.step(g.facts,{cmd}).results.at(0).second==Result::Invalid);
+        }
+
+        // 命运馈赠不影响基础时间渠道：推进到 8:00 时间①照常发放 Time1 并置位
+        while (g.session.frame() < TimeBeatFrames[1]) g.step();
+        CHECK((g.session.view(0).used & (1u<<unsigned(Source::Time1)))!=0);
+        CHECK(std::any_of(g.session.view(0).queue.begin(),g.session.view(0).queue.end(),
+            [](const Token& t){ return t.source==Source::Time1; }));
+    }
+    { // 命运馈赠开牌概率：首格固定稀有，其余格按 [HX.DRAFT] RareWeights（默认 20/70/10）
+        const auto p0=rawConfig.find("[HX.DRAFT]");
+        CHECK(p0!=std::string::npos);
+        const auto p1=rawConfig.find("\n[",p0+1);
+        const std::string realDraft=rawConfig.substr(p0,p1==std::string::npos?std::string::npos:p1-p0);
+        auto defs=subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_05","HX_U_DRF_14","HX_U_DRF_13","HX_U_ARM_11"},realDraft);
+        unsigned firstRare=0, n=0; unsigned tally[3]={0,0,0};
+        for(Key seed=1;seed<=90;++seed) {
+            Match m; m.houses=2; m.seed=seed; m.testMode=true;
+            Game g(m,defs);
+            openForNewCard(g,0,"HX_U_DRF_14");
+            stepIntent(g,0,Operation::Pick,slotOf(g,0,"HX_U_DRF_14"),{},1,Result::Ok);
+            // 席位1消费掉队首非 FateGift 令牌（初始令牌），直到队首为刚收到的 FateGift 令牌
+            for(int guard=0;guard<10 && !g.session.view(1).queue.empty() &&
+                g.session.view(1).queue.front().source!=Source::FateGift;++guard) {
+                if(!g.session.view(1).offer.version) stepIntent(g,1,Operation::Open);
+                pickAnyConsumable(g,1);
+            }
+            CHECK(!g.session.view(1).queue.empty() && g.session.view(1).queue.front().source==Source::FateGift);
+            stepIntent(g,1,Operation::Open);
+            const auto& off=g.session.view(1).offer;
+            CHECK(off.rarities.size()==off.choices.size() && off.choices.size()>=3);
+            if(off.rarities[0]==Rarity::Rare) ++firstRare;
+            for(size_t i=1;i<off.choices.size();++i) {
+                ++tally[unsigned(off.rarities[i])]; ++n;
+                if(defs.all().count(off.choices[i])) CHECK(defs.at(off.choices[i]).rarity==off.rarities[i]);
+            }
+        }
+        CHECK(firstRare==90 && n==180);
+        // 20% / 70% / 10% 固定种子区间断言（期望约 36 / 126 / 18）
+        CHECK(tally[0]>=18 && tally[0]<=60 && tally[1]>=80 && tally[1]<=165 && tally[2]>=6 && tally[2]<=36);
+    }
 }
 std::uint32_t stateDigest(const std::string& bytes) {
     std::uint32_t h = 2166136261u;
@@ -2212,7 +2505,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==325+129+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==328+129+foehn);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -2401,14 +2694,80 @@ void networkDraft() {
     auto stale=net::encode({0,a.state().lastSequence+1,Operation::Open,99999,0});
     CHECK(stale && x.accept(0,*stale,a.state()));
     CHECK(tick(a,x).results.at(0).second==Result::Stale);
+
+    { // 跨玩家选目标卡联机编码：targetHouse 编进 code 位 10–13（位13为有效标志），含 0 席位边界与负例
+        CHECK(net::enabled(Effect::CardStrip) && net::enabled(Effect::CardStripRare) && net::enabled(Effect::FateGift));
+        for(int th : {0, 3, 7}) {
+            Intent pick{2,5,Operation::Pick,7,9,1,{"HX_U_ECO_04"}};
+            pick.targetHouse=th;
+            auto packet=net::encode(pick,&catalog);
+            CHECK(packet && (packet->code&0x2000u) && !(packet->code&0xc000u));
+            net::Sync sync; sync.humans=sync.received=(1u<<2);
+            HouseState hs; hs.lastSequence=4;
+            CHECK(sync.accept(2,*packet,hs,&catalog));
+            CHECK(sync.inbox.size()==1 && sync.inbox[0].targetHouse==th &&
+                  sync.inbox[0].targets==std::vector<Id>{"HX_U_ECO_04"} &&
+                  sync.inbox[0].token==7 && sync.inbox[0].version==9 && sync.inbox[0].argument==1);
+        }
+        // 命运馈赠只带 targetHouse、targets 为空也可编码解码
+        {
+            Intent giftPick{0,5,Operation::Pick,11,12,0,{}}; giftPick.targetHouse=1;
+            auto packet=net::encode(giftPick,&catalog);
+            net::Sync sync; sync.humans=sync.received=1; HouseState hs; hs.lastSequence=4;
+            CHECK(packet && sync.accept(0,*packet,hs,&catalog));
+            CHECK(sync.inbox.front().targetHouse==1 && sync.inbox.front().targets.empty());
+        }
+        for(int badTh : {-2, 8, 99}) {
+            Intent badHouseCmd{0,1,Operation::Pick,1,1,0,{"HX_U_ECO_04"}}; badHouseCmd.targetHouse=badTh;
+            CHECK(!net::encode(badHouseCmd,&catalog));
+        }
+        {
+            Intent nonPick{0,1,Operation::Open,1,1,0,{}}; nonPick.targetHouse=1;
+            CHECK(!net::encode(nonPick,&catalog));
+            Intent openOk{0,1,Operation::Pick,1,1,0,{"HX_U_ECO_04"}}; // targetHouse=-1 不置有效位
+            auto plain=net::encode(openOk,&catalog);
+            CHECK(plain && !(plain->code&0x3c00u));
+            net::Sync badSync; badSync.humans=badSync.received=1; HouseState hs;
+            auto tamper=*plain; tamper.code|=0x0400u; // 无有效位却置席位列号位
+            CHECK(!badSync.accept(0,tamper,hs,&catalog));
+            auto tamperHigh=*plain; tamperHigh.code|=0x4000u;
+            CHECK(!badSync.accept(0,tamperHigh,hs,&catalog));
+            // 构造 op=Open 且带 targetFlag 的包
+            net::Packet forged=*plain; forged.code=net::tag|(Key(Operation::Open)<<4)|0x2000u;
+            CHECK(!badSync.accept(0,forged,hs,&catalog));
+        }
+        // 双端经 NetworkDraft 编码/解码后执行同一跨玩家 Pick 结果完全一致（单机与联机共用核心结算）
+        auto crossDefs=subset({"HX_U_ECO_04","HX_U_ARM_11","HX_U_DRF_13"});
+        Match crossMatch; crossMatch.houses=2; crossMatch.testMode=true; crossMatch.seed=77;
+        Game sa(crossMatch,crossDefs), sb(crossMatch,crossDefs);
+        for(Game* gptr:{&sa,&sb}) {
+            draftFor(*gptr,1,"HX_U_ECO_04");
+            draftFor(*gptr,1,"HX_U_ARM_11");
+            openForNewCard(*gptr,0,"HX_U_DRF_13");
+        }
+        CHECK(sa.session.save()==sb.session.save());
+        const unsigned slot=slotOf(sa,0,"HX_U_DRF_13");
+        const auto& st=sa.session.view(0);
+        Intent crossPick{0,st.lastSequence+1,Operation::Pick,st.queue.front().id,st.offer.version,slot,{"HX_U_ECO_04"}};
+        crossPick.targetHouse=1;
+        auto pkt=net::encode(crossPick,&crossDefs);
+        CHECK(pkt);
+        net::Sync syncA, syncB; syncA.humans=syncA.received=1; syncB.humans=syncB.received=1;
+        CHECK(syncA.accept(0,*pkt,sa.session.view(0),&crossDefs) && syncB.accept(0,*pkt,sb.session.view(0),&crossDefs));
+        CHECK(syncA.inbox.at(0).targetHouse==1 && syncB.inbox.at(0).targetHouse==1);
+        auto ra=sa.session.step(sa.facts,syncA.inbox);
+        auto rb=sb.session.step(sb.facts,syncB.inbox);
+        CHECK(ra.results.at(0).second==Result::Ok && rb.results.at(0).second==Result::Ok);
+        CHECK(sa.session.save()==sb.session.save() && !holdsCard(sa.session,1,"HX_U_ECO_04"));
+    }
 }
 void replayRecording(std::istream& f) {
     std::string tag; f >> tag;
     if(tag.size()<4 || tag.substr(0,3)!="HXF" || tag.size()>5)
         throw std::runtime_error("bad recording header");
     const int format=std::stoi(tag.substr(3));
-    if(format!=16 && format!=17) throw std::runtime_error("bad recording format");
-    const bool online=format==17;
+    if(format!=18 && format!=19) throw std::runtime_error("bad recording format");
+    const bool online=format==19;
     auto defs=catalog;
     if(tag!="HXF1") {
         bool mcv=false;
@@ -2446,6 +2805,8 @@ void replayRecording(std::istream& f) {
                 CHECK(in && targetCount>=0 && targetCount<=64);
                 it.op = static_cast<Operation>(op);
                 for (int t = 0; t < targetCount; ++t) { std::string target; in >> target; it.targets.push_back(target); }
+                in >> it.targetHouse;
+                CHECK(in && it.targetHouse >= -1 && it.targetHouse < 8);
                 pending.push_back(std::move(it));
             }
         } else if (kind == "F") {
@@ -2877,6 +3238,83 @@ void panelSuite() {
             }
         }
     }
+    { // 跨玩家目标 UI 选择：同 ID 卡分属不同玩家消歧、面板提交 targetHouse 与纯净卡 ID，端到端 Pick 成功
+        auto uiDefs=subset({"HX_U_ECO_04","HX_U_ARM_11","HX_U_DRF_13","HX_U_DRF_14","HX_U_STR_26","HX_U_STR_24"});
+        Match uiMatch; uiMatch.houses=3; uiMatch.testMode=true; uiMatch.seed=19;
+        Game uiGame(uiMatch,uiDefs);
+        draftFor(uiGame,1,"HX_U_ECO_04");
+        draftFor(uiGame,2,"HX_U_ECO_04"); // 两个不同玩家持有同一张普通卡
+        draftFor(uiGame,1,"HX_U_ARM_11");
+        openForNewCard(uiGame,0,"HX_U_DRF_13");
+        auto uiView=ui::present(uiGame.session,uiDefs,0,100000,&uiGame.facts[0],&uiGame.facts);
+        unsigned cardIdx=0;
+        for(unsigned i=0;i<uiView.cards.size();++i) if(uiView.cards[i].id=="HX_U_DRF_13") cardIdx=i;
+        const auto& tl=uiView.targets[cardIdx];
+        CHECK(tl.mode==TargetMode::StripCommon && tl.limit==1 && !tl.options.empty());
+        // 同时包含席位1与席位2的两张装甲折扣，且选项复合键互不相同
+        CHECK(tl.options.size()==2);
+        bool hasFrom1=false, hasFrom2=false;
+        for(const auto& opt:tl.options) {
+            hasFrom1=hasFrom1 || opt.id==crossCardKey(1,"HX_U_ECO_04");
+            hasFrom2=hasFrom2 || opt.id==crossCardKey(2,"HX_U_ECO_04");
+            CHECK(opt.title.find("装甲折扣")!=std::string::npos);
+        }
+        CHECK(hasFrom1 && hasFrom2);
+        ui::Controller pc;
+        const auto lay=ui::layout({0,0,1280,720},int(uiView.cards.size()));
+        pc.select(uiView,int(cardIdx));
+        CHECK(!pc.submit(uiView,Operation::Pick) && pc.targeting && !pc.pending); // 首次确认进入选目标态
+        pc.choose(tl,0);
+        CHECK(pc.submit(uiView,Operation::Pick) && pc.pending);
+        CHECK(pc.pending->op==Operation::Pick && pc.pending->argument==cardIdx &&
+              pc.pending->targets==std::vector<Id>{"HX_U_ECO_04"} && pc.pending->targetHouse!=-1 && pc.pending->targetHouse!=0);
+        const House chosenHouse=House(pc.pending->targetHouse);
+        auto out=uiGame.session.step(uiGame.facts,{*pc.pending});
+        CHECK(out.results.at(0).second==Result::Ok);
+        CHECK(!holdsCard(uiGame.session,chosenHouse,"HX_U_ECO_04"));
+        const House otherHouse=chosenHouse==1?2u:1u;
+        CHECK(holdsCard(uiGame.session,otherHouse,"HX_U_ECO_04")); // 另一名玩家的同名卡不受影响
+
+        // 命运馈赠 UI：包含自己选项，提交后 targets 为空、targetHouse 为所选玩家
+        openForNewCard(uiGame,0,"HX_U_DRF_14");
+        auto vg=ui::present(uiGame.session,uiDefs,0,100000,&uiGame.facts[0],&uiGame.facts);
+        unsigned giftIdx=0;
+        for(unsigned i=0;i<vg.cards.size();++i) if(vg.cards[i].id=="HX_U_DRF_14") giftIdx=i;
+        CHECK(vg.targets[giftIdx].mode==TargetMode::PlayerGift && vg.targets[giftIdx].limit==1);
+        bool hasSelf=false, hasOther=false;
+        unsigned pickOtherIdx=0;
+        for(unsigned i=0;i<vg.targets[giftIdx].options.size();++i) {
+            const auto& opt=vg.targets[giftIdx].options[i];
+            if(opt.id==crossPlayerKey(0) && opt.title.find("自己")!=std::string::npos) hasSelf=true;
+            if(opt.id==crossPlayerKey(2)) { hasOther=true; pickOtherIdx=i; }
+        }
+        CHECK(hasSelf && hasOther);
+        ui::Controller gc;
+        gc.select(vg,int(giftIdx));
+        gc.submit(vg,Operation::Pick);
+        gc.choose(vg.targets[giftIdx],pickOtherIdx);
+        CHECK(gc.submit(vg,Operation::Pick) && gc.pending);
+        CHECK(gc.pending->targetHouse==2 && gc.pending->targets.empty());
+        CHECK(uiGame.session.step(uiGame.facts,{*gc.pending}).results.at(0).second==Result::Ok);
+        CHECK(uiGame.session.view(2).queue.back().source==Source::FateGift);
+
+        // 构筑崩解 UI 模式与候选范围（普通与稀有可选、炫彩不出现）
+        Game g2(uiMatch,uiDefs);
+        draftFor(g2,1,"HX_U_ECO_04");
+        draftFor(g2,1,"HX_U_ARM_11");
+        draftFor(g2,1,"HX_U_STR_24");
+        openForNewCard(g2,0,"HX_U_STR_26");
+        auto v2=ui::present(g2.session,uiDefs,0,100000,&g2.facts[0],&g2.facts);
+        unsigned sIdx=0;
+        for(unsigned i=0;i<v2.cards.size();++i) if(v2.cards[i].id=="HX_U_STR_26") sIdx=i;
+        CHECK(v2.targets[sIdx].mode==TargetMode::StripRare && v2.targets[sIdx].limit==1);
+        bool hasRareOpt=false, hasPrismOpt=false;
+        for(const auto& opt:v2.targets[sIdx].options) {
+            hasRareOpt=hasRareOpt || opt.title.find("重型装甲")!=std::string::npos;
+            hasPrismOpt=hasPrismOpt || opt.title.find("不动如山")!=std::string::npos;
+        }
+        CHECK(hasRareOpt && !hasPrismOpt);
+    }
 }
 void universalRuntime() {
     struct TestIcon {const char* key; const char* pixels;};
@@ -2909,7 +3347,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==562);
+    CHECK(enabled==565);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -4070,6 +4508,9 @@ void capabilitiesSuite() {
         CHECK(effectSpec(Effect::CardCopy).target==TargetMode::Copy);
         CHECK(effectSpec(Effect::Blitz).ai && !effectSpec(Effect::FateReforge).ai);
         CHECK(effectSpec(Effect::CardCopy).exchangeExcluded && !effectSpec(Effect::Discount).exchangeExcluded);
+        CHECK(effectSpec(Effect::CardStrip).target==TargetMode::StripCommon &&
+              effectSpec(Effect::CardStripRare).target==TargetMode::StripRare &&
+              effectSpec(Effect::FateGift).target==TargetMode::PlayerGift);
     }
     { // TargetSelector：按型号/标签/排除标签过滤查询
         auto defs=parse(
@@ -4746,7 +5187,7 @@ void replay() {
         auto frame=[&](std::vector<Intent> commands) {
             auto n=g.session.frame()+1;
             for(const auto& c:commands)
-                trace<<"C "<<n<<" 1 0 "<<c.sequence<<" "<<int(c.op)<<" "<<c.argument<<" "<<c.token<<" "<<c.version<<" -1 -1 0\n";
+                trace<<"C "<<n<<" 1 0 "<<c.sequence<<" "<<int(c.op)<<" "<<c.argument<<" "<<c.token<<" "<<c.version<<" -1 -1 0 "<<c.targetHouse<<"\n";
             trace<<"F "<<n<<" 2";
             for(auto& f:g.facts) {
                 trace<<" 1 -1 "<<f.balance<<" "<<f.nodes[0]<<" 0";
@@ -4800,7 +5241,7 @@ void replay() {
                 unsigned idx=0;
                 for(unsigned k=0;k<g->state().offer.choices.size();++k) {
                     const auto& cid=g->state().offer.choices[k];
-                    if(!catalog.all().count(cid) || catalog.at(cid).effect!=Effect::ChosenOne) { idx=k; break; }
+                    if(!catalog.all().count(cid) || (catalog.at(cid).effect!=Effect::ChosenOne && effectSpec(catalog.at(cid).effect).target==TargetMode::None)) { idx=k; break; }
                 }
                 const auto& id=g->state().offer.choices[idx];
                 auto targets=catalog.all().count(id)?g->session.choicesFor(0,id,&g->facts[0]):std::vector<Id>{};
@@ -5070,7 +5511,7 @@ void matchParamsSuite() {
         CHECK(!bad.session.restore(withSaveChecksum(clean.str())));
     }
 
-    // H. Recording HXF16 / HXF17 round-trip with non-default params (Test, initial rerolls, buy rounds)
+    // H. Recording HXF18 / HXF19 round-trip with non-default params (Test, initial rerolls, buy rounds)
     {
         for(bool online:{false,true}) {
             auto defs=catalog;
@@ -5080,13 +5521,13 @@ void matchParamsSuite() {
             std::stringstream trace;
             recording::header(trace,online,true,0,m,defs);
             std::string headerLine;
-            { std::stringstream copy(trace.str()); std::getline(copy,headerLine); CHECK(headerLine.find(online?"HXF17 ":"HXF16 ")==0); }
+            { std::stringstream copy(trace.str()); std::getline(copy,headerLine); CHECK(headerLine.find(online?"HXF19 ":"HXF18 ")==0); }
             Game g(m,defs);
             g.facts[0].nodes[0]=true;
             auto frame=[&](std::vector<Intent> commands) {
                 auto n=g.session.frame()+1;
                 for(const auto& c:commands)
-                    trace<<"C "<<n<<" 1 0 "<<c.sequence<<" "<<int(c.op)<<" "<<c.argument<<" "<<c.token<<" "<<c.version<<" -1 -1 0\n";
+                    trace<<"C "<<n<<" 1 0 "<<c.sequence<<" "<<int(c.op)<<" "<<c.argument<<" "<<c.token<<" "<<c.version<<" -1 -1 0 "<<c.targetHouse<<"\n";
                 trace<<"F "<<n<<" 2";
                 for(auto& f:g.facts) {
                     int nodes=(f.nodes[0]?1:0)|(f.nodes[1]?2:0)|(f.nodes[2]?4:0);

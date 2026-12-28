@@ -143,6 +143,39 @@ std::vector<Id> CardSession::choicesFor(House h,const Id& id,const Facts* facts)
     return targetsFor(players_.at(h),rules_->at(id).effect,facts);
 }
 
+bool CardSession::seatTargetActive(House seat, const std::vector<Facts>* world) const {
+    if (seat >= players_.size()) return false;
+    if (world) return seat < world->size() && (*world)[seat].active;
+    return true; // 未提供世界快照的旧式单席位查询按席位存在处理；核心 step/execute 与实战面板均传入 world
+}
+
+std::vector<CrossChoice> CardSession::crossTargets(House viewer, Effect effect, const std::vector<Facts>* world) const {
+    std::vector<CrossChoice> out;
+    if (viewer >= players_.size()) return out;
+    if (effect == Effect::FateGift) {
+        for (House t = 0; t < players_.size(); ++t)
+            if (seatTargetActive(t, world)) out.push_back({t, Id{}});
+        return out;
+    }
+    if (effect != Effect::CardStrip && effect != Effect::CardStripRare) return out;
+    for (House other = 0; other < players_.size(); ++other) {
+        if (other == viewer || !seatTargetActive(other, world)) continue;
+        for (const auto& g : players_[other].grants) {
+            const auto& c = rules_->at(g.card);
+            if (!revocable(c.effect)) continue;
+            if (effect == Effect::CardStrip && c.rarity != Rarity::Common) continue;
+            if (effect == Effect::CardStripRare && c.rarity != Rarity::Common && c.rarity != Rarity::Rare) continue;
+            out.push_back({other, g.card});
+        }
+    }
+    return out;
+}
+
+std::vector<CrossChoice> CardSession::crossChoicesFor(House h, const Id& id, const std::vector<Facts>* world) const {
+    if (!rules_->all().count(id)) return {};
+    return crossTargets(h, rules_->at(id).effect, world);
+}
+
 std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const Facts* facts) const {
     std::vector<Id> result;
     if(effect==Effect::T4Trial && facts) return facts->t4Options;
@@ -197,18 +230,37 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
     return result;
 }
 
-bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent& cmd, const Facts& facts) const {
+bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent& cmd, const Facts& facts, const std::vector<Facts>* world) const {
     switch(c.effect) {
+    case Effect::CardStrip: case Effect::CardStripRare: {
+        if (cmd.targetHouse < 0 || unsigned(cmd.targetHouse) >= players_.size() ||
+            unsigned(cmd.targetHouse) == cmd.house || !seatTargetActive(unsigned(cmd.targetHouse), world) ||
+            cmd.targets.size() != 1) return false;
+        const auto& owner = players_[unsigned(cmd.targetHouse)];
+        for (const auto& g : owner.grants) {
+            if (g.card != cmd.targets[0]) continue;
+            const auto& tc = rules_->at(g.card);
+            if (!revocable(tc.effect)) return false;
+            return c.effect == Effect::CardStrip ? tc.rarity == Rarity::Common
+                                                 : (tc.rarity == Rarity::Common || tc.rarity == Rarity::Rare);
+        }
+        return false;
+    }
+    case Effect::FateGift:
+        return cmd.targets.empty() && cmd.targetHouse >= 0 &&
+               unsigned(cmd.targetHouse) < players_.size() &&
+               seatTargetActive(unsigned(cmd.targetHouse), world);
     case Effect::FateReforge: case Effect::CardRefine:
     case Effect::FateAscension: case Effect::AllIn:
     case Effect::MirrorProtocol: case Effect::CardCopy: {
+        if (cmd.targetHouse >= 0) return false;
         const auto options=targetsFor(p,c.effect,&facts);
         return cmd.targets.size()==1 && std::find(options.begin(),options.end(),cmd.targets.front())!=options.end();
     }
     case Effect::T4Trial:
-        return cmd.targets.size()==1 && std::find(facts.t4Options.begin(),facts.t4Options.end(),cmd.targets[0])!=facts.t4Options.end();
-    case Effect::ReverseEngineering: return !p.killedTypes.empty();
-    default: return cmd.targets.empty();
+        return cmd.targetHouse < 0 && cmd.targets.size()==1 && std::find(facts.t4Options.begin(),facts.t4Options.end(),cmd.targets[0])!=facts.t4Options.end();
+    case Effect::ReverseEngineering: return cmd.targetHouse < 0 && !p.killedTypes.empty();
+    default: return cmd.targets.empty() && cmd.targetHouse < 0;
     }
 }
 
@@ -243,6 +295,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     if (c.sequence <= p.lastSequence) return Result::Duplicate;
     p.lastSequence = c.sequence;
     const Facts& facts = world[c.house];
+    if (c.op != Operation::Pick && c.targetHouse != -1) return Result::Invalid;
 #ifdef HEX_TEST_INPUT
     if (c.op == Operation::BenchGrant) {
         if (!match_.testMode || c.argument != 0 || c.targets.empty() ||
@@ -285,11 +338,12 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         auto it = std::find_if(p.queue.begin(),p.queue.end(),[&](const Token& t){return t.id == c.token;});
         if (it == p.queue.end() || it->origin != c.house || it->rarity == Rarity::Prismatic ||
             it->source == Source::Relief || it->source == Source::Supply || it->source == Source::Test ||
+            it->source == Source::FateGift ||
             (it == p.queue.begin() && p.offer.version)) return Result::Invalid;
         receiver.queue.push_back(*it);
         p.queue.erase(it);
         p.sent = receiver.received = true;
-        repairHand(p, &facts);
+        repairHand(p, &facts, &world);
         return Result::Ok;
     }
     if (c.op == Operation::Activate) {
@@ -319,14 +373,14 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         p.savedOffer = {};
         p.altActive = false;
         for (auto& id : p.offer.choices) if (id == "HX_U_STR_21") id.clear();
-        repairHand(p, &facts);
+        repairHand(p, &facts, &world);
         p.offer.version = ++p.offerSerial;
         return Result::Ok;
     }
     if (p.queue.empty() || c.token != p.queue.front().id || p.offer.version != c.version)
         return Result::Stale;
     if (c.op == Operation::Open && !p.offer.version) {
-        fill(p,false,&facts);
+        fill(p,false,&facts,{},&world);
         return Result::Ok;
     }
     if (!p.offer.version) return Result::Invalid;
@@ -351,7 +405,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
             if (!p.offer.choices[i].empty()) extraExcluded.insert(p.offer.choices[i]);
             p.offer.choices[i].clear();
         }
-        fill(p, false, &facts, extraExcluded);
+        fill(p, false, &facts, extraExcluded, &world);
         --p.rerolls;
         return Result::Ok;
     }
@@ -360,23 +414,23 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     if (rules_->all().count(id)) {
         if (c.targetX != -1 || c.targetY != -1) return Result::Invalid; // 普通卡禁止携带目标地格
         const auto& card = rules_->at(id);
-        if (!legal(p, card, &facts)) {
-            repairHand(p, &facts);
+        if (!legal(p, card, &facts, &world)) {
+            repairHand(p, &facts, &world);
             return Result::Stale;
         }
         if (card.effect == Effect::ChosenOne) {
-            if (!c.targets.empty()) return Result::Invalid;
+            if (!c.targets.empty() || c.targetHouse != -1) return Result::Invalid;
             p.chosenUsed = true;
             p.savedOffer = p.offer;
             p.altActive = true;
             p.offer = Offer{};
-            fill(p, false, &facts);
+            fill(p, false, &facts, {}, &world);
             return Result::Ok;
         }
-        if (!validTargets(p, card, c, facts)) return Result::Invalid;
+        if (!validTargets(p, card, c, facts, &world)) return Result::Invalid;
         grantCard(c.house, id, c, facts, out);
     } else {
-        if (!c.targets.empty() || (c.targetX == -1) != (c.targetY == -1)) return Result::Invalid;
+        if (!c.targets.empty() || c.targetHouse != -1 || (c.targetX == -1) != (c.targetY == -1)) return Result::Invalid;
         activateTactic(c.house, id);
     }
     p.queue.pop_front();

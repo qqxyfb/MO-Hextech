@@ -644,6 +644,21 @@ void CardSession::grantCard(House h, const Id& id, const Intent& cmd, const Fact
         grantCard(h,cmd.targets.at(0),Intent{},facts,out);
         break;
     }
+    case Effect::CardStrip: case Effect::CardStripRare: {
+        const House dest = static_cast<House>(cmd.targetHouse);
+        auto& owner = players_.at(dest);
+        const auto lost = std::find_if(owner.grants.begin(), owner.grants.end(),
+            [&](const Grant& g){ return g.card == cmd.targets.at(0); });
+        if (lost == owner.grants.end()) throw std::logic_error("Strip target missing");
+        owner.grants.erase(lost);
+        ++grantsVersion_;
+        break;
+    }
+    case Effect::FateGift: {
+        const House dest = static_cast<House>(cmd.targetHouse);
+        players_.at(dest).queue.push_back({nextToken_++, Source::FateGift, Rarity::Rare, dest});
+        break;
+    }
     default:
         break;
     }

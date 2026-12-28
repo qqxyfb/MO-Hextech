@@ -131,7 +131,7 @@ bool CardSession::restore(const std::string& bytes) {
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
             if (!(s >> id >> slot >> tier >> origin) || tier > 2 || origin >= houses) return false;
-            if (slot > unsigned(Source::BuyRepeat)) return false;
+            if (slot > unsigned(Source::FateGift)) return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
         if (!readOffer(s, p.offer) || !readOffer(s, p.savedOffer)) return false;
@@ -208,6 +208,8 @@ bool CardSession::validState() const {
                 if(!(p.used&TestUsed) || ++testCount>30 || &players_[t.origin]!=&p) return false;
             } else if (t.source == Source::Supply) {
                 if (t.rarity != Rarity::Common) return false;
+            } else if (t.source == Source::FateGift) {
+                if (t.rarity != Rarity::Rare) return false;
             } else if (t.source == Source::ExtraTime) {
                 ++extraInQueue;
             } else if (t.source == Source::BuyRepeat) {

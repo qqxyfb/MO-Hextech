@@ -25,6 +25,8 @@ enum class Effect {
     AirSupremacy, BatchProduction, WarBehemoth, SuperweaponAccel, T4Trial,
     ReverseEngineering, Master, FateAscension, MirrorProtocol, AllIn, ChosenOne,
     SuperweaponGrant, CyborgUnlock, CrushImmunity, CardCopy,
+    // 通用跨玩家选牌与馈赠
+    CardStrip, CardStripRare, FateGift,
     Data,
     Count
 };

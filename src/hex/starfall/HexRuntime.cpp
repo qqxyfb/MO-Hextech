@@ -371,6 +371,7 @@ hex::runtime::RadarWatch gRadar;
 std::array<std::vector<hex::ui::Picked>,8> gTactics;
 std::array<std::vector<hex::ui::Picked>,8> gPicked;
 std::array<bool,8> gHiddenPicks{};
+std::array<size_t,8> gPickedGrantSizes{};
 bool gInFrame = false;
 bool gCaptured = false;
 bool gDefenseTest = false;
@@ -649,6 +650,7 @@ void closeSession() {
     gDefenseTest = false;
     gTactics = {};
     gPicked = {};
+    gPickedGrantSizes = {};
     gHiddenPicks = {};
     gCaptured = false;
     gQueryState.fill(0);
@@ -786,6 +788,7 @@ void recordFrame(std::int64_t frame, const std::vector<hex::Intent>& commands, c
             gRecord << " " << c.house << " " << c.sequence << " " << static_cast<int>(c.op) << " "
                     << c.argument << " " << c.token << " " << c.version << " " << c.targetX << " " << c.targetY << " " << c.targets.size();
             for (const auto& t : c.targets) gRecord << " " << t;
+            gRecord << " " << c.targetHouse;
         }
         gRecord << "\n";
     }
@@ -2561,16 +2564,16 @@ void onFrame() {
                 for(hex::House seat=0;seat<gHouses.size();++seat) {
                     const auto& state=gDriver->current().view(seat);
                     const bool hidden=hex::ui::hidePicks(gLocal,seat,state);
-                    if(hidden) gPicked[seat].clear();
-                    else if(gHiddenPicks[seat] || std::any_of(commands.begin(),commands.end(),[&](const auto& c){
+                    if(hidden) { gPicked[seat].clear(); gPickedGrantSizes[seat]=state.grants.size(); }
+                    else if(gHiddenPicks[seat] || gPickedGrantSizes[seat]!=state.grants.size() || std::any_of(commands.begin(),commands.end(),[&](const auto& c){
                         return c.house==seat && c.op==hex::Operation::Pick;
-                    })) gPicked[seat]=hex::ui::picked(state,*gCatalog,gTactics[seat]);
+                    })) { gPicked[seat]=hex::ui::picked(state,*gCatalog,gTactics[seat]); gPickedGrantSizes[seat]=state.grants.size(); }
                     gHiddenPicks[seat]=hidden;
                 }
                 traceProduction(static_cast<int>(driverFrame));
                 applyBuildTime();
                 const auto previousQueue=gView.queued;
-                gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money(),&gFrameFacts[gLocal]);
+                gView=hex::ui::present(gDriver->current(),*gCatalog,gLocal,gHouses[gLocal]->Available_Money(),&gFrameFacts[gLocal],&gFrameFacts);
                 for(auto& list:gView.targets) if(list.trial)
                     for(auto& opt:list.options) if(gameCards.models.count(opt.id))
                         opt.title=std::string(gameCards.models.at(opt.id)->name)+"  "+opt.id;

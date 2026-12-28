@@ -41,7 +41,7 @@ def read_tables():
             cards[key] = (i, line_no, name, relation, effect, tier)
             if 'Deferred=1' in row[4]:
                 deferred_keys.add(key)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (193, 177, 192))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (193, 179, 193))), 'tier counts')
     return cards
 
 

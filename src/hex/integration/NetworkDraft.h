@@ -11,7 +11,7 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=10; // Protocol 10: Lock command (op 8) added; Reroll arg=0 rerolls unlocked slots; catalog weights in fingerprint.
+constexpr Key protocol=10; // Protocol 10: Lock command (op 8); Pick code bits 10-13 carry optional cross-player targetHouse (bit 13 valid flag); catalog fingerprint in signature.
 // Same wire layout, different same-frame cash and rejection semantics.
 constexpr Key simulationRevision=1;
 constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::accept is idempotent for duplicates.
@@ -46,7 +46,7 @@ inline std::vector<Id> orderedTargets(const Catalog& catalog) {
 inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nullptr) {
     if(!cmd.sequence || !valid(cmd.op,cmd.argument)) return {};
     if(cmd.op==Operation::Activate) {
-        if(!cmd.targets.empty() || (cmd.targetX==-1)!=(cmd.targetY==-1) ||
+        if(cmd.targetHouse!=-1 || !cmd.targets.empty() || (cmd.targetX==-1)!=(cmd.targetY==-1) ||
            cmd.targetX < -1 || cmd.targetX > 511 || cmd.targetY < -1 || cmd.targetY > 511) return {};
         const Key token=cmd.targetX<0?0:Key(cmd.targetX+1);
         const Key version=cmd.targetX<0?0:Key(cmd.targetY+1);
@@ -54,6 +54,11 @@ inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nul
     }
     if(cmd.targetX!=-1 || cmd.targetY!=-1) return {};
     if(cmd.targets.size()>2 || (!cmd.targets.empty() && cmd.op!=Operation::Pick)) return {};
+    Key targetBits=0;
+    if(cmd.targetHouse!=-1) {
+        if(cmd.op!=Operation::Pick || cmd.targetHouse<0 || cmd.targetHouse>=8) return {};
+        targetBits=0x2000u|(Key(cmd.targetHouse)<<10);
+    }
     Key token=cmd.token, version=cmd.version;
     if(!cmd.targets.empty()) {
         if(!catalog || cmd.token>0xffffu || cmd.version>0xffffu) return {};
@@ -71,7 +76,7 @@ inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nul
             version|=Key(second)<<16;
         }
     }
-    return Packet{tag|(Key(cmd.op)<<4)|cmd.argument|(Key(cmd.targets.size())<<8),
+    return Packet{tag|(Key(cmd.op)<<4)|cmd.argument|(Key(cmd.targets.size())<<8)|targetBits,
                   cmd.sequence,token,version};
 }
 struct Sync {
@@ -91,10 +96,13 @@ struct Sync {
             received|=1u<<seat;
             return true;
         }
-        if(!ready() || (p.code&0xfc00u) || !p.sequence || p.sequence!=state.lastSequence+1) return false;
+        if(!ready() || (p.code&0xc000u) || !p.sequence || p.sequence!=state.lastSequence+1) return false;
+        const unsigned targetFlag=p.code&0x2000u;
+        if((p.code&0x1c00u) && !targetFlag) return false;
+        const int targetHouse=targetFlag ? int((p.code>>10)&7u) : -1;
         const auto op=Operation((p.code>>4)&15);
         const unsigned arg=p.code&15;
-        if(!valid(op,arg)) return false;
+        if(!valid(op,arg) || (targetFlag && op!=Operation::Pick)) return false;
         const unsigned count=(p.code>>8)&3;
         if(count>2 || (count && (!catalog || op!=Operation::Pick))) return false;
         if(op==Operation::Activate) {
@@ -123,7 +131,9 @@ struct Sync {
         for(const auto& c:inbox) if(c.house==seat) return false;
         // Preserve original offer identity. CardSession rejects stale selections
         // and validates current funds, tech and cooldown at execution time.
-        inbox.push_back({seat,p.sequence,op,originalToken,originalVersion,arg,targets});
+        Intent decoded{seat,p.sequence,op,originalToken,originalVersion,arg,targets};
+        decoded.targetHouse=targetHouse;
+        inbox.push_back(std::move(decoded));
         return true;
     }
 };

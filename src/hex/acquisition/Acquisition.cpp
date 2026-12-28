@@ -16,7 +16,7 @@ static Rarity baseRarity(Source slot) {
 void CardSession::issue(House h, Source slot) {
     auto& p = players_[h];
     if (slot == Source::Supply) {
-        // 海克斯补给：不占基础槽，令牌品质固定普通档
+        // 海克斯补给：不置 p.used 基础渠道标记，令牌品质固定普通档
         p.queue.push_back({nextToken_++, slot, Rarity::Common, h});
         return;
     }

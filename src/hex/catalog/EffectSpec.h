@@ -4,7 +4,7 @@
 #include <set>
 
 namespace hex {
-enum class TargetMode { None, Exchange, Trial, Mirror, Copy, Reforge, Tutor };
+enum class TargetMode { None, Exchange, Trial, Mirror, Copy, Reforge, Tutor, StripCommon, StripRare, PlayerGift };
 // 单一效果元数据表：集中维护 ai / 可复制 / 可撤销 / 阵营与模式限制 / 目标选择模式。
 // 新增卡牌只需在 EffectSpec 中登记一次，避免同时改 Draft/Effects/UI 多处清单。
 struct EffectSpec {
@@ -38,13 +38,15 @@ inline EffectSpec makeEffectSpec(Effect e) {
     static const std::set<Effect> notCopyable = {
         Effect::FateReforge, Effect::CardRefine, Effect::HexSupply, Effect::Master,
         Effect::FateAscension, Effect::MirrorProtocol, Effect::AllIn, Effect::ChosenOne,
-        Effect::Intuition, Effect::T4Trial, Effect::ReverseEngineering, Effect::CardCopy
+        Effect::Intuition, Effect::T4Trial, Effect::ReverseEngineering, Effect::CardCopy,
+        Effect::CardStrip, Effect::CardStripRare, Effect::FateGift
     };
     static const std::set<Effect> nonRevocable = {
         Effect::Intuition, Effect::RadarNetwork, Effect::Debt, Effect::Bonds, Effect::CaptureMCV,
         Effect::T4Trial, Effect::ReverseEngineering, Effect::FateReforge, Effect::CardRefine,
         Effect::HexSupply, Effect::ChosenOne, Effect::Master, Effect::FateAscension,
-        Effect::MirrorProtocol, Effect::AllIn
+        Effect::MirrorProtocol, Effect::AllIn,
+        Effect::CardStrip, Effect::CardStripRare, Effect::FateGift
     };
     static const std::set<Effect> sideRestricted = {
         Effect::AircraftHealth, Effect::AirSuperiority, Effect::AirSupremacy
@@ -66,7 +68,8 @@ inline EffectSpec makeEffectSpec(Effect e) {
         Effect::FateReforge, Effect::CardRefine, Effect::HexSupply, Effect::Master,
         Effect::FateAscension, Effect::MirrorProtocol, Effect::AllIn, Effect::ChosenOne,
         Effect::Intuition, Effect::CaptureMCV, Effect::T4Trial, Effect::ReverseEngineering,
-        Effect::CardCopy
+        Effect::CardCopy,
+        Effect::CardStrip, Effect::CardStripRare, Effect::FateGift
     };
     EffectSpec s;
     s.defined = true;
@@ -86,6 +89,9 @@ inline EffectSpec makeEffectSpec(Effect e) {
     case Effect::CardCopy: s.target = TargetMode::Copy; break;
     case Effect::FateReforge: s.target = TargetMode::Reforge; break;
     case Effect::CardRefine: s.target = TargetMode::Tutor; break;
+    case Effect::CardStrip: s.target = TargetMode::StripCommon; break;
+    case Effect::CardStripRare: s.target = TargetMode::StripRare; break;
+    case Effect::FateGift: s.target = TargetMode::PlayerGift; break;
     default: break;
     }
     return s;

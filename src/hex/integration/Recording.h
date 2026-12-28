@@ -4,9 +4,9 @@
 #include <ostream>
 
 namespace hex::recording {
-// HXF16/17 append match params (extra time cards, buy rounds, initial rerolls, test mode).
+// HXF18/19 append match params and per-command targetHouse on C lines.
 inline void header(std::ostream& out, bool online, bool mcv, int side, const Match& m, const Catalog& catalog) {
-    out << (online ? "HXF17 " : "HXF16 ") << (!online && mcv) << ' ' << (online ? -1 : side)
+    out << (online ? "HXF19 " : "HXF18 ") << (!online && mcv) << ' ' << (online ? -1 : side)
         << ' ' << m.seed << ' ' << m.houses << ' ' << catalog.fingerprint() << ' '
         << catalog.all().size() << ' ' << m.infantryOnly << ' ' << m.aiMask;
     for (House h=0; h<m.houses; ++h) {

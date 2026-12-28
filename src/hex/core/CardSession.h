@@ -13,7 +13,7 @@ using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
 // 时间节拍：开局 + 8:00 / 14:00 / 20:00 / 25:00 / 30:00。
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat };
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat, FateGift };
 inline constexpr Frame TimeBeatFrames[] = {0, 8 * 60 * TicksPerSecond, 14 * 60 * TicksPerSecond,
     20 * 60 * TicksPerSecond, 25 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
 inline constexpr Source TimeBeatSources[] = {Source::Initial, Source::Time1, Source::Time2,
@@ -118,9 +118,33 @@ struct Intent {
     Operation op;
     Key token = 0, version = 0;
     unsigned argument = 0; // Buy 1..3, Pick zero-based index, Gift destination
-    std::vector<Id> targets; // 命运重铸/精炼/升格/镜像/孤注一掷的可选目标卡
+    std::vector<Id> targets; // 命运重铸/精炼/升格/镜像/孤注一掷/跨玩家移卡的可选目标卡
     int targetX = -1, targetY = -1; // 侦察补位目标地格（-1 表示未指定；普通卡禁止携带）
+    int targetHouse = -1;           // 跨玩家卡（卡牌剥离/构筑崩解/命运馈赠）的目标席位；-1 表示未指定
 };
+// 跨玩家目标候选：card 为空表示仅选目标玩家（命运馈赠），否则为指定玩家的目标卡。
+struct CrossChoice { House house; Id card; };
+// 跨玩家目标在面板选项列表中的复合键（避免不同玩家持有同 ID 卡时冲突）。
+inline Id crossPlayerKey(House h) { return "#" + std::to_string(h); }
+inline Id crossCardKey(House h, const Id& card) { return "#" + std::to_string(h) + ":" + card; }
+inline bool parseCrossHouseDigits(const Id& s, House& out) {
+    if (s.empty() || s.size() > 4 || s.find_first_not_of("0123456789") != std::string::npos) return false;
+    unsigned long v = std::stoul(s);
+    if (v >= 8) return false;
+    out = static_cast<House>(v);
+    return true;
+}
+inline bool parseCrossPlayerKey(const Id& key, House& house) {
+    return key.size() >= 2 && key[0] == '#' && key.find(':') == std::string::npos &&
+           parseCrossHouseDigits(key.substr(1), house);
+}
+inline bool parseCrossCardKey(const Id& key, House& house, Id& card) {
+    const auto colon = key.find(':');
+    if (key.size() < 4 || key[0] != '#' || colon == std::string::npos || colon + 1 >= key.size()) return false;
+    if (!parseCrossHouseDigits(key.substr(1, colon - 1), house)) return false;
+    card = key.substr(colon + 1);
+    return true;
+}
 struct Loss {
     bool building = false;
     int maximumHealth = 0, paid = 0;
@@ -330,6 +354,7 @@ public:
     int buildLimitBonus(House h, const Id& model, const std::vector<Id>& traits = {}) const;
     WeaponStats weapon(House h, const Id& model, const std::vector<Id>& traits = {}) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
+    std::vector<CrossChoice> crossChoicesFor(House h, const Id& card, const std::vector<Facts>* world=nullptr) const;
     std::string save() const;
     bool restore(const std::string& bytes);
 private:
@@ -342,17 +367,19 @@ private:
     bool owns(const HouseState&, Effect) const;
     const Grant* grantOf(const HouseState&, Effect) const;
     const Params& paramsOf(const HouseState&, const Grant&) const;
-    bool legal(const HouseState&, const Card&, const Facts* = nullptr) const;
+    bool legal(const HouseState&, const Card&, const Facts* = nullptr, const std::vector<Facts>* world = nullptr) const;
     void issue(House, Source);
     Rarity rollSlotRarity(HouseState&, Rarity tier, unsigned slot);
     void issueMultiRoundBuy(House, unsigned tier);
     void acquire(House, const Facts&);
-    void fill(HouseState&, bool refresh, const Facts* = nullptr, const std::set<Id>& extraExcluded = {});
-    void repairHand(HouseState&, const Facts* = nullptr);
+    void fill(HouseState&, bool refresh, const Facts* = nullptr, const std::set<Id>& extraExcluded = {}, const std::vector<Facts>* world = nullptr);
+    void repairHand(HouseState&, const Facts* = nullptr, const std::vector<Facts>* world = nullptr);
     Result execute(const Intent&, const std::vector<Facts>&, Report&);
     void grantCard(House, const Id&, const Intent&, const Facts&, Report&);
     void activateTactic(House, const Id&);
-    bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&) const;
+    bool validTargets(const HouseState&, const Card&, const Intent&, const Facts&, const std::vector<Facts>* world = nullptr) const;
+    bool seatTargetActive(House seat, const std::vector<Facts>* world) const;
+    std::vector<CrossChoice> crossTargets(House viewer, Effect effect, const std::vector<Facts>* world) const;
     bool canRemove(const HouseState&, const Grant&) const;
     bool revocable(Effect) const;
     bool superseded(const HouseState&, const Card&) const;
