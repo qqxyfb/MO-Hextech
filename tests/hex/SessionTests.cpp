@@ -279,10 +279,10 @@ bool holdsCard(const CardSession& s, House h, const Id& id) {
     return std::any_of(gs.begin(), gs.end(), [&](const Grant& g){ return g.card == id; });
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==565);
+    CHECK(catalog.all().size()==578);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==193 && count[1]==179 && count[2]==193);
+    CHECK(count[0]==196 && count[1]==185 && count[2]==197);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -347,6 +347,65 @@ void catalogSuite() {
                 prismaticPick(gd,"HX_E_DHAND_01");
                 CHECK(gd.session.unlocks(0,"HXDHANDL") && gd.session.unlocks(0,"HXDHANDR") &&
                       !gd.session.unlocks(1,"HXDHANDL") && !gd.session.unlocks(1,"HXDHANDR"));
+            }
+        }
+        { // 13 张通用科技建筑解锁卡：品质/池/前置关系/克隆解锁列表/固定工时帧/Summary 与跨阵营席位隔离
+            struct BldExpect { const char* id; Rarity rarity; bool early; const char* relPrereq; const char* summary; std::vector<Id> models; int v1, v2, v3; };
+            const std::vector<BldExpect> blds={
+                {"HX_U_BLD_01",Rarity::Common,true,"","解锁科技重机枪塔、科技防空导弹和科技炮台的建造权限（需要 T1 科技）。",{"HXCAHMG","HXCASSAM","HXCACANN"},480,600,480},
+                {"HX_U_BLD_02",Rarity::Rare,false,"HX_U_BLD_01","解锁科技加农炮阵地、科技重型火炮和科技防空阵地的建造权限（需要 T2 科技）。",{"HXCATUR","HXCAART","HXCASAM"},780,1140,900},
+                {"HX_U_BLD_03",Rarity::Prismatic,false,"HX_U_BLD_02","解锁科技防卫局和科技建筑维护中心的建造权限（需要 T3 科技，各限造 1 座）。",{"HXCADEFB","HXCASTRF"},1200,1200,0},
+                {"HX_U_BLD_04",Rarity::Rare,false,"","解锁科技发电厂与科技钻油井的建造权限（需要 T2 科技，钻油井限造 6 座）。",{"HXCAPOWR","HXCAOILD"},540,600,0},
+                {"HX_U_BLD_05",Rarity::Prismatic,false,"HX_U_BLD_04","解锁科技核电站与科技银行的建造权限（需要 T3 科技，分别限造 2 座与 6 座）。",{"HXCANRCT","HXCABANK"},900,1200,0},
+                {"HX_U_BLD_06",Rarity::Common,true,"","解锁秘密科技实验室的建造权限（需要 T1 科技，限造 1 座）。",{"HXCASLAB"},600,0,0},
+                {"HX_U_BLD_07",Rarity::Rare,false,"HX_U_BLD_06","解锁科技医院的建造权限（需要 T2 科技，限造 2 座）。",{"HXCAFHOSP"},660,0,0},
+                {"HX_U_BLD_08",Rarity::Prismatic,false,"HX_U_BLD_07","解锁科技航空学院、科技步兵学院和科技机场的建造权限（需要 T3 科技，各限造 1 座）。",{"HXCAAERO","HXCAACAD","HXCAAIRP"},900,900,1050},
+                {"HX_U_BLD_09",Rarity::Rare,false,"HX_U_BLD_06","解锁科技机械维修车间的建造权限（需要 T2 科技，限造 2 座）。",{"HXCAMACH"},780,0,0},
+                {"HX_U_BLD_10",Rarity::Prismatic,false,"HX_U_BLD_09","解锁科技军事码头、科技重机械厂和科技增援平台的建造权限（需要 T3 科技，各限造 1 座）。",{"HXCADOCK","HXCAHMCH","HXCATPAD"},900,900,1050},
+                {"HX_U_BLD_11",Rarity::Common,true,"","解锁科技混凝土碉堡的建造权限（可进驻 8 名步兵）。",{"HXCABUNK"},450,0,0},
+                {"HX_U_BLD_12",Rarity::Rare,false,"HX_U_BLD_11","解锁科技混凝土要塞的建造权限（可进驻 20 名步兵）。",{"HXCAFORT"},840,0,0},
+                {"HX_U_BLD_13",Rarity::Rare,false,"","解锁科技保护伞与科技导弹发射井的建造权限（需要 T3 科技，分别限造 2 座与 1 座）。",{"HXCASHLD","HXCAMISL"},750,1200,0},
+            };
+            std::vector<Id> allModels;
+            for(const auto& e:blds) {
+                const auto& c=catalog.at(e.id);
+                CHECK(!c.deferred && c.rarity==e.rarity && c.pool=="Universal" && c.early==e.early && c.name.size()>0);
+                CHECK(c.effect==Effect::Data && c.any.empty() && c.exclude.empty() && c.group.empty() && c.unlockModels==e.models);
+                if(e.relPrereq[0]) CHECK(c.all==std::vector<Id>{e.relPrereq}); else CHECK(c.all.empty());
+                CHECK(c.summary==e.summary && ui::cardFace(c).summary==e.summary);
+                CHECK(c.summary.find("→")==std::string::npos && c.summary.find("`")==std::string::npos);
+                CHECK(c.base.v1==e.v1);
+                if(!e.models.empty() && e.v2>0) CHECK(c.base.v2==e.v2);
+                if(e.v3>0) CHECK(c.base.v3==e.v3);
+                for(const auto& m:e.models) { allModels.push_back(m); CHECK(c.unlockModels.size()==e.models.size()); }
+            }
+            CHECK(allModels.size()==25);
+            { std::set<Id> uniq(allModels.begin(),allModels.end()); CHECK(uniq.size()==25); }
+            // 无前置卡（根/独立）在四大阵营（含焚风）均可被对应席位抽取并授予解锁，且席位间隔离。
+            for(const char* rootId:{"HX_U_BLD_01","HX_U_BLD_06","HX_U_BLD_11","HX_U_BLD_13","HX_U_BLD_04"}) {
+                Match m; m.houses=4; m.seed=17; m.testMode=true;
+                m.factions={"Allied","Soviet","Epsilon","Foehn"}; m.sides={0,1,2,3};
+                m.subfactions={"UnitedStates","USSR","PsiCorps","Guild1"};
+                Game g(m);
+                const auto& req=catalog.at(rootId).unlockModels;
+                for(House h=0;h<4;++h) {
+                    draftFor(g,h,rootId);
+                    for(const auto& mid:req) {
+                        CHECK(g.session.unlocks(h,mid));
+                        for(House other=0;other<4;++other) if(other!=h && !holdsCard(g.session,other,rootId)) CHECK(!g.session.unlocks(other,mid));
+                    }
+                }
+            }
+            // 完整三级火力链前置验证：未持有前置时后续卡不能经 draftFor 取得（另用 all 字段锁定），持有后逐级解锁。
+            {
+                Match m; m.houses=2; m.seed=23; m.testMode=true; m.factions={"Allied","Soviet"}; m.sides={0,1}; m.subfactions={"USA","USSR"};
+                Game g(m);
+                draftFor(g,0,"HX_U_BLD_01");
+                draftFor(g,0,"HX_U_BLD_02");
+                draftFor(g,0,"HX_U_BLD_03");
+                for(const char* mid:{"HXCAHMG","HXCASSAM","HXCACANN","HXCATUR","HXCAART","HXCASAM","HXCADEFB","HXCASTRF"}) {
+                    CHECK(g.session.unlocks(0,mid)); CHECK(!g.session.unlocks(1,mid));
+                }
             }
         }
         CHECK(!runtime::isFoehnUnlockCrossModel("SCAR") && !runtime::isFoehnUnlockCrossModel("ARMAW"));
@@ -2505,7 +2564,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==328+129+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==341+129+foehn);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -3347,7 +3406,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==565);
+    CHECK(enabled==578);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -4088,7 +4147,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==313+129+extra);
+    CHECK(checked==326+129+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

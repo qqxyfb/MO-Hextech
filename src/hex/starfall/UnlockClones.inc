@@ -24,6 +24,48 @@ static bool isUnlockCloneModel(std::string_view id) {
            id==kCloneShin || id==kCloneSThor || id==kCloneSmamm || id==kClonePerun || id==kCloneCbris ||
            id==kCloneDhandL || id==kCloneDhandR;
 }
+
+// Universal neutral tech building unlocks (HX_U_BLD_01..13). Separate from the 12 unit clones so
+// unit masks and license paths stay untouched. Clones keep native Power/weapons/effect keys.
+struct TechBuildingCloneSpec {
+    const char* id; const char* src; const char* image; const char* card;
+    int cost, slot, frames, limit, techReq; const char* buildCat; bool baseDefense;
+};
+static constexpr TechBuildingCloneSpec kTechBuildingClones[] = {
+    {"HXCAHMG","CAHMG","CAHMG","HX_U_BLD_01",600,1,480,0,1,"Combat",true},
+    {"HXCASSAM","CASSAM","CASSAM","HX_U_BLD_01",750,2,600,0,1,"Combat",true},
+    {"HXCACANN","CACANN","CACANN","HX_U_BLD_01",650,3,480,0,1,"Combat",true},
+    {"HXCATUR","CATUR","CATUR","HX_U_BLD_02",1100,1,780,0,2,"Combat",true},
+    {"HXCAART","CAART","CAART","HX_U_BLD_02",1600,2,1140,0,2,"Combat",true},
+    {"HXCASAM","CASAM","CASAM","HX_U_BLD_02",1200,3,900,0,2,"Combat",true},
+    {"HXCADEFB","CADEFB","CADEFB","HX_U_BLD_03",2200,1,1200,1,3,"Tech",false},
+    {"HXCASTRF","CASTRF","CASTRF","HX_U_BLD_03",2200,2,1200,1,3,"Tech",false},
+    {"HXCAPOWR","CAPOWR","CAPLANT","HX_U_BLD_04",750,1,540,0,2,"Power",false},
+    {"HXCAOILD","CAOILD","CAOILD","HX_U_BLD_04",1500,2,600,6,2,"Tech",false},
+    {"HXCANRCT","CANRCT","CANRCT","HX_U_BLD_05",800,1,900,2,3,"Power",false},
+    {"HXCABANK","CABANK","CABANK","HX_U_BLD_05",3000,2,1200,6,3,"Tech",false},
+    {"HXCASLAB","CASLAB","CASLAB","HX_U_BLD_06",1000,1,600,1,1,"Tech",false},
+    {"HXCAFHOSP","CAFHOSP","CAFHOSP","HX_U_BLD_07",1200,1,660,2,2,"Tech",false},
+    {"HXCAAERO","CAAERO","CAAERO","HX_U_BLD_08",1800,1,900,1,3,"Tech",false},
+    {"HXCAACAD","CAACAD","CAACAD","HX_U_BLD_08",1800,2,900,1,3,"Tech",false},
+    {"HXCAAIRP","CAAIRP","CAAIRF","HX_U_BLD_08",2000,3,1050,1,3,"Tech",false},
+    {"HXCAMACH","CAMACH","CAMACH","HX_U_BLD_09",2200,1,780,2,2,"Tech",false},
+    {"HXCADOCK","CADOCK","CADOCK","HX_U_BLD_10",1800,1,900,1,3,"Tech",false},
+    {"HXCAHMCH","CAHMCH","CAHMCH","HX_U_BLD_10",2500,2,900,1,3,"Tech",false},
+    {"HXCATPAD","CATPAD","CATPAD","HX_U_BLD_10",2500,3,1050,1,3,"Tech",false},
+    {"HXCABUNK","CABUNK01","CABUNK01","HX_U_BLD_11",750,1,450,0,0,"Combat",true},
+    {"HXCAFORT","CAFORT","CAFORT","HX_U_BLD_12",1800,1,840,0,0,"Combat",true},
+    {"HXCASHLD","CASHLD","CASHLD","HX_U_BLD_13",1600,1,750,2,3,"Combat",true},
+    {"HXCAMISL","CAMISL","CAMISL","HX_U_BLD_13",2500,2,1200,1,3,"Tech",false},
+};
+static bool isTechBuildingUnlockModel(std::string_view id) {
+    for(const auto& s:kTechBuildingClones) if(id==s.id) return true;
+    return false;
+}
+static int techBuildingLimitForId(std::string_view id) {
+    for(const auto& s:kTechBuildingClones) if(id==s.id) return s.limit>0?s.limit:INT_MAX;
+    return INT_MAX;
+}
 static int unlockCardValue(const char* card,int slot,int fallback) {
     if(gCatalog && gCatalog->all().count(card)) {
         const auto& p=gCatalog->at(card).base;
@@ -45,6 +87,7 @@ static int unlockFixedFrames(TechnoTypeClass* type) {
     if(id==kClonePerun) return unlockCardValue("HX_S_EPIC_02",2,3150);
     if(id==kCloneCbris) return unlockCardValue("HX_E_SPACE_01",2,1350);
     if(id==kCloneDhandL || id==kCloneDhandR) return unlockCardValue("HX_E_DHAND_01",2,3600);
+    for(const auto& s:kTechBuildingClones) if(id==s.id) return unlockCardValue(s.card,s.slot,s.frames);
     return 0;
 }
 
@@ -600,6 +643,25 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
         if(!dhandL || !dhandR) {failed.insert("HX_E_DHAND_01");ok=false;}
     }
 
+
+    // Universal tech building clones (25 types). Source INI keys (Power, weapons, TurretAnim, Superweapon,
+    // ProduceCash*, SelfHeal, Academy.*, SecretLab, occupant keys) are inherited; only license/cost/time/tab/flags overridden.
+    for(const auto& s:kTechBuildingClones) {
+        auto* b=cloneUnlockIni<BuildingTypeClass>(s.id,s.src,{
+            {"Image",s.image},{"TechLevel","11"},{"Prerequisite",""},
+            {"Cost",std::to_string(s.cost)},{"BuildLimit",std::to_string(s.limit)},
+            {"BuildTimeMultiplier","1.0"},{"BuildCat",s.buildCat},
+            {"IsBaseDefense",s.baseDefense?"yes":"no"},{"BaseNormal","no"},
+            {"Unsellable","no"},{"Insignificant","no"},{"Nominal","no"},
+            {"Selectable","yes"},{"IsSelectableCombatant","yes"},
+            {"AIBuildThis","no"},{"AllowedToStartInMultiplayer","no"}});
+        if(b) {
+            inheritFactoryOwners(b,"GACNST");
+            inheritFactoryOwners(b,"NACNST");
+            inheritFactoryOwners(b,"YACNST");
+            inheritFactoryOwners(b,"FACNST");
+        } else { failed.insert(s.card); ok=false; }
+    }
     return ok;
 }
 
@@ -677,10 +739,31 @@ static bool unlockCloneLicense(int seat,TechnoTypeClass* t) {
     return false;
 }
 
+static bool unlockHasConyard(HouseClass* owner) {
+    if(!owner) return false;
+    for(auto* b:owner->Buildings)
+        if(unlockBuildingActive(b) && b->Type && b->Type->Factory==AbstractType::BuildingType) return true;
+    return false;
+}
+static bool techBuildingUnlockLicense(int seat,TechnoTypeClass* t) {
+    if(!gDriver || !t || seat<0 || seat>=int(gHouses.size())) return false;
+    auto* house=gHouses[seat];
+    if(!gDriver->current().unlocks(hex::House(seat),t->ID) || !unlockHasConyard(house)) return false;
+    for(const auto& s:kTechBuildingClones) {
+        if(std::strcmp(t->ID,s.id)!=0) continue;
+        if(s.techReq==1) return unlockHasBarracks(house);
+        if(s.techReq==2) return seat<8 && gFrameFacts[seat].nodes[0];
+        if(s.techReq==3) return seat<8 && gFrameFacts[seat].nodes[1];
+        return true;
+    }
+    return false;
+}
+
 static std::array<TechnoTypeClass*,12> unlockCloneTypes(auto find) {
     return {find(kCloneDnoa),find(kCloneYarock),find(kCloneLunr),find(kCloneGrav),
         find(kCloneStatue),find(kCloneShin),find(kCloneSThor),find(kCloneSmamm),find(kClonePerun),
         find(kCloneCbris),find(kCloneDhandL),find(kCloneDhandR)};
 }
 static std::array<int,8> unlockCameoMask{};
+static std::array<std::uint64_t,8> techBuildingCameoMask{};
 static std::array<unsigned,8> crossLicenseCameoMask{};

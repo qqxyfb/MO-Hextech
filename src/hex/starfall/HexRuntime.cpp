@@ -631,7 +631,7 @@ void closeSession() {
     gTypeTraitsCache.clear();
     epsilonWorld={};
     resetEpsilonExtraState();
-    unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
+    unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0); techBuildingCameoMask.fill(0);
     sovietHouses={};
     foehnHouses={};madShots.clear();madImpacts.clear();kingsShots.clear();kingsImpacts.clear();
     clearSoviet();
@@ -2107,7 +2107,7 @@ void activateScenario() {
     secondaryHits.clear();
     gIvanBlastChecks.clear();gPendingIvanChains.clear();
     resetEpsilonExtraState();
-    unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0);
+    unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0); techBuildingCameoMask.fill(0);
     mindControlResetCapacity();
     reflected.clear(); alliedPowers.clear(); drops.clear(); shieldZones.clear();
 #if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
@@ -2670,6 +2670,22 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
     auto* t=static_cast<TechnoTypeClass*>(ptr);
     if(seat<0 || seat>=8) return 0;
     const std::string_view model=t->ID;
+    if(isTechBuildingUnlockModel(model)) {
+        auto* house=gHouses[seat];
+        if(!cardLicense(seat,t)) return 0;
+        const int limit=techBuildingLimitForId(model);
+        if(limit>0 && limit<INT_MAX) {
+            int owned=0,queued=0;
+            // Only live on-map instances of this card clone occupy slots; native captured
+            // tech buildings have the source Type pointer and never match. Selling/destroyed free slots.
+            for(auto* u:TechnoClass::Array)
+                if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo &&
+                   u->CurrentMission!=Mission::Selling) ++owned;
+            for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
+            if(owned+queued>=limit) return -1;
+        }
+        return 1;
+    }
     if(isUnlockCloneModel(model)) {
         auto* house=gHouses[seat];
         if(!cardLicense(seat,t) || !t->FindFactory(true,false,false,house)) return 0;
@@ -2985,6 +3001,7 @@ int buildLimit(const void* owner,void* ptr,int base) {
     if(model==kCloneShin || model==kCloneSThor || model==kCloneSmamm || model==kClonePerun ||
        model==kCloneCbris || model==kCloneDhandL || model==kCloneDhandR) return 1;
     if(isUnlockCloneModel(model)) return INT_MAX;
+    if(isTechBuildingUnlockModel(model)) return techBuildingLimitForId(model);
     if((model=="GOTTER" && cards.has("HX_EH_ILK_03")) ||
        ((model=="YAMREF" || model=="SMIN") && cards.has("HX_E_BLD_03"))) return INT_MAX;
     if(gDriver && gCatalog) {

@@ -171,6 +171,7 @@ static bool cardLicense(int seat,TechnoTypeClass* t) {
     const auto& state=gameCards;
     const auto id=std::string_view(t->ID);
     if(isUnlockCloneModel(id)) return unlockCloneLicense(seat,t);
+    if(isTechBuildingUnlockModel(id)) return techBuildingUnlockLicense(seat,t);
     if(t->TechLevel<0) return false;
     if(seat>=0 && seat<int(gHouses.size()) && gDriver && t->WhatAmI()==AbstractType::AircraftType) {
         const auto& player=gDriver->current().view(hex::House(seat));
@@ -295,6 +296,34 @@ static void syncCrossFactionUnlockCameos() {
         if(repaint) SidebarClass::Instance.RepaintSidebar(1);
     }
 }
+static void syncTechBuildingUnlockCameos() {
+    if(!gDriver || !gCatalog) return;
+    bool limitsChanged=false;
+    for(size_t h=0;h<gHouses.size() && h<8;++h) {
+        auto* owner=gHouses[h];
+        if(!owner) continue;
+        std::uint64_t mask=0;
+        for(size_t i=0;i<(sizeof(kTechBuildingClones)/sizeof(kTechBuildingClones[0]));++i) {
+            auto* t=gameCards.licenseModel(kTechBuildingClones[i].id);
+            if(t && cardLicense(int(h),t)) mask|=(std::uint64_t(1)<<i);
+        }
+        if(mask==techBuildingCameoMask[h]) continue;
+        const std::uint64_t added=mask & ~techBuildingCameoMask[h];
+        techBuildingCameoMask[h]=mask;
+        owner->RecheckTechTree=true;owner->RecheckPower=true;limitsChanged=true;
+        if(owner->IsCurrentPlayer() && added) {
+            bool addedCameo=false;
+            for(size_t i=0;i<(sizeof(kTechBuildingClones)/sizeof(kTechBuildingClones[0]));++i) if(added & (std::uint64_t(1)<<i)) {
+                auto* t=gameCards.licenseModel(kTechBuildingClones[i].id);
+                if(!t) continue;
+                const int index=BuildingTypeClass::Array.FindItemIndex(static_cast<BuildingTypeClass*>(t));
+                if(index>=0) addedCameo|=SidebarClass::Instance.AddCameo(AbstractType::BuildingType,index);
+            }
+            if(addedCameo) SidebarClass::Instance.RepaintSidebar(1);
+        }
+    }
+    if(limitsChanged) Research::Detail::installBuildLimitChecks();
+}
 static void syncUnlockCameos() {
     if(!gDriver || !gCatalog) return;
     const auto types=unlockCloneTypes([](const char* id){return gameCards.licenseModel(id);});
@@ -326,6 +355,7 @@ static void syncUnlockCameos() {
     }
     if(limitsChanged) Research::Detail::installBuildLimitChecks();
     syncCrossFactionUnlockCameos();
+    syncTechBuildingUnlockCameos();
 }
 static void collectExtra(int seat,hex::Frame frame,hex::Facts& f,const std::vector<UnitClass*>& miners) {
     if(seat<0 || seat>=int(gHouses.size()) || seat>=8) return;

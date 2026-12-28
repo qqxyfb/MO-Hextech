@@ -1,5 +1,5 @@
 // Included by ResearchUI.cpp: draws plugin-supplied production icons for special unlock units
-// and card-specific unlock clones. Assets live in HEXCore.mix (IDs 616-628), so the
+// and card-specific unlock clones. Assets live in HEXCore.mix (IDs 616-653), so the
 // 29-item zero-overwrite package and official game files stay untouched.
 #include <TechnoTypeClass.h>
 #include "MountedAsset.h"
@@ -26,6 +26,31 @@ static constexpr HexUnlockCameoEntry kHexUnlockCameoEntries[] = {
     {"HXCBRIS", 626},
     {"HXDHANDL", 627},
     {"HXDHANDR", 628},
+    {"HXCAHMG", 629},
+    {"HXCASSAM", 630},
+    {"HXCACANN", 631},
+    {"HXCATUR", 632},
+    {"HXCAART", 633},
+    {"HXCASAM", 634},
+    {"HXCADEFB", 635},
+    {"HXCASTRF", 636},
+    {"HXCAPOWR", 637},
+    {"HXCAOILD", 638},
+    {"HXCANRCT", 639},
+    {"HXCABANK", 640},
+    {"HXCASLAB", 641},
+    {"HXCAFHOSP", 642},
+    {"HXCAAERO", 643},
+    {"HXCAACAD", 644},
+    {"HXCAAIRP", 645},
+    {"HXCAMACH", 646},
+    {"HXCADOCK", 647},
+    {"HXCAHMCH", 648},
+    {"HXCATPAD", 649},
+    {"HXCABUNK", 650},
+    {"HXCAFORT", 651},
+    {"HXCASHLD", 652},
+    {"HXCAMISL", 653},
 };
 
 static std::shared_ptr<const PngImage> hexUnlockCameoImage(int resource) {

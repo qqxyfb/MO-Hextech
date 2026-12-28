@@ -47,7 +47,32 @@ inline constexpr Asset assets[] = {
     {625, "assets/hexcameos/hx_cameo_perun.png"},
     {626, "assets/hexcameos/hx_cameo_cbris.png"},
     {627, "assets/hexcameos/hx_cameo_dhandl.png"},
-    {628, "assets/hexcameos/hx_cameo_dhandr.png"}
+    {628, "assets/hexcameos/hx_cameo_dhandr.png"},
+    {629, "assets/hexcameos/hx_cameo_cahmg.png"},
+    {630, "assets/hexcameos/hx_cameo_cassam.png"},
+    {631, "assets/hexcameos/hx_cameo_cacann.png"},
+    {632, "assets/hexcameos/hx_cameo_catur.png"},
+    {633, "assets/hexcameos/hx_cameo_caart.png"},
+    {634, "assets/hexcameos/hx_cameo_casam.png"},
+    {635, "assets/hexcameos/hx_cameo_cadefb.png"},
+    {636, "assets/hexcameos/hx_cameo_castrf.png"},
+    {637, "assets/hexcameos/hx_cameo_capowr.png"},
+    {638, "assets/hexcameos/hx_cameo_caoild.png"},
+    {639, "assets/hexcameos/hx_cameo_canrct.png"},
+    {640, "assets/hexcameos/hx_cameo_cabank.png"},
+    {641, "assets/hexcameos/hx_cameo_caslab.png"},
+    {642, "assets/hexcameos/hx_cameo_cafhosp.png"},
+    {643, "assets/hexcameos/hx_cameo_caaero.png"},
+    {644, "assets/hexcameos/hx_cameo_caacad.png"},
+    {645, "assets/hexcameos/hx_cameo_caairp.png"},
+    {646, "assets/hexcameos/hx_cameo_camach.png"},
+    {647, "assets/hexcameos/hx_cameo_cadock.png"},
+    {648, "assets/hexcameos/hx_cameo_cahmch.png"},
+    {649, "assets/hexcameos/hx_cameo_catpad.png"},
+    {650, "assets/hexcameos/hx_cameo_cabunk.png"},
+    {651, "assets/hexcameos/hx_cameo_cafort.png"},
+    {652, "assets/hexcameos/hx_cameo_cashld.png"},
+    {653, "assets/hexcameos/hx_cameo_camisl.png"}
 };
 
 // YR MIX uses CRC32 of the uppercase basename with Westwood's partial-word padding.
