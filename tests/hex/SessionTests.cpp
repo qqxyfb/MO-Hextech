@@ -254,13 +254,33 @@ void catalogSuite() {
               !runtime::isAlliedEpicFactoryBuilding("FAWEAP"));
     }
     {
-        for(int total : {900,1050,600,450,2700}) {
+        for(int total : {450,600,702,900,1050,1052,2700}) {
             int budgetSum=0,timerSum=0;
             for(int s=0;s<54;++s) {
                 budgetSum+=hex::runtime::fixedStepBudget(total,s);
                 timerSum+=hex::runtime::fixedStepTimer(total,s);
             }
-            CHECK(budgetSum==total && timerSum+54==total);
+            CHECK(budgetSum==total && timerSum==total);
+        }
+        // CDTimerClass::GetTimeLeft() = max(0, TimeLeft - (now - StartTime)); the step
+        // advances natively when GetTimeLeft() reaches 0. Verify a full 54-step order
+        // takes exactly `total` simulation frames regardless of hook tick order.
+        for(int total : {450,600,702,900,1050,1052,2700}) for(bool afterNative : {false,true}) {
+            int now=0,value=0,startTime=0,timeLeft=13770;
+            while(value<54 && now<=total*3) {
+                auto writeStep=[&](){ if(value<54) timeLeft=hex::runtime::fixedStepTimer(total,value); };
+                auto nativeStep=[&](){
+                    if(std::max(0,timeLeft-(now-startTime))<=0) {
+                        ++value;
+                        if(value<54) { startTime=now; timeLeft=13770; }
+                    }
+                };
+                if(afterNative) { nativeStep(); writeStep(); }
+                else { writeStep(); nativeStep(); }
+                if(value>=54) break;
+                ++now;
+            }
+            CHECK(value==54 && now==total);
         }
         hex::epsilon::DomeAmbush ambush;
         ambush.reveal(42,true);

@@ -48,9 +48,11 @@ inline int fixedStepBudget(int totalFrames,int stage) {
     if(totalFrames<=0 || stage<0 || stage>=54) return 0;
     return int(std::int64_t(totalFrames)*(stage+1)/54 - std::int64_t(totalFrames)*stage/54);
 }
-// Called after the first native tick of a fresh step has already elapsed.
+// CDTimerClass::GetTimeLeft() subtracts (CurrentFrame - StartTime) from TimeLeft,
+// so TimeLeft is the full interval length of the current step. Writing the full
+// step budget keeps the deadline at StartTime + budget and totals totalFrames.
 inline int fixedStepTimer(int totalFrames,int stage) {
-    return std::max(1,fixedStepBudget(totalFrames,stage)-1);
+    return std::max(1,fixedStepBudget(totalFrames,stage));
 }
 inline int stageDuration(int rate,int stage,int bp) {
     if(rate<=1 || stage<0 || stage>=54 || bp<=0 || bp==10000) return rate;
