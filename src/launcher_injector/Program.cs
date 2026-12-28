@@ -105,7 +105,7 @@ internal static class Program
             catch (System.ComponentModel.Win32Exception ex)
             {
                 if (ex.NativeErrorCode == 740)
-                    Console.WriteLine("ERROR: Windows compatibility settings (AppCompat RUNASADMIN) require administrator rights to start MentalOmegaClient.exe. Right-click MO-Hextech-Play.cmd and choose 'Run as administrator'.");
+                    Console.WriteLine("ERROR: Windows compatibility settings (AppCompat RUNASADMIN) require administrator rights to start MentalOmegaClient.exe. Right-click MO-Hextech-Play.exe and choose 'Run as administrator'.");
                 else
                     Console.WriteLine("ERROR starting MentalOmegaClient.exe: " + ex.Message);
                 return 6;
@@ -121,9 +121,16 @@ internal static class Program
         Console.WriteLine("Target clientdx.exe PID = " + targetPid);
         try
         {
-            InjectLibrary(targetPid, bootstrapPath);
-            Console.WriteLine("OK: Parameter panel bridge injected into clientdx.exe (PID " + targetPid + ").");
-            return 0;
+            using (var client = Process.GetProcessById(targetPid))
+            using (var status = new BridgeStatus(client))
+            {
+                InjectLibrary(targetPid, bootstrapPath);
+                int rc = status.Wait(client, 30000);
+                Console.WriteLine(rc == 0 ? "OK: Bridge ready." :
+                    rc == 13 ? "Bridge readiness unconfirmed. Check bridge.log." :
+                    "Bridge initialization failed or client exited.");
+                return rc;
+            }
         }
         catch (Exception ex)
         {
@@ -149,8 +156,8 @@ internal static class Program
 
     private static int WaitForClientDx(int shellPid, string gameRoot, int timeoutMs)
     {
-        int deadline = Environment.TickCount + timeoutMs;
-        while (Environment.TickCount < deadline)
+        var timer = Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < timeoutMs)
         {
             int pid = FindClientDxPid(gameRoot);
             if (pid != 0) return pid;

@@ -66,8 +66,16 @@ public static class Runner
 
         var bridgeAsm = Assembly.LoadFrom(Path.Combine(bridgeDir, "HEX.SkirmishBridge.dll"));
         var bootType = bridgeAsm.GetType("HexBridgeBootstrap");
-        int runRc = (int)bootType.GetMethod("Run").Invoke(null, new object[] { bridgeDir });
-        Check(runRc == 0, "HexBridgeBootstrap.Run returns 0");
+        bool testMode = (bool)bootType.GetField("TestModeEnabled").GetRawConstantValue();
+        Console.WriteLine("Test mode control: " + testMode);
+        using (var client = System.Diagnostics.Process.GetCurrentProcess())
+        using (var status = new BridgeStatus(client))
+        {
+            Check(status.Wait(client, 0) == 13, "no success before bridge initialization");
+            int runRc = (int)bootType.GetMethod("Run").Invoke(null, new object[] { bridgeDir });
+            Check(runRc == 0, "HexBridgeBootstrap.Run returns 0");
+            Check(status.Wait(client, 3000) == 0, "bridge ready for this client");
+        }
 
         var wm = new object();
         var sk = new SkirmishLobby(wm, sharedIni) { SpawnPath = Path.Combine(root, "spawn_sk.ini"), SkirmishSettingsPath = skSetPath };
@@ -85,26 +93,26 @@ public static class Runner
               rrDrop.Items.Count == 6 && rrDrop.Items[0].Text == "0" && rrDrop.Items[5].Text == "10",
               "choice dropdowns contain exact option lists 0,3,6,9 and 0,2,4,6,8,10");
         Check(exDrop.SelectedIndex == 2 && rrDrop.SelectedIndex == 4, "legacy slider saved values migrate to nearest dropdown options (7->6, 9->8)");
-        Check(Drop(sk, "HexBuyRounds").SelectedIndex == 3 && Chk(sk, "HexTestMode").Checked, "skirmish restores saved buy dropdown and test checkbox");
+        Check(Drop(sk, "HexBuyRounds").SelectedIndex == 3 && (testMode ? Chk(sk, "HexTestMode").Checked : Chk(sk, "HexTestMode") == null), "skirmish restores saved buy dropdown and test checkbox");
         Check(Child(sk, "trbHexExtraTime") == null && Child(sk, "lblHexExtraTimeValue") == null, "no trackbar or value label widgets created");
         Check(Child(sk, "lblHexParamNote") == null, "no bottom param note label created");
         Drop(sk, "HexExtraTimeCards").SimulateUserSelect(0);
         Drop(sk, "HexRerollCount").SimulateUserSelect(1);
         Drop(sk, "HexBuyRounds").SimulateUserSelect(1);
-        Chk(sk, "HexTestMode").SimulateUserToggle();
-        if (!Chk(sk, "HexTestMode").Checked) Chk(sk, "HexTestMode").SimulateUserToggle();
+        if (testMode) Chk(sk, "HexTestMode").SimulateUserToggle();
+        if (testMode && !Chk(sk, "HexTestMode").Checked) Chk(sk, "HexTestMode").SimulateUserToggle();
 
         Drop(sk, "HexExtraTimeCards").SimulateUserSelect(3);
         Drop(sk, "HexRerollCount").SimulateUserSelect(5);
         Drop(sk, "HexBuyRounds").SimulateUserSelect(2);
-        Chk(sk, "HexTestMode").SimulateUserToggle();
+        if (testMode) Chk(sk, "HexTestMode").SimulateUserToggle();
         sk.WriteSpawnIni();
 
         var spawnIni = new IniFile(sk.SpawnPath);
         Check(spawnIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "9" &&
               spawnIni.GetStringValue("Settings", "HexRerollCount", "") == "10" &&
               spawnIni.GetStringValue("Settings", "HexBuyRounds", "") == "2" &&
-              spawnIni.GetStringValue("Settings", "HexTestMode", "") == "0", "skirmish WriteSpawnIni writes all four Hex* keys in [Settings]");
+              spawnIni.GetStringValue("Settings", "HexTestMode", "") == (testMode ? "0" : ""), "skirmish WriteSpawnIni writes configured Hex* keys in [Settings]");
         Check(spawnIni.GetStringValue("Settings", "Scenario", "") == "spawnmap.ini" &&
               spawnIni.GetStringValue("Settings", "Credits", "") != "", "native WriteSpawnIni keys still written");
 
@@ -116,12 +124,12 @@ public static class Runner
         Check(savedIni.GetStringValue("GameOptions", "HexExtraTimeCards", "") == "9" &&
               savedIni.GetStringValue("GameOptions", "HexRerollCount", "") == "10" &&
               savedIni.GetStringValue("GameOptions", "HexBuyRounds", "") == "2" &&
-              savedIni.GetStringValue("GameOptions", "HexTestMode", "") == "False", "SaveSettings persists bridge controls under expected keys");
+              savedIni.GetStringValue("GameOptions", "HexTestMode", "") == (testMode ? "False" : ""), "SaveSettings persists bridge controls under expected keys");
 
         var sk2 = new SkirmishLobby(wm, sharedIni) { SpawnPath = Path.Combine(root, "spawn_sk2.ini"), SkirmishSettingsPath = skSetPath };
         sk2.SwitchOn();
         Check(Drop(sk2, "HexExtraTimeCards").SelectedIndex == 3 && Drop(sk2, "HexRerollCount").SelectedIndex == 5 &&
-              Drop(sk2, "HexBuyRounds").SelectedIndex == 2 && !Chk(sk2, "HexTestMode").Checked, "fresh SkirmishLobby restores bridge values round-trip");
+              Drop(sk2, "HexBuyRounds").SelectedIndex == 2 && (testMode ? !Chk(sk2, "HexTestMode").Checked : Chk(sk2, "HexTestMode") == null), "fresh SkirmishLobby restores bridge values round-trip");
 
         Check(File.ReadAllBytes(defsPath).SequenceEqual(defsBefore), "ClientDefinitions.ini on disk never modified");
         var cfgIniField = typeof(ClientCore.ClientConfiguration).GetField("clientDefinitionsIni", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -159,23 +167,24 @@ public static class Runner
         Drop(h, "mpHexExtraTimeCards").SimulateUserSelect(3);
         Drop(h, "mpHexRerollCount").SimulateUserSelect(5);
         Drop(h, "mpHexBuyRounds").SimulateUserSelect(4);
-        Chk(h, "mpHexTestMode").SimulateUserToggle();
+        if (testMode) Chk(h, "mpHexTestMode").SimulateUserToggle();
 
         var hxCtors = h.ChannelRef.Sent.Where(x => x.Message.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
         Check(hxCtors.Count > 0, "CnCNet host broadcasts HXOPT1 custom CTCP on option changes");
         Check(hxCtors.All(x => x.QmType == 13), "HXOPT1 CTCP uses INSTANT_MESSAGE(13) to bypass queue and never replace GO");
 
         string lastHx = hxCtors.Last().Message;
+        Check(lastHx.EndsWith(testMode ? ";1" : ";0"), "host test flag matches build profile");
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = lastHx });
         Check(c.NativeCtcpHandledCount == 0, "bridge HXOPT1 CTCP intercepted before native CTCP handlers");
         Check(Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(c, "mpHexRerollCount").SelectedIndex == 5 &&
-              Drop(c, "mpHexBuyRounds").SelectedIndex == 4 && Chk(c, "mpHexTestMode").Checked, "CnCNet non-host UI synced from HXOPT1");
+              Drop(c, "mpHexBuyRounds").SelectedIndex == 4 && (testMode ? Chk(c, "mpHexTestMode").Checked : Chk(c, "mpHexTestMode") == null), "CnCNet non-host UI synced from HXOPT1");
         Check(!string.IsNullOrEmpty(Drop(c, "mpHexExtraTimeCards").ToolTip) && Drop(c, "mpHexExtraTimeCards").ToolTip.Contains("联机由房主统一设定") &&
               !Drop(h, "mpHexExtraTimeCards").ToolTip.Contains("联机由房主统一设定"), "locked non-host dropdown ToolTip explains host control");
         Check(Child(c, "lblMpHexParamNote") == null, "no multiplayer bottom param note label created");
         Check(!Drop(c, "mpHexExtraTimeCards").InputEnabled && !Drop(c, "mpHexExtraTimeCards").AllowDropDown &&
               !Drop(c, "mpHexBuyRounds").AllowDropDown &&
-              !Drop(c, "mpHexBuyRounds").InputEnabled && !Chk(c, "mpHexTestMode").AllowChanges, "CnCNet non-host bridge controls locked");
+              !Drop(c, "mpHexBuyRounds").InputEnabled && (!testMode || !Chk(c, "mpHexTestMode").AllowChanges), "CnCNet non-host bridge controls locked");
 
         Drop(c, "mpHexExtraTimeCards").SimulateUserSelect(1);
         Check(Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3, "locked non-host dropdown ignores selection attempts");
@@ -207,10 +216,10 @@ public static class Runner
         Check(lateIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "9" &&
               lateIni.GetStringValue("Settings", "HexBuyRounds", "") == "3" &&
               lateIni.GetStringValue("Settings", "HexRerollCount", "") == "8" &&
-              lateIni.GetStringValue("Settings", "HexTestMode", "") == "1", "non-host spawn.ini uses authoritative received host params even before controls are built");
+              lateIni.GetStringValue("Settings", "HexTestMode", "") == (testMode ? "1" : ""), "non-host spawn.ini uses authoritative received host params even before controls are built");
         cLate.SwitchOn();
         Check(Drop(cLate, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(cLate, "mpHexRerollCount").SelectedIndex == 4 &&
-              Drop(cLate, "mpHexBuyRounds").SelectedIndex == 3 && Chk(cLate, "mpHexTestMode").Checked,
+              Drop(cLate, "mpHexBuyRounds").SelectedIndex == 3 && (testMode ? Chk(cLate, "mpHexTestMode").Checked : Chk(cLate, "mpHexTestMode") == null),
               "late-created non-host bridge controls adopt cached host params on SwitchOn");
 
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = "GO 1;2;3" });
@@ -226,7 +235,7 @@ public static class Runner
         Check(mixIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "0" &&
               mixIni.GetStringValue("Settings", "HexBuyRounds", "") == "1" &&
               mixIni.GetStringValue("Settings", "HexRerollCount", "") == "2" &&
-              mixIni.GetStringValue("Settings", "HexTestMode", "") == "0", "non-host defaults match vanilla host spawn.ini defaults for mixed rooms");
+              mixIni.GetStringValue("Settings", "HexTestMode", "") == (testMode ? "0" : ""), "non-host defaults match vanilla host spawn.ini defaults for mixed rooms");
 
         var lh = new LANGameLobby(wm, sharedIni, true) { SpawnPath = Path.Combine(root, "spawn_lan_host.ini") };
         lh.SwitchOn();
@@ -236,7 +245,7 @@ public static class Runner
         Drop(lh, "mpHexExtraTimeCards").SimulateUserSelect(2);
         Drop(lh, "mpHexRerollCount").SimulateUserSelect(2);
         Drop(lh, "mpHexBuyRounds").SimulateUserSelect(3);
-        Chk(lh, "mpHexTestMode").SimulateUserToggle();
+        if (testMode) Chk(lh, "mpHexTestMode").SimulateUserToggle();
         var lanHx = lh.BroadcastedMessages.Where(m => m.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
         Check(lanHx.Count > 0, "LAN host broadcasts HXOPT1 via BroadcastMessage");
         InvokePrivate(lc, "HandleMessageFromServer", lanHx.Last());

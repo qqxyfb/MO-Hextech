@@ -35,6 +35,7 @@
 #include "UnitHealth.h"
 #include "BuildingSpawn.h"
 #include "hex/integration/DisplayApi.h"
+#include "hex/integration/DisplayModules.h"
 #include "ResearchText.h"
 #include "modules/ArtSp/TipsLabel.h"
 #include "ConfigText.h"
@@ -1760,30 +1761,36 @@ struct EngineWorldPort final : hex::WorldPort {
         return gFrameFacts;
     }
     bool tryCommit(hex::Frame frame, const hex::Report& report) override {
-        if(!hex::runtime::supportedBatch(report,gHouses.size())) {logError("reject reason=unsupported-batch");return false;}
+        auto reject=[&](hex::House seat,const char* reason) {
+            rejectedSeat=seat;
+            logError("reject seat="+std::to_string(seat)+" reason="+reason);
+            return false;
+        };
+        hex::House bad=static_cast<hex::House>(gHouses.size());
+        if(!hex::runtime::supportedBatch(report,gHouses.size(),&bad)) return reject(bad,"unsupported-batch");
         for(const auto& r:report.recon) {
             bool fallback=false;
             const auto cell=reconCenter(r,gHouses[r.house],fallback);
             if(!inBounds(cell.X,cell.Y)) {
-                logError("reject reason=recon-cell x="+std::to_string(cell.X)+" y="+std::to_string(cell.Y));
-                return false;
+                return reject(r.house,"recon-cell");
             }
         }
         for (size_t h = 0; h < report.cashDelta.size(); ++h) {
             if(!gHouses[h]) return false;
             const auto amount=report.cashDelta[h];
             const auto available=gHouses[h]->Available_Money();
-            if(amount && (amount < -std::int64_t(available) || amount > std::int64_t(INT_MAX)-available)) return false;
+            if(amount && (amount < -std::int64_t(available) || amount > std::int64_t(INT_MAX)-available))
+                return reject(static_cast<hex::House>(h),"cash");
         }
         for(const auto& e:report.events) {
             // CooldownScale 仅作通知，实际冷却缩放由 syncResearch 按席位结算。
             if(e.kind=="CooldownScale") continue;
             if(e.house>=gHouses.size()) return false;
             if((e.kind=="GrantT4" || e.kind=="ReverseEngineer" || e.kind=="RespawnFighter") &&
-               !gameCards.models.count(e.subject)) return false;
+               !gameCards.models.count(e.subject)) return reject(e.house,"missing-model");
         }
         for(const auto& e:report.events) if(e.kind=="MCV" && !placeVehicle(e)) {
-            logError("reject reason=vehicle-placement"); return false;
+            return reject(e.house,"vehicle-placement");
         }
         for(const auto& e:report.events) if(e.kind!="MCV" && e.kind!="CooldownScale") gameCards.pending.push_back(e);
         for(const auto& r:report.repairs) {
@@ -2039,7 +2046,7 @@ void activateScenario() {
     gDefenseTest=!gOnline && traceEnabled && GetFileAttributesW(L".hex-isolated")!=INVALID_FILE_ATTRIBUTES &&
         GetEnvironmentVariableA("HEX_QA_DEFENSE90",trace,sizeof(trace))==1 && trace[0]=='1';
     if(gDefenseTest) log("qa defense override=1000 minimum=1");
-    const auto moee=GetModuleHandleW(L"MOExperience.dll");
+    const auto moee=hxdisplay::displayModule();
     gMoee=moee!=nullptr;
     gDisplayV1=moee && GetProcAddress(moee,"MOEE_HexDisplayV1");
     log("runtime profile=HX3 build=hx3y local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
@@ -2506,14 +2513,12 @@ void onFrame() {
                 gFrameFacts[c.house].fielded.insert("!reverse."+std::to_string(c.targetX)+"."+std::to_string(c.targetY));
             }
             EngineWorldPort port;
-            auto adv = gDriver->advance(driverFrame, port, commands);
-            if (adv==hex::Advance::Rejected && !commands.empty()) {
-                // World preflight failed without writes. Tick once without the rejected
-                // operation so native time and the unchanged hand remain usable.
-                logError("rejected input frame="+std::to_string(driverFrame));
-                gPanelStatus="无法执行，保留原手，请重试";
-                commands.clear();
-                adv=gDriver->advance(driverFrame,port);
+            std::vector<hex::Intent> rejected;
+            const auto adv=gDriver->advanceIsolated(driverFrame,port,commands,rejected);
+            for (const auto& c:rejected) {
+                logError("rejected input frame="+std::to_string(driverFrame)+" seat="+std::to_string(c.house)+
+                         " seq="+std::to_string(c.sequence)+" op="+opName(c.op));
+                if (c.house==gLocal) gPanelStatus="无法执行，保留原手，请重试";
             }
             if (adv == hex::Advance::Applied) {
                 gKills.clear(); for(auto& losses:gLosses) losses.clear();

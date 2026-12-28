@@ -1536,7 +1536,7 @@ s_Items[n].remain = remain;
     s_Items[n].money = tc->money;
     // Keep only the native price in the type cache. Cards and one-shot gifts change per cast.
     const auto* hx = HexDisplay();
-    if (hxdisplay::compatible(hx) && hx->size >= sizeof(hxdisplay::Api) && hx->support)
+    if (hxdisplay::has_support(hx))
     {
         int left = -1;
         s_Items[n].money = hx->support(type, tc->money, &left);

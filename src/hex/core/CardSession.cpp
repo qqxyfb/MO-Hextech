@@ -266,7 +266,7 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         return Result::Ok;
     }
     if (c.op == Operation::Buy) {
-        const Result check = validateBuy(c.house, c.argument, facts, world[c.house].balance - out.cashDelta[c.house]);
+        const Result check = validateBuy(c.house, c.argument, facts, world[c.house].balance + out.cashDelta[c.house]);
         if (check != Result::Ok) return check;
         const unsigned tier = c.argument - 1;
         const int cost = buyCost(tier, match_.legacyPurchases);

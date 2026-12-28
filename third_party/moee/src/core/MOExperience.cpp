@@ -55,6 +55,7 @@
 #include "SidebarSkin.h"
 #include "PvpNotice.h"
 #include "LightingPreset.h"
+#include "../../../../src/hex/integration/DisplayModules.h"
 #include "UnitPanel.h"
 #include "MOExperience.h"
 #include "MOEVersion.h"
@@ -2428,7 +2429,7 @@ static LONG CALLBACK Moe_CrashFilter(EXCEPTION_POINTERS* ep)
          * ebp 被覆盖成野值时只有原始扫描能给出线索, 反之原始扫描会混进数据,
          * 所以两条并排写, 由读的人互相校正。 */
         {
-            HMODULE self = GetModuleHandleA("MOExperience.dll");
+            HMODULE self = hxdisplay::displayModule();
             HMODULE exe = GetModuleHandleA(NULL);
             unsigned sp = (unsigned)(size_t)ep->ContextRecord->Esp;
             unsigned fp = (unsigned)(size_t)ep->ContextRecord->Ebp;

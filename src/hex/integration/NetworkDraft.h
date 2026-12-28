@@ -12,13 +12,15 @@ inline bool enabled(Effect) { return true; }
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
 constexpr Key protocol=10; // Protocol 10: Lock command (op 8) added; Reroll arg=0 rerolls unlocked slots; catalog weights in fingerprint.
+// Same wire layout, different same-frame cash and rejection semantics.
+constexpr Key simulationRevision=1;
 constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::accept is idempotent for duplicates.
 constexpr int handshakeTimeoutFrames=1800; // Counted on synchronized engine frames, same on every peer.
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
 inline Key signature(const Match& m,Key catalog,std::string_view seats) {
     Key hash=2166136261u;
-    for(Key v:{protocol,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode)})
+    for(Key v:{protocol,simulationRevision,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode)})
         hash=(hash^v)*16777619u;
     for(unsigned char c:seats) hash=(hash^c)*16777619u;
     return hash;

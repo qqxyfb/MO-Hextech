@@ -2121,6 +2121,28 @@ std::uint32_t stateDigest(const std::string& bytes) {
     return h;
 }
 void networkDraft() {
+    for (unsigned rounds:{1u,2u}) {
+        Match match; match.houses=2; match.buyRounds=rounds;
+        auto rules=subset({"HX_U_ECO_02"});
+        Game g(match,rules);
+        initPick(g,"HX_U_ECO_02");
+        g.until(151);
+        for (int cash:{7399,7400,7499,7500,7600}) {
+            auto copy=g;
+            for(auto& f:copy.facts) { f.nodes[0]=true; f.balance=cash; }
+            net::Sync sync; sync.received=sync.humans=3;
+            for(House h:{1u,0u}) {
+                const auto seq=copy.session.view(h).lastSequence+1;
+                auto packet=net::encode({h,seq,Operation::Buy,0,0,1});
+                CHECK(packet && sync.accept(h,*packet,copy.session.view(h)));
+            }
+            auto result=copy.step(sync.inbox);
+            CHECK(result.results[0].second==(cash>=7400 ? Result::Ok:Result::NoFunds));
+            CHECK(result.results[1].second==(cash>=7500 ? Result::Ok:Result::NoFunds));
+            CHECK(result.cashDelta[0]==(cash>=7400 ? -7400:100));
+            CHECK(result.cashDelta[1]==(cash>=7500 ? -7500:0));
+        }
+    }
     auto defs=catalog;
     defs.restrictTo([](const Card& c){return net::enabled(c.effect);});
     unsigned active=0;
@@ -2484,6 +2506,24 @@ void displaySuite() {
     api.size=sizeof(Api);
     api.seconds=[](void*,int32_t) -> int32_t { return -1; };
     CHECK(seconds(&api,&pool,260)==17);
+    api.ranges=[](void*,int32_t*,int32_t*){};
+    api.shield=[](void*,int32_t*)->int32_t{return 1;};
+    api.support=[](void*,int32_t,int32_t*)->int32_t{return 1;};
+    api.healthVisible=[](void*)->int32_t{return 0;};
+    api.fieldRadius=[](void*)->int32_t{return 4;};
+#define CHECK_FIELD(member) do { \
+    api.size=offsetof(Api,member); CHECK(!has_##member(&api)); \
+    api.size+=sizeof(api.member)-1; CHECK(!has_##member(&api)); \
+    ++api.size; CHECK(has_##member(&api)); \
+    auto callback=api.member; api.member=nullptr; CHECK(!has_##member(&api)); api.member=callback; \
+} while(false)
+    CHECK_FIELD(drain); CHECK_FIELD(typedDrain); CHECK_FIELD(ranges);
+    CHECK_FIELD(shield); CHECK_FIELD(support); CHECK_FIELD(healthVisible); CHECK_FIELD(fieldRadius);
+#undef CHECK_FIELD
+    api.size=offsetof(Api,healthVisible);
+    CHECK(healthVisible(&api,&pool) && !fieldRadius(&api,&pool));
+    api.size=sizeof(Api);
+    CHECK(!healthVisible(&api,&pool) && fieldRadius(&api,&pool)==4);
     api.health=nullptr;
     CHECK(!compatible(&api));
 }
@@ -2573,6 +2613,43 @@ void runtimeSuite() {
     CHECK(g.session.query(0,Category::Building).buildTimeBP==10000);
     reliefToken(g); g.open();
     CHECK(g.has("HX_U_SPC_10"));
+    // Two synchronized captures contend for the one irreversible placement.
+    // The other player's purchase survives and the effective command replay is exact.
+    {
+        Match match; match.houses=3;
+        Game both(match,subset({"HX_U_INT_01","HX_U_SPC_10"}));
+        both.step();
+        auto act=[&](House h,Operation op) {
+            const auto& s=both.session.view(h);
+            return Intent{h,s.lastSequence+1,op,s.queue.front().id,s.offer.version,0};
+        };
+        both.step({act(0,Operation::Open),act(1,Operation::Open)});
+        both.step({act(0,Operation::Pick),act(1,Operation::Pick)});
+        both.facts[0].initialBaseKilled=both.facts[1].initialBaseKilled=true;
+        both.step();
+        both.step({act(0,Operation::Open),act(1,Operation::Open)});
+        for(House h:{0u,1u}) CHECK(both.session.view(h).offer.choices.front()=="HX_U_SPC_10");
+        struct CapturePort:WorldPort {
+            int spawned=0;
+            std::vector<Facts> read(Frame) const override {
+                std::vector<Facts> f(3); f[2].balance=7500; f[2].nodes[0]=true; return f;
+            }
+            bool tryCommit(Frame,const Report& r) override {
+                House bad=3;
+                if(!runtime::supportedBatch(r,3,&bad)) { rejectedSeat=bad; return false; }
+                CHECK(r.cashDelta[2]==-7500 && r.events.size()==1 && r.events.front().house==0);
+                ++spawned;
+                return true;
+            }
+        } portA,portB;
+        std::vector<Intent> cmds{act(1,Operation::Pick),{2,1,Operation::Buy,0,0,1},act(0,Operation::Pick)}, refused;
+        FrameDriver a(both.session),b(both.session);
+        Frame n=both.session.frame()+1;
+        CHECK(a.advanceIsolated(n,portA,cmds,refused)==Advance::Applied);
+        CHECK(portA.spawned==1 && refused.size()==1 && refused[0].house==1);
+        CHECK(a.current().view(1).offer.version==both.session.view(1).offer.version);
+        CHECK(b.advance(n,portB,cmds)==Advance::Applied && a.current().save()==b.current().save());
+    }
     struct Port:WorldPort {
         bool accept=false;
         int spawned=0;
@@ -2591,6 +2668,25 @@ void runtimeSuite() {
     FrameDriver d(g.session);
     CHECK(d.advance(next,port,{pick})==Advance::Rejected);
     CHECK(port.spawned==0 && d.current().save()==g.session.save());
+    struct NoSpace:WorldPort {
+        int commits=0;
+        std::vector<Facts> read(Frame) const override {
+            std::vector<Facts> f(2); f[1].balance=7500; f[1].nodes[0]=true; return f;
+        }
+        bool tryCommit(Frame,const Report& r) override {
+            if (!r.events.empty()) { rejectedSeat=r.events.front().house; return false; }
+            CHECK(r.cashDelta[1]==-7500);
+            ++commits;
+            return true;
+        }
+    } blocked;
+    Intent buy{1,1,Operation::Buy,0,0,1};
+    std::vector<Intent> commands{buy,pick}, failed;
+    FrameDriver isolated(g.session), reference(g.session);
+    CHECK(isolated.advanceIsolated(next,blocked,commands,failed)==Advance::Applied);
+    CHECK(commands.size()==1 && commands[0].house==1 && failed.size()==1 && failed[0].house==0);
+    CHECK(blocked.commits==1 && reference.advance(next,blocked,{buy})==Advance::Applied);
+    CHECK(isolated.current().save()==reference.current().save());
     port.accept=true;
     CHECK(d.advance(next,port,{pick})==Advance::Applied);
     CHECK(d.advance(next,port,{pick})==Advance::Duplicate && port.spawned==1);
@@ -2778,6 +2874,10 @@ void universalRuntime() {
     CHECK(runtime::supportedBatch(mixed,1));
     mixed.events.push_back(mixed.events.back());
     CHECK(!runtime::supportedBatch(mixed,1));
+    mixed.cashDelta.resize(2);
+    mixed.events.back().house=1;
+    House rejected=0;
+    CHECK(!runtime::supportedBatch(mixed,2,&rejected) && rejected==1);
     CHECK(!runtime::available(Effect::AceProduction,true,0,4));
     CHECK(!runtime::available(Effect::AirSuperiority,true,3));
     CHECK(runtime::epic("GOTTER") && !runtime::epic("MWF") && runtime::hero("TANY"));

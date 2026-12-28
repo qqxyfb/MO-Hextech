@@ -519,7 +519,7 @@ static WRInfo WR_Resolve(void* u)
      * 时也可由 displayRanges 提供射程；无覆盖时保持原生读数不变。 */
     if (const auto* api = HexDisplay())
     {
-        if (hxdisplay::compatible(api) && api->size >= offsetof(hxdisplay::Api, shield) && api->ranges)
+        if (hxdisplay::has_ranges(api))
             api->ranges(u, &r.range, &r.aaRange);
     }
     /* 部署圈: 仅 DeployFire 单位, 半径取弹头 CellSpread (回落武器 Range)。 */

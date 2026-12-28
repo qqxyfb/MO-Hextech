@@ -382,7 +382,7 @@ def build_bootstrap(stage, log_lines):
     raise RuntimeError("x64 bootstrap compile failed with both MinGW and MSVC:\n" + "\n\n".join(failures))
 
 
-def build(out_dir=None, cache_dir=None):
+def build(out_dir=None, cache_dir=None, no_test_mode=False):
     out = Path(out_dir) if out_dir else ROOT / "build" / "release" / "bridge"
     out.mkdir(parents=True, exist_ok=True)
     cache = Path(cache_dir) if cache_dir else ROOT / "build" / "cache"
@@ -401,17 +401,21 @@ def build(out_dir=None, cache_dir=None):
     ]
 
     bridge_src = ROOT / "src" / "launcher_bridge" / "HexBridge.cs"
+    status_src = bridge_src.with_name("BridgeStatus.cs")
     bridge_out = out / "HEX.SkirmishBridge.dll"
     defines = [d if d.startswith("/define:") else "/define:" + d
                for d in os.environ.get("HEX_BRIDGE_DEFINES", "").split()]
+    if no_test_mode and "/define:HEX_NO_TEST_MODE" not in defines:
+        defines.append("/define:HEX_NO_TEST_MODE")
+    print("[bridge] test mode control:", "off" if "/define:HEX_NO_TEST_MODE" in defines else "on")
     args = [csc, "/nologo", "/target:library", "/platform:anycpu", "/optimize+", *refs,
-            *defines, f"/out:{bridge_out}", str(bridge_src)]
+            *defines, f"/out:{bridge_out}", str(bridge_src), str(status_src)]
     run_csc_args(args, log_lines)
 
     injector_src = ROOT / "src" / "launcher_injector" / "Program.cs"
     injector_out = out / "HEX.LauncherInjector.exe"
     args = [csc, "/nologo", "/target:exe", "/platform:x64", "/optimize+",
-            f"/out:{injector_out}", str(injector_src)]
+            f"/out:{injector_out}", str(injector_src), str(status_src)]
     run_csc_args(args, log_lines)
 
     boot_out = out / "HEX.Bootstrap.x64.dll"
@@ -463,9 +467,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build MO-Hextech zero-overwrite launcher bridge")
     parser.add_argument("--out", default=None, help="Output directory (default: build/release/bridge)")
     parser.add_argument("--cache", default=None, help="Dependency cache directory (default: build/cache)")
+    parser.add_argument("--no-test-mode", action="store_true", help="Build without the test checkbox")
     args = parser.parse_args()
     try:
-        build(args.out, args.cache)
+        build(args.out, args.cache, args.no_test_mode)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)

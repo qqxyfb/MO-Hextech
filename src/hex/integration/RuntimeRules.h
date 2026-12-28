@@ -367,36 +367,37 @@ inline const char* foreignVehicle(int side, int roll) {
 
 // The single-player adapter admits at most one fallible spawn per frame.
 // Refuse unbound operations before touching a wallet or an engine object.
-inline bool supportedBatch(const Report& report, size_t seats) {
+inline bool supportedBatch(const Report& report, size_t seats, House* rejected=nullptr) {
+    const auto fail=[&](House h){ if(rejected) *rejected=h; return false; };
     if (report.cashDelta.size()!=seats) return false;
     bool vehicle=false;
     for (const auto& r:report.repairs)
         if (r.house>=seats || r.radius<0 || r.radius>511 || r.amount<=0 ||
-            r.x<0 || r.y<0 || r.x>511 || r.y>511) return false;
+            r.x<0 || r.y<0 || r.x>511 || r.y>511) return fail(r.house);
     for (const auto& r:report.recon)
-        if (r.house>=seats || r.sector < -1 || r.sector>7 || r.frames<=0) return false;
+        if (r.house>=seats || r.sector < -1 || r.sector>7 || r.frames<=0) return fail(r.house);
     for (const auto& e:report.events) {
-        if(e.house>=seats) return false;
+        if(e.house>=seats) return fail(e.house);
         if(e.kind=="GrantSuperweapon") {
-            if(e.value<0 || e.value>3 || e.count<0 || e.count>3) return false;
+            if(e.value<0 || e.value>3 || e.count<0 || e.count>3) return fail(e.house);
         } else if(e.kind=="MCV") {
-            if(vehicle || e.count!=1 || e.value<0 || e.value>2) return false;
+            if(vehicle || e.count!=1 || e.value<0 || e.value>2) return fail(e.house);
             vehicle=true;
         } else if(e.kind=="Crate") {
-            if(e.value<=0 || e.count<1 || e.count>3) return false;
+            if(e.value<=0 || e.count<1 || e.count>3) return fail(e.house);
         } else if(e.kind=="MiteDelivery") {
-            if(e.count!=3 || e.subject!="NMIN") return false;
+            if(e.count!=3 || e.subject!="NMIN") return fail(e.house);
         } else if(e.kind=="UnitCrate") {
-            if(e.count!=1) return false;
+            if(e.count!=1) return fail(e.house);
         } else if(e.kind=="CooldownScale") {
-            if(e.value<=0 || e.value>10000) return false;
+            if(e.value<=0 || e.value>10000) return fail(e.house);
         } else if(e.kind=="Explode") {
-            if(e.value<0 || e.radius<=0 || e.radius>32000 || e.x<0 || e.x>511 || e.y<0 || e.y>511) return false;
+            if(e.value<0 || e.radius<=0 || e.radius>32000 || e.x<0 || e.x>511 || e.y<0 || e.y>511) return fail(e.house);
         } else if(e.kind=="ReverseEngineer" || e.kind=="GrantT4" || e.kind=="RespawnFighter") {
-            if(e.subject.empty() || e.count<=0) return false;
+            if(e.subject.empty() || e.count<=0) return fail(e.house);
         } else if(e.kind=="ActiveSkill") {
-            if(e.subject.empty() || e.count!=1) return false;
-        } else return false;
+            if(e.subject.empty() || e.count!=1) return fail(e.house);
+        } else return fail(e.house);
     }
     return true;
 }

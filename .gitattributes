@@ -6,4 +6,5 @@
 *.py text eol=lf
 *.c text eol=lf
 *.h text eol=lf
+*.cs text eol=lf
 tools/core-sources.txt text eol=lf

@@ -65,7 +65,7 @@ def main():
                      f"/out:{d / 'DTAClient.dll'}", str(FIXTURES / "MockClient.cs")])
         dta_ref = f"/reference:{d / 'DTAClient.dll'}"
         run_checked([csc, "/nologo", "/target:exe", *refs_ini, xna_ref, core_ref, dta_ref,
-                     f"/out:{d / 'Runner.exe'}", str(FIXTURES / "Runner.cs")])
+                     f"/out:{d / 'Runner.exe'}", str(FIXTURES / "Runner.cs"), str(ROOT / "src/launcher_bridge/BridgeStatus.cs")])
 
         try:
             proc = run_checked([str(d / "Runner.exe"), str(bridge_src.resolve()), str(d / "run")])

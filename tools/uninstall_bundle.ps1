@@ -13,7 +13,7 @@ if (Test-Path -LiteralPath $Game) {
     throw "Game directory does not exist: $Game"
 }
 
-if (Get-Process gamemd,MentalOmegaClient,clientdx,clientogl,clientxna,Syringe,SyringeEx -ErrorAction SilentlyContinue) {
+if (Get-Process gamemd,MentalOmegaClient,clientdx,clientogl,clientxna,Syringe,SyringeEx,MO-Hextech-Play,HEX.LauncherInjector -ErrorAction SilentlyContinue) {
     throw 'Close Mental Omega and the client first.'
 }
 
@@ -51,20 +51,63 @@ $files = @(
     'MO-Hextech-Play.cmd'
 )
 
-$rootPrefix = $Game.TrimEnd('\') + '\'
+# Complete the read-only preflight before deleting even the first file.
+$definitions = Join-Path $Game 'Resources\ClientDefinitions.ini'
+$launchers = @(foreach ($line in [IO.File]::ReadAllLines($definitions)) {
+    if ($line -match '^\s*GameLauncherExecutableName\s*=\s*([^;]*)') {
+        $Matches[1].Trim().Trim('"')
+    }
+})
+if ($launchers.Count -ne 1 -or $launchers[0] -ne 'Syringe.exe') {
+    throw 'Cannot confirm vanilla launcher. Check Resources\ClientDefinitions.ini before removing SyringeEx.exe. Nothing removed.'
+}
+
+function Get-BundleDigest([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
+function Assert-BundlePath([string]$Relative) {
+    $current = $Game
+    foreach ($part in $Relative.Split('\')) {
+        $current = Join-Path $current $part
+        if ((Test-Path -LiteralPath $current) -and
+            ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing linked bundle path: $current"
+        }
+    }
+}
+$manifest = 'MO-Hextech\SHA256SUMS'
+$uninstaller = 'MO-Hextech-Uninstall.cmd'
+$logs = @('MO-Hextech\Bridge\bridge.log','MO-Hextech\Bridge\bootstrap.log')
+$payload = @($files + $uninstaller | Where-Object { $_ -ne $manifest -and $_ -notin $logs })
+foreach ($rel in ($files + $uninstaller)) { Assert-BundlePath $rel }
+$hashes = @{}
+foreach ($line in [IO.File]::ReadAllLines((Join-Path $Game $manifest))) {
+    if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw 'Invalid SHA256SUMS line.' }
+    $name = $Matches[2].Replace('/','\')
+    if ($name -notin $payload -or $hashes.ContainsKey($name)) { throw "Unexpected manifest path: $name" }
+    $hashes[$name] = $Matches[1]
+}
+if ($hashes.Count -ne $payload.Count) { throw 'Incomplete SHA256SUMS. Nothing removed.' }
+foreach ($rel in $payload) {
+    $full = Join-Path $Game $rel
+    if (!(Test-Path -LiteralPath $full)) { continue }
+    if (!(Test-Path -LiteralPath $full -PathType Leaf) -or
+        (Get-BundleDigest $full) -ne $hashes[$rel]) {
+        throw "Changed file: $rel. Back it up and check this installation. Nothing removed."
+    }
+}
+
 $removed = 0
 foreach ($rel in $files) {
     $full = Join-Path $Game $rel
-    if (-not (Test-Path -LiteralPath $full)) { continue }
-    $resolved = (Resolve-Path -LiteralPath $full).Path
-    if (-not $resolved.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Path escapes game directory: $rel"
-    }
-    if ((Get-Item -LiteralPath $resolved).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Refusing to remove reparse point: $rel"
-    }
-    if (Test-Path -LiteralPath $resolved -PathType Leaf) {
-        Remove-Item -LiteralPath $resolved -Force
+    if (Test-Path -LiteralPath $full -PathType Leaf) {
+        Remove-Item -LiteralPath $full -Force
         $removed++
         Write-Output "Removed $rel"
     }

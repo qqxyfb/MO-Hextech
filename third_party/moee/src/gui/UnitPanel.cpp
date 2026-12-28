@@ -732,7 +732,10 @@ static void Up_KmMatchEdge(int started, int frame)
         prev = 0;
         return;
     }
-    if (!prev || frame < lastFrame) Up_KmMatchEnter();
+    if (!prev || frame < lastFrame) {
+        HexDisplay(true);
+        Up_KmMatchEnter();
+    }
     prev = 1;
     lastFrame = frame;
 }
@@ -1316,7 +1319,7 @@ static int Up_Shield(void* obj, int* seconds)
 {
     *seconds = 0;
     const auto* api = HexDisplay();
-    if (!hxdisplay::compatible(api) || api->size < offsetof(hxdisplay::Api,support) || !api->shield) return 0;
+    if (!hxdisplay::has_shield(api)) return 0;
     int32_t frames = 0;
     const int points = api->shield(obj, &frames);
     if (frames > 0) *seconds = 1 + (frames - 1) / 15;

@@ -293,6 +293,26 @@ def test_uninstall_round_trip(base, bundle):
     assert not (game_a / "MOExperienceResources").exists(), "empty MOExperienceResources folder should be removed"
     print("[PASS] uninstall round-trip via MO-Hextech-Uninstall.cmd restored simulated official directory 100% byte-identically (including self-delete and runtime logs)")
 
+    # Refuse before deleting anything, including the self-deleting CMD.
+    for case in ("dependency", "missing_ini", "changed", "bad_manifest"):
+        game = base / case
+        build_official_baseline(game)
+        with zipfile.ZipFile(bundle) as z:
+            z.extractall(game)
+        ini = game / "Resources/ClientDefinitions.ini"
+        if case == "dependency":
+            ini.write_bytes(b'[Settings]\r\n GameLauncherExecutableName = "SyringeEx.exe" ; custom\r\n')
+        elif case == "missing_ini":
+            ini.unlink()
+        elif case == "changed":
+            (game / "MOExperience.ini").write_bytes(b"personal settings")
+        else:
+            (game / "MO-Hextech/SHA256SUMS").write_bytes(b"")
+        before = snapshot_tree(game)
+        result = run_uninstall_cmd(game)
+        assert result.returncode != 0 and snapshot_tree(game) == before, case
+    print("[PASS] dependencies, missing INI, modified files and invalid manifest stop before any deletion")
+
     # Scenario B: user-owned extra files inside MO-Hextech are preserved; non-empty folders are never force-deleted.
     game_b = base / "sim_game_userfiles"
     baseline_b = build_official_baseline(game_b)

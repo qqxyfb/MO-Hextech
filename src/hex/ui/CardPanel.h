@@ -242,18 +242,10 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     if (buyRounds == 0) {
         v.buyReadyHint.clear();
         for (unsigned i=0;i<3;++i) v.disabled[i]="不可购买";
-    } else if (buyRounds == 1) {
-        for (unsigned i=0;i<3;++i) {
-            if(p.used & (1u<<(unsigned(Source::Buy1)+i))) v.disabled[i]="已购";
-            else if(i>0 && !(p.used & (1u<<(unsigned(Source::Buy1)+i-1)))) v.disabled[i]=i==1?"需先购买①":"需先购买②";
-            else if(v.cooldown) v.disabled[i]=std::to_string(v.cooldown)+" 秒";
-            else if(!facts || !facts->nodes[i]) v.disabled[i]=i==0?"需要 T2":i==1?"需要 T3":"需要 T3.5";
-            else if(cash<BuyPrices[i]) v.disabled[i]="资金不足";
-        }
     } else {
         const Facts empty{};
         const Facts& f = facts ? *facts : empty;
-        v.buyReadyHint = "第 " + std::to_string(p.buyCompletedRounds + 1) + "/" + std::to_string(buyRounds) + " 轮";
+        if (buyRounds > 1) v.buyReadyHint = "第 " + std::to_string(p.buyCompletedRounds + 1) + "/" + std::to_string(buyRounds) + " 轮";
         for (unsigned i=0;i<3;++i) {
             switch (game.validateBuy(h, i+1, f, cash)) {
             case Result::Ok: v.disabled[i].clear(); break;

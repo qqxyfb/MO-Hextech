@@ -17,6 +17,11 @@ using HarmonyLib;
 public static class HexBridgeBootstrap
 {
     private static int _installed = 0;
+#if HEX_NO_TEST_MODE
+    public const bool TestModeEnabled = false;
+#else
+    public const bool TestModeEnabled = true;
+#endif
 
     public static int Run(string bridgeDir)
     {
@@ -30,6 +35,7 @@ public static class HexBridgeBootstrap
         catch (Exception ex)
         {
             Interlocked.Exchange(ref _installed, 0);
+            HexBridge.Fail();
             HexBridge.Log("Bootstrap failed: " + ex.GetType().Name + " " + ex.Message);
             return -1;
         }
@@ -107,8 +113,23 @@ public static class HexBridge
     private static Timer _retryTimer = null;
     private static Timer _heartbeatTimer = null;
 
+    private static BridgeStatus _status;
+    private static bool _requiredLobbyMethods;
+
+    private static bool Ready()
+    {
+        return Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) != 0 &&
+               _requiredLobbyMethods &&
+               Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) != 0 &&
+               Interlocked.CompareExchange(ref _launcherGetterHooksInstalled, 0, 0) != 0;
+    }
+
+    internal static void Fail() { if (_status != null) _status.Publish(false); }
+
     public static bool Init(string bridgeDir)
     {
+        using (var client = System.Diagnostics.Process.GetCurrentProcess())
+            _status = new BridgeStatus(client);
         _bridgeDir = bridgeDir == null ? "" : bridgeDir;
         AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
         AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
@@ -135,17 +156,9 @@ public static class HexBridge
                 _heartbeatTimer = new Timer(HeartbeatTimerCallback, null, 2000, 2000);
         }
 
-        int waitedMs = 0;
-        while (waitedMs < 15000 &&
-               (Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) == 0 ||
-                Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) == 0 ||
-                Interlocked.CompareExchange(ref _launcherGetterHooksInstalled, 0, 0) == 0))
-        {
-            Thread.Sleep(100);
-            waitedMs += 100;
-        }
-        return Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) != 0 &&
-               Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) != 0;
+        bool ready = Ready();
+        if (ready) _status.Publish(true);
+        return ready;
     }
 
     private static void OnAssemblyLoad(object sender, AssemblyLoadEventArgs args)
@@ -187,11 +200,10 @@ public static class HexBridge
         {
             Log("RetryTimer error: " + ex.GetType().Name + " " + ex.Message);
         }
-        bool done = Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) != 0 &&
-                    Interlocked.CompareExchange(ref _launcherCfgApplied, 0, 0) != 0 &&
-                    Interlocked.CompareExchange(ref _launcherGetterHooksInstalled, 0, 0) != 0;
+        bool done = Ready();
         bool expired = ++_retryCount > 240; // stop retrying after ~2 minutes of failed attempts
-        if (!done && !expired) return;
+        if (!done && !expired && !(_hooksInstalled != 0 && !_requiredLobbyMethods)) return;
+        _status.Publish(done);
         if (!done && expired) Log("Stopped background hook retry after timeout.");
         Timer t = null;
         lock (InitLock)
@@ -293,6 +305,9 @@ public static class HexBridge
         var harmony = new Harmony("mo.hextech.launcher.panel");
         BindingFlags instFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         var postfix = new HarmonyMethod(typeof(HexBridge).GetMethod("OnLobbySwitchOn", BindingFlags.Public | BindingFlags.Static));
+        bool required = lanType != null && cncType != null && baseType != null;
+        bool writesSpawn = false;
+        int receivers = 0, hostLaunches = 0;
         var switchPatched = new HashSet<MethodInfo>();
         foreach (Type st in new[] { skirmishType, mpType, lanType, cncType })
         {
@@ -304,6 +319,7 @@ public static class HexBridge
                 impl = cur.GetMethod("SwitchOn", instFlags | BindingFlags.DeclaredOnly);
                 cur = cur.BaseType;
             }
+            if (impl == null) required = false;
             if (impl != null && switchPatched.Add(impl)) harmony.Patch(impl, null, postfix, null, null);
         }
 
@@ -322,7 +338,10 @@ public static class HexBridge
                 else if (m.Name == "ChangeMap")
                     harmony.Patch(m, null, changeMapPostfix, null, null);
                 else if (m.Name == "WriteSpawnIniAdditions" && m.GetParameters().Length == 1)
+                {
                     harmony.Patch(m, null, writeSpawnPostfix, null, null);
+                    writesSpawn = true;
+                }
             }
         }
 
@@ -348,6 +367,7 @@ public static class HexBridge
         if (cncType != null)
         {
             MethodInfo ctcps = cncType.GetMethod("Channel_CTCPReceived", instFlags | BindingFlags.DeclaredOnly);
+            if (ctcps != null) receivers++;
             if (ctcps != null)
                 harmony.Patch(ctcps,
                     new HarmonyMethod(typeof(HexBridge).GetMethod("OnChannelCtcpReceived", BindingFlags.Public | BindingFlags.Static)),
@@ -356,6 +376,7 @@ public static class HexBridge
         if (lanType != null)
         {
             MethodInfo lanMsg = lanType.GetMethod("HandleMessageFromServer", instFlags | BindingFlags.DeclaredOnly);
+            if (lanMsg != null) receivers++;
             if (lanMsg != null)
                 harmony.Patch(lanMsg,
                     new HarmonyMethod(typeof(HexBridge).GetMethod("OnLanMessageFromServer", BindingFlags.Public | BindingFlags.Static)),
@@ -372,11 +393,19 @@ public static class HexBridge
             // MultiplayerGameLobby.HostLaunchGame is abstract in the real client; patching it throws.
             if (hl == null || hl.IsAbstract || hl.GetMethodBody() == null || hl.GetParameters().Length != 0) continue;
             if (!hostLaunchPatched.Add(hl)) continue;
-            try { harmony.Patch(hl, hostLaunchPre, null, null, null); }
+            try { harmony.Patch(hl, hostLaunchPre, null, null, null); hostLaunches++; }
             catch (Exception ex) { Log("HostLaunchGame patch skipped on " + t.FullName + ": " + ex.Message); }
         }
 
-        _hooksInstalled = 1;
+        _requiredLobbyMethods = required && writesSpawn && saveSettings != null && optChanged != null &&
+                                receivers == 2 && hostLaunches >= 1;
+        Interlocked.Exchange(ref _hooksInstalled, 1);
+        if (!_requiredLobbyMethods)
+        {
+            Log("Required lobby methods missing. Check the DirectX client version.");
+            Fail();
+            return;
+        }
         _loggedMissingLobbyTypes = false;
         Log("Bridge installed on assembly " + clientAssembly.GetName().FullName + "; SwitchOn/Refresh/ChangeMap/WriteSpawnIni/MP sync hooks applied.");
     }
@@ -853,15 +882,17 @@ public static class HexBridge
             var launcherPost = new HarmonyMethod(typeof(HexBridge).GetMethod("OnGetGameLauncherExecutableName", BindingFlags.Public | BindingFlags.Static));
             var refreshPost = new HarmonyMethod(typeof(HexBridge).GetMethod("OnRefreshSettings", BindingFlags.Public | BindingFlags.Static));
             int added = 0;
+            bool gettersFound = true;
 
             foreach (Type cfgType in cfgTypes)
             {
                 MethodInfo extraGet = cfgType.GetMethod("get_ExtraExeCommandLineParameters", flags);
                 MethodInfo launcherGet = cfgType.GetMethod("get_GameLauncherExecutableName", flags);
                 MethodInfo refresh = cfgType.GetMethod("RefreshSettings", flags);
-                if (extraGet != null && PatchedLauncherMethods.Add(extraGet)) { harmony.Patch(extraGet, null, extraPost, null, null); added++; }
-                if (launcherGet != null && PatchedLauncherMethods.Add(launcherGet)) { harmony.Patch(launcherGet, null, launcherPost, null, null); added++; }
-                if (refresh != null && refresh.GetParameters().Length == 0 && PatchedLauncherMethods.Add(refresh)) { harmony.Patch(refresh, null, refreshPost, null, null); added++; }
+                if (extraGet == null || launcherGet == null) gettersFound = false;
+                if (extraGet != null && !PatchedLauncherMethods.Contains(extraGet)) { harmony.Patch(extraGet, null, extraPost, null, null); PatchedLauncherMethods.Add(extraGet); added++; }
+                if (launcherGet != null && !PatchedLauncherMethods.Contains(launcherGet)) { harmony.Patch(launcherGet, null, launcherPost, null, null); PatchedLauncherMethods.Add(launcherGet); added++; }
+                if (refresh != null && refresh.GetParameters().Length == 0 && !PatchedLauncherMethods.Contains(refresh)) { harmony.Patch(refresh, null, refreshPost, null, null); PatchedLauncherMethods.Add(refresh); added++; }
             }
 
             int procHooked = 0;
@@ -873,7 +904,7 @@ public static class HexBridge
                 foreach (MethodInfo m in procType.GetMethods(procFlags))
                 {
                     if (m.Name != "StartGameProcess" || m.GetParameters().Length != 0) continue;
-                    if (PatchedLauncherMethods.Add(m)) { harmony.Patch(m, startPre, null, null, null); added++; }
+                    if (!PatchedLauncherMethods.Contains(m)) { harmony.Patch(m, startPre, null, null, null); PatchedLauncherMethods.Add(m); added++; }
                     procHooked++;
                 }
                 foreach (string evName in new[] { "GameProcessStarted", "GameProcessExited" })
@@ -887,7 +918,7 @@ public static class HexBridge
                     catch (Exception ex) { Log("Subscribe " + evName + " failed: " + ex.Message); }
                 }
             }
-            if (cfgTypes.Count > 0 && procHooked > 0)
+            if (gettersFound && procHooked > 0)
             {
                 _launcherGetterHooksInstalled = 1;
                 Log("ClientConfiguration launcher getter and GameProcessLogic.StartGameProcess prefix hooks applied (new patches=" + added + ", StartGameProcess targets=" + procHooked + ").");

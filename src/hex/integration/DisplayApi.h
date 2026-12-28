@@ -37,6 +37,18 @@ using GetApi = const Api* (HX_DISPLAY_CALL *)();
 inline bool compatible(const Api* api) {
     return api && api->version==1 && api->size>=offsetof(Api,drain) && api->health && api->seconds;
 }
+// A short V1 table may end exactly at the start of any optional member.
+#define HX_OPTIONAL(name) inline bool has_##name(const Api* api) { \
+    return compatible(api) && api->size >= offsetof(Api, name) + sizeof(api->name) && api->name; \
+}
+HX_OPTIONAL(drain)
+HX_OPTIONAL(typedDrain)
+HX_OPTIONAL(ranges)
+HX_OPTIONAL(shield)
+HX_OPTIONAL(support)
+HX_OPTIONAL(healthVisible)
+HX_OPTIONAL(fieldRadius)
+#undef HX_OPTIONAL
 inline bool read(const Api* api, void* unit, Health& out) {
     Health value{};
     if (!unit || !compatible(api) || !api->health(unit,&value) ||
@@ -45,8 +57,8 @@ inline bool read(const Api* api, void* unit, Health& out) {
     return true;
 }
 inline int drain(const Api* api,int native,void* type=nullptr) {
-    if(native<=0 || !compatible(api) || api->size<offsetof(Api,typedDrain) || !api->drain) return native;
-    const auto adjusted=type && api->size>=offsetof(Api,ranges) && api->typedDrain ? api->typedDrain(type,native) : api->drain(native);
+    if(native<=0 || !has_drain(api)) return native;
+    const auto adjusted=type && has_typedDrain(api) ? api->typedDrain(type,native) : api->drain(native);
     return adjusted>=0 && adjusted<=native ? adjusted : native;
 }
 inline int estimate(int frames,int bp) {
@@ -62,12 +74,12 @@ inline int seconds(const Api* api,void* type,int frames) {
     return frames/15;
 }
 inline int fieldRadius(const Api* api,void* object) {
-    if(!object || !compatible(api) || api->size<=offsetof(Api,fieldRadius) || !api->fieldRadius) return 0;
+    if(!object || !has_fieldRadius(api)) return 0;
     const int value=api->fieldRadius(object);
     return value>0 && value<=64 ? value : 0;
 }
 inline bool healthVisible(const Api* api,void* unit) {
-    if (!unit || !compatible(api) || api->size<offsetof(Api,healthVisible) || !api->healthVisible) return true;
+    if (!unit || !has_healthVisible(api)) return true;
     return api->healthVisible(unit)!=0;
 }
 }
