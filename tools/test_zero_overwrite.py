@@ -87,6 +87,8 @@ def test_make_release_script():
         assert pos > last_pos, f"{token} order wrong"
         last_pos = pos
     assert "python tools\\build_bridge.py || goto fail" in text
+    assert "python tools\\test_launcher.py || goto fail" in text
+    assert "python tools\\test_bridge_panel.py || goto fail" in text
     assert "pause" in text
     assert "install_bundle" not in text and "D:\\soft" not in text, "make_release.cmd must never install into a game folder"
     print("[PASS] make_release.cmd has ordered [1/9]..[9/9], build_bridge step, pause, ASCII CRLF")
@@ -113,7 +115,7 @@ def prepare_isolated_package(base):
 
     # Copy real compiled bridge binaries from build/release/bridge (read-only source).
     real_bridge = ROOT / "build" / "release" / "bridge"
-    for name in bm.BRIDGE_NAMES:
+    for name in (*bm.BRIDGE_NAMES, bm.PLAY_EXE):
         src = real_bridge / name
         if not src.is_file():
             raise RuntimeError(f"Missing compiled bridge output {src}; run python tools/build_bridge.py first")
@@ -151,6 +153,7 @@ def assert_valid_29_zip(bundle, ini_hash):
         # Zero new DLLs in game root: original Syringe.exe FindDLLs("*.dll") must not auto-load Hextech.
         root_dlls = [n for n in names if "/" not in n and n.lower().endswith(".dll")]
         assert root_dlls == [], f"zip must not place any .dll in game root: {root_dlls}"
+        assert bm.PLAY_EXE in names and "MO-Hextech-Play.cmd" not in names
         assert "HEXCore.syx" in names
         assert "MOExperience.syx" in names
         assert not any(n.startswith("MO-Hextech/Runtime/") for n in names)
@@ -174,6 +177,16 @@ def test_package_and_negative_checks(base):
 
     with zipfile.ZipFile(bundle) as z:
         files = {n: z.read(n) for n in z.namelist()}
+
+    for offset, value in ((4, 0x14c), (24 + 68, 3)):
+        data = bytearray(files[bm.PLAY_EXE])
+        struct.pack_into("<H", data, struct.unpack_from("<I", data, 60)[0] + offset, value)
+        try:
+            bm.verify_bridge_payloads({**files, bm.PLAY_EXE: bytes(data)})
+        except ValueError as exc:
+            assert "PE info" in str(exc) or "GUI subsystem" in str(exc)
+        else:
+            raise AssertionError("accepted wrong launcher architecture or subsystem")
 
     # Negative 1: inject forbidden official file with valid SHA256SUMS -> rejected.
     bad1 = base / "bad_official.zip"

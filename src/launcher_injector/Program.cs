@@ -97,10 +97,9 @@ internal static class Program
                 WorkingDirectory = gameRoot,
                 UseShellExecute = false,
             };
-            Process shell = null;
             try
             {
-                shell = Process.Start(psi);
+                using (Process shell = Process.Start(psi)) { if (shell == null) return 6; }
             }
             catch (System.ComponentModel.Win32Exception ex)
             {
@@ -110,7 +109,7 @@ internal static class Program
                     Console.WriteLine("ERROR starting MentalOmegaClient.exe: " + ex.Message);
                 return 6;
             }
-            targetPid = WaitForClientDx(shell != null ? shell.Id : 0, gameRoot, 30000);
+            targetPid = WaitForClientDx(gameRoot, 30000);
             if (targetPid == 0)
             {
                 Console.WriteLine("ERROR: Timed out waiting for clientdx.exe. Start the game normally, then run this tool with -Attach.");
@@ -150,11 +149,12 @@ internal static class Program
                 if (string.Equals(Path.GetFullPath(path), expected, StringComparison.OrdinalIgnoreCase)) return p.Id;
             }
             catch { }
+            finally { p.Dispose(); }
         }
         return 0;
     }
 
-    private static int WaitForClientDx(int shellPid, string gameRoot, int timeoutMs)
+    private static int WaitForClientDx(string gameRoot, int timeoutMs)
     {
         var timer = Stopwatch.StartNew();
         while (timer.ElapsedMilliseconds < timeoutMs)

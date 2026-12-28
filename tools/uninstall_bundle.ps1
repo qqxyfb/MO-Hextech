@@ -48,7 +48,7 @@ $files = @(
     'MO-Hextech\Bridge\bridge.log',
     'MO-Hextech\Bridge\bootstrap.log',
     'MO-Hextech\tools\uninstall_bundle.ps1',
-    'MO-Hextech-Play.cmd'
+    'MO-Hextech-Play.exe'
 )
 
 # Complete the read-only preflight before deleting even the first file.

@@ -45,6 +45,8 @@ python tools\build_moee.py || goto fail
 
 echo [7/9] building launcher bridge
 python tools\build_bridge.py || goto fail
+python tools\test_bridge_panel.py || goto fail
+python tools\test_launcher.py || goto fail
 
 echo [8/9] packaging zero-overwrite bundle
 python tools\build_moee.py --package-only || goto fail

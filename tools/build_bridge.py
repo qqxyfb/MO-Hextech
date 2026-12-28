@@ -1,4 +1,4 @@
-"""Build the zero-overwrite launcher bridge, x64 native CLR bootstrap and x64 injector.
+"""Build the branded GUI, zero-overwrite launcher bridge, x64 native CLR bootstrap and x64 helper.
 
 Outputs default to build/release/bridge (used by tools/make_release.cmd). Supports
 --out / --cache overrides for isolated tests without touching build/release.
@@ -31,6 +31,7 @@ HARMONY_NUPKG_SHA256 = "87b63ddb92f04fcb89c30b7ebae473c948dd65e80569eb94aef08b16
 HARMONY_DLL_ENTRY = "lib/net48/0Harmony.dll"
 HARMONY_DLL_SHA256 = "498ede1d20a87afaa6c7b1ed5b3beb505b01dc418b952c1be5c322204404b033"
 
+PLAY_EXE = "MO-Hextech-Play.exe"
 BRIDGE_OUTPUT_FILES = (
     "HEX.SkirmishBridge.dll",
     "0Harmony.dll",
@@ -418,12 +419,21 @@ def build(out_dir=None, cache_dir=None, no_test_mode=False):
             f"/out:{injector_out}", str(injector_src), str(status_src)]
     run_csc_args(args, log_lines)
 
+    app = ROOT / "src/launcher_app"
+    icon = ROOT / "assets/brand/clienticon.ico"
+    play = out / PLAY_EXE
+    run_csc_args([csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/langversion:5",
+                  "/codepage:65001", "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
+                  f"/win32icon:{icon}", f"/out:{play}", str(app / "Launch.cs"), str(app / "Program.cs")], log_lines)
+    if pe_info(play) != (0x8664, True, False):
+        raise ValueError("Expected a managed x64 launcher")
+
     boot_out = out / "HEX.Bootstrap.x64.dll"
     with ascii_staging_dir() as stage:
         build_bootstrap(stage, log_lines)
         shutil.copyfile(stage / "HEX.Bootstrap.x64.dll", boot_out)
 
-    # Clean intermediate files so output folder holds only the five release files.
+    # Clean intermediate files so output folder holds only the bridge files and root GUI launcher.
     for tmp_name in ("bootstrap.obj", "msvc64_env.cmd"):
         f = out / tmp_name
         if f.exists():
@@ -444,7 +454,7 @@ def build(out_dir=None, cache_dir=None, no_test_mode=False):
     if not (m == 0x8664 and clr and not dll):
         raise ValueError("HEX.LauncherInjector.exe must be x64 .NET executable")
 
-    for name in BRIDGE_OUTPUT_FILES:
+    for name in (*BRIDGE_OUTPUT_FILES, PLAY_EXE):
         f = out / name
         if not f.is_file() or f.stat().st_size == 0:
             raise FileNotFoundError(f"Missing bridge output: {f}")

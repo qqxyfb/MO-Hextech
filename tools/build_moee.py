@@ -45,7 +45,8 @@ BRIDGE_NAMES = (
     "HEX.LauncherInjector.exe",
 )
 BRIDGE_ZIP_FILES = tuple("MO-Hextech/Bridge/" + name for name in BRIDGE_NAMES)
-LAUNCH_CMDS = ("MO-Hextech-Play.cmd", "MO-Hextech-Uninstall.cmd")
+PLAY_EXE = "MO-Hextech-Play.exe"
+LAUNCH_CMDS = ("MO-Hextech-Uninstall.cmd",)
 UNINSTALL_PS1_ZIP = "MO-Hextech/tools/uninstall_bundle.ps1"
 
 HARMONY_DLL_SHA256 = "498ede1d20a87afaa6c7b1ed5b3beb505b01dc418b952c1be5c322204404b033"
@@ -231,6 +232,7 @@ def is_crlf_ascii(data):
 def verify_bridge_payloads(files):
     """Validate bridge PE targets, Harmony hash and CRLF/ASCII scripts from a name->bytes map."""
     specs = (
+        (PLAY_EXE, (0x8664, True, False)),
         ("MO-Hextech/Bridge/HEX.SkirmishBridge.dll", (0x014C, True, True)),
         ("MO-Hextech/Bridge/HEX.Bootstrap.x64.dll", (0x8664, False, True)),
         ("MO-Hextech/Bridge/HEX.LauncherInjector.exe", (0x8664, True, False)),
@@ -239,6 +241,15 @@ def verify_bridge_payloads(files):
         pe = pe_info_bytes(files[path])
         if pe != expected_pe:
             raise ValueError(f"{path}: unexpected PE info {pe}, expected {expected_pe}")
+    play = files[PLAY_EXE]
+    optional = struct.unpack_from("<I", play, 0x3C)[0] + 24
+    if struct.unpack_from("<H", play, optional + 68)[0] != 2:
+        raise ValueError("Launcher must use the Windows GUI subsystem")
+    icon = (ROOT / "assets/brand/clienticon.ico").read_bytes()
+    for n in range(struct.unpack_from("<H", icon, 4)[0]):
+        length, start = struct.unpack_from("<II", icon, 6 + 16 * n + 8)
+        if not length or icon[start:start + length] not in play:
+            raise ValueError("Launcher brand icon missing or stale")
     harmony_hash = sha256_bytes(files["MO-Hextech/Bridge/0Harmony.dll"])
     if harmony_hash != HARMONY_DLL_SHA256:
         raise ValueError(f"0Harmony.dll hash mismatch: {harmony_hash}")
@@ -272,7 +283,7 @@ def package():
     entries.update({"MO-Hextech/README.md": ROOT / "README.md",
                     "MO-Hextech/LICENSE": ROOT / "LICENSE", "MO-Hextech/COPYING": ROOT / "COPYING",
                     "MO-Hextech/MOEE-version.txt": RELEASE / "logs/moee-source.txt",
-                    "MO-Hextech-Play.cmd": ROOT / "tools/launcher/MO-Hextech-Play.cmd",
+                    PLAY_EXE: bridge_dir / PLAY_EXE,
                     "MO-Hextech-Uninstall.cmd": ROOT / "tools/launcher/MO-Hextech-Uninstall.cmd",
                     UNINSTALL_PS1_ZIP: ROOT / "tools/uninstall_bundle.ps1"})
     missing = [str(source) for source in entries.values() if not source.is_file()]
@@ -306,6 +317,7 @@ def expected_package_paths():
     paths = {core_zip_path(f) for f in CORE_FILES}
     paths.update("MO-Hextech/Audio/" + sound + ".wav" for sound in AUDIO_FILES)
     paths.update(BRIDGE_ZIP_FILES)
+    paths.add(PLAY_EXE)
     paths.update(LAUNCH_CMDS)
     paths.update({
         UNINSTALL_PS1_ZIP,
@@ -390,7 +402,7 @@ def verify_release():
     for name in ("HEXCore.dll", "HEXCore.mix", "MOExperience.dll"):
         lines.append(f"{name} sha256={sha256_file(ART / name)}")
     lines.append("--- launcher bridge ---")
-    for name in BRIDGE_NAMES:
+    for name in (*BRIDGE_NAMES, PLAY_EXE):
         lines.append(f"{name} sha256={sha256_file(RELEASE / 'bridge' / name)}")
     lines.append("--- package ---")
     lines.append(f"{bundle.name} sha256={digest} entries={EXPECTED_ENTRIES} ini_sha256={ini_hash}")
