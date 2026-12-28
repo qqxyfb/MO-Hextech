@@ -48,6 +48,16 @@ inline bool phaseTargetEligible(bool warpable,bool chronoBeamEffective,bool bein
 inline bool phaseKillerEligible(bool isClegKiller,bool chronoWeaponWarhead,bool hasCard,bool enemyTarget) {
     return hasCard && enemyTarget && !isClegKiller && !chronoWeaponWarhead;
 }
+// TemporalClass instances share sentinel UniqueID -1 in MO; match pointer identity only.
+template<class Beams,class Beam>
+Beam* findBeamByPointer(Beams& beams,Beam* expected) {
+    if(!expected) return nullptr;
+    for(auto* beam:beams) if(beam==expected) return beam;
+    return nullptr;
+}
+inline bool temporalFireShouldSkip(bool hasOwner,bool hasBeam) {
+    return !hasOwner || !hasBeam;
+}
 // HX_A_CHR_14 A1: a unit benefits when damaged or affected by any controllable status.
 inline bool recallBeneficiary(bool fullHealth,bool mindControlled,bool emp,bool customLocked) {
     return mindControlled || emp || customLocked || !fullHealth;

@@ -1272,6 +1272,7 @@ struct PhaseJob {
 static std::map<hex::Key,PhaseJob> phaseJobs;                 // victim ID -> pending held-lethal job
 // Only one synthetic beam can be running inside the synchronous native update.
 static TemporalClass* activePhaseBeam=nullptr;
+static std::set<TemporalClass*> phaseOwnedBeams;
 void applyStatsToEngine() {
     if (!gDriver) return;
     const auto& session = gDriver->current();
@@ -2104,7 +2105,7 @@ void activateScenario() {
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
     eagleReloads.clear(); arrivals.clear(); freezeLight={}; passengerShotUntil.clear();
-    erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr;
+    erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr; phaseOwnedBeams.clear();
     secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear(); beaconDecay.clear();
     secondaryHits.clear();
     gIvanBlastChecks.clear();gPendingIvanChains.clear();
@@ -3296,13 +3297,7 @@ static TechnoClass* phaseLiveTechno(hex::Key id) {
     return nullptr;
 }
 static TemporalClass* phaseLiveBeam(TemporalClass* candidate) {
-    if(!candidate) return nullptr;
-    for(auto* b:TemporalClass::Array) if(b==candidate) return b;
-    return nullptr;
-}
-static TemporalClass* phaseBeamById(hex::Key id) {
-    for(auto* b:TemporalClass::Array) if(b && b->UniqueID==id) return b;
-    return nullptr;
+    return hex::runtime::findBeamByPointer(TemporalClass::Array,candidate);
 }
 // Safe-point only (never inside ReceiveDamage or Temporal::Update): native JustLetGo + native
 // scalar deleting destructor (0x71B1B0 removes this from TemporalClass::Array and frees via 0x7C8B3D).
@@ -3314,7 +3309,8 @@ static void clearOwnerSlotForPointer(TemporalClass* beam) {
         if(t && t==beam->Owner) { if(t->TemporalImUsing==beam) t->TemporalImUsing=nullptr; break; }
 }
 static void retireNativePhaseBeam(TemporalClass* beam) {
-    if(!phaseLiveBeam(beam)) return;
+    // Only beams allocated by this card's jobs may be retired; native Legionnaire beams are never owned here.
+    if(!beam || phaseOwnedBeams.erase(beam)==0 || !phaseLiveBeam(beam)) return;
     clearOwnerSlotForPointer(beam);
     // Never clear a TemporalTargetingMe slot now owned by a different beam.
     if(beam->Target && beam->Target->TemporalTargetingMe!=beam) beam->Target=nullptr;
@@ -3368,7 +3364,7 @@ void processPhaseErasureJobs(hex::Frame) {
             if(auto* mem=reinterpret_cast<AllocFn>(0x7C8E17)(0x50)) {
                 reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71A4E0)(mem,killer);
                 auto* beam=static_cast<TemporalClass*>(mem);
-                const auto bid=beam->UniqueID;
+                phaseOwnedBeams.insert(beam);
                 reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71AF20)(beam,victim);
                 if(phaseLiveBeam(beam) && beam->Target==victim && victim->TemporalTargetingMe==beam) {
                     killer->TemporalImUsing=beam;
@@ -3380,9 +3376,10 @@ void processPhaseErasureJobs(hex::Frame) {
                     activePhaseBeam=nullptr;
                     erasedUnits.erase(vid);
                 }
-                // Update may have removed the target, beam or shooter. Reacquire each by ID.
-                if(auto* live=phaseBeamById(bid)) retireNativePhaseBeam(live);
-                else if(auto* owner=phaseLiveTechno(job.ownerId);owner && owner->TemporalImUsing==beam)
+                // TemporalClass UniqueID is always -1: retire strictly by local pointer identity.
+                retireNativePhaseBeam(beam);
+                // Update may have freed beam; compare pointer values only and never dereference it here.
+                if(auto* owner=phaseLiveTechno(job.ownerId);owner && owner->TemporalImUsing==beam)
                     owner->TemporalImUsing=nullptr;
             }
         }

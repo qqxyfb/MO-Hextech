@@ -4305,6 +4305,20 @@ void alliedSuite() {
     CHECK(!runtime::phaseKillerEligible(true,false,true,true));   // CLEG killer
     CHECK(!runtime::phaseKillerEligible(false,true,true,true));   // chrono weapon warhead
     CHECK(!runtime::phaseKillerEligible(false,false,false,true)); // no card
+    {
+        struct MockBeam { int uniqueId; };
+        MockBeam b0{-1},b1{-1},b2{-1},other{-1};
+        MockBeam* beams[3]={&b0,&b1,&b2};
+        // All beams share UniqueID -1: lookup must use pointer identity, never return Array[0] for b2.
+        CHECK(runtime::findBeamByPointer(beams,&b2)==&b2);
+        CHECK(runtime::findBeamByPointer(beams,&b1)==&b1);
+        CHECK(runtime::findBeamByPointer(beams,&other)==nullptr);
+        CHECK(runtime::findBeamByPointer(beams,static_cast<MockBeam*>(nullptr))==nullptr);
+    }
+    CHECK(!runtime::temporalFireShouldSkip(true,true));
+    CHECK(runtime::temporalFireShouldSkip(true,false));
+    CHECK(runtime::temporalFireShouldSkip(false,true));
+    CHECK(runtime::temporalFireShouldSkip(false,false));
     // Recall A1 beneficiary predicate.
     CHECK(!runtime::recallBeneficiary(true,false,false,false));
     CHECK(runtime::recallBeneficiary(false,false,false,false));

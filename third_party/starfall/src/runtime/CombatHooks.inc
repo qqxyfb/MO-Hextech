@@ -1,4 +1,5 @@
 #include "hex/integration/UnitHealthRules.h"
+#include "hex/integration/AlliedRules.h"
 
 // Select the body's conversion table after the native or Phobos status tint.
 DEFINE_HOOK(0x7063E4,SF_PassiveTintShape,7) {
@@ -234,6 +235,12 @@ DEFINE_HOOK(0x71A760,HX_AuxiliaryStep,5) {
 }
 DEFINE_HOOK(0x71AAD5,HX_AuxiliaryDone,5) {
     return HexRuntime::finishAuxiliary(R->ESI<void*>()) ? 0x71AB08 : 0;
+}
+// TemporalClass::Fire dereferences this->Owner without a null check. Skip only an empty beam slot.
+DEFINE_HOOK(0x4694B4,SF_TemporalFireGuard,6) {
+    auto* bullet=R->ESI<BulletClass*>();
+    auto* owner=bullet?bullet->Owner:nullptr;
+    return hex::runtime::temporalFireShouldSkip(owner!=nullptr,owner && owner->TemporalImUsing)?0x4694C6:0;
 }
 DEFINE_HOOK(0x707B29,HX_AuxiliaryExpired,6) {
     HexRuntime::expireAuxiliary(R->ESI<void*>(),R->EBP<void*>());

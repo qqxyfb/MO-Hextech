@@ -654,8 +654,14 @@ bool transformUnit(TechnoClass* target,TechnoTypeClass* to,PhobosConvertFn conve
             target->TemporalImUsing=reinterpret_cast<Construct>(0x71A4E0)(storage,target);
         }
         else if(!needsTemporal && target->TemporalImUsing) {
-            GameDelete(target->TemporalImUsing);
+            auto* beam=target->TemporalImUsing;
             target->TemporalImUsing=nullptr;
+            bool inArray=false;
+            for(auto* live:TemporalClass::Array) if(live==beam) { inArray=true; break; }
+            if(inArray) {
+                reinterpret_cast<void (__thiscall*)(void*)>(0x71AD40)(beam);
+                reinterpret_cast<void* (__thiscall*)(void*,unsigned int)>(0x71B1B0)(beam,1u);
+            }
         }
     }
     finishMovement();

@@ -1,0 +1,84 @@
+﻿MO-Hextech 海克斯卡片扩展 · 开发测试版安装说明
+==============================================
+
+适用版本：《心灵终结》(Mental Omega) 3.3.6（Windows x64，DirectX 客户端 clientdx.exe）
+本包为零覆盖整合测试包（共 29 项，含包内清单 MO-Hextech/SHA256SUMS），不修改也不覆盖
+gamemd.exe、Syringe.exe、MentalOmegaClient.exe、clientdx.exe、官方 MIX、rulesmo.ini、
+Resources\ClientDefinitions.ini 或 GameOptions.ini，游戏根目录不新增任何 .dll 文件。
+两个海克斯插件以 HEXCore.syx、MOExperience.syx（非 .dll 后缀）放在游戏根目录，原版启动器不会扫描它们。
+当前配置共 578 张卡片（通用 80、盟军 131、苏系 130、厄普西隆 129、焚风 108），全部开放、无暂缓卡。
+注意：当前为开发测试版，部分卡片与联机行为尚未完成实机验收。
+
+一、安装步骤
+------------
+1. 完全关闭游戏、客户端和相关程序（gamemd.exe、MentalOmegaClient.exe、clientdx.exe、SyringeEx.exe 等）。
+2. 建议使用干净的官方 3.3.6 目录。
+   如果以前安装过旧版海克斯包，必须先清理旧文件再解压（本包不会替你删除或还原这些旧文件）：
+   - 删除游戏根目录遗留的 HEXCore.dll、MOExperience.dll（启动器检测到它们会拒绝启动，原版 Syringe.exe 也会误加载它们）；
+   - 把 Resources\ClientDefinitions.ini 恢复为官方原版内容，确保 GameLauncherExecutableName=Syringe.exe；
+   - 或直接换用一个干净的官方目录，不要混用新旧桥接文件。
+3. 将压缩包 MO-Hextech.zip 内的全部文件和文件夹直接解压到 MentalOmegaClient.exe 所在目录。
+   纯净官方目录解压时不会提示覆盖同名官方文件（压缩包内不含官方文件）。
+   压缩包内包含：根目录的 MO-Hextech-Play.exe（图形启动入口）、MO-Hextech-Uninstall.cmd（卸载脚本）、
+   SyringeEx.exe（不覆盖原版 Syringe.exe）、HEXCore.syx、MOExperience.syx、HEXCore.ini、HEXCore.mix、
+   MOExperience.ini 以及 MO-Hextech\ 和 MOExperienceResources\ 文件夹。
+
+二、启动海克斯模式与参数设置
+----------------------------
+1. 双击游戏根目录下的 MO-Hextech-Play.exe（不是旧版的 MO-Hextech-Play.cmd，旧脚本会被忽略）。
+   图形入口会先检查目录、必要文件、版本和旧插件冲突，再拉起 MentalOmegaClient.exe 并向客户端注入参数面板桥接，
+   收到桥接就绪信号后启动器自动关闭。请勿单独拷贝入口 EXE 到别的目录或只替换旧安装中的单个 EXE。
+2. 如果客户端已经打开：
+   - 普通双击入口会提示是否连接已运行的客户端，确认后走附加模式；
+   - 也可在命令行运行 MO-Hextech-Play.exe -Attach，只匹配本游戏目录的客户端，重复执行不会重复建面板。
+3. 权限说明：
+   启动器默认不主动提权。若系统兼容性设置要求 clientdx.exe 以管理员身份运行，入口会提示相关文件并停止启动；
+   可按提示点“启动器属性”，在 Windows 兼容性页为启动器设置相同权限后保存重开，或右键 MO-Hextech-Play.exe 选择“以管理员身份运行”。
+4. 客户端打开后，进入遭遇战或联机（LAN / CnCNet）大厅，右侧“游戏选项”面板下方有 4 个海克斯参数：
+   - 额外时间卡：下拉 0 / 3 / 6 / 9，默认 0。设为 N 时从 35:00 起每 5 分钟增发 1 张，品质按普通→稀有→炫彩循环。
+   - 购买卡轮次：下拉 0 / 1 / 2 / 3 / 4，默认 1。0 为不可购买，1 为原版一轮，2～4 为增加多轮购买。
+   - 重选次数：下拉 0 / 2 / 4 / 6 / 8 / 10，默认 2。决定开局初始重抽次数；重抽只刷新未锁定格并保持各格品质。
+   - 测试模式：复选框，默认不勾选（关闭）。勾选后游戏内卡面板左侧会出现“测试 +30”按钮，
+     每席位每局限点 1 次，给本席位发 30 张测试令牌并加 60 次重选（仅调试用）。
+   单机参数选择会自动记忆；联机时由房主统一设定并自动同步给房内玩家，非房主的这 4 个控件会锁定。
+
+三、切回原版 / 卸载
+-------------------
+1. 临时切回原版：关闭当前海克斯客户端，直接双击官方 MentalOmegaClient.exe 启动即可。
+   只要游戏根目录没有遗留旧版 HEXCore.dll / MOExperience.dll，且磁盘 Resources\ClientDefinitions.ini 未被改过，
+   这样启动就是纯净原版（无海克斯面板，原版 Syringe.exe 也不会加载 .syx 插件）。想再玩海克斯，关掉客户端再用 MO-Hextech-Play.exe。
+2. 完全卸载：先关闭游戏、客户端和启动器，再双击游戏根目录的 MO-Hextech-Uninstall.cmd。
+   卸载脚本有安全检查，遇到以下情况会中止且不删除任何文件（窗口会暂停显示原因）：
+   - 相关游戏或启动器进程仍在运行；
+   - 磁盘 Resources\ClientDefinitions.ini 的 GameLauncherExecutableName 不是 Syringe.exe（例如仍指向 SyringeEx.exe）——请先恢复官方配置；
+   - 包内受清单保护的文件被修改过（包括手动改过 HEXCore.ini、MOExperience.ini 等）或文件被链接替换——请先将改过的文件恢复原样，
+     或自行备份后手动删除这些包文件，不要盲目强删。
+   检查全部通过后才按白名单删除本包文件，空目录才会清理（含其他个人文件的目录会保留），最后卸载脚本自删。
+   旧版卸载脚本不识别新版入口文件，请勿用旧脚本卸载新版。
+
+四、联机说明
+------------
+1. 所有玩家必须使用同一版本的本测试包、同版配置（HEXCore.ini 等）和同版桥接，联机协议为协议 10。
+   参数或版本不一致时，开局握手会安全拒绝进入选牌，不会带着不一致参数开局。
+2. 联机四个海克斯参数由房主统一设置并通过独立消息同步，全员（含测试模式开关）必须一致。
+   若房主设了非默认参数而房内有未走海克斯入口的纯原版客户端，握手会因参数签名不一致而拒绝开局。
+3. 不建议手动改包内 HEXCore.ini、MOExperience.ini 等文件：联机要求全员一致，且改动后会导致卸载脚本哈希校验不通过，
+   卸载前需先恢复原文件。若必须调试配置，请提前备份原文件，并在卸载前还原。
+
+五、常见问题
+------------
+1. 启动器打不开 / 提示缺少文件或冲突 / 退出码 2、3、10、11：
+   确认解压到了 MentalOmegaClient.exe 所在的游戏根目录，且没有混用旧包文件；检查根目录是否有旧 HEXCore.dll / MOExperience.dll；
+   若提示磁盘启动配置已指向自定义程序，请检查 Resources\ClientDefinitions.ini。可从新版干净目录重新完整解压。
+2. 启动时报权限冲突（如退出码 15 或系统错误 740）：
+   按启动器窗口提示打开“启动器属性”统一兼容性权限，或右键以管理员身份运行 MO-Hextech-Play.exe。
+3. 提示“就绪未确认”（退出码 13）或超时：
+   客户端可能仍在后台重试注入，先看客户端是否已正常打开并进入大厅；不要连续反复双击，必要时关闭客户端后重试。
+4. 提示“Error launching SyringeEx.exe”：
+   检查 SyringeEx.exe、gamemd.exe、MentalOmegaClient.exe 是否都在游戏根目录同一层，Resources\clientdx.exe 是否存在。
+5. 大厅没有 4 个海克斯参数或游戏内未加载插件：
+   确认是通过 MO-Hextech-Play.exe 启动的（不是直接双击 MentalOmegaClient.exe 或旧启动 CMD），并确认安装的是完整同一包。
+   排查日志位置：
+   - 客户端日志：Client\client.log（查看 Launch executable / Launch arguments）
+   - 桥接与引导日志：MO-Hextech\Bridge\bridge.log、MO-Hextech\Bridge\bootstrap.log
+   - 核心与联机握手日志：游戏根目录 HEXCore.log
