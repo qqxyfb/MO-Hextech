@@ -1,5 +1,5 @@
 // Included by ResearchUI.cpp: draws plugin-supplied production icons for special unlock units
-// that have no native artmo.ini CameoPCX. Assets live in HEXCore.mix (IDs 616-623), so the
+// and card-specific unlock clones. Assets live in HEXCore.mix (IDs 616-628), so the
 // 29-item zero-overwrite package and official game files stay untouched.
 #include <TechnoTypeClass.h>
 #include "MountedAsset.h"
@@ -21,6 +21,11 @@ static constexpr HexUnlockCameoEntry kHexUnlockCameoEntries[] = {
     {"HXYAROCK", 621},
     {"HXCAE02", 622},
     {"YURIX", 623},
+    {"HXSMAMM", 624},
+    {"HXPERUN", 625},
+    {"HXCBRIS", 626},
+    {"HXDHANDL", 627},
+    {"HXDHANDR", 628},
 };
 
 static std::shared_ptr<const PngImage> hexUnlockCameoImage(int resource) {

@@ -215,15 +215,16 @@ void prismaticPick(Game& g, const Id& id) {
     g.pick(id);
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==558);
+    CHECK(catalog.all().size()==562);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==193 && count[1]==177 && count[2]==188);
+    CHECK(count[0]==193 && count[1]==177 && count[2]==192);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
               catalog.at("HX_EU_ARM_24").unlockModels==std::vector<Id>{"HXSTHOR"} &&
               catalog.at("HX_EU_ARM_24").base.v1==3500 && catalog.at("HX_EU_ARM_24").base.v2==2700);
+        CHECK(catalog.at("HX_EU_ARM_24").base.v3==1500);
         CHECK(!catalog.at("HX_PA_ROB_22").deferred && catalog.at("HX_PA_ROB_22").rarity==Rarity::Prismatic &&
               catalog.at("HX_PA_ROB_22").pool=="SubFaction:Pacific" &&
               catalog.at("HX_PA_ROB_22").unlockModels==std::vector<Id>{"HXSHINBT"} &&
@@ -242,6 +243,48 @@ void catalogSuite() {
                   c.summary.find("限造")==std::string::npos);
         }
         CHECK(runtime::isFoehnUnlockCrossModel("KTNK") && runtime::isFoehnUnlockCrossModel("EMPR"));
+        {
+            // 四张苏系/厄普西隆通用独立炫彩解锁卡：品质/池/参数/解锁型号/中文卡面与席位隔离
+            struct Expect { const char* id; const char* name; const char* pool; const char* summary;
+                std::vector<Id> models; int hp, frames, cost; };
+            const Expect exps[]={
+                {"HX_S_EPIC_01","疯狂巨兽","Faction:Soviet","解锁史诗单位超级天启坦克的建造权限（需要 T3 科技）。",{"HXSMAMM"},3000,3150,4000},
+                {"HX_S_EPIC_02","佩龙旗舰","Faction:Soviet","解锁史诗单位佩龙旗舰的建造权限（需要 T3 科技）。",{"HXPERUN"},2000,3150,3500},
+                {"HX_E_SPACE_01","太空特种兵","Faction:Epsilon","解锁英雄单位太空特种兵的建造权限（需要 T3 科技）。",{"HXCBRIS"},0,1350,0},
+                {"HX_E_DHAND_01","死神之手","Faction:Epsilon","解锁史诗单位埃列什基伽勒之手的建造权限（需要 T3 科技）。",{"HXDHANDL","HXDHANDR"},2000,3600,4000},
+            };
+            for(const auto& e:exps) {
+                const auto& c=catalog.at(e.id);
+                CHECK(!c.deferred && c.rarity==Rarity::Prismatic && c.pool==e.pool && c.name==e.name);
+                CHECK(c.effect==Effect::Data && c.all.empty() && c.any.empty() && c.unlockModels==e.models);
+                CHECK(c.summary==e.summary && c.summary.find("限造")==std::string::npos);
+                CHECK(c.base.v2==e.frames);
+                if(e.hp) CHECK(c.base.v1==e.hp);
+                if(e.cost) CHECK(c.base.v3==e.cost);
+            }
+            {
+                Match m; m.houses=2; m.factions={"Soviet","Soviet"}; m.sides={1,1}; m.subfactions={"Chinese","USSR"};
+                Game g(m,subset({"HX_S_EPIC_01"}));
+                prismaticPick(g,"HX_S_EPIC_01");
+                CHECK(g.session.unlocks(0,"HXSMAMM") && !g.session.unlocks(1,"HXSMAMM") && !g.session.unlocks(0,"HXPERUN"));
+            }
+            {
+                Match m; m.houses=2; m.factions={"Soviet","Soviet"}; m.sides={1,1}; m.subfactions={"Latin","USSR"};
+                Game g(m,subset({"HX_S_EPIC_02"}));
+                prismaticPick(g,"HX_S_EPIC_02");
+                CHECK(g.session.unlocks(0,"HXPERUN") && !g.session.unlocks(1,"HXPERUN") && !g.session.unlocks(0,"HXSMAMM"));
+            }
+            for(const char* sub : {"PsiCorps","ScorpionCell","Headquaters"}) {
+                Match m; m.houses=2; m.factions={"Epsilon","Epsilon"}; m.sides={2,2}; m.subfactions={sub,sub};
+                Game gs(m,subset({"HX_E_SPACE_01"}));
+                prismaticPick(gs,"HX_E_SPACE_01");
+                CHECK(gs.session.unlocks(0,"HXCBRIS") && !gs.session.unlocks(1,"HXCBRIS"));
+                Game gd(m,subset({"HX_E_DHAND_01"}));
+                prismaticPick(gd,"HX_E_DHAND_01");
+                CHECK(gd.session.unlocks(0,"HXDHANDL") && gd.session.unlocks(0,"HXDHANDR") &&
+                      !gd.session.unlocks(1,"HXDHANDL") && !gd.session.unlocks(1,"HXDHANDR"));
+            }
+        }
         CHECK(!runtime::isFoehnUnlockCrossModel("SCAR") && !runtime::isFoehnUnlockCrossModel("ARMAW"));
         CHECK(std::string_view(runtime::crossFactionUnlockCard("HOWI"))=="HX_F_V1C_29");
         CHECK(std::string_view(runtime::crossFactionUnlockCard("DESOR"))=="HX_F_V1R_20");
@@ -2169,7 +2212,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==323+127+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==325+129+foehn);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -2181,7 +2224,7 @@ void networkDraft() {
         CHECK(peer.inbox.front().targets==std::vector<Id>{id});
         CHECK(!peer.accept(1,*packet,HouseState{},&defs));
     }
-    CHECK(epCount==127 && epDeferred==0);
+    CHECK(epCount==129 && epDeferred==0);
     for(auto id:{"HX_E_MIND_09","HX_A_CHR_23","HX_EU_ARM_20","HX_US_ARM_20",
                  "HX_PA_ARM_10","HX_US_SAT_10","HX_A_CHR_14","HX_A_CHR_13","HX_A_AIR_01","HX_U_INT_10",
                  "HX_A_IFV_21","HX_A_CHR_04","HX_PA_CRYO_12","HX_U_INT_02","HX_F_V1P_12","HX_ES_RASH_01","HX_E_STL_03","HX_USR_HERO_01",
@@ -2866,7 +2909,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==558);
+    CHECK(enabled==562);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -3607,7 +3650,7 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==311+127+extra);
+    CHECK(checked==313+129+extra);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

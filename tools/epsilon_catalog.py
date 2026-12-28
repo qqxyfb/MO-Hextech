@@ -136,6 +136,8 @@ EH_LARIN_03 ASSN HealthBP=14000
 EH_LARIN_04 ASSN FirepowerBP=12500 Value=4000 Value2=150 Value3=10 Value4=5
 EH_BARRIER_01 - PowerIds=KineticBarrierSpecial PowerCooldownBP=7500 Value=25 Value2=720
 EH_HADES_01 HEPH UnlockModels=HEPH Value=3000 Value2=3600 Value3=16 Value4=4000
+E_SPACE_01 HXCBRIS UnlockModels=HXCBRIS Value2=1350
+E_DHAND_01 HXDHANDL,HXDHANDR UnlockModels=HXDHANDL,HXDHANDR Value=2000 Value2=3600 Value3=4000
 """
 
 

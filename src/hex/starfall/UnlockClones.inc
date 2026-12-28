@@ -7,6 +7,11 @@ static constexpr const char* kCloneGrav="HXGRAV";
 static constexpr const char* kCloneStatue="HXCAE02";
 static constexpr const char* kCloneShin="HXSHINBT";
 static constexpr const char* kCloneSThor="HXSTHOR";
+static constexpr const char* kCloneSmamm="HXSMAMM";
+static constexpr const char* kClonePerun="HXPERUN";
+static constexpr const char* kCloneCbris="HXCBRIS";
+static constexpr const char* kCloneDhandL="HXDHANDL";
+static constexpr const char* kCloneDhandR="HXDHANDR";
 static constexpr const char* kDnoaBite="HXTRexBite";
 static constexpr const char* kDnoaInfBite="HXTRexInfBite";
 static constexpr const char* kDnoaAirburst="HXBaneInfBite";
@@ -16,7 +21,8 @@ static constexpr const char* kMindPaybackWH="HXMindCompensateWH";
 
 static bool isUnlockCloneModel(std::string_view id) {
     return id==kCloneDnoa || id==kCloneYarock || id==kCloneLunr || id==kCloneGrav || id==kCloneStatue ||
-           id==kCloneShin || id==kCloneSThor;
+           id==kCloneShin || id==kCloneSThor || id==kCloneSmamm || id==kClonePerun || id==kCloneCbris ||
+           id==kCloneDhandL || id==kCloneDhandR;
 }
 static int unlockCardValue(const char* card,int slot,int fallback) {
     if(gCatalog && gCatalog->all().count(card)) {
@@ -35,6 +41,10 @@ static int unlockFixedFrames(TechnoTypeClass* type) {
     if(id==kCloneStatue) return unlockCardValue("HX_E_BLD_05",2,900);
     if(id==kCloneShin) return unlockCardValue("HX_PA_ROB_22",2,2700);
     if(id==kCloneSThor) return unlockCardValue("HX_EU_ARM_24",2,2700);
+    if(id==kCloneSmamm) return unlockCardValue("HX_S_EPIC_01",2,3150);
+    if(id==kClonePerun) return unlockCardValue("HX_S_EPIC_02",2,3150);
+    if(id==kCloneCbris) return unlockCardValue("HX_E_SPACE_01",2,1350);
+    if(id==kCloneDhandL || id==kCloneDhandR) return unlockCardValue("HX_E_DHAND_01",2,3600);
     return 0;
 }
 
@@ -194,7 +204,7 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
         {"Category","AirPower"},
         {"DieSound",""},
         {"PipScale","Passengers"},
-        {"Strength","1200"},
+        {"Strength",std::to_string(unlockCardValue("HX_EU_ARM_24",3,1500))},
         {"AuxSound1","Dummy"},
         {"AuxSound2","Dummy"},
         {"Crashable","yes"},
@@ -259,6 +269,337 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
         if(sthor) inheritFactoryOwners(sthor,"GAWEAP");
         if(!sthor) {failed.insert("HX_EU_ARM_24");ok=false;}
     }
+
+    // Soviet general epic unlocks: SMAMM from coop Mad Monster map, PERUN from global PERUN.
+    // Both use card-owned UnitType clones with Image pointing to original VXL art so native
+    // SMAMM / PERUN and non-holder players keep their original rules and icons.
+    const bool smammOn=gCatalog && gCatalog->all().count("HX_S_EPIC_01") && !gCatalog->at("HX_S_EPIC_01").deferred;
+    const bool perunOn=gCatalog && gCatalog->all().count("HX_S_EPIC_02") && !gCatalog->at("HX_S_EPIC_02").deferred;
+    if(smammOn) {
+auto* wh_HXSMApocWH2=freshUnlockIni<WarheadTypeClass>("HXSMApocWH2", {
+    {"Wall", "yes"},
+    {"Wood", "yes"},
+    {"Bright", "yes"},
+    {"Verses", "100%,80%,60%,75%,100%,100%,100%,100%,70%,100%,100%"},
+    {"AnimList", "APOCEXP"},
+    {"InfDeath", "2"},
+    {"CellSpread", ".9"},
+    {"CLDisableRed", "true"},
+    {"Conventional", "yes"},
+    {"PercentAtMax", ".5"},
+    {"CLDisableGreen", "true"},
+    {"CombatLightSize", "120%"},
+    {"WallAbsoluteDestroyer", "yes"},
+});
+auto* wh_HXSMApocWH2E=freshUnlockIni<WarheadTypeClass>("HXSMApocWH2E", {
+    {"Wall", "yes"},
+    {"Wood", "yes"},
+    {"Bright", "yes"},
+    {"Verses", "100%,80%,60%,75%,100%,100%,100%,100%,70%,100%,100%"},
+    {"AnimList", "KTSTLEXP"},
+    {"InfDeath", "2"},
+    {"CellSpread", ".9"},
+    {"CLDisableRed", "true"},
+    {"Conventional", "yes"},
+    {"PercentAtMax", ".5"},
+    {"CLDisableGreen", "true"},
+    {"CombatLightSize", "120%"},
+    {"WallAbsoluteDestroyer", "yes"},
+});
+auto* wh_HXSMApocMissWH2=freshUnlockIni<WarheadTypeClass>("HXSMApocMissWH2", {
+    {"Wall", "yes"},
+    {"Wood", "yes"},
+    {"Rocker", "no"},
+    {"Sparky", "no"},
+    {"Verses", "40%,40%,60%,75%,65%,50%,75%,80%,70%,70%,100%"},
+    {"AnimList", "XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG,TWLT070"},
+    {"InfDeath", "2"},
+    {"Tiberium", "yes"},
+    {"CellSpread", ".5"},
+    {"ProneDamage", "50%"},
+    {"Conventional", "yes"},
+    {"PercentAtMax", ".5"},
+    {"WallAbsoluteDestroyer", "yes"},
+});
+
+auto* wp_HXSMAMMGun=freshUnlockIni<WeaponTypeClass>("HXSMAMMGun", {
+    {"\"ROF\"", "\"80\""},
+    {"\"Anim\"", "\"APOCMUZZLE_N,APOCMUZZLE_NE,APOCMUZZLE_E,APOCMUZZLE_SE,APOCMUZZLE_S,APOCMUZZLE_SW,APOCMUZZLE_W,APOCMUZZLE_NW\""},
+    {"\"Burst\"", "\"2\""},
+    {"\"Range\"", "\"8\""},
+    {"\"Speed\"", "\"40\""},
+    {"\"Bright\"", "\"yes\""},
+    {"\"Damage\"", "\"130\""},
+    {"\"Warhead\"", "\"HXSMApocWH2\""},
+    {"\"Projectile\"", "\"CannonAbrams\""},
+});
+auto* wp_HXSMAMMGunE=freshUnlockIni<WeaponTypeClass>("HXSMAMMGunE", {
+    {"\"ROF\"", "\"80\""},
+    {"\"Anim\"", "\"VEMUZAPOC\""},
+    {"\"Burst\"", "\"2\""},
+    {"\"Range\"", "\"8\""},
+    {"\"Speed\"", "\"40\""},
+    {"\"Bright\"", "\"yes\""},
+    {"\"Damage\"", "\"130\""},
+    {"\"Warhead\"", "\"HXSMApocWH2E\""},
+    {"\"Projectile\"", "\"CannonAbrams\""},
+});
+auto* wp_HXSMAMMStrike=freshUnlockIni<WeaponTypeClass>("HXSMAMMStrike", {
+    {"\"ROF\"", "\"10\""},
+    {"\"Anim\"", "\"APGUNFIRE\""},
+    {"\"Burst\"", "\"2\""},
+    {"\"Range\"", "\"8\""},
+    {"\"Speed\"", "\"80\""},
+    {"\"Damage\"", "\"75\""},
+    {"\"Warhead\"", "\"HXSMApocMissWH2\""},
+    {"\"Projectile\"", "\"MTStrike\""},
+});
+auto* wp_HXSMAMMStrikeE=freshUnlockIni<WeaponTypeClass>("HXSMAMMStrikeE", {
+    {"\"ROF\"", "\"10\""},
+    {"\"Anim\"", "\"APGUNFIRE\""},
+    {"\"Burst\"", "\"2\""},
+    {"\"Range\"", "\"8\""},
+    {"\"Speed\"", "\"80\""},
+    {"\"Damage\"", "\"75\""},
+    {"\"Warhead\"", "\"HXSMApocMissWH2\""},
+    {"\"Projectile\"", "\"MTStrikeE\""},
+});
+
+        const bool depsOk=wh_HXSMApocWH2 && wh_HXSMApocWH2E && wh_HXSMApocMissWH2 &&
+            wp_HXSMAMMGun && wp_HXSMAMMGunE && wp_HXSMAMMStrike && wp_HXSMAMMStrikeE &&
+            validUnlockIniType(WeaponTypeClass::Find("ApocMissile")) &&
+            validUnlockIniType(WeaponTypeClass::Find("ApocMissileE")) &&
+            validUnlockIniType(WeaponTypeClass::Find("UnitDeathWeapon"));
+        UnitTypeClass* smamm=nullptr;
+        if(depsOk) {
+smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
+    {"ROT", "5"},
+    {"Cost", std::to_string(unlockCardValue("HX_S_EPIC_01",3,4000))},
+    {"Name", "Super Apocalypse Tank"},
+    {"Size", "6"},
+    {"Armor", "apoc"},
+    {"Image", "SMAMM"},
+    {"Sight", "10"},
+    {"Speed", "6"},
+    {"Crewed", "no"},
+    {"Points", "75"},
+    {"RateUp", "1"},
+    {"Stage1", "200"},
+    {"Stage2", "300"},
+    {"Stage3", "340"},
+    {"Turret", "yes"},
+    {"UIName", "NAME:SMAMM"},
+    {"Weight", "9999"},
+    {"Crusher", "yes"},
+    {"IFVMode", "9"},
+    {"Primary", "HXSMAMMGun"},
+    {"Soylent", "1500"},
+    {"Weapon1", "HXSMAMMGun"},
+    {"Weapon2", "ApocMissile"},
+    {"Weapon3", "HXSMAMMStrike"},
+    {"Weapon4", "ApocMissile"},
+    {"Weapon5", "HXSMAMMStrike"},
+    {"Weapon6", "ApocMissile"},
+    {"Category", "AFV"},
+    {"DieSound", "GenVehicleDie"},
+    {"Explodes", "yes"},
+    {"RateDown", "10"},
+    {"Strength", std::to_string(unlockCardValue("HX_S_EPIC_01",1,3000))},
+    {"FireAngle", "0"},
+    {"Locomotor", "{4A582741-9839-11d1-B709-00A024DDAFD1}"},
+    {"MaxDebris", "6"},
+    {"MinDebris", "4"},
+    {"MoveSound", "ApocalypseMoveStart"},
+    {"Secondary", "ApocMissile"},
+    {"SpeedType", "Hover"},
+    {"TechLevel", "11"},
+    {"VoiceMove", "ApocalypseMove"},
+    {"Bunkerable", "no"},
+    {"CrushSound", "TankCrush"},
+    {"IsGattling", "yes"},
+    {"Selectable", "yes"},
+    {"Accelerates", "true"},
+    {"CrateGoodie", "no"},
+    {"DamageSound", "VehicleDamagedHeavy"},
+    {"DeathWeapon", "UnitDeathWeapon"},
+    {"EliteStage1", "200"},
+    {"EliteStage2", "300"},
+    {"EliteStage3", "340"},
+    {"ImmuneToEMP", "yes"},
+    {"SelfHealing", "yes"},
+    {"ThreatPosed", "40"},
+    {"TurretCount", "1"},
+    {"VoiceAttack", "ApocalypseAttackCommand"},
+    {"VoiceSelect", "ApocalypseSelect"},
+    {"WeaponCount", "6"},
+    {"ElitePrimary", "HXSMAMMGunE"},
+    {"EliteWeapon1", "HXSMAMMGunE"},
+    {"EliteWeapon2", "ApocMissileE"},
+    {"EliteWeapon3", "HXSMAMMStrikeE"},
+    {"EliteWeapon4", "ApocMissileE"},
+    {"EliteWeapon5", "HXSMAMMStrikeE"},
+    {"EliteWeapon6", "ApocMissileE"},
+    {"MovementZone", "AmphibiousDestroyer"},
+    {"Parasiteable", "no"},
+    {"WeaponStages", "3"},
+    {"ZFudgeColumn", "9"},
+    {"ZFudgeTunnel", "15"},
+    {"AirRangeBonus", "1"},
+    {"CanBeReversed", "no"},
+    {"EMP.Threshold", "no"},
+    {"VoiceFeedback", ""},
+    {"DetectDisguise", "yes"},
+    {"EliteAbilities", "SELF_HEAL,FIREPOWER,FASTER"},
+    {"Gattling.Cycle", "yes"},
+    {"OpportunityFire", "yes"},
+    {"ProtectedDriver", "yes"},
+    {"CanPassiveAquire", "yes"},
+    {"SlowdownDistance", "1"},
+    {"VeteranAbilities", "STRONGER"},
+    {"AccelerationFactor", "1"},
+    {"AttachEffect.Delay", "640"},
+    {"OmniCrushResistant", "yes"},
+    {"DeaccelerationFactor", "0"},
+    {"AttachEffect.Duration", "72"},
+    {"Chronoshift.Crushable", "no"},
+    {"DamageParticleSystems", "SparkSys,SmallGreySSys"},
+    {"IsSelectableCombatant", "yes"},
+    {"AttachEffect.Animation", "DRAKRING"},
+    {"AllowedToStartInMultiplayer", "no"},
+    {"AttachEffect.PenetratesIronCurtain", "yes"},
+    {"Prerequisite", ""},
+    {"BuildTimeMultiplier", "1.0"},
+    {"Factory", "UnitType"},
+    {"Trainable", "yes"},
+});
+        }
+        if(smamm) inheritFactoryOwners(smamm,"NAWEAP");
+        if(!smamm) {failed.insert("HX_S_EPIC_01");ok=false;}
+    }
+    if(perunOn) {
+        const bool depsOk=validUnlockIniType(WeaponTypeClass::Find("PerunBolt")) &&
+            validUnlockIniType(WeaponTypeClass::Find("PerunBoltE"));
+        UnitTypeClass* perun=depsOk?cloneUnlockIni<UnitTypeClass>(kClonePerun,"PERUN",{
+            {"Image","PERUN"},{"UIName","NAME:PERUN"},
+            {"Strength",std::to_string(unlockCardValue("HX_S_EPIC_02",1,2000))},
+            {"Cost",std::to_string(unlockCardValue("HX_S_EPIC_02",3,3500))},
+            {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
+            {"Factory","UnitType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
+        }):nullptr;
+        if(perun) inheritFactoryOwners(perun,"NAWEAP");
+        if(!perun) {failed.insert("HX_S_EPIC_02");ok=false;}
+    }
+
+    // Epsilon general unlocks: CBRIS infantry in barracks, DHANDL + DHANDR left/right pair in war factory.
+    const bool cbrisOn=gCatalog && gCatalog->all().count("HX_E_SPACE_01") && !gCatalog->at("HX_E_SPACE_01").deferred;
+    const bool dhandOn=gCatalog && gCatalog->all().count("HX_E_DHAND_01") && !gCatalog->at("HX_E_DHAND_01").deferred;
+    if(cbrisOn) {
+        const bool depsOk=validUnlockIniType(WeaponTypeClass::Find("SpaceComEMP")) &&
+            validUnlockIniType(WeaponTypeClass::Find("SpaceComBeam"));
+        auto* cbris=depsOk?cloneUnlockIni<InfantryTypeClass>(kCloneCbris,"CBRIS",{
+            {"Image","CBRIS"},{"UIName","NAME:CBRIS"},
+            {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
+            {"Factory","InfantryType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
+        }):nullptr;
+        if(cbris) inheritFactoryOwners(cbris,"YABRCK");
+        if(!cbris) {failed.insert("HX_E_SPACE_01");ok=false;}
+    }
+    if(dhandOn) {
+        const bool depsOk=validUnlockIniType(WeaponTypeClass::Find("DeathBolt")) &&
+            validUnlockIniType(WeaponTypeClass::Find("DeathBoltAA"));
+        UnitTypeClass* dhandL=nullptr;
+        UnitTypeClass* dhandR=nullptr;
+        if(depsOk) {
+            dhandL=cloneUnlockIni<UnitTypeClass>(kCloneDhandL,"DHANDL",{
+    {"RateUp", "1"},
+    {"Stage1", "1"},
+    {"Stage2", "2"},
+    {"Stage3", "3"},
+    {"Stage4", "4"},
+    {"Stage5", "5"},
+    {"Weapon1", "DeathBolt"},
+    {"Weapon2", "DeathBoltAA"},
+    {"Weapon3", "DeathBolt"},
+    {"Weapon4", "DeathBoltAA"},
+    {"Weapon5", "DeathBolt"},
+    {"Weapon6", "DeathBoltAA"},
+    {"Weapon7", "DeathBolt"},
+    {"Weapon8", "DeathBoltAA"},
+    {"Weapon9", "DeathBolt"},
+    {"RateDown", "1"},
+    {"Weapon10", "DeathBoltAA"},
+    {"IsGattling", "yes"},
+    {"EliteStage1", "1"},
+    {"EliteStage2", "2"},
+    {"EliteStage3", "3"},
+    {"EliteStage4", "4"},
+    {"EliteStage5", "5"},
+    {"WeaponCount", "10"},
+    {"EliteWeapon1", "DeathBolt"},
+    {"EliteWeapon2", "DeathBoltAA"},
+    {"EliteWeapon3", "DeathBolt"},
+    {"EliteWeapon4", "DeathBoltAA"},
+    {"EliteWeapon5", "DeathBolt"},
+    {"EliteWeapon6", "DeathBoltAA"},
+    {"EliteWeapon7", "DeathBolt"},
+    {"EliteWeapon8", "DeathBoltAA"},
+    {"EliteWeapon9", "DeathBolt"},
+    {"WeaponStages", "5"},
+    {"EliteWeapon10", "DeathBoltAA"},
+                {"Image","DHANDL"},{"UIName","NAME:DHANDL"},
+                {"Strength",std::to_string(unlockCardValue("HX_E_DHAND_01",1,2000))},
+                {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,4000))},
+                {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
+                {"Factory","UnitType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
+            });
+            dhandR=cloneUnlockIni<UnitTypeClass>(kCloneDhandR,"DHANDR",{
+    {"RateUp", "1"},
+    {"Stage1", "1"},
+    {"Stage2", "2"},
+    {"Stage3", "3"},
+    {"Stage4", "4"},
+    {"Stage5", "5"},
+    {"Weapon1", "DeathBolt"},
+    {"Weapon2", "DeathBoltAA"},
+    {"Weapon3", "DeathBolt"},
+    {"Weapon4", "DeathBoltAA"},
+    {"Weapon5", "DeathBolt"},
+    {"Weapon6", "DeathBoltAA"},
+    {"Weapon7", "DeathBolt"},
+    {"Weapon8", "DeathBoltAA"},
+    {"Weapon9", "DeathBolt"},
+    {"RateDown", "1"},
+    {"Weapon10", "DeathBoltAA"},
+    {"IsGattling", "yes"},
+    {"EliteStage1", "1"},
+    {"EliteStage2", "2"},
+    {"EliteStage3", "3"},
+    {"EliteStage4", "4"},
+    {"EliteStage5", "5"},
+    {"WeaponCount", "10"},
+    {"EliteWeapon1", "DeathBolt"},
+    {"EliteWeapon2", "DeathBoltAA"},
+    {"EliteWeapon3", "DeathBolt"},
+    {"EliteWeapon4", "DeathBoltAA"},
+    {"EliteWeapon5", "DeathBolt"},
+    {"EliteWeapon6", "DeathBoltAA"},
+    {"EliteWeapon7", "DeathBolt"},
+    {"EliteWeapon8", "DeathBoltAA"},
+    {"EliteWeapon9", "DeathBolt"},
+    {"WeaponStages", "5"},
+    {"EliteWeapon10", "DeathBoltAA"},
+                {"Image","DHANDR"},{"UIName","NAME:DHANDR"},
+                {"Strength",std::to_string(unlockCardValue("HX_E_DHAND_01",1,2000))},
+                {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,4000))},
+                {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
+                {"Factory","UnitType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
+            });
+        }
+        if(dhandL) inheritFactoryOwners(dhandL,"YAWEAP");
+        if(dhandR) inheritFactoryOwners(dhandR,"YAWEAP");
+        if(!dhandL || !dhandR) {failed.insert("HX_E_DHAND_01");ok=false;}
+    }
+
     return ok;
 }
 
@@ -291,6 +632,17 @@ static bool unlockHasHeavyFactory(HouseClass* owner) {
     return false;
 }
 // Heavy industry is any non-naval war factory (not a naval shipyard).
+static bool unlockHasEpsilonT3(HouseClass* owner) {
+    if(!owner) return false;
+    for(auto* b:owner->Buildings)
+        if(unlockBuildingActive(b) && b->Type && std::string_view(b->Type->ID)=="YATECH") {
+            for(auto* upgrade:b->Upgrades) if(upgrade) {
+                const std::string_view uid=upgrade->ID;
+                if(uid=="YAPVLT" || uid=="YACVLT" || uid=="YAGVLT") return true;
+            }
+        }
+    return false;
+}
 
 static bool unlockCloneLicense(int seat,TechnoTypeClass* t) {
     if(!gDriver || !t || seat<0 || seat>=int(gHouses.size())) return false;
@@ -312,12 +664,23 @@ static bool unlockCloneLicense(int seat,TechnoTypeClass* t) {
     if(id==kCloneShin || id==kCloneSThor)
         return gDriver->current().unlocks(hex::House(seat),t->ID) &&
             unlockHasBuilding(house,{"GAWEAP","GAWEAPB"}) && unlockHasBuilding(house,{"GATECH"});
+    if(id==kCloneSmamm || id==kClonePerun)
+        return gDriver->current().unlocks(hex::House(seat),t->ID) &&
+            unlockHasBuilding(house,{"NAWEAP","NAWEAPB"}) &&
+            unlockHasBuilding(house,{"NATECHR","NATEK","NATECHC"});
+    if(id==kCloneCbris)
+        return gDriver->current().unlocks(hex::House(seat),t->ID) &&
+            unlockHasBuilding(house,{"YABRCK"}) && unlockHasEpsilonT3(house);
+    if(id==kCloneDhandL || id==kCloneDhandR)
+        return gDriver->current().unlocks(hex::House(seat),t->ID) &&
+            unlockHasBuilding(house,{"YAWEAP","YAWEAPB"}) && unlockHasEpsilonT3(house);
     return false;
 }
 
-static std::array<TechnoTypeClass*,7> unlockCloneTypes(auto find) {
+static std::array<TechnoTypeClass*,12> unlockCloneTypes(auto find) {
     return {find(kCloneDnoa),find(kCloneYarock),find(kCloneLunr),find(kCloneGrav),
-        find(kCloneStatue),find(kCloneShin),find(kCloneSThor)};
+        find(kCloneStatue),find(kCloneShin),find(kCloneSThor),find(kCloneSmamm),find(kClonePerun),
+        find(kCloneCbris),find(kCloneDhandL),find(kCloneDhandR)};
 }
 static std::array<int,8> unlockCameoMask{};
 static std::array<unsigned,8> crossLicenseCameoMask{};

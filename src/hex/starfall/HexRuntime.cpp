@@ -2670,7 +2670,8 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
     if(isUnlockCloneModel(model)) {
         auto* house=gHouses[seat];
         if(!cardLicense(seat,t) || !t->FindFactory(true,false,false,house)) return 0;
-        if(model==kCloneStatue || model==kCloneShin || model==kCloneSThor) {
+        if(model==kCloneStatue || model==kCloneShin || model==kCloneSThor || model==kCloneSmamm ||
+            model==kClonePerun || model==kCloneCbris || model==kCloneDhandL || model==kCloneDhandR) {
             const int cap=model==kCloneStatue?4:1;
             int owned=0,queued=0;
             for(auto* u:TechnoClass::Array)
@@ -2978,7 +2979,8 @@ int buildLimit(const void* owner,void* ptr,int base) {
     const std::string_view model=type->ID;
     base=hex::runtime::heroBaseLimit(model,base,cards.has("HX_ES_RASH_01") || cards.has("HX_F_V1P_12"));
     if(model==kCloneStatue) return 4;
-    if(model==kCloneShin || model==kCloneSThor) return 1;
+    if(model==kCloneShin || model==kCloneSThor || model==kCloneSmamm || model==kClonePerun ||
+       model==kCloneCbris || model==kCloneDhandL || model==kCloneDhandR) return 1;
     if(isUnlockCloneModel(model)) return INT_MAX;
     if((model=="GOTTER" && cards.has("HX_EH_ILK_03")) ||
        ((model=="YAMREF" || model=="SMIN") && cards.has("HX_E_BLD_03"))) return INT_MAX;

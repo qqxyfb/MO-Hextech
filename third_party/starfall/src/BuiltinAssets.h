@@ -42,7 +42,12 @@ inline constexpr Asset assets[] = {
     {620, "assets/hexcameos/hx_cameo_dnoa.png"},
     {621, "assets/hexcameos/hx_cameo_yarock.png"},
     {622, "assets/hexcameos/hx_cameo_caest02.png"},
-    {623, "assets/hexcameos/hx_cameo_yurix.png"}
+    {623, "assets/hexcameos/hx_cameo_yurix.png"},
+    {624, "assets/hexcameos/hx_cameo_smamm.png"},
+    {625, "assets/hexcameos/hx_cameo_perun.png"},
+    {626, "assets/hexcameos/hx_cameo_cbris.png"},
+    {627, "assets/hexcameos/hx_cameo_dhandl.png"},
+    {628, "assets/hexcameos/hx_cameo_dhandr.png"}
 };
 
 // YR MIX uses CRC32 of the uppercase basename with Westwood's partial-word padding.
