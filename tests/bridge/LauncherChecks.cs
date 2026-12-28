@@ -29,12 +29,28 @@ internal static class LauncherChecks
         Expect(10, "-Attach", "-Attach");
         Expect(3, "-Attach");
         var path = Path.Combine(root, @"Resources\ClientDefinitions.ini");
-        File.WriteAllText(path, "[Settings]\r\nGameLauncherExecutableName=SyringeEx.exe\r\n");
-        Expect(14);
-        File.WriteAllText(path, "[Settings]\r\nGameLauncherExecutableName=Syringe.exe\r\n");
+        const string setting = "[Settings]\r\nGameLauncherExecutableName=";
         string oldEntry = Path.Combine(root, "MO-Hextech-Play.cmd");
         File.WriteAllText(oldEntry, "custom");
-        Expect(14);
+        foreach (var name in new[] { "Syringe.exe", "SyringeEx.exe", "\"SYRINGEEX.EXE\" ; local" })
+        {
+            File.WriteAllText(path, setting + name + "\r\n");
+            Expect(0);
+        }
+        if (File.ReadAllText(oldEntry) != "custom") throw new Exception("Old script modified");
+        foreach (var name in new[] { "Other.exe", @"..\SyringeEx.exe", "SyringeEx.exe.bak" })
+        {
+            File.WriteAllText(path, setting + name + "\r\n");
+            Expect(14);
+        }
+        File.WriteAllText(path, setting + "\r\n");
+        Expect(11);
+        File.WriteAllText(path, setting + "SyringeEx.exe\r\n");
+        string syringe = Path.Combine(root, "SyringeEx.exe");
+        var original = File.ReadAllBytes(syringe);
+        File.AppendAllText(syringe, "mixed version");
+        Expect(11);
+        File.WriteAllBytes(syringe, original);
         File.Delete(oldEntry);
         var legacy = Path.Combine(root, "HEXCore.dll");
         File.WriteAllText(legacy, "legacy");

@@ -36,7 +36,8 @@ def main():
             dest = game / path
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes(b"fixture")
-        (game / "Resources/ClientDefinitions.ini").write_bytes(b"[Settings]\r\nGameLauncherExecutableName=Syringe.exe\r\n")
+        (game / "Resources/ClientDefinitions.ini").write_bytes(b"[Settings]\r\nGameLauncherExecutableName=SyringeEx.exe\r\n")
+        (game / "MO-Hextech-Play.cmd").write_bytes(b"@exit /b 99\r\n")
         hashes = [hashlib.sha256(f.read_bytes()).hexdigest() + "  " + f.relative_to(game).as_posix()
                   for f in game.rglob("*") if f.is_file()]
         (game / "MO-Hextech/SHA256SUMS").write_text("\n".join(hashes), encoding="ascii")
@@ -57,7 +58,7 @@ def main():
             finally:
                 if first.poll() is None:
                     first.terminate()
-        print("[PASS] root GUI, foreign cwd, Unicode and spaces, mock helper and duplicate launch")
+        print("[PASS] GUI with SyringeEx and legacy CMD, no prompts, foreign cwd, Unicode and duplicate launch")
         subprocess.run([str(checks)], cwd=base, check=True, timeout=12)
 
 

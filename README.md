@@ -13,11 +13,11 @@
 > 为什么两个 Syringe 插件用 `.syx` 扩展名放在游戏根？实测与反汇编确认：①原版 `Syringe.exe` 默认只扫 `*.dll`，不会匹配 `.syx`；②`SyringeEx` 一旦带 `-i=` 就会**跳过默认 `*.dll` 扫描**，只处理 `-i=` 显式列出的文件，所以桥接必须同时列出 `-i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll`；③`SyringeEx` 的 `FindDLLs` 只用 `cFileName`（纯文件名）在当前目录打开与加载，**不支持 `-i=` 子目录路径**。两个插件内容仍是标准 32 位 PE Syringe DLL（含 `.syhks00` 与 `SyringeHandshake`），以非 `.dll` 的 `.syx` 名放在游戏根后：海克斯模式经 `-i=HEXCore.syx -i=MOExperience.syx` 正常识别和加载，原版启动则完全无视它们。
 
 1. **安装**：关闭游戏和客户端，在干净的官方《心灵终结 3.3.6》目录中，将 `MO-Hextech.zip` 全部内容直接解压到 `MentalOmegaClient.exe` 所在目录（合并新文件夹即可，纯净官方目录不会出现覆盖提示）。**若目录曾用旧覆盖式方式安装过本插件**（根目录留有旧 `HEXCore.dll`/`MOExperience.dll`，或 `Resources\ClientDefinitions.ini` 已被改成 `GameLauncherExecutableName=SyringeEx.exe`），必须先移除根目录那两个旧插件 DLL 并把 `Resources\ClientDefinitions.ini` 恢复为官方原版内容（或换干净官方目录）再解压——零覆盖包不会替你删除或还原这些旧文件，否则原版 `Syringe.exe` 仍会加载根目录旧 DLL，`MO-Hextech\Bridge` 的 `bridge.log` 也会给出迁移警告。
-2. 双击游戏根目录的 **MO-Hextech-Play.exe**。图形启动器会核对目录、关键文件与版本，等待客户端桥接就绪后自动退出。若客户端已打开，请确认是否连接，命令行也可使用 `-Attach`。启动失败时可复制诊断、查看日志。若出现代码 15，请关闭客户端，检查提示文件的“属性 → 兼容性”，确保客户端和启动器以相同权限运行。请在大厅确认额外时间卡、购买轮次、重选次数及可选的测试模式控件。
+2. 双击游戏根目录的 **MO-Hextech-Play.exe**。图形启动器会核对目录、关键文件与版本，等待客户端桥接就绪后自动退出。若客户端已打开，请确认是否连接，命令行也可使用 `-Attach`。启动失败时可复制诊断、查看日志。如果客户端设置了管理员运行，可在权限提示中打开“启动器属性”，在“兼容性”页为启动器设置相同权限，保存后重新双击。Windows 仍会按系统策略请求授权。请在大厅确认额外时间卡、购买轮次、重选次数及可选的测试模式控件。
 3. **切换回真正原版（无需备份恢复）**：关闭当前客户端，直接双击官方 **`MentalOmegaClient.exe`**。此时没有桥接（面板 100% 原版），且原版 `Syringe.exe` 只扫游戏根 `*.dll`（扫不到 `.syx` 扩展名的海克斯插件），所以**面板与游戏内都是纯净官方原版**。想回到海克斯，再关客户端运行 `MO-Hextech-Play.exe` 即可。
 4. 卸载前请关闭启动器、客户端与对局，运行 **MO-Hextech-Uninstall.cmd**。新版先检查官方启动配置、包文件摘要与链接。若配置仍依赖 SyringeEx、文件有改动或清单无法核实，卸载会停止。请保留个人修改并核实来源。旧包的卸载器不含这项保护。
 
-从旧包迁移时请使用干净安装目录，勿单独替换入口 EXE 或混用新旧桥接。旧启动 CMD 若仍存在，核实归属后再手动清理。详见[图形启动器说明](docs/31_独立EXE启动方案.md)。
+从旧包迁移时请使用干净安装目录，勿单独替换入口 EXE 或混用新旧桥接。启动器会忽略旧启动 CMD，已通过校验的 SyringeEx.exe 不再触发确认。定制目录的原版切换与卸载仍需先检查官方配置。详见[图形启动器说明](docs/31_独立EXE启动方案.md)。
 
 若出现“Error launching SyringeEx.exe”，核对 `MentalOmegaClient.exe`、`gamemd.exe`、`SyringeEx.exe` 位于同一层，并保留 `Client\client.log` 中的 `Launch executable`、`Launch arguments` 以及 `MO-Hextech\Bridge\` 下的 `bridge.log` / `bootstrap.log`。架构与桥接实现细节见 [项目架构说明](docs/20_项目架构说明.md)。
 

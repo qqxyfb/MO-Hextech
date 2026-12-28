@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -17,6 +18,9 @@ internal sealed class LauncherWindow : Form
     private readonly Color accent = Color.FromArgb(119, 228, 248);
     private string detail = "";
     private int code = 14;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool SHObjectProperties(IntPtr owner, uint type, string path, string page);
 
     [STAThread]
     private static int Main(string[] args)
@@ -72,6 +76,13 @@ internal sealed class LauncherWindow : Form
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
         });
         AddButton(logs, "打开日志目录", 155, delegate {
+            if (code == 15)
+            {
+                const uint SHOP_FILEPATH = 2;
+                if (!SHObjectProperties(Handle, SHOP_FILEPATH, Application.ExecutablePath, null))
+                    MessageBox.Show(this, "请在游戏目录右键 MO-Hextech-Play.exe，选择“属性 → 兼容性”。", Text);
+                return;
+            }
             try { Process.Start(new ProcessStartInfo(Path.Combine(root, Launch.Bridge)) { UseShellExecute = true }); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
         });
@@ -93,13 +104,15 @@ internal sealed class LauncherWindow : Form
             if (code == 0 || code == 14) { Close(); return; }
             progress.Visible = false;
             ClientSize = new Size(ClientSize.Width, close.Bottom + mark.Top);
-            heading.Text = "启动未完成    ·    " + code;
+            heading.Text = code == 15 ? "需要匹配客户端权限" : "启动未完成    ·    " + code;
             message.Text = Launch.Message(code) + "\r\n\r\n" + (e.Error == null ? detail : e.Error.Message) + "\r\n" + root;
             message.Visible = copy.Visible = close.Visible = true;
             logs.Visible = Directory.Exists(Path.Combine(root, Launch.Bridge));
+            if (code == 15) logs.Text = "启动器属性";
             CenterToScreen();
             Activate();
-            close.Focus();
+            if (code == 15) logs.Focus();
+            else close.Focus();
         };
         Shown += delegate { worker.RunWorkerAsync(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {

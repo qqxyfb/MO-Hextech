@@ -36,7 +36,7 @@ internal static class Launch
             case 11: return "安装目录异常。请检查冲突文件或使用干净的游戏目录。";
             case 12: return "已有启动任务或对局正在运行，请稍后再试。";
             case 13: return "客户端可能已打开，但尚未确认面板就绪。请检查大厅选项与桥接日志。";
-            case 15: return "启动器以普通权限运行，以下程序要求管理员权限。海克斯选项可能无法显示。";
+            case 15: return "客户端要求管理员权限，请让启动器与客户端使用相同权限。";
             default: return "启动未完成，请检查目录权限和日志。";
         }
     }
@@ -143,11 +143,9 @@ internal static class Launch
             string conflict = PermissionConflict(root, attach);
             if (conflict != null)
             {
-                detail = conflict + "\r\n请关闭客户端，检查该文件的“属性 → 兼容性 → 以管理员身份运行此程序”，确保双方权限一致后重新启动。";
+                detail = conflict + "\r\n可保留客户端设置。在“启动器属性 → 兼容性”中选择“以管理员身份运行此程序”，保存后重新双击启动器。";
                 return 15;
             }
-            string oldEntry = Path.Combine(root, "MO-Hextech-Play.cmd");
-            if (File.Exists(oldEntry) && !confirm("发现旧启动脚本 MO-Hextech-Play.cmd。请核对后手动清理，今后使用 EXE 启动。\r\n\r\n要继续吗？")) return 14;
             if (CountRunning(root, "gamemd.exe") > 0 || CountRunning(root, Helper) > 0) return 12;
             int clients = CountRunning(root, @"Resources\clientdx.exe");
             if (clients > 1) throw new IOException("本目录有多个客户端，请先关闭多余窗口。");
@@ -162,10 +160,12 @@ internal static class Launch
             var names = File.ReadLines(definitions).Select(l => l.Split(';')[0].Split(new[] { '=' }, 2))
                 .Where(kv => kv.Length == 2 && kv[0].Trim().Equals("GameLauncherExecutableName", StringComparison.OrdinalIgnoreCase))
                 .Select(kv => kv[1].Trim().Trim('"')).ToArray();
-            if (names.Length != 1) throw new IOException("无法确认 ClientDefinitions.ini 中的启动程序。");
+            if (names.Length != 1 || String.IsNullOrWhiteSpace(names[0]))
+                throw new IOException("无法确认 ClientDefinitions.ini 中的启动程序。");
+            // Verify already checked the bundled SyringeEx.exe. Only accept its bare file name.
             if (!names[0].Equals("Syringe.exe", StringComparison.OrdinalIgnoreCase) &&
-                !confirm("此目录使用自定义启动程序 " + names[0] +
-                    "。请勿直接运行旧版卸载脚本，原版切换也可能受到影响。\r\n\r\n仍要启动海克斯吗？")) return 14;
+                !names[0].Equals("SyringeEx.exe", StringComparison.OrdinalIgnoreCase) &&
+                !confirm("此目录使用其他启动程序 " + names[0] + "。\r\n\r\n仍要启动海克斯吗？")) return 14;
             progress(attach ? "正在连接已打开的客户端…" : "正在启动心灵终结客户端…");
             var start = new ProcessStartInfo {
                 FileName = Path.Combine(root, Helper), WorkingDirectory = root,
