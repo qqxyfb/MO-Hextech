@@ -308,13 +308,18 @@ DEFINE_HOOK(0x6B72A2, ActSp_IdleLaunch, 5) {
     return mount && mount->WeaponType && mount->WeaponType->Spawner ? 0x6B72AD : 0;
 }
 
+static SpawnManagerClass* registeredHome(AircraftClass* child) {
+    auto* owner=child->SpawnOwner;
+    if(!owner || TechnoClass::Array.FindItemIndex(owner)<0) return nullptr;
+    auto* manager=owner->SpawnManager;
+    return manager && SpawnManagerClass::Array.FindItemIndex(manager)>=0 && manager->Owner==owner ? manager : nullptr;
+}
 // AirportBound aircraft also ask for a home between missions. A busy pad
 // still belongs to their carrier; reporting no airfield can crash the plane.
 DEFINE_HOOK(0x41BBD3,ActSp_FindSpawnHomeAirport,6) {
     auto child=R->ESI<AircraftClass*>();
-    auto owner=child->SpawnOwner;
-    if(owner && owner->SpawnManager) {
-        if(auto host=dockHost(owner->SpawnManager,child)) {
+    if(auto manager=registeredHome(child)) {
+        if(auto host=dockHost(manager,child)) {
             child->DockNowHeadingTo=host;
             R->EAX(host);
             return 0x41BC22;
@@ -328,8 +333,8 @@ DEFINE_HOOK(0x41BBD3,ActSp_FindSpawnHomeAirport,6) {
 DEFINE_HOOK_AGAIN(0x417B72,ActSp_WaitForSpawnDock,6)
 DEFINE_HOOK(0x4179E7,ActSp_WaitForSpawnDock,6) {
     auto child=R->ESI<AircraftClass*>();
-    auto owner=child->SpawnOwner;
-    if(owner && owner->SpawnManager && dockHost(owner->SpawnManager,child)) {
+    auto manager=registeredHome(child);
+    if(manager && dockHost(manager,child)) {
         R->EDI(static_cast<int>(Mission::Sleep));
         return 0x417B44;
     }

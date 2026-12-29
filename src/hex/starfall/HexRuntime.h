@@ -37,6 +37,7 @@ bool tideGatePass(void* mover,void* wallOwner);
 bool tideGateImmune(void* victim,void* warhead,void* sourceHouse);
 bool platformOnline(void* building);
 bool phaseBeamActive(void* beam);
+void observePhaseUninit(void* object);
 void eagleKill(void* killer,void* victim);
 bool powerBypass(void* superweapon);
 bool damagePipelineActive();

@@ -21,6 +21,7 @@
 #include <DisplayClass.h>
 #include <CCINIClass.h>
 #include <SpawnManagerClass.h>
+#include <Kamikaze.h>
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
 #include "hex/integration/TechNodes.h"
@@ -1275,6 +1276,7 @@ struct PhaseJob {
 static std::map<hex::Key,PhaseJob> phaseJobs;                 // victim ID -> pending held-lethal job
 // Only one synthetic beam can be running inside the synchronous native update.
 static TemporalClass* activePhaseBeam=nullptr;
+static hex::runtime::PhaseRemoval* activePhaseRemoval=nullptr;
 static std::set<TemporalClass*> phaseOwnedBeams;
 void applyStatsToEngine() {
     if (!gDriver) return;
@@ -2109,7 +2111,7 @@ void activateScenario() {
     gDriver = std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog, match));
     gFrameFacts.clear();
     eagleReloads.clear(); arrivals.clear(); freezeLight={}; passengerShotUntil.clear();
-    erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr; phaseOwnedBeams.clear();
+    erasedUnits.clear(); phaseJobs.clear(); activePhaseBeam=nullptr; activePhaseRemoval=nullptr; phaseOwnedBeams.clear();
     secondErases.clear(); freezeSpheres.clear(); burns.clear(); beacons.clear(); beaconDecay.clear();
     secondaryHits.clear();
     gIvanBlastChecks.clear();gPendingIvanChains.clear();
@@ -3286,11 +3288,10 @@ bool suppressNuclearReactorDeath(void* ptr) {
         std::string_view(unit->GetTechnoType()->ID)=="NANRCT" && alliedFor(unit->Owner).has("HX_S_NUK_02");
 }
 // Phase erasure (HX_A_CHR_13, Plan A): nullify lethal non-chrono hit, then hand the victim to a
-// genuine engine TemporalClass on a safe frame-end point. Native Temporal::Update (driven by the
-// target's AI via TemporalTargetingMe at 0x414BE7/0x43FD05/0x51BB7A/0x736210) performs native removal.
+// genuine engine TemporalClass at a safe point. Run its native Update synchronously there.
 
 static bool isPhaseVictimSafe(TechnoClass* v) {
-    if(!usable(v) || !v->GetTechnoType() || !v->Owner) return false;
+    if(!usable(v) || v->IsCrashing || !v->GetTechnoType() || !v->Owner) return false;
     auto* type=v->GetTechnoType();
     auto* beam=WarheadTypeClass::Find("ChronoBeam");
     const bool effective=beam && type->Warpable && MapClass::GetTotalDamage(10000,beam,type->Armor,0)>0;
@@ -3317,12 +3318,13 @@ static void clearOwnerSlotForPointer(TemporalClass* beam) {
     for(auto* t:TechnoClass::Array)
         if(t && t==beam->Owner) { if(t->TemporalImUsing==beam) t->TemporalImUsing=nullptr; break; }
 }
-static void retireNativePhaseBeam(TemporalClass* beam) {
+static void retireNativePhaseBeam(TemporalClass* beam,hex::Key victimId) {
     // Only beams allocated by this card's jobs may be retired; native Legionnaire beams are never owned here.
     if(!beam || phaseOwnedBeams.erase(beam)==0 || !phaseLiveBeam(beam)) return;
     clearOwnerSlotForPointer(beam);
     // Never clear a TemporalTargetingMe slot now owned by a different beam.
-    if(beam->Target && beam->Target->TemporalTargetingMe!=beam) beam->Target=nullptr;
+    auto* target=hex::runtime::registeredPointer(TechnoClass::Array,beam->Target);
+    if(!target || target->UniqueID!=victimId || target->TemporalTargetingMe!=beam) beam->Target=nullptr;
     using JustLetGoFn=void (__thiscall*)(void*);
     reinterpret_cast<JustLetGoFn>(0x71AD40)(beam);
     if(!phaseLiveBeam(beam)) return;
@@ -3360,6 +3362,51 @@ bool phaseErase(void* victim,void* killer) {
 bool phaseBeamActive(void* ptr) {
     return ptr && ptr==activePhaseBeam;
 }
+// Health can still be positive: UnlinkPointer (0x6B7CD8) then leaves ordinary aircraft
+// in their slots. Use registered managers, not the potentially stale SpawnOwner backlink.
+static bool unlinkPhaseAircraft(AircraftClass* child,bool committed) {
+    // KillNodes can transfer a flight to Kamikaze (0x6B71B7).
+    const bool released=hex::runtime::removePhaseKamikaze(Kamikaze::Instance,child);
+    if(!released) {
+        log("phase kamikaze removal failed id="+std::to_string(child->UniqueID));
+        if(!committed) return false;
+    }
+    for(auto* mgr:SpawnManagerClass::Array) if(mgr)
+        hex::runtime::detachSpawnSlotsForUnit(mgr->SpawnedNodes,child,mgr->RegenRate,SpawnNodeStatus::Dead);
+    child->SpawnOwner=nullptr;
+    return released;
+}
+// Existing SF_MountUninit: after Limbo, immediately before IsAlive=false and deferred deletion.
+// Do not start a respawn merely because Fire attached; Update can still be cancelled.
+void observePhaseUninit(void* object) {
+    if(!activePhaseRemoval || activePhaseRemoval->ptr!=object) return;
+    auto* unit=static_cast<TechnoClass*>(object);
+    if(activePhaseRemoval->observe(object,unit->UniqueID) && unit->WhatAmI()==AbstractType::Aircraft)
+        unlinkPhaseAircraft(static_cast<AircraftClass*>(unit),true);
+}
+using PhaseFlight=hex::runtime::PhaseIdentity<AircraftClass>;
+static void finishPhaseFlights(const std::vector<PhaseFlight>& flights,
+                               hex::runtime::PhaseIdentity<TechnoClass> carrier,HouseClass* house) {
+    for(const auto& flight:flights) {
+        auto* child=hex::runtime::resolvePhaseFlight(flight,AircraftClass::Array,carrier,TechnoClass::Array,house);
+        if(!child) continue;
+        // A new slot owner can precede the reverse link during a transfer.
+        bool adopted=false;
+        for(auto* mgr:SpawnManagerClass::Array) if(mgr && mgr->Owner!=carrier.ptr)
+            for(auto* slot:mgr->SpawnedNodes) if(slot && slot->Unit==child) adopted=true;
+        if(adopted) continue;
+        const auto pos=child->GetCenterCoords();
+        if(!unlinkPhaseAircraft(child,false)) continue;
+        erasedUnits.insert(flight.id);
+        child->UnInit();
+        erasedUnits.erase(flight.id);
+        if(auto* remaining=flight.resolve(AircraftClass::Array);remaining && remaining->IsAlive) {
+            log("phase child still live id="+std::to_string(flight.id));
+            continue;
+        }
+        if(RulesClass::Instance->WarpAway) GameCreate<AnimClass>(RulesClass::Instance->WarpAway,pos);
+    }
+}
 void processPhaseErasureJobs(hex::Frame) {
     std::map<hex::Key,PhaseJob> jobs;
     jobs.swap(phaseJobs);
@@ -3374,22 +3421,49 @@ void processPhaseErasureJobs(hex::Frame) {
                 reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71A4E0)(mem,killer);
                 auto* beam=static_cast<TemporalClass*>(mem);
                 phaseOwnedBeams.insert(beam);
-                reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71AF20)(beam,victim);
-                if(phaseLiveBeam(beam) && beam->Target==victim && victim->TemporalTargetingMe==beam) {
+                const hex::runtime::PhaseIdentity<TechnoClass> identity{victim,vid};
+                auto* house=victim->Owner;
+                std::vector<PhaseFlight> flights;
+                // Fire invokes KillNodes at 0x71AF39 BEFORE its own CanWarpTarget at 0x71AF69.
+                auto* mgr=hex::runtime::registeredPointer(SpawnManagerClass::Array,victim->SpawnManager);
+                if((!victim->SpawnManager || (mgr && mgr->Owner==victim)) && beam->CanWarpTarget(victim)) {
+                    if(mgr) hex::runtime::collectPhaseFlights(mgr->SpawnedNodes,AircraftClass::Array,victim,flights);
+                    reinterpret_cast<void (__thiscall*)(void*,TechnoClass*)>(0x71AF20)(beam,victim);
+                }
+                victim=identity.resolve(TechnoClass::Array);
+                killer=phaseLiveTechno(job.ownerId);
+                hex::runtime::PhaseRemoval removal{victim,vid};
+                if(victim && victim->IsAlive && killer && (!killer->TemporalImUsing || killer->TemporalImUsing==beam) && phaseLiveBeam(beam) &&
+                   beam->Owner==killer && beam->Target==victim && victim->TemporalTargetingMe==beam) {
                     killer->TemporalImUsing=beam;
                     beam->WarpRemaining=0;
                     erasedUnits.insert(vid);
                     activePhaseBeam=beam;
-                    // Resolve before another kill by the same shooter can release this beam.
+                    activePhaseRemoval=&removal;
                     reinterpret_cast<void (__thiscall*)(TemporalClass*)>(0x71A760)(beam);
+                    activePhaseRemoval=nullptr;
                     activePhaseBeam=nullptr;
                     erasedUnits.erase(vid);
                 }
                 // TemporalClass UniqueID is always -1: retire strictly by local pointer identity.
-                retireNativePhaseBeam(beam);
+                retireNativePhaseBeam(beam,vid);
                 // Update may have freed beam; compare pointer values only and never dereference it here.
-                if(auto* owner=phaseLiveTechno(job.ownerId);owner && owner->TemporalImUsing==beam)
+                if(auto* owner=hex::runtime::registeredPointer(TechnoClass::Array,killer);
+                   owner && owner->UniqueID==job.ownerId && owner->TemporalImUsing==beam)
                     owner->TemporalImUsing=nullptr;
+                auto* remaining=identity.resolve(TechnoClass::Array);
+                if(removal.confirmed(remaining && remaining->IsAlive)) {
+                    finishPhaseFlights(flights,identity,house);
+                    continue;
+                }
+                if(!remaining || !remaining->IsAlive) {
+                    // A replacement UnInit can bypass SF_MountUninit. Only repair a still
+                    // registered, positively identified dead aircraft; never follow an old pointer.
+                    if(remaining && remaining->WhatAmI()==AbstractType::Aircraft)
+                        unlinkPhaseAircraft(static_cast<AircraftClass*>(remaining),true);
+                    log("phase removal not observed id="+std::to_string(vid));
+                    continue;
+                }
             }
         }
         victim=phaseLiveTechno(vid);
@@ -3678,9 +3752,10 @@ bool skipAuxiliaryStep(void* ptr) {
     auto* beam=static_cast<TemporalClass*>(ptr);
     if(phaseBeamActive(beam)) {
         // BeingWarpedOut is set by our own Fire. The ordinary usable() guard rejects it.
-        auto* target=beam->Target;
-        return !target || !target->IsAlive || !target->IsOnMap || target->InLimbo ||
-            target->TemporalTargetingMe!=beam || !usable(beam->Owner);
+        auto* target=hex::runtime::registeredPointer(TechnoClass::Array,beam->Target);
+        return !target || !activePhaseRemoval || target!=activePhaseRemoval->ptr || target->UniqueID!=activePhaseRemoval->id ||
+            !target->IsAlive || !target->IsOnMap || target->InLimbo || target->TemporalTargetingMe!=beam ||
+            !usable(hex::runtime::registeredPointer(TechnoClass::Array,beam->Owner));
     }
     auto* record=auxiliaryRecord(beam);
     if(!record) return false;
@@ -4452,11 +4527,15 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
             }
         }
     }
-    if(!erased && combat && std::string_view(type->ID)=="V3ROCKET")
-        scudImpact(v,v->GetMapCoords(),true,v->SpawnOwner && v->SpawnOwner->Veterancy.IsElite());
-    if(combat && std::string_view(type->ID)=="CMISL" && v->SpawnOwner && usable(v->SpawnOwner) &&
-       alliedFor(v->SpawnOwner->Owner).has("HX_USR_AKU_01"))
-        gUnitMods[v->SpawnOwner->UniqueID].soviet.cloakEnd=gDriver->current().frame()+75;
+    if(!erased && combat && std::string_view(type->ID)=="V3ROCKET") {
+        auto* launcher=hex::runtime::registeredPointer(TechnoClass::Array,v->SpawnOwner);
+        scudImpact(v,v->GetMapCoords(),true,launcher && launcher->Veterancy.IsElite());
+    }
+    if(combat && std::string_view(type->ID)=="CMISL") {
+        auto* launcher=hex::runtime::registeredPointer(TechnoClass::Array,v->SpawnOwner);
+        if(usable(launcher) && alliedFor(launcher->Owner).has("HX_USR_AKU_01"))
+            gUnitMods[launcher->UniqueID].soviet.cloakEnd=gDriver->current().frame()+75;
+    }
     if(!erased) {
         sovietLoss(v,int(victim-gHouses.begin()));
         alliedLoss(v,int(victim-gHouses.begin()));

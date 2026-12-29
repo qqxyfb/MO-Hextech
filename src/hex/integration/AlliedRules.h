@@ -2,6 +2,7 @@
 #include "hex/core/CardSession.h"
 #include <algorithm>
 #include <string_view>
+#include <vector>
 
 namespace hex::runtime {
 inline constexpr int sniperBlock=15*TicksPerSecond;
@@ -83,12 +84,95 @@ inline bool phaseTargetEligible(bool warpable,bool chronoBeamEffective,bool bein
 inline bool phaseKillerEligible(bool isClegKiller,bool chronoWeaponWarhead,bool hasCard,bool enemyTarget) {
     return hasCard && enemyTarget && !isClegKiller && !chronoWeaponWarhead;
 }
+// Registration is not usability: a valid temporal target is already BeingWarpedOut.
+template<class Registry,class T>
+T* registeredPointer(const Registry& objects,T* candidate) {
+    if(candidate) for(auto* obj:objects) if(obj==candidate) return obj;
+    return nullptr;
+}
+template<class Unit>
+struct PhaseIdentity {
+    Unit* ptr;
+    Key id;
+    template<class Registry> Unit* resolve(const Registry& objects) const {
+        auto* unit=registeredPointer(objects,ptr);
+        return unit && unit->UniqueID==id ? unit : nullptr;
+    }
+};
+template<class Unit>
+bool phaseFlightSafe(const Unit* u) {
+    return u && u->IsAlive && u->Health>0 && u->IsOnMap && !u->InLimbo && !u->IsCrashing &&
+        !u->Transporter && !u->TemporalTargetingMe && !u->TemporalImUsing && !u->BeingWarpedOut && !u->WarpingOut;
+}
+// Only the in-flight branch of KillNodes transfers control to Kamikaze. Native code
+// already calls UnInit for Idle, TakeOff and Reloading, even before Fire returns.
+template<class Nodes,class Registry,class Carrier,class Unit>
+void collectPhaseFlights(const Nodes& nodes,const Registry& aircraft,Carrier* carrier,std::vector<PhaseIdentity<Unit>>& out) {
+    for(auto* node:nodes) {
+        if(!node || node->IsSpawnMissile) continue;
+        const auto status=static_cast<unsigned>(node->Status);
+        if(status<2 || status>5) continue;
+        auto* u=registeredPointer(aircraft,node->Unit);
+        if(!phaseFlightSafe(u) || u==carrier || u->SpawnOwner!=carrier || u->Owner!=carrier->Owner ||
+           !u->Type || u->Type->MissileSpawn) continue;
+        if(std::none_of(out.begin(),out.end(),[u](const auto& entry){return entry.ptr==u;}))
+            out.push_back({u,u->UniqueID});
+    }
+}
+template<class Unit,class Aircraft,class Carrier,class Technos,class House>
+Unit* resolvePhaseFlight(const PhaseIdentity<Unit>& snapshot,const Aircraft& aircraft,
+                         const PhaseIdentity<Carrier>& carrier,const Technos& technos,House* house) {
+    auto* u=snapshot.resolve(aircraft);
+    if(!phaseFlightSafe(u) || u->Owner!=house || !u->Type || u->Type->MissileSpawn) return nullptr;
+    // KillNodes can clear SpawnOwner. Never take a child adopted by another carrier.
+    if(u->SpawnOwner && u->SpawnOwner!=carrier.ptr) return nullptr;
+    if(auto* owner=registeredPointer(technos,u->SpawnOwner);owner && owner->UniqueID!=carrier.id) return nullptr;
+    return u;
+}
+// UnInit, not Fire or temporary Limbo, commits a removal. A nested notification for
+// another object must not consume the current job or run its cleanup twice.
+struct PhaseRemoval {
+    const void* ptr;
+    Key id;
+    bool observed=false;
+    bool observe(const void* object,Key objectId) {
+        if(observed || ptr!=object || id!=objectId) return false;
+        observed=true;
+        return true;
+    }
+    bool confirmed(bool stillAlive) const { return observed && !stillAlive; }
+};
+// Detach slots pointing at targetUnit (pointer identity only) into native Dead/respawn state.
+// Unit=nullptr and Status=Dead keep native KillNodes/Update from dereferencing the slot.
+template<class Nodes,class Unit,class StatusType>
+int detachSpawnSlotsForUnit(Nodes& nodes,Unit* targetUnit,int regenRate,StatusType deadStatus) {
+    int detached=0;
+    if(!targetUnit) return 0;
+    for(auto* node:nodes) {
+        if(!node || node->Unit!=targetUnit) continue;
+        node->Unit=nullptr;
+        node->Status=deadStatus;
+        node->SpawnTimer.Start(regenRate);
+        ++detached;
+    }
+    return detached;
+}
+// Remove (0x54E590) erases one matching Item and compacts Nodes. Reacquire iterators
+// after each call, and never pass a pointer which is only a target, not an Item.
+template<class Manager,class Unit>
+bool removePhaseKamikaze(Manager& manager,Unit* child) {
+    if(!child) return false;
+    while(std::any_of(manager.Nodes.begin(),manager.Nodes.end(),[child](auto* n){return n && n->Item==child;})) {
+        const auto count=manager.Nodes.Count;
+        manager.Remove(child);
+        if(manager.Nodes.Count>=count) return false;
+    }
+    return true;
+}
 // TemporalClass instances share sentinel UniqueID -1 in MO; match pointer identity only.
 template<class Beams,class Beam>
 Beam* findBeamByPointer(Beams& beams,Beam* expected) {
-    if(!expected) return nullptr;
-    for(auto* beam:beams) if(beam==expected) return beam;
-    return nullptr;
+    return registeredPointer(beams,expected);
 }
 inline bool temporalFireShouldSkip(bool hasOwner,bool hasBeam) {
     return !hasOwner || !hasBeam;

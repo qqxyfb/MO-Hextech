@@ -4407,6 +4407,88 @@ void alliedSuite() {
     CHECK(runtime::temporalFireShouldSkip(true,false));
     CHECK(runtime::temporalFireShouldSkip(false,true));
     CHECK(runtime::temporalFireShouldSkip(false,false));
+    {
+        struct MockTimer { int duration=0; void Start(int d){ duration=d; } };
+        struct MockType { bool MissileSpawn=false; } plane,missile{true};
+        struct MockChild {
+            Key UniqueID;
+            MockChild* SpawnOwner=nullptr;
+            MockType* Type=nullptr;
+            int* Owner=nullptr;
+            int Health=10;
+            bool IsAlive=true,IsOnMap=true,InLimbo=false,IsCrashing=false,Transporter=false;
+            bool TemporalTargetingMe=false,TemporalImUsing=false,BeingWarpedOut=false,WarpingOut=false;
+        };
+        struct MockSlot { MockChild* Unit; int Status; MockTimer SpawnTimer; bool IsSpawnMissile=false; };
+        int house=1,otherHouse=2;
+        MockChild carrier{10,nullptr,&plane,&house},otherCarrier{11,nullptr,&plane,&house};
+        MockChild cA{1,&carrier,&plane,&house},cB{2,&carrier,&plane,&house},cOther{3,&otherCarrier,&plane,&house};
+        MockSlot s0{&cA,3,{5}}, sEmpty{nullptr,7,{9}}, sOther{&cOther,4,{11}}, sDup{&cA,4,{6}}, sB{&cB,3,{5}};
+        MockChild* aircraft[]={&cB,&cA,&cOther};
+        MockChild* technos[]={&carrier,&otherCarrier,&cA,&cB,&cOther};
+        MockSlot unregistered{&otherCarrier,3,{}};
+        MockSlot* mixed[]={&s0,nullptr,&sEmpty,&sB,&sOther,&sDup,&unregistered};
+        using Identity=runtime::PhaseIdentity<MockChild>;
+        const Identity host{&carrier,carrier.UniqueID};
+        auto collect=[&] {
+            std::vector<Identity> flights;
+            runtime::collectPhaseFlights(mixed,aircraft,&carrier,flights);
+            return flights;
+        };
+        const auto collected=collect();
+        CHECK(collected.size()==2 && collected[0].ptr==&cA && collected[1].ptr==&cB);
+        CHECK(s0.Unit==&cA && s0.Status==3 && sB.Unit==&cB);               // snapshot is pure read
+        for(int status:{0,1,6,7}) {sB.Status=status;CHECK(collect().size()==1);}
+        sB.Status=2;CHECK(collect().size()==2);
+        sB.IsSpawnMissile=true;CHECK(collect().size()==1);sB.IsSpawnMissile=false;
+        cB.Type=&missile;CHECK(collect().size()==1);cB.Type=&plane;
+        auto resolve=[&] { return runtime::resolvePhaseFlight(collected.front(),aircraft,host,technos,&house); };
+        CHECK(resolve()==&cA);
+        cA.SpawnOwner=nullptr;CHECK(resolve()==&cA); // native handoff
+        cA.SpawnOwner=&otherCarrier;CHECK(!resolve());
+        cA.SpawnOwner=&carrier;carrier.UniqueID++;CHECK(!resolve());carrier.UniqueID--;
+        cA.Owner=&otherHouse;CHECK(!resolve());cA.Owner=&house;
+        cA.UniqueID++;CHECK(!resolve());cA.UniqueID--; // same address reused after Fire
+        aircraft[1]=nullptr;CHECK(!resolve());aircraft[1]=&cA;
+        for(auto* conflict:{&cA.InLimbo,&cA.IsCrashing,&cA.Transporter,&cA.TemporalTargetingMe,
+                            &cA.TemporalImUsing,&cA.BeingWarpedOut,&cA.WarpingOut}) {
+            *conflict=true;CHECK(!resolve() && collect().size()==1);*conflict=false;
+        }
+        cA.Health=0;CHECK(!resolve());cA.Health=10;
+        cA.IsOnMap=false;CHECK(!resolve());cA.IsOnMap=true;
+        cA.IsAlive=false;CHECK(!resolve());cA.IsAlive=true; // child job already ran
+        runtime::PhaseRemoval removal{&carrier,carrier.UniqueID};
+        CHECK(!removal.confirmed(false) && !removal.confirmed(true)); // refused or cancelled
+        CHECK(!removal.observe(&cB,cB.UniqueID) && !removal.observe(&carrier,99));
+        CHECK(removal.observe(&carrier,carrier.UniqueID) && !removal.observe(&carrier,carrier.UniqueID));
+        CHECK(!removal.confirmed(true) && removal.confirmed(false)); // only actual downline commits
+        struct Entry {MockChild* Item;};
+        struct List : std::vector<Entry*> { int Count=0; };
+        struct KamikazeMock {
+            List Nodes;
+            bool stuck=false;
+            void Remove(MockChild* child) {
+                if(stuck) return;
+                for(auto it=Nodes.begin();it!=Nodes.end();++it) if((*it)->Item==child) {
+                    Nodes.erase(it);--Nodes.Count;return;
+                }
+            }
+        } manager;
+        Entry first{&cA},second{&cB},duplicate{&cA};
+        manager.Nodes.assign({&first,&second,&duplicate});manager.Nodes.Count=3;
+        CHECK(runtime::removePhaseKamikaze(manager,&cA) && manager.Nodes.Count==1 && manager.Nodes[0]==&second);
+        CHECK(runtime::removePhaseKamikaze(manager,&cA) && manager.Nodes.Count==1);
+        manager.stuck=true;CHECK(!runtime::removePhaseKamikaze(manager,&cB));
+        MockSlot* multiRef[4]={&s0,&sDup,&sOther,&sEmpty};
+        CHECK(runtime::detachSpawnSlotsForUnit(multiRef,&cA,75,7)==2);     // detaches both references to cA
+        CHECK(s0.Unit==nullptr && s0.Status==7 && s0.SpawnTimer.duration==75);
+        CHECK(sDup.Unit==nullptr && sDup.Status==7 && sDup.SpawnTimer.duration==75);
+        CHECK(runtime::detachSpawnSlotsForUnit(multiRef,&cA,90,7)==0 && s0.SpawnTimer.duration==75);
+        CHECK(sOther.Unit==&cOther && sOther.Status==4 && sOther.SpawnTimer.duration==11); // untouched
+        CHECK(sEmpty.Unit==nullptr && sEmpty.Status==7 && sEmpty.SpawnTimer.duration==9);  // untouched
+        CHECK(runtime::detachSpawnSlotsForUnit(multiRef,static_cast<MockChild*>(nullptr),30,7)==0); // null target never detaches null slots
+        CHECK(sEmpty.SpawnTimer.duration==9 && sOther.Unit==&cOther);
+    }
     // Recall A1 beneficiary predicate.
     CHECK(!runtime::recallBeneficiary(true,false,false,false));
     CHECK(runtime::recallBeneficiary(false,false,false,false));

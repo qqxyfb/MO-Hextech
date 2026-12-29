@@ -674,7 +674,7 @@ bool directExtraSkills(TechnoClass* unit,vector<string>* active,GrantRead mode=G
     if(!spawnGrants.empty() && unit->SpawnOwner) {
         auto grant=spawnGrants.find(unit->UniqueID);
         auto parent=unit->SpawnOwner;
-        if(grant!=spawnGrants.end() && grant->second.parent==parent->UniqueID &&
+        if(grant!=spawnGrants.end() && TechnoClass::Array.FindItemIndex(parent)>=0 && grant->second.parent==parent->UniqueID &&
            alive(parent) && parent->IsOnMap && !parent->InLimbo && parent->Owner==unit->Owner) {
             found=true;
             if(active) for(const auto& id:grant->second.ids) if(!includes(*active,id)) active->push_back(id);
@@ -1940,6 +1940,7 @@ DEFINE_HOOK(0x47EA90,SF_NearbyCellRemoval,8) {
 // finished removing the child's footprint, including destruction outside Starfall.
 DEFINE_HOOK(0x5F6625,SF_MountUninit,7) {
     auto object=R->ESI<ObjectClass*>();
+    HexRuntime::observePhaseUninit(object);
     if(!UnitMount::links.empty() && (object->AbstractFlags & AbstractFlags::Techno)!=AbstractFlags::None)
         Mount::forget(object->UniqueID);
     return 0;

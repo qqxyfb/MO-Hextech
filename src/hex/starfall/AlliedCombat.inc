@@ -448,9 +448,10 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
         state.glacialEnd=0;
         state.immune=now+75;
     }
-    if(id=="CLEG" && u->TemporalImUsing && u->TemporalImUsing->Target) {
-        auto* beam=u->TemporalImUsing;
-        const auto target=beam->Target->UniqueID;
+    auto* primaryBeam=id=="CLEG" ? hex::runtime::findBeamByPointer(TemporalClass::Array,u->TemporalImUsing) : nullptr;
+    if(auto* locked=primaryBeam ? hex::runtime::registeredPointer(TechnoClass::Array,primaryBeam->Target) : nullptr) {
+        auto* beam=primaryBeam;
+        const auto target=locked->UniqueID;
         if(state.secondaryTarget==target && a.has("HX_A_CHR_22") && beam->WarpRemaining>0) {
             beam->WarpRemaining=std::max(1,beam->WarpRemaining-state.secondaryProgress/2);
             state.secondaryProgress=0;state.secondaryTarget=0;
