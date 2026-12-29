@@ -69,7 +69,7 @@ static int techBuildingLimitForId(std::string_view id) {
 static int unlockCardValue(const char* card,int slot,int fallback) {
     if(gCatalog && gCatalog->all().count(card)) {
         const auto& p=gCatalog->at(card).base;
-        const int value=slot==1?p.v1:slot==2?p.v2:slot==3?p.v3:p.v4;
+        const int value=slot==1?p.v1:slot==2?p.v2:slot==3?p.v3:slot==4?p.v4:slot==5?p.v5:p.v6;
         if(value>0) return value;
     }
     return fallback;
@@ -83,10 +83,10 @@ static int unlockFixedFrames(TechnoTypeClass* type) {
     if(id==kCloneStatue) return unlockCardValue("HX_E_BLD_05",2,900);
     if(id==kCloneShin) return unlockCardValue("HX_PA_ROB_22",2,2700);
     if(id==kCloneSThor) return unlockCardValue("HX_EU_ARM_24",2,2700);
-    if(id==kCloneSmamm) return unlockCardValue("HX_S_EPIC_01",2,3150);
-    if(id==kClonePerun) return unlockCardValue("HX_S_EPIC_02",2,3150);
+    if(id==kCloneSmamm) return unlockCardValue("HX_S_EPIC_01",2,2700);
+    if(id==kClonePerun) return unlockCardValue("HX_S_EPIC_02",2,2700);
     if(id==kCloneCbris) return unlockCardValue("HX_E_SPACE_01",2,1350);
-    if(id==kCloneDhandL || id==kCloneDhandR) return unlockCardValue("HX_E_DHAND_01",2,3600);
+    if(id==kCloneDhandL || id==kCloneDhandR) return unlockCardValue("HX_E_DHAND_01",2,1200);
     for(const auto& s:kTechBuildingClones) if(id==s.id) return unlockCardValue(s.card,s.slot,s.frames);
     return 0;
 }
@@ -206,11 +206,12 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
         auto* m0e=cloneUnlockIni<WeaponTypeClass>("HXShinMissE","ShinMissilesE",{{"Range","7"}});
         auto* g0=cloneUnlockIni<WeaponTypeClass>("HXShinGun","ShinCannons",{{"Range","7.5"}});
         auto* g0e=cloneUnlockIni<WeaponTypeClass>("HXShinGunE","ShinCannonsE",{{"Range","7.5"}});
-        const std::string shinCost=std::to_string(unlockCardValue("HX_PA_ROB_22",1,3500));
+        const std::string shinCost=std::to_string(unlockCardValue("HX_PA_ROB_22",1,3200));
         UnitTypeClass* shin=nullptr;
         if(b0 && b0e && m0 && m0e && g0 && g0e) {
             shin=cloneUnlockIni<UnitTypeClass>(kCloneShin,"SHINBOT",{
                 {"Image","SHINBOT"},{"UIName","NAME:SHINBOT"},{"Armor","r_heavy"},{"ImmuneToEMP","yes"},
+                {"Strength",std::to_string(unlockCardValue("HX_PA_ROB_22",3,3000))},
                 {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"Trainable","yes"},{"Factory","UnitType"},
                 {"Cost",shinCost},{"BuildTimeMultiplier","1.0"},
                 {"Passengers","2"},{"SizeLimit","2"},{"OpenTopped","yes"},
@@ -247,7 +248,7 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
         {"Category","AirPower"},
         {"DieSound",""},
         {"PipScale","Passengers"},
-        {"Strength",std::to_string(unlockCardValue("HX_EU_ARM_24",3,1500))},
+        {"Strength",std::to_string(unlockCardValue("HX_EU_ARM_24",3,2000))},
         {"AuxSound1","Dummy"},
         {"AuxSound2","Dummy"},
         {"Crashable","yes"},
@@ -304,8 +305,8 @@ static bool prepareUnlockClones(std::set<hex::Id>& failed) {
         {"Survivor.ElitePassengerChance","0%"},
         {"Survivor.RookiePassengerChance","0%"},
         {"Survivor.VeteranPassengerChance","0%"},
-        {"Cost",std::to_string(unlockCardValue("HX_EU_ARM_24",1,3500))},
-        {"BuildTimeMultiplier","1.0"},{"Passengers","10"},{"SizeLimit","2"},{"TechLevel","11"},
+        {"Cost",std::to_string(unlockCardValue("HX_EU_ARM_24",1,3000))},
+        {"BuildTimeMultiplier","1.0"},{"Passengers",std::to_string(unlockCardValue("HX_EU_ARM_24",5,15))},{"SizeLimit","2"},{"TechLevel","11"},
         {"Prerequisite",""},{"BuildLimit","1"},{"Trainable","yes"},{"Factory","UnitType"},
             });
         }
@@ -417,7 +418,7 @@ auto* wp_HXSMAMMStrikeE=freshUnlockIni<WeaponTypeClass>("HXSMAMMStrikeE", {
         if(depsOk) {
 smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
     {"ROT", "5"},
-    {"Cost", std::to_string(unlockCardValue("HX_S_EPIC_01",3,4000))},
+    {"Cost", std::to_string(unlockCardValue("HX_S_EPIC_01",3,3500))},
     {"Name", "Super Apocalypse Tank"},
     {"Size", "6"},
     {"Armor", "apoc"},
@@ -525,7 +526,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
         UnitTypeClass* perun=depsOk?cloneUnlockIni<UnitTypeClass>(kClonePerun,"PERUN",{
             {"Image","PERUN"},{"UIName","NAME:PERUN"},
             {"Strength",std::to_string(unlockCardValue("HX_S_EPIC_02",1,2000))},
-            {"Cost",std::to_string(unlockCardValue("HX_S_EPIC_02",3,3500))},
+            {"Cost",std::to_string(unlockCardValue("HX_S_EPIC_02",3,3000))},
             {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
             {"Factory","UnitType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
         }):nullptr;
@@ -541,6 +542,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
             validUnlockIniType(WeaponTypeClass::Find("SpaceComBeam"));
         auto* cbris=depsOk?cloneUnlockIni<InfantryTypeClass>(kCloneCbris,"CBRIS",{
             {"Image","CBRIS"},{"UIName","NAME:CBRIS"},
+            {"Strength",std::to_string(unlockCardValue("HX_E_SPACE_01",1,500))},
             {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
             {"Factory","InfantryType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
         }):nullptr;
@@ -591,7 +593,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
     {"EliteWeapon10", "DeathBoltAA"},
                 {"Image","DHANDL"},{"UIName","NAME:DHANDL"},
                 {"Strength",std::to_string(unlockCardValue("HX_E_DHAND_01",1,2000))},
-                {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,4000))},
+                {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,2000))},
                 {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
                 {"Factory","UnitType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
             });
@@ -633,7 +635,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
     {"EliteWeapon10", "DeathBoltAA"},
                 {"Image","DHANDR"},{"UIName","NAME:DHANDR"},
                 {"Strength",std::to_string(unlockCardValue("HX_E_DHAND_01",1,2000))},
-                {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,4000))},
+                {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,2000))},
                 {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
                 {"Factory","UnitType"},{"Trainable","yes"},{"Selectable","yes"},{"IsSelectableCombatant","yes"}
             });

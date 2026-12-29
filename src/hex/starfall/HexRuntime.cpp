@@ -80,6 +80,7 @@
 #include <AnimClass.h>
 #include <ParticleTypeClass.h>
 #include <AnimTypeClass.h>
+#include <FileFormats/SHP.h>
 #include <VocClass.h>
 #include <SuperClass.h>
 #include <SuperWeaponTypeClass.h>
@@ -289,6 +290,7 @@ struct UnitMods {
     FoehnUnit foehn;
     SovietUnit soviet;
     hex::runtime::Recovery recovery;
+    hex::runtime::NorioCharge norioCharge;
     bool rescued=false,cloakGranted=false,landingBoost=false;
     hex::Frame revealUntil=0,nextRound=0;
     hex::Key erasing=0,secondaryTarget=0;
@@ -917,6 +919,7 @@ static bool giftUnit(HouseClass*,TechnoTypeClass*,CellStruct,CellStruct*,Mission
 static void epsilonPower(int,std::string_view,CellStruct,hex::Frame);
 #include "AlliedPowers.inc"
 #include "AlliedOrders.inc"
+#include "SuperThor.inc"
 #include "Foehn.inc"
 #include "FoehnNative.inc"
 #include "Epsilon.inc"
@@ -1337,6 +1340,7 @@ void applyStatsToEngine() {
     reloadEagles();
     restorePainterWarheadSwaps();
     processPhaseErasureJobs(session.frame());
+    resolveNorioClouds(session.frame());
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
@@ -2137,6 +2141,7 @@ void activateScenario() {
     }
 
     installSeats();
+    installSuperThorHooks();
     if(gOnline) {
         // Stay out of State::Active until the synchronized greeting exchange completes,
         // so all gState==State::Active gameplay hooks stay inert and identical on every peer.
@@ -2554,6 +2559,7 @@ void onFrame() {
                 applyStatsToEngine();
                 gPerf.mark(FramePerf::Stats);
                 processAllied(gDriver->current().frame());
+                processSuperThorBoarding();
                 syncResearch();
                 syncUnlockCameos();
                 for(size_t h=0;h<gHouses.size() && h<8;++h) {
@@ -3435,6 +3441,7 @@ void prepareShot(void* unit,void* projectile,int slot) {
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID,weapon=b->WeaponType->ID;
+    if(id=="ARMR" && a.has("HX_PA_INF_20")) norioShot(u,b,weapon);
     // The second Xifeng salvo is launched at the target center, while the
     // native first projectile keeps the engine's elevation solution. Give the
     // first projectile the same center-aimed velocity when the card is held.
@@ -4540,9 +4547,9 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     }
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[mapped].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v4;
     if(std::string_view(type->ID)==kCloneShin && alliedSeats[mapped].has("HX_PA_ROB_22"))
-        return unlockCardValue("HX_PA_ROB_22",1,3500);
+        return unlockCardValue("HX_PA_ROB_22",1,3200);
     if(std::string_view(type->ID)==kCloneSThor && alliedSeats[mapped].has("HX_EU_ARM_24"))
-        return unlockCardValue("HX_EU_ARM_24",1,3500);
+        return unlockCardValue("HX_EU_ARM_24",1,3000);
     if (stats.priceBP == 10000) return price;
     const int adjusted = static_cast<int>(std::int64_t(price) * stats.priceBP / 10000);
     if(mapped==int(gLocal) && type->WhatAmI()==AbstractType::InfantryType &&

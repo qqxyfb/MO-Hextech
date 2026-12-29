@@ -282,17 +282,19 @@ void catalogSuite() {
     CHECK(catalog.all().size()==578);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==196 && count[1]==185 && count[2]==197);
+    CHECK(count[0]==196 && count[1]==186 && count[2]==196);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
               catalog.at("HX_EU_ARM_24").unlockModels==std::vector<Id>{"HXSTHOR"} &&
-              catalog.at("HX_EU_ARM_24").base.v1==3500 && catalog.at("HX_EU_ARM_24").base.v2==2700);
-        CHECK(catalog.at("HX_EU_ARM_24").base.v3==1500 && catalog.at("HX_EU_ARM_24").base.v4==2);
+              catalog.at("HX_EU_ARM_24").base.v1==3000 && catalog.at("HX_EU_ARM_24").base.v2==2700);
+        CHECK(catalog.at("HX_EU_ARM_24").base.v3==2000 && catalog.at("HX_EU_ARM_24").base.v4==2 &&
+              catalog.at("HX_EU_ARM_24").base.v5==15);
         CHECK(!catalog.at("HX_PA_ROB_22").deferred && catalog.at("HX_PA_ROB_22").rarity==Rarity::Prismatic &&
               catalog.at("HX_PA_ROB_22").pool=="SubFaction:Pacific" &&
               catalog.at("HX_PA_ROB_22").unlockModels==std::vector<Id>{"HXSHINBT"} &&
-              catalog.at("HX_PA_ROB_22").base.v1==3500 && catalog.at("HX_PA_ROB_22").base.v2==2700);
+              catalog.at("HX_PA_ROB_22").base.v1==3200 && catalog.at("HX_PA_ROB_22").base.v2==2700 &&
+              catalog.at("HX_PA_ROB_22").base.v3==3000);
         CHECK(!catalog.at("HX_F_V1C_29").deferred && catalog.at("HX_F_V1C_29").rarity==Rarity::Common &&
               catalog.at("HX_F_V1C_29").pool=="Faction:Foehn" &&
               catalog.at("HX_F_V1C_29").unlockModels==std::vector<Id>({"KTNK","HOWI","HTK","ARMA"}));
@@ -300,7 +302,30 @@ void catalogSuite() {
               catalog.at("HX_F_V1R_20").pool=="Faction:Foehn" &&
               catalog.at("HX_F_V1R_20").unlockModels==std::vector<Id>({"DESOR","EMPR"}));
         CHECK(catalog.at("HX_PA_ROB_22").summary=="解锁史诗单位新型长剑毁灭装甲的建造权限（需要 T3 科技）。");
-        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技），舱内载员对外开火射程 +2 格。");
+        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技），舱内载员对外开火射程 +2 格，西格弗里德可登艇并对外开火。");
+        CHECK(runtime::superThorCapacityAllows(0,2,15,2) &&
+              runtime::superThorCapacityAllows(13,2,15,2) &&
+              !runtime::superThorCapacityAllows(14,2,15,2) &&
+              !runtime::superThorCapacityAllows(0,3,15,2) &&
+              !runtime::superThorCapacityAllows(0,2,0,2));
+        CHECK(runtime::superThorSiegfriedOpenFire(true,true,true,"SIEG","HXSTHOR") &&
+              !runtime::superThorSiegfriedOpenFire(false,true,true,"SIEG","HXSTHOR") &&
+              !runtime::superThorSiegfriedOpenFire(true,false,true,"SIEG","HXSTHOR") &&
+              !runtime::superThorSiegfriedOpenFire(true,true,false,"SIEG","HXSTHOR") &&
+              !runtime::superThorSiegfriedOpenFire(true,true,true,"E1","HXSTHOR") &&
+              !runtime::superThorSiegfriedOpenFire(true,true,true,"SIEG","THOR"));
+        {
+            Match m; m.houses=2; m.factions={"Allied","Allied"}; m.sides={0,0}; m.subfactions={"EU","Pacific"};
+            Game g(m,subset({"HX_EU_ARM_24"}));
+            prismaticPick(g,"HX_EU_ARM_24");
+            CHECK(g.session.unlocks(0,"HXSTHOR") && !g.session.unlocks(1,"HXSTHOR") && !g.session.unlocks(0,"HXSHINBT"));
+        }
+        {
+            Match m; m.houses=1; m.factions={"Allied"}; m.sides={0}; m.subfactions={"Pacific"};
+            Game g(m,subset({"HX_PA_ROB_22"}));
+            prismaticPick(g,"HX_PA_ROB_22");
+            CHECK(g.session.unlocks(0,"HXSHINBT") && !g.session.unlocks(0,"HXSTHOR"));
+        }
         for(auto id:{"HX_EU_ARM_24","HX_PA_ROB_22","HX_F_V1C_29","HX_F_V1R_20"}) {
             const auto& c=catalog.at(id);
             CHECK(c.effect==Effect::Data && c.all.empty() && c.any.empty() &&
@@ -308,18 +333,18 @@ void catalogSuite() {
         }
         CHECK(runtime::isFoehnUnlockCrossModel("KTNK") && runtime::isFoehnUnlockCrossModel("EMPR"));
         {
-            // 四张苏系/厄普西隆通用独立炫彩解锁卡：品质/池/参数/解锁型号/中文卡面与席位隔离
+            // 四张苏系/厄普西隆通用独立解锁卡（太空特种兵为稀有，其余炫彩）：品质/池/参数/解锁型号/中文卡面与席位隔离
             struct Expect { const char* id; const char* name; const char* pool; const char* summary;
-                std::vector<Id> models; int hp, frames, cost; };
+                std::vector<Id> models; int hp, frames, cost; Rarity rarity; };
             const Expect exps[]={
-                {"HX_S_EPIC_01","疯狂巨兽","Faction:Soviet","解锁史诗单位超级天启坦克的建造权限（需要 T3 科技）。",{"HXSMAMM"},3000,3150,4000},
-                {"HX_S_EPIC_02","佩龙旗舰","Faction:Soviet","解锁史诗单位佩龙旗舰的建造权限（需要 T3 科技）。",{"HXPERUN"},2000,3150,3500},
-                {"HX_E_SPACE_01","太空特种兵","Faction:Epsilon","解锁英雄单位太空特种兵的建造权限（需要 T3 科技）。",{"HXCBRIS"},0,1350,0},
-                {"HX_E_DHAND_01","死神之手","Faction:Epsilon","解锁史诗单位埃列什基伽勒之手的建造权限（需要 T3 科技）。",{"HXDHANDL","HXDHANDR"},2000,3600,4000},
+                {"HX_S_EPIC_01","疯狂巨兽","Faction:Soviet","解锁史诗单位超级天启坦克的建造权限（需要 T3 科技）。",{"HXSMAMM"},3000,2700,3500,Rarity::Prismatic},
+                {"HX_S_EPIC_02","佩龙旗舰","Faction:Soviet","解锁史诗单位佩龙旗舰的建造权限（需要 T3 科技）。",{"HXPERUN"},2000,2700,3000,Rarity::Prismatic},
+                {"HX_E_SPACE_01","太空特种兵","Faction:Epsilon","解锁英雄单位太空特种兵的建造权限（需要 T3 科技）。",{"HXCBRIS"},500,1350,0,Rarity::Rare},
+                {"HX_E_DHAND_01","死神之手","Faction:Epsilon","解锁史诗单位埃列什基伽勒之手的建造权限（需要 T3 科技）。",{"HXDHANDL","HXDHANDR"},2000,1200,2000,Rarity::Prismatic},
             };
             for(const auto& e:exps) {
                 const auto& c=catalog.at(e.id);
-                CHECK(!c.deferred && c.rarity==Rarity::Prismatic && c.pool==e.pool && c.name==e.name);
+                CHECK(!c.deferred && c.rarity==e.rarity && c.pool==e.pool && c.name==e.name);
                 CHECK(c.effect==Effect::Data && c.all.empty() && c.any.empty() && c.unlockModels==e.models);
                 CHECK(c.summary==e.summary && c.summary.find("限造")==std::string::npos);
                 CHECK(c.base.v2==e.frames);
@@ -341,7 +366,7 @@ void catalogSuite() {
             for(const char* sub : {"PsiCorps","ScorpionCell","Headquaters"}) {
                 Match m; m.houses=2; m.factions={"Epsilon","Epsilon"}; m.sides={2,2}; m.subfactions={sub,sub};
                 Game gs(m,subset({"HX_E_SPACE_01"}));
-                prismaticPick(gs,"HX_E_SPACE_01");
+                rarePick(gs,"HX_E_SPACE_01");
                 CHECK(gs.session.unlocks(0,"HXCBRIS") && !gs.session.unlocks(1,"HXCBRIS"));
                 Game gd(m,subset({"HX_E_DHAND_01"}));
                 prismaticPick(gd,"HX_E_DHAND_01");
@@ -3740,7 +3765,8 @@ void foehnSuite() {
     CHECK((catalog.at("HX_F_V1P_12").unlockCards==std::vector<Id>{"HX_CN_YUN_01","HX_CN_YUN_02","HX_CN_YUN_03","HX_CN_YUN_04"}));
     CHECK((catalog.at("HX_F_V1C_28").target.models==std::vector<Id>{"KNIGHT","COVE"}));
     CHECK(catalog.at("HX_F_V1C_27").priceBP==5000 && catalog.at("HX_F_V1C_27").buildTimeBP==5000);
-    CHECK(catalog.at("HX_F_V1R_18").buildTimeBP==7000 && catalog.at("HX_F_V1P_12").healthBP==12500);
+    CHECK(catalog.at("HX_F_V1R_18").buildTimeBP==7000 && catalog.at("HX_F_V1P_12").healthBP==15000 &&
+          catalog.at("HX_F_V1P_12").buildTimeBP==7500);
     CHECK(catalog.at("HX_FC_V1R_10").reloadBP==7000 && catalog.at("HX_FC_V1P_12").splashAdd==1);
     {
         Match fm; fm.houses=2; fm.factions={"Foehn","Foehn"}; fm.sides={3,3}; fm.subfactions={"Guild1","Guild1"};
@@ -3759,7 +3785,7 @@ void foehnSuite() {
             CHECK(g.session.unlocks(0,model));
             const auto heroStats=g.session.query(0,Category::Infantry,model);
             CHECK(heroStats.priceBP==(std::string_view(model)=="RHAD"?15000:10000));
-            CHECK(heroStats.healthBP==12500 && heroStats.buildTimeBP==10000);
+            CHECK(heroStats.healthBP==15000 && heroStats.buildTimeBP==7500);
             CHECK(!g.session.unlocks(1,model) && g.session.query(1,Category::Infantry,model).healthBP==10000);
         }
         g.until(TimeBeatFrames[1]); g.open();
@@ -3878,7 +3904,8 @@ void sovietSuite() {
     CHECK(catalog.at("HX_S_NUK_08").base.v1==2 && catalog.at("HX_S_NUK_08").base.v2==2500);
     CHECK(catalog.at("HX_S_KIR_03").base.v1==40000);
     CHECK(catalog.at("HX_USR_HERO_01").buildTimeBP==10000);
-    CHECK(catalog.at("HX_EP_YURI_01").buildTimeBP==10000);
+    CHECK(catalog.at("HX_EP_YURI_01").buildTimeBP==10000 && catalog.at("HX_EP_YURI_01").healthBP==15000 &&
+          catalog.at("HX_ES_RASH_01").healthBP==15000);
     for(auto model:{"REZNOV","KRUKOV"}) {
         CHECK(runtime::hero(model));
         CHECK(std::string_view(runtime::heroTimeReference(model))=="CHITZ");
@@ -4017,8 +4044,8 @@ void sovietSuite() {
             {"HX_E_BLD_04","解锁火箭发射平台，建造后可以生产月球飞行兵和力神飞碟。"},
             {"HX_E_GENE_12","解锁暴龙（需要合成缸），攻击时可恢复周围友方暴龙的血量。"},
             {"HX_E_BLD_05","解锁防御建筑尤里雕像（需要 T3 科技，限造 4 座）。"},
-            {"HX_EP_YURI_01","解锁英雄单位尤里本尊（需要 T3 科技），同时只能控制 1 个目标，还可控制敌方建筑、半机械步兵和地面无人单位。"},
-            {"HX_ES_RASH_01","解锁英雄单位拉什迪（需要 T3 科技）。"},
+            {"HX_EP_YURI_01","解锁英雄单位尤里本尊（需要 T3 科技），自身血量 +50%，同时只能控制 1 个目标，还可控制敌方建筑、半机械步兵和地面无人单位。"},
+            {"HX_ES_RASH_01","解锁英雄单位拉什迪（需要 T3 科技），自身血量 +50%。"},
             {"HX_EH_HADES_01","解锁史诗载具冥府守护神（需要 T3 科技）。"},
             {"HX_E_MIND_05","心灵专家类单位可多控制 1 个目标。"},
             {"HX_EP_LIBRA_05","天秤伤害 +20%，解锁终结冲击和终极风暴。"},
@@ -4180,10 +4207,17 @@ void standaloneSuite() {
             CHECK(g.session.weapon(0,"AHVYBOT2B").rangeAdd==0);
             CHECK(g.session.weapon(1,"EUREKA").rangeAdd==0);
         }
-        if(c.id=="HX_ES_RASH_01" || c.id=="HX_F_V1P_12") {
+        if(c.id=="HX_ES_RASH_01") {
             auto stats=g.session.query(0,Category::Infantry,"RHAD");
-            CHECK(g.session.unlocks(0,"RHAD") && stats.priceBP==15000 && stats.buildTimeBP==10000);
+            CHECK(g.session.unlocks(0,"RHAD") && stats.priceBP==15000 && stats.buildTimeBP==10000 &&
+                  stats.healthBP==15000);
             CHECK(c.base.v1==1050 && hxdisplay::estimate(c.base.v1,stats.buildTimeBP)==70);
+        }
+        if(c.id=="HX_F_V1P_12") {
+            auto stats=g.session.query(0,Category::Infantry,"RHAD");
+            CHECK(g.session.unlocks(0,"RHAD") && stats.priceBP==15000 && stats.buildTimeBP==7500 &&
+                  stats.healthBP==15000);
+            CHECK(c.base.v1==1050 && hxdisplay::estimate(c.base.v1,stats.buildTimeBP)==53);
         }
         for(Category cat:{Category::Infantry,Category::Vehicle,Category::Aircraft,Category::Building,
                           Category::Defense,Category::Production,Category::Superweapon,Category::Other})
@@ -4246,7 +4280,7 @@ void alliedSuite() {
     CHECK(runtime::ifvPassengerDamageBonus(true,true,true)==50);
     CHECK(runtime::paladinCampaignRange(2176)==1792 && runtime::paladinCampaignRange(2304)==1920);
     { // 盟军平衡调整：卡面参数、品质与前置、选择器范围锁定
-        CHECK(catalog.at("HX_EU_INF_22").priceBP==14000 && catalog.at("HX_EU_INF_22").buildTimeBP==14000);
+        CHECK(catalog.at("HX_EU_INF_22").priceBP==13000 && catalog.at("HX_EU_INF_22").buildTimeBP==11000);
         CHECK(catalog.at("HX_EU_INF_22").speedFlat==0 && catalog.at("HX_EU_INF_22").visionBonus==0);
         CHECK(catalog.at("HX_US_INF_10").priceBP==9000 && catalog.at("HX_US_INF_10").healthBP==12500);
         CHECK(catalog.at("HX_US_INF_01").priceBP==7500 && catalog.at("HX_US_INF_01").buildTimeBP==7500 &&
@@ -4268,7 +4302,7 @@ void alliedSuite() {
         ProductTags normalInf, heroInf; heroInf.ace=true;
         { Game g(eu,subset({"HX_EU_INF_22"})); prismaticPick(g,"HX_EU_INF_22");
           const auto s=g.session.query(0,Category::Vehicle,"PANTHER");
-          CHECK(s.priceBP==14000 && s.buildTimeBP==14000 && s.healthBP==10000); }
+          CHECK(s.priceBP==13000 && s.buildTimeBP==11000 && s.healthBP==10000); }
         { Game g(us,subset({"HX_US_INF_10"})); initPick(g,"HX_US_INF_10");
           const auto s=g.session.query(0,Category::Infantry,"RIOT");
           CHECK(s.priceBP==9000 && s.healthBP==12500); }
@@ -4458,6 +4492,22 @@ void alliedSuite() {
     CHECK(alliedFactoryLicense("PANTHER","GAWEAP",true) && alliedFactoryLicense("PANTHER","GAWEAPB",true));
     CHECK(alliedFactoryLicense("AHVYBOT","GAWEAP",true) && alliedFactoryLicense("AHVYBOT","GAWEAPB",true));
     CHECK(sniperBlock==225);
+
+    {
+        const auto& p=catalog.at("HX_PA_INF_20").base;
+        CHECK(p.v1==12 && p.v2==75 && p.v5==8 && p.v6==26);
+        NorioCharge one,two;
+        for(int i=0;i<12;++i) CHECK(!one.fire(0,i<6?"IceBeam":"ArmorMissileStrike",i,p));
+        CHECK(!one.fire(0,"IceBeamNerf",12,p) && one.shots==12);
+        CHECK(one.fire(0,"ArmorMissileStrikeE",13,p) && one.shots==0);
+        CHECK(!two.fire(0,"IceBeamE",13,p) && two.shots==1);
+        for(int i=14;i<88;++i) CHECK(!one.fire(0,"IceBeamE",i,p));
+        CHECK(one.shots==12 && one.fire(0,"IceBeam",88,p));
+        CHECK(!two.fire(1,"IceBeam",90,p) && two.shots==1);
+        CHECK(norioDamage(p,false)==150 && norioDamage(p,true)==75);
+        CHECK(norioInRange(665,0,p.v6) && !norioInRange(666,0,p.v6));
+        CHECK(norioInRange(-256,512,p.v6) && !norioInRange(512,512,p.v6));
+    }
     CHECK(holdTowerVisible(true,0,50) && holdTowerVisible(false,51,50) && !holdTowerVisible(false,50,50));
     CHECK(!alliedFactoryLicense("PANTHER","GAWEAP",false) && !alliedFactoryLicense("AHVYBOT","GAWEAP",false));
     CHECK(!alliedFactoryLicense("PANTHER","GAHPAD",true) && !alliedFactoryLicense("AHVYBOT","ALLWEAP",true));
@@ -5737,3 +5787,4 @@ int main(int argc,char** argv) {
         return 1;
     }
 }
+

@@ -13,6 +13,8 @@ struct Pulse {
     const char* animation=nullptr;
 };
 struct Campaign {
+    struct NorioCloud { hex::Frame due; CoordStruct point; int seat; unsigned variant; };
+    std::vector<NorioCloud> norioClouds;
     // The model registry lives for the match, as do supply and trialSides.
     // Keep misses retryable for types supplied by late clone initialization.
     std::map<std::string,TechnoTypeClass*,std::less<>> licenseModels;

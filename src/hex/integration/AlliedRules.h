@@ -5,6 +5,27 @@
 
 namespace hex::runtime {
 inline constexpr int sniperBlock=15*TicksPerSecond;
+struct NorioCharge {
+    Frame readyAt=0;
+    int shots=0,seat=-1;
+    bool fire(int owner,std::string_view weapon,Frame now,const Params& p) {
+        if(owner<0 || p.v1<=0 || p.v3<=0 || p.v6<=0) return false;
+        if(weapon!="IceBeam" && weapon!="IceBeamE" && weapon!="ArmorMissileStrike" && weapon!="ArmorMissileStrikeE") return false;
+        if(seat!=owner) { seat=owner; shots=0; readyAt=0; }
+        if(shots<p.v1) { ++shots; return false; }
+        if(now<readyAt) return false;
+        shots=0;
+        readyAt=now+std::max(0,p.v2);
+        return true;
+    }
+};
+inline int norioDamage(const Params& p,bool building) {
+    return building ? int(std::int64_t(p.v3)*std::clamp(p.v4,0,10000)/10000) : p.v3;
+}
+inline bool norioInRange(int dx,int dy,int tenths) {
+    const auto radius=std::int64_t(std::clamp(tenths,0,640))*256;
+    return std::int64_t(dx)*dx+std::int64_t(dy)*dy<=radius*radius/100;
+}
 inline bool holdTowerVisible(bool targeting,Frame until,Frame now) {
     return targeting || until>now;
 }
@@ -16,6 +37,20 @@ inline int paladinCampaignRange(int range) {
 }
 inline constexpr const char* kEpicCloneShin="HXSHINBT";
 inline constexpr const char* kEpicCloneSThor="HXSTHOR";
+inline constexpr const char* kSiegfriedModel="SIEG";
+// Super Thor (HX_EU_ARM_24): native Passengers is a size budget, checked with
+// current passengers' Size sum and the passenger's own Size against SizeLimit.
+inline bool superThorCapacityAllows(int usedSize,int passengerSize,int passCapacity,int sizeLimit) {
+    return passCapacity>0 && usedSize>=0 && passengerSize>=0 &&
+        passengerSize<=sizeLimit && usedSize+passengerSize<=passCapacity;
+}
+// Super Thor (HX_EU_ARM_24) lets Siegfried fire his FireInTransport=no cannon from
+// its open-topped bay for card holders only; other passengers/carriers stay native.
+inline bool superThorSiegfriedOpenFire(bool active,bool holderHasCard,bool inOpenTopped,
+    std::string_view passengerModel,std::string_view carrierModel) {
+    return active && holderHasCard && inOpenTopped &&
+        passengerModel==kSiegfriedModel && carrierModel==kEpicCloneSThor;
+}
 inline const char* crossFactionUnlockCard(std::string_view model) {
     if(model=="KTNK" || model=="HOWI" || model=="HTK" || model=="ARMA") return "HX_F_V1C_29";
     if(model=="DESOR" || model=="EMPR") return "HX_F_V1R_20";

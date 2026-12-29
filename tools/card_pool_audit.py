@@ -41,7 +41,7 @@ def read_tables():
             cards[key] = (i, line_no, name, relation, effect, tier)
             if 'Deferred=1' in row[4]:
                 deferred_keys.add(key)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (196, 185, 197))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (196, 186, 196))), 'tier counts')
     return cards
 
 
@@ -243,7 +243,7 @@ for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
 require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
 # Epsilon v1.5 keeps four pools; Headquarters Guard is rebalanced to 10/6/9.
-epsilon_tiers = {'E': (17, 15, 19), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
+epsilon_tiers = {'E': (17, 16, 18), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
 for prefix in FACTIONS[2].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)

@@ -183,6 +183,62 @@ static TechnoClass* findLive(hex::Key id) {
     }
     return findLiveLinear(id);
 }
+// Use the weather art without joining LightningStorm's global owner and cloud lists.
+static AnimTypeClass* norioBolt(unsigned variant) {
+    const char* const bolts[]={"WCLBOLT1","WCLBOLT2","WCLBOLT3"};
+    return AnimTypeClass::Find(bolts[variant]);
+}
+static void norioAnim(AnimTypeClass* type,CoordStruct point,HouseClass* owner) {
+    if(type) if(auto* anim=GameCreate<AnimClass>(type,point)) anim->Owner=owner;
+}
+static void norioShot(TechnoClass* u,BulletClass* bullet,std::string_view weapon) {
+    const auto& p=gCatalog->at("HX_PA_INF_20").base;
+    const auto now=gDriver->current().frame();
+    const int seat=seatOf(u->Owner);
+    if(!gUnitMods[u->UniqueID].norioCharge.fire(seat,weapon,now,p)) return;
+    const auto point=bullet->Target?bullet->Target->GetCenterCoords():bullet->TargetCoords;
+    const unsigned variant=unsigned(bullet->UniqueID)%3;
+    gameCards.norioClouds.push_back({now+std::max(1,p.v5),point,seat,variant});
+    const char* const clouds[]={"WCCLOUD1","WCCLOUD2","WCCLOUD3"};
+    auto sky=point;
+    // Native Strike places the cloud half a bolt image above the impact.
+    if(auto* bolt=norioBolt(variant)) if(auto* image=bolt->GetImage()) {
+        using HeightFromPixels=int(__fastcall*)(int);
+        sky.Z+=reinterpret_cast<HeightFromPixels>(0x6D2120)(image->Height/2);
+    }
+    norioAnim(AnimTypeClass::Find(clouds[variant]),sky,u->Owner);
+}
+static void resolveNorioClouds(hex::Frame now) {
+    auto& pending=gameCards.norioClouds;
+    if(pending.empty() || pending.front().due>now) return;
+    const auto& p=gCatalog->at("HX_PA_INF_20").base;
+    auto* wh=WarheadTypeClass::Find("IonWH");
+    while(!pending.empty() && pending.front().due<=now) {
+        auto cloud=pending.front();
+        pending.erase(pending.begin());
+        if(cloud.seat<0 || cloud.seat>=int(gHouses.size())) continue;
+        auto* owner=gHouses[cloud.seat];
+        norioAnim(norioBolt(cloud.variant),cloud.point,owner);
+        norioAnim(AnimTypeClass::Find("EXPLOLB"),cloud.point,owner);
+        const int sound=VocClass::FindIndex("WeatherStrike");
+        if(sound>=0 && sound<VocClass::Array.Count) VocClass::PlayAt(sound,cloud.point);
+        if(!wh) continue;
+        // Snapshot in synchronized order before damage changes the native array.
+        std::vector<std::pair<hex::Key,int>> hits;
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || !opponents(owner,t->Owner) || !t->GetTechnoType()->LegalTarget) continue;
+            const auto at=t->GetCenterCoords();
+            const int x=at.X-cloud.point.X,y=at.Y-cloud.point.Y;
+            if(hex::runtime::norioInRange(x,y,p.v6)) hits.emplace_back(t->UniqueID,int(std::sqrt(double(x*x+y*y))));
+        }
+        for(auto [key,distance]:hits) if(auto* t=findLive(key)) {
+            if(!opponents(owner,t->Owner)) continue;
+            int damage=hex::runtime::norioDamage(p,t->WhatAmI()==AbstractType::Building);
+            // Credit the house, not an ARMR weapon: no secondary slow or AA multiplier.
+            if(damage>0) t->ReceiveDamage(&damage,distance,wh,nullptr,false,false,owner);
+        }
+    }
+}
 // One pass per original impact. Apply secondary damage directly, never launch a recursive volley.
 static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     auto* u=b->Owner;
