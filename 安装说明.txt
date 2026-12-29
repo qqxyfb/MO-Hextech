@@ -6,7 +6,7 @@
 gamemd.exe、Syringe.exe、MentalOmegaClient.exe、clientdx.exe、官方 MIX、rulesmo.ini、
 Resources\ClientDefinitions.ini 或 GameOptions.ini，游戏根目录不新增任何 .dll 文件。
 两个海克斯插件以 HEXCore.syx、MOExperience.syx（非 .dll 后缀）放在游戏根目录，原版启动器不会扫描它们。
-当前配置共 578 张卡片（通用 80、盟军 131、苏系 130、厄普西隆 129、焚风 108），全部开放、无暂缓卡。
+当前配置共 579 张卡片（通用 80、盟军 131、苏系 130、厄普西隆 129、焚风 109），全部开放、无暂缓卡。
 注意：当前为开发测试版，部分卡片与联机行为尚未完成实机验收。
 
 一、安装步骤
