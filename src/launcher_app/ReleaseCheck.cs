@@ -101,7 +101,7 @@ internal sealed class ReleaseCheck
         return task.Wait(4000) ? task.Result : null;
     }
 
-    internal static bool Offer(string root, Func<string,bool> confirm, Action<string> status, Func<bool> cancelled)
+    internal static bool Offer(string root, Func<string,bool> confirm, Action<string> status, Func<bool> cancelled, bool console)
     {
         var exe = Path.Combine(root, UpdateInstall.Play);
         string local = FileVersionInfo.GetVersionInfo(exe).ProductVersion;
@@ -135,7 +135,7 @@ internal sealed class ReleaseCheck
             }
             if (cancelled()) throw new OperationCanceledException();
             status("正在校验并安装更新…");
-            UpdateInstall.StartWorker(work, exe, release.Tag, release.Zip.Digest.Substring(7));
+            UpdateInstall.StartWorker(work, exe, release.Tag, release.Zip.Digest.Substring(7), console);
             return true;
         }
         catch (Exception)

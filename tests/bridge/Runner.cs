@@ -198,11 +198,33 @@ public static class Runner
         c.SwitchOn();
         Check(h.DropDowns.Count == 0 && c.DropDowns.Count == 0, "CnCNet native DropDowns counts unchanged by bridge");
 
+        var bridgeType = bridgeAsm.GetType("HexBridge");
+        const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+        var hostEntry = bridgeType.GetMethod("FindLobbyEntry", hidden).Invoke(null, new object[] { h });
+        var lastSend = hostEntry.GetType().GetField("LastCustomBroadcastTicks");
+        Action tick = delegate {
+            lastSend.SetValue(hostEntry, DateTime.UtcNow.AddSeconds(-18).Ticks);
+            bridgeType.GetMethod("HeartbeatTimerCallback", hidden).Invoke(null, new object[] { null });
+        };
+        for (int i = 0; i < 18; ++i) { h.OnGameOptionChanged(); tick(); }
+        Check(h.ChannelRef.Sent.Count == 1, "unchanged native options and idle ticks never repeat HXOPT1");
+        lastSend.SetValue(hostEntry, DateTime.UtcNow.Ticks);
         Drop(h, "mpHexExtraTimeCards").SimulateUserSelect(3);
         Drop(h, "mpHexRerollCount").SimulateUserSelect(5);
         Drop(h, "mpHexBuyRounds").SimulateUserSelect(4);
         if (testMode) Chk(h, "mpHexTestMode").SimulateUserToggle();
 
+        lastSend.SetValue(hostEntry, DateTime.UtcNow.AddSeconds(-14).Ticks);
+        h.OnGameOptionChanged();
+        Check(h.ChannelRef.Sent.Count == 1, "no intermediate edits sent within 15 seconds");
+        tick();
+        Check(h.ChannelRef.Sent.Count == 2 && h.ChannelRef.Sent.Last().Message.StartsWith("HXOPT1 9;4;10;"),
+            "next tick sends only the latest options");
+        for (int i = 0; i < 4; ++i) h.Channel_UserAdded(null, EventArgs.Empty);
+        h.OnGameOptionChanged();
+        Check(h.ChannelRef.Sent.Count == 2, "new members do not bypass the 15-second limit");
+        tick(); tick();
+        Check(h.ChannelRef.Sent.Count == 3, "late joins coalesce into one unchanged snapshot");
         var hxCtors = h.ChannelRef.Sent.Where(x => x.Message.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
         Check(hxCtors.Count > 0, "CnCNet host broadcasts HXOPT1 custom CTCP on option changes");
         Check(hxCtors.All(x => x.QmType == 13), "HXOPT1 CTCP uses INSTANT_MESSAGE(13) to bypass queue and never replace GO");
@@ -237,9 +259,11 @@ public static class Runner
         Check(hIni.GetStringValue("Settings", "Protocol", "") == "2", "native MultiplayerGameLobby WriteSpawnIniAdditions chain preserved");
 
         h.ChannelRef.Sent.Clear();
+        lastSend.SetValue(hostEntry, DateTime.UtcNow.Ticks);
+        Drop(h, "mpHexExtraTimeCards").SimulateUserSelect(2);
         h.HostLaunchGame();
         var flushCtors = h.ChannelRef.Sent.Where(x => x.Message.StartsWith("HXOPT1 ", StringComparison.Ordinal)).ToList();
-        Check(h.HostLaunchCount == 1 && flushCtors.Count > 0 && flushCtors.All(x => x.QmType == 13),
+        Check(h.HostLaunchCount == 1 && flushCtors.Count == 1 && flushCtors[0].Message.StartsWith("HXOPT1 6;4;10;") && flushCtors.All(x => x.QmType == 13),
             "HostLaunchGame prefix broadcasts final HXOPT1 instantly before native body queues START");
 
         var cLate = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_cnc_late.ini") };

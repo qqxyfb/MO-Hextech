@@ -55,11 +55,11 @@ internal static class UpdateInstall
         catch (UnauthorizedAccessException) { }
     }
 
-    internal static void StartWorker(string work, string exe, string tag, string hash)
+    internal static void StartWorker(string work, string exe, string tag, string hash, bool console = false)
     {
         string copy = Path.Combine(work, Worker);
         File.Copy(exe, copy);
-        var start = new ProcessStartInfo(copy, "--apply") {
+        var start = new ProcessStartInfo(copy, console ? "--apply-console" : "--apply") {
             WorkingDirectory = work, UseShellExecute = false, RedirectStandardInput = true
         };
         using (var child = Process.Start(start))
@@ -162,7 +162,7 @@ internal static class UpdateInstall
         Directory.Delete(stage, true);
     }
 
-    internal static int Apply()
+    internal static int Apply(bool console)
     {
         var work = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
         try
@@ -188,7 +188,7 @@ internal static class UpdateInstall
                 Check(first);
                 Install(root, work.FullName, task[1], task[2]);
             }
-            var start = new ProcessStartInfo(exe) { WorkingDirectory = root, UseShellExecute = false };
+            var start = new ProcessStartInfo(exe, console ? "--console" : "") { WorkingDirectory = root, UseShellExecute = false };
             start.EnvironmentVariables[Restart] = id.ToString("N");
             Process.Start(start).Dispose();
             return 0;

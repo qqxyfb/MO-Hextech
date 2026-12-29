@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -23,21 +24,83 @@ internal sealed class LauncherWindow : Form
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool SHObjectProperties(IntPtr owner, uint type, string path, string page);
 
+    private const int ParentProcess = -1, StdOutput = -11, AccessDenied = 5;
+    private const uint FileTypeDisk = 1, FileTypePipe = 3;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(int processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool AllocConsole();
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int handle);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetFileType(IntPtr handle);
+
+    // Both front ends use the same startup checks, updater and helper.
+    private static int Start(string[] args, Func<string, bool> confirm, Action<string> status,
+        Func<bool> cancelled, bool console, out string detail)
+    {
+        string home = AppDomain.CurrentDomain.BaseDirectory;
+        Guid id;
+        bool restarted = Guid.TryParseExact(Environment.GetEnvironmentVariable(UpdateInstall.Restart), "N", out id);
+        Environment.SetEnvironmentVariable(UpdateInstall.Restart, null);
+        if (restarted) UpdateInstall.Cleanup(Path.Combine(home, "MO-Hextech", "update-" + id.ToString("N")));
+        return Launch.Run(home, args, confirm, status, out detail, () => !restarted &&
+            Environment.GetEnvironmentVariable("MO_HEXTECH_OFFLINE") != "1" &&
+            ReleaseCheck.Offer(home, confirm, status, cancelled, console));
+    }
+
+    private static bool ConsoleConfirm(string text)
+    {
+        Console.WriteLine(text);
+        Console.Write("[y/N] ");
+        return String.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        if (args.Length == 1 && args[0] == "--apply") return UpdateInstall.Apply();
+        if (args.Length == 1 && (args[0] == "--apply" || args[0] == "--apply-console"))
+            return UpdateInstall.Apply(args[0] == "--apply-console");
+        bool console = args.Length > 0 && args[0] == "--console";
+        if (console)
+        {
+            // Attaching replaces redirected stdout on some Windows hosts.
+            uint output = GetFileType(GetStdHandle(StdOutput));
+            if (output != FileTypeDisk && output != FileTypePipe &&
+                !AttachConsole(ParentProcess) && Marshal.GetLastWin32Error() != AccessDenied)
+                AllocConsole();
+            args = args.Skip(1).ToArray();
+            Console.WriteLine("MO-Hextech");
+        }
         bool first;
         using (var guard = new Mutex(false, Launch.MutexName(AppDomain.CurrentDomain.BaseDirectory), out first))
         {
-            if (!first) return 12;
+            if (!first)
+            {
+                if (console) Console.WriteLine(Launch.Message(12));
+                return 12;
+            }
             string pending = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, UpdateInstall.Marker);
             if (File.Exists(pending))
             {
-                MessageBox.Show("上次更新未完成。请保留备份并修复完整插件包。备份位置见：\r\n" + pending, "MO-Hextech");
+                string warning = "上次更新未完成。请保留备份并修复完整插件包。备份位置见：\r\n" + pending;
+                if (console) Console.WriteLine(warning);
+                else MessageBox.Show(warning, "MO-Hextech");
                 return 11;
+            }
+            if (console)
+            {
+                string info;
+                int result = Start(args, ConsoleConfirm, Console.WriteLine, () => false, true, out info);
+                if (result != 0 && result != 14)
+                    Console.WriteLine("{0}  {1}\r\n{2}", result, Launch.Message(result), info);
+                return result;
             }
             using (var window = new LauncherWindow(args))
             {
@@ -105,13 +168,7 @@ internal sealed class LauncherWindow : Form
         };
         worker.DoWork += delegate(object sender, DoWorkEventArgs e) {
             Action<string> status = s => worker.ReportProgress(0, s);
-            Guid id;
-            bool restarted = Guid.TryParseExact(Environment.GetEnvironmentVariable(UpdateInstall.Restart), "N", out id);
-            Environment.SetEnvironmentVariable(UpdateInstall.Restart, null);
-            if (restarted) UpdateInstall.Cleanup(Path.Combine(root, "MO-Hextech", "update-" + id.ToString("N")));
-            e.Result = Launch.Run(root, args, Confirm, status, out detail, () => !restarted &&
-                Environment.GetEnvironmentVariable("MO_HEXTECH_OFFLINE") != "1" &&
-                ReleaseCheck.Offer(root, Confirm, status, () => stopping));
+            e.Result = Start(args, Confirm, status, () => stopping, false, out detail);
         };
         worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e) {
             if (IsDisposed) return;

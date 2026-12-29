@@ -45,6 +45,14 @@ def main():
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
+        script = game / "MO-Hextech-Play.cmd"
+        env = dict(os.environ, MO_HEXTECH_OFFLINE="1", HEX_TEST_SCRIPT=str(script))
+
+        def run_script(options="", answer=b""):
+            return subprocess.run('cmd.exe /d /s /c ""%HEX_TEST_SCRIPT%"' + options + '"',
+                                  cwd=base, startupinfo=startup, env=env, timeout=10,
+                                  input=answer, capture_output=True)
+
         args = [str(game / app.name)]
         with subprocess.Popen(args, cwd=base, startupinfo=startup, env=dict(os.environ, MO_HEXTECH_OFFLINE='1')) as first:
             try:
@@ -54,12 +62,29 @@ def main():
                     time.sleep(0.02)
                 assert stamp.exists(), "GUI did not launch the fixture"
                 assert subprocess.run(args, cwd=base, startupinfo=startup, timeout=5).returncode == 12
+                shutil.copyfile(ROOT / "tools/launcher" / script.name, script)
+                assert run_script().returncode == 12, "CMD must share the GUI startup lock"
                 (game / "fixture.done").touch()
                 assert first.wait(timeout=10) == 0 and stamp.read_bytes() == b""
             finally:
                 if first.poll() is None:
                     first.terminate()
         print("[PASS] GUI with SyringeEx and legacy CMD, no prompts, foreign cwd, Unicode and duplicate launch")
+        stamp.unlink()
+        for options, expected in [("", 0), (" -Attach", 3), (" -invalid", 10)]:
+            result = run_script(options)
+            assert result.returncode == expected, (result.returncode, result.stdout, result.stderr)
+            assert b"MO-Hextech" in result.stdout, result.stdout
+            assert stamp.exists() == (expected == 0)
+            stamp.unlink(missing_ok=True)
+        definitions = game / "Resources/ClientDefinitions.ini"
+        original = definitions.read_bytes()
+        definitions.write_bytes(b"[Settings]\r\nGameLauncherExecutableName=Custom.exe\r\n")
+        assert run_script(answer=b"\r\n").returncode == 14 and not stamp.exists()
+        assert run_script(answer=b"y\r\n").returncode == 0 and stamp.exists()
+        stamp.unlink()
+        definitions.write_bytes(original)
+        print("[PASS] CMD console, shared lock, confirmation, Unicode, foreign cwd, arguments and exit codes")
         subprocess.run([str(checks)], cwd=base, check=True, timeout=12)
 
 

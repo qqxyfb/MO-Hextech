@@ -55,6 +55,7 @@ def main():
         official = {p: b'official' for p in ['Resources/clientdx.exe', 'MentalOmegaClient.exe', 'gamemd.exe',
                                            'Ares.dll', 'cncnet5.dll', 'cncnet5mo.dll', 'fixture.done']}
         official['Resources/ClientDefinitions.ini'] = b'GameLauncherExecutableName=Syringe.exe\n'
+        official['MO-Hextech-Play.cmd'] = b'user-owned script'
         for name, data in {**before, **official}.items():
             path = game / name
             path.parent.mkdir(exist_ok=True, parents=True)
@@ -66,19 +67,24 @@ def main():
         (base/'releases.json').write_text(json.dumps([dict(release('v2.0.0'), draft=True), release(tag), release(old)]))
         archive = base/'fixture.zip'
         for mode, files in [('reject', {**after, '../escape': b'bad'}), ('reject', {**after, 'HEXCore.ini': b'bad'}),
-                            ('rollback', after), ('worker', after)]:
+                            ('reject', {**after, 'MO-Hextech-Play.cmd': b'extra'}),
+                            ('rollback', after), ('worker', after), ('console', after)]:
+            if mode == 'console':
+                (game/'fixture.started').unlink()
+                for name, data in before.items():
+                    (game/name).write_bytes(data)
             with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
                 for name, data in files.items():
                     z.writestr(name, data)
             subprocess.run([checks, game, tag, sha(archive.read_bytes()), mode], cwd=base, check=True, timeout=15)
-            if mode == 'worker':
+            if mode in ('worker', 'console'):
                 until = time.monotonic()+12
                 while not (game/'fixture.started').exists() and time.monotonic() < until:
                     time.sleep(.05)
                 assert (game/'fixture.started').exists(), 'new launcher did not start mock helper'
                 assert any(p.read_bytes() == b'customized' for p in game.glob('MO-Hextech/update-*/backup/HEXCore.ini'))
                 time.sleep(.3)
-            expected = after if mode == 'worker' else before
+            expected = after if mode in ('worker', 'console') else before
             assert all((game / k).read_bytes() == v for k,v in {**expected, **official}.items())
             assert not (game/'MO-Hextech/update.pending').exists()
             print('[PASS]', mode, 'with unchanged official files')

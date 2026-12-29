@@ -63,6 +63,9 @@ public static class HexBridge
         public bool IsSkirmish;
         public object BuyDrop, TestCb;
         public long LastCustomBroadcastTicks;
+        public object LastChannel;
+        public string LastChannelMessage;
+        public bool SyncNewMembers;
         public bool HasHostParams;
         public int HostExtra, HostBuy, HostRerolls, HostTestFlag;
     }
@@ -71,6 +74,7 @@ public static class HexBridge
     private const string SkirmishTypeFull = LobbyTypeNs + "SkirmishLobby";
     private const string MultiplayerTypeFull = LobbyTypeNs + "MultiplayerGameLobby";
     private const string CustomMpPrefix = "HXOPT1 ";
+    private static readonly long CncSyncInterval = TimeSpan.FromSeconds(15).Ticks;
     private const string IniHexExtraKey = "HexExtraTimeCards";
     private const string IniHexBuyKey = "HexBuyRounds";
     private const string IniHexRerollKey = "HexRerollCount";
@@ -222,8 +226,7 @@ public static class HexBridge
                     if (!IsLobbyHost(entry.Lobby)) continue;
                     object enabledObj = GetProp(entry.Lobby, "Enabled");
                     if (enabledObj is bool && !(bool)enabledObj) continue;
-                    if (nowTicks - entry.LastCustomBroadcastTicks < TimeSpan.FromSeconds(4).Ticks) continue;
-                    BroadcastCustomParams(entry, nowTicks);
+                    BroadcastCustomParams(entry, nowTicks, heartbeat: true);
                 }
             }
         }
@@ -345,6 +348,11 @@ public static class HexBridge
         // Custom MP transport that never alters native GO / OPTS list layouts or lengths.
         if (cncType != null)
         {
+            // One snapshot for a batch of new members, never one immediate NOTICE per join.
+            MethodInfo added = cncType.GetMethod("Channel_UserAdded", instFlags | BindingFlags.DeclaredOnly);
+            if (added != null)
+                harmony.Patch(added, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnCncUserAdded")));
+            else Log("Channel_UserAdded unavailable; late joins will receive final launch parameters.");
             MethodInfo ctcps = cncType.GetMethod("Channel_CTCPReceived", instFlags | BindingFlags.DeclaredOnly);
             if (ctcps != null) receivers++;
             if (ctcps != null)
@@ -592,6 +600,15 @@ public static class HexBridge
         }
     }
 
+    public static void OnCncUserAdded(object __instance)
+    {
+        lock (SyncLock)
+        {
+            LobbyEntry entry = FindLobbyEntry(__instance);
+            if (entry != null && IsLobbyHost(__instance)) entry.SyncNewMembers = true;
+        }
+    }
+
     public static void OnMpGameOptionChanged(object __instance)
     {
         if (__instance == null || _applyingRemote) return;
@@ -660,7 +677,7 @@ public static class HexBridge
                 if (!IsMpLobby(__instance) || !IsLobbyHost(__instance)) return;
                 if (FindLobbyEntry(__instance) == null) EnsureLobbyControls(__instance);
                 LobbyEntry entry = FindLobbyEntry(__instance);
-                if (entry != null) BroadcastCustomParams(entry, DateTime.UtcNow.Ticks);
+                if (entry != null) BroadcastCustomParams(entry, DateTime.UtcNow.Ticks, final: true);
             }
         }
         catch (Exception ex)
@@ -695,8 +712,17 @@ public static class HexBridge
         }
     }
 
-    private static void BroadcastCustomParams(LobbyEntry entry, long nowTicks)
+    private static void BroadcastCustomParams(LobbyEntry entry, long nowTicks, bool heartbeat = false, bool final = false)
     {
+        object channel = GetFieldDeep(entry.Lobby.GetType(), entry.Lobby, "channel");
+        long elapsed = nowTicks - entry.LastCustomBroadcastTicks;
+        if (channel != null)
+        {
+            // The timer re-reads the current controls, so a burst never loses its last change.
+            if (!final && elapsed >= 0 && elapsed < CncSyncInterval) return;
+        }
+        else if (heartbeat && elapsed < TimeSpan.FromSeconds(4).Ticks) return;
+
         int extra, buy, rerolls;
         bool test;
         ReadUiParams(entry.Lobby, out extra, out buy, out rerolls, out test);
@@ -705,11 +731,10 @@ public static class HexBridge
                          rerolls.ToString(CultureInfo.InvariantCulture) + ";" +
                          (test ? "1" : "0");
         string msg = CustomMpPrefix + payload;
-        entry.LastCustomBroadcastTicks = nowTicks;
-
-        object channel = GetFieldDeep(entry.Lobby.GetType(), entry.Lobby, "channel");
         if (channel != null)
         {
+            if (!final && !entry.SyncNewMembers && ReferenceEquals(entry.LastChannel, channel)
+                && entry.LastChannelMessage == msg) return;
             MethodInfo m = FindMethod(channel.GetType(), "SendCTCPMessage", 3);
             if (m != null)
             {
@@ -718,12 +743,20 @@ public static class HexBridge
                 // type=3 (GAME_SETTINGS_MESSAGE) replaces the first queued type-3 message (which can be GO),
                 // and priority-11 queue items can jump ahead of START (type=2, priority=10) on the ~2.5s send timer.
                 object qm = ps[1].ParameterType.IsEnum ? Enum.ToObject(ps[1].ParameterType, 13) : Convert.ChangeType(13, ps[1].ParameterType, CultureInfo.InvariantCulture);
+                entry.LastCustomBroadcastTicks = nowTicks;
                 m.Invoke(channel, new object[] { msg, qm, 11 });
+                entry.LastChannel = channel;
+                entry.LastChannelMessage = msg;
+                entry.SyncNewMembers = false;
                 return;
             }
         }
         MethodInfo lanBroadcast = FindMethod(entry.Lobby.GetType(), "BroadcastMessage", 1);
-        if (lanBroadcast != null) lanBroadcast.Invoke(entry.Lobby, new object[] { msg });
+        if (lanBroadcast != null)
+        {
+            entry.LastCustomBroadcastTicks = nowTicks;
+            lanBroadcast.Invoke(entry.Lobby, new object[] { msg });
+        }
     }
 
     private static void ApplyIncomingCustomParams(object lobby, string payload)

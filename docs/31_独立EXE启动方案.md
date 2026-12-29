@@ -15,6 +15,8 @@
 
 ## 2. 当前启动路径
 
+仓库保留可选的 `tools/launcher/MO-Hextech-Play.cmd`，使用时与支持 `--console` 的新版 EXE 放在同一目录。脚本透传参数与退出码，共用图形版的更新和桥接流程。公开包与测试模式包维持 29 项，均不分发、更新或卸载该脚本。
+
 ```text
 玩家双击 MO-Hextech-Play.exe
   └─ MO-Hextech\Bridge\HEX.LauncherInjector.exe
@@ -94,6 +96,7 @@
 ```powershell
 python tools/build_bridge.py
 python tools/test_launcher.py
+python tools/test_update.py
 python tools/test_bridge_panel.py
 python tools/test_zero_overwrite.py
 .\tools\build_core.cmd

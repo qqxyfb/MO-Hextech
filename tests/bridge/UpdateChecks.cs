@@ -26,9 +26,9 @@ internal static class UpdateChecks
         }
         string work = UpdateInstall.NewWorkspace(root);
         File.Copy("fixture.zip", Path.Combine(work, "release.zip"));
-        if (mode == "worker")
+        if (mode == "worker" || mode == "console")
         {
-            UpdateInstall.StartWorker(work, Path.Combine(root, UpdateInstall.Play), tag, hash);
+            UpdateInstall.StartWorker(work, Path.Combine(root, UpdateInstall.Play), tag, hash, mode == "console");
             return;
         }
         using (var held = File.OpenRead(Path.Combine(root, "SyringeEx.exe")))

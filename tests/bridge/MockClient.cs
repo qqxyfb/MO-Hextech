@@ -323,6 +323,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         private string hostName = "HostPlayer";
         public int NativeCtcpHandledCount = 0;
         public int HostLaunchCount = 0;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Channel_UserAdded(object sender, EventArgs e) { }
         public DTAClient.Online.Channel ChannelRef { get { return channel; } }
 
         public CnCNetGameLobby(object wm, IniFile sharedIni, bool isHost) : base(wm, "MultiplayerGameLobby", sharedIni, isHost) { }
