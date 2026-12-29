@@ -9,6 +9,31 @@ struct SovietZone {
     hex::Key source;
 };
 static std::vector<SovietZone> sovietZones;
+struct HammerKill {
+    int seat;
+    hex::Key source;
+    CellStruct center;
+};
+static std::vector<HammerKill> hammerKills;
+struct TruckBomb {
+    int seat;
+    CellStruct origin,target;
+    hex::Frame due;
+    int damage;
+    hex::Id wh;
+    bool launched=false;
+};
+static std::vector<TruckBomb> truckBombs;
+struct TruckBlast {
+    unsigned frame;
+    SecondaryBatch fringe;
+};
+static std::vector<TruckBlast> truckBlasts;
+static bool demoTruck(std::string_view id) {return id=="DTRUCK" || id=="BGGY";}
+static bool demoWarhead(std::string_view id) {return id=="DemobombWH" || id=="DemobombEWH";}
+static int truckDamage(int damage) {
+    return int(std::int64_t(damage)*gCatalog->at("HX_S_BOMB_02").base.v1/10000);
+}
 struct SovietDrop {
     int seat;
     hex::Id power;
@@ -83,6 +108,10 @@ static void clearSoviet() {
     fallout.clear();
     nuwaRings.clear();
     sovietZones.clear();
+    hammerKills.clear();
+    truckBlasts.clear();
+    truckBombs.clear();
+    hammerFragments.clear();
     sovietDrops.clear();
     pilotRescues.clear();
     yunBursts.clear();
@@ -278,7 +307,102 @@ static void sovietDeliver(SovietDrop& drop) {
         if(!--drop.left) return;
     }
 }
+static BulletVelocity fragmentArc(const CoordStruct& origin,const CoordStruct& point,double flight) {
+    const double gravity=std::max(1,RulesClass::Instance->Gravity);
+    return {(double(point.X)-origin.X)/flight,(double(point.Y)-origin.Y)/flight,
+            (double(point.Z)-origin.Z)/flight+0.5*gravity*flight};
+}
+// Only the animation flies. The synchronized timer owns the hit even if the projectile is intercepted.
+static void resolveTruckBombs(hex::Frame now) {
+    if(truckBombs.empty()) return;
+    auto pending=std::move(truckBombs);
+    truckBombs.clear();
+    for(auto& bomb:pending) {
+        auto* cell=MapClass::Instance.TryGetCellAt(bomb.target);
+        if(!cell) continue;
+        if(now<bomb.due) {
+            if(!bomb.launched) {
+                bomb.launched=true;
+                auto* wreck=MapClass::Instance.TryGetCellAt(bomb.origin);
+                auto* mortar=WeaponTypeClass::Find("QuadMortar");
+                auto* dummy=WarheadTypeClass::Find("DummyWH");
+                if(wreck && mortar && mortar->Projectile && dummy && RulesClass::Instance) {
+                    auto origin=wreck->GetCoordsWithBridge();
+                    origin.Z+=64;
+                    if(auto* b=mortar->Projectile->CreateBullet(cell,nullptr,0,dummy,mortar->Speed,false)) {
+                        b->SetWeaponType(mortar);
+                        if(!b->MoveTo(origin,fragmentArc(origin,cell->GetCoordsWithBridge(),bomb.due-now)))
+                            b->UnInit();
+                    }
+                }
+            }
+            truckBombs.push_back(std::move(bomb));
+            continue;
+        }
+        if(auto* fx=AnimTypeClass::Find("MISSANIM")) GameCreate<AnimClass>(fx,cell->GetCoordsWithBridge());
+        SecondaryBatch batch{bomb.seat,0,bomb.wh,{}};
+        for(auto* t:TechnoClass::Array)
+            if(usable(t) && !t->IsInAir() && opponents(gHouses[bomb.seat],t->Owner) &&
+               around(bomb.target,t->GetMapCoords(),2))
+                batch.hits.push_back({hex::Key(t->UniqueID),bomb.damage,false});
+        if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
+    }
+}
+// Resolve outside the death callback, after the original hit has credited all its kills.
+static void resolveHammerWaves() {
+    if(hammerKills.empty()) return;
+    std::vector<HammerKill> kills;
+    kills.swap(hammerKills);
+    auto* weapon=WeaponTypeClass::Find("HammerWeapon");
+    auto* fragment=BulletTypeClass::Find("MortarProj");
+    if(!weapon || !weapon->Warhead || !fragment || !ScenarioClass::Instance || !RulesClass::Instance) return;
+    const auto& p=gCatalog->at("HX_S_DEF_10").base;
+    const int radius=std::clamp(p.v1,0,511);
+    const int damage=int(1LL*weapon->Damage*p.v3/10000);
+    if(!radius || p.v2<=0 || damage<=0) return;
+    std::vector<CellStruct> cells;
+    for(const auto& kill:kills) {
+        if(kill.seat<0 || kill.seat>=int(gHouses.size())) continue;
+        auto* owner=gHouses[kill.seat];
+        auto* wreck=MapClass::Instance.TryGetCellAt(kill.center);
+        if(!wreck) continue;
+        auto origin=wreck->GetCoordsWithBridge();
+        origin.Z+=64;
+        cells.clear();
+        for(int y=-radius;y<=radius;++y) for(int x=-radius;x<=radius;++x) {
+            if(x*x+y*y>radius*radius || (!x && !y)) continue;
+            const int cx=kill.center.X+x,cy=kill.center.Y+y;
+            if(inBounds(cx,cy)) cells.push_back({short(cx),short(cy)});
+        }
+        for(int i=0;i<p.v2 && !cells.empty();++i) {
+            const int index=ScenarioClass::Instance->Random.RandomRanged(0,int(cells.size())-1);
+            const auto xy=cells[index];
+            cells[index]=cells.back();
+            cells.pop_back();
+            auto* cell=MapClass::Instance.TryGetCellAt(xy);
+            if(!cell) continue;
+            const auto point=cell->GetCoordsWithBridge();
+            auto* source=findLive(kill.source);
+            if(source && source->Owner!=owner) source=nullptr;
+            // A visible high arc carries the actual HammerWH hit. Never damage the cell at launch.
+            const double dx=double(point.X)-origin.X,dy=double(point.Y)-origin.Y;
+            const double fraction=std::min(1.0,std::hypot(dx,dy)/(256.0*radius));
+            const double flight=9.0+std::ceil(6.0*fraction);
+            const auto velocity=fragmentArc(origin,point,flight);
+            auto* b=fragment->CreateBullet(cell,source,damage,weapon->Warhead,weapon->Speed,weapon->Bright);
+            if(!b) continue;
+            b->SetWeaponType(weapon);
+            const auto id=b->UniqueID;
+            hammerFragments.insert(id);
+            if(!b->MoveTo(origin,velocity)) {
+                hammerFragments.erase(id);
+                b->UnInit();
+            }
+        }
+    }
+}
 static void sovietTick(hex::Frame now) {
+    resolveHammerWaves();
     advanceSovietRounds();
     falloutTick(now);
     syncNuwaRings();

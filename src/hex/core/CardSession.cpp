@@ -160,7 +160,14 @@ std::vector<CrossChoice> CardSession::crossTargets(House viewer, Effect effect, 
     if (effect != Effect::CardStrip && effect != Effect::CardStripRare) return out;
     for (House other = 0; other < players_.size(); ++other) {
         if (other == viewer || !seatTargetActive(other, world)) continue;
-        for (const auto& g : players_[other].grants) {
+        const auto& grants = players_[other].grants;
+        const auto shield = std::find_if(grants.begin(), grants.end(),
+            [](const Grant& g) { return g.card == "HX_U_INT_02"; });
+        if (shield != grants.end()) {
+            out.push_back({other, shield->card});
+            continue;
+        }
+        for (const auto& g : grants) {
             const auto& c = rules_->at(g.card);
             if (!revocable(c.effect)) continue;
             if (effect == Effect::CardStrip && c.rarity != Rarity::Common) continue;
@@ -233,18 +240,11 @@ std::vector<Id> CardSession::targetsFor(const HouseState& p,Effect effect,const 
 bool CardSession::validTargets(const HouseState& p, const Card& c, const Intent& cmd, const Facts& facts, const std::vector<Facts>* world) const {
     switch(c.effect) {
     case Effect::CardStrip: case Effect::CardStripRare: {
-        if (cmd.targetHouse < 0 || unsigned(cmd.targetHouse) >= players_.size() ||
-            unsigned(cmd.targetHouse) == cmd.house || !seatTargetActive(unsigned(cmd.targetHouse), world) ||
-            cmd.targets.size() != 1) return false;
-        const auto& owner = players_[unsigned(cmd.targetHouse)];
-        for (const auto& g : owner.grants) {
-            if (g.card != cmd.targets[0]) continue;
-            const auto& tc = rules_->at(g.card);
-            if (!revocable(tc.effect)) return false;
-            return c.effect == Effect::CardStrip ? tc.rarity == Rarity::Common
-                                                 : (tc.rarity == Rarity::Common || tc.rarity == Rarity::Rare);
-        }
-        return false;
+        if (cmd.targetHouse < 0 || cmd.targets.size() != 1) return false;
+        const auto choices = crossTargets(cmd.house, c.effect, world);
+        return std::any_of(choices.begin(), choices.end(), [&](const CrossChoice& choice) {
+            return choice.house == unsigned(cmd.targetHouse) && choice.card == cmd.targets.front();
+        });
     }
     case Effect::FateGift:
         return cmd.targets.empty() && cmd.targetHouse >= 0 &&

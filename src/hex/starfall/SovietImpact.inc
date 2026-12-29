@@ -1,4 +1,8 @@
 static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
+    if(!sovietBursts.empty() && sovietBursts.back().hammer) {
+        if(auto* ring=AnimTypeClass::Find("YUNRING")) GameCreate<AnimClass>(ring,pos);
+        return;
+    }
     auto* u=b->Owner;
     if(!u || !u->Owner || !u->GetTechnoType() || !b->WH || erasedSource(u)) return;
     int h=seatOf(u->Owner);
@@ -240,6 +244,9 @@ static void sovietKill(TechnoClass* k,TechnoClass* v) {
     auto& m=gUnitMods[k->UniqueID].soviet;
     if(m.overload>gDriver->current().frame() && m.magneticSeat>=0 &&
        alliedSeats[m.magneticSeat].has("HX_USR_MAG_03")) m.overload+=75;
+    if(id=="NAHAMM" && v->WhatAmI()==AbstractType::Unit && a.has("HX_S_DEF_10") &&
+       (sovietBursts.empty() || !sovietBursts.back().hammer))
+        hammerKills.push_back({seatOf(k->Owner),hex::Key(k->UniqueID),v->GetMapCoords()});
     if(id=="VOLKOV" && a.has("HX_USR_VOLK_03") && opponents(k->Owner,v->Owner))
         k->RearmTimer.Start(0);
     if(id=="NATEK" && a.has("HX_CN_BUNK_02") && v->WhatAmI()==AbstractType::Building) {
@@ -282,12 +289,25 @@ static void sovietLoss(TechnoClass* u,int h) {
         auto* bomb=WeaponTypeClass::Find("BlimpBomb");
         if(bomb && bomb->Warhead) sovietZone(h,pos,SovietZone::Blast,3,3,bomb->Damage,bomb->Warhead->ID,u->UniqueID);
     }
-    if(id=="BGGY" || id=="DTRUCK") {
+    if(demoTruck(id)) {
         const bool jeep=id=="BGGY" && a.has("HX_LC_JEEP_02");
         if(jeep) sovietZone(h,pos,SovietZone::Fire,3,45,10,"VultureBombsWH",u->UniqueID);
         if(jeep || a.has("HX_S_BOMB_03")) {
             auto* bomb=WeaponTypeClass::Find(u->Veterancy.IsElite()?"DemobombE":"Demobomb");
-            if(bomb && bomb->Warhead) for(int x:{-1,1})
+            if(!bomb || !bomb->Warhead) return;
+            if(a.has("HX_S_BOMB_03")) {
+                const auto& p=gCatalog->at("HX_S_BOMB_03").base;
+                const int main=a.has("HX_S_BOMB_02")?truckDamage(bomb->Damage):bomb->Damage;
+                const int damage=int(std::int64_t(main)*p.v1/10000);
+                const auto due=gDriver->current().frame()+std::max(1,p.v2);
+                int left=2;
+                for(auto offset:{CellStruct{-1,0},CellStruct{1,0},CellStruct{0,-1},CellStruct{0,1}}) {
+                    const CellStruct xy{short(pos.X+offset.X),short(pos.Y+offset.Y)};
+                    if(!inBounds(xy.X,xy.Y)) continue;
+                    truckBombs.push_back({h,pos,xy,due,damage,bomb->Warhead->ID});
+                    if(!--left) break;
+                }
+            } else for(int x:{-1,1})
                 sovietZone(h,{short(pos.X+x),pos.Y},SovietZone::Fragments,2,3,bomb->Damage*2/5,bomb->Warhead->ID,u->UniqueID,15);
         }
     }

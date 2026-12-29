@@ -8,7 +8,8 @@ static std::map<hex::Key,SovietRound> sovietRounds;
 // Native RadSites all have UniqueID == -1. Only look up identity here,
 // iterate the engine array for simulation order, erase before memory reuse.
 static std::map<const RadSiteClass*,SovietRound> fallout;
-struct SovietDetonation {unsigned frame;SovietRound round;int sniper;};
+static std::set<hex::Key> hammerFragments;
+struct SovietDetonation {unsigned frame;SovietRound round;int sniper;bool hammer;};
 static std::vector<SovietDetonation> sovietBursts;
 static void sovietProjectile(BulletClass* b) {
     if(!b->Type || !b->WH) return;
@@ -53,7 +54,9 @@ static void sovietBegin(BulletClass* b,unsigned frame) {
         if(b->Owner && b->Owner->GetTechnoType() && std::string_view(b->Owner->GetTechnoType()->ID)=="MORALES" &&
            alliedFor(b->Owner->Owner).has("HX_LC_MORA_02")) sniper=seatOf(b->Owner->Owner);
     }
-    if(sniper>=0 || shot.seat>=0 || !sovietBursts.empty()) sovietBursts.push_back({frame,shot,sniper});
+    const bool hammer=!hammerFragments.empty() && hammerFragments.count(b->UniqueID);
+    if(hammer || sniper>=0 || shot.seat>=0 || !sovietBursts.empty())
+        sovietBursts.push_back({frame,shot,sniper,hammer});
 }
 static bool createFallout(BulletClass* b,const CoordStruct& point) {
     auto it=sovietRounds.find(b->UniqueID);

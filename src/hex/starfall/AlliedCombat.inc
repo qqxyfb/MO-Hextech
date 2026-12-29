@@ -476,8 +476,11 @@ static void alliedUnit(TechnoClass* u,TechnoTypeClass* type,hex::Stats& stats,Un
             healBy(u,std::max(1,hp.maximum/4));
         }
     }
-    if(id=="BFRT" && a.has("HX_PA_ARM_20") && now%15==0)
-        healBy(u,std::max(1,UnitHealth::read(u).maximum/100));
+    if(id=="BFRT" && a.has("HX_PA_ARM_20")) {
+        const auto& regen=gCatalog->at("HX_PA_ARM_20").base;
+        if(regen.v2>0 && now%regen.v2==0 && regen.v1>0)
+            healBy(u,std::max(1,int(1LL*UnitHealth::read(u).maximum*regen.v1/10000)));
+    }
     if(id=="BASS") {
         if(now<a.mercuryUntil && a.has("HX_US_ARM_23")) stats.firepowerBP+=4000;
         else if((now<a.painterUntil || now+150<a.mercuryUntil) && a.has("HX_US_ARM_12")) stats.firepowerBP+=2500;

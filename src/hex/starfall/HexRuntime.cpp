@@ -66,6 +66,7 @@
 #include <TechnoClass.h>
 #include <TechnoTypeClass.h>
 #include <CellClass.h>
+#include <CellSpread.h>
 #include <FootClass.h>
 #include <FactoryClass.h>
 #include <Surface.h>
@@ -275,6 +276,7 @@ struct FoehnHouse {
     bool gateWasActive=false;
 };
 std::array<FoehnHouse,8> foehnHouses;
+std::map<hex::Key,hex::foehn::CutterLock> cutterLocks;
 // Children of an airburst are created during the parent's native detonation.
 // Save only seat and projectile ID. Never dereference the destroyed vehicle.
 struct MadImpact {unsigned frame;int seat;WarheadTypeClass* wh;};
@@ -637,6 +639,7 @@ void closeSession() {
     resetEpsilonExtraState();
     unlockCameoMask.fill(0); crossLicenseCameoMask.fill(0); techBuildingCameoMask.fill(0);
     sovietHouses={};
+    cutterLocks.clear();
     foehnHouses={};madShots.clear();madImpacts.clear();kingsShots.clear();kingsImpacts.clear();
     clearSoviet();
     capturedBases.clear(); gOrders.clear(); gDeaths.clear(); gKills.clear(); for(auto& losses:gLosses) losses.clear();
@@ -1343,6 +1346,7 @@ void applyStatsToEngine() {
     restorePainterWarheadSwaps();
     processPhaseErasureJobs(session.frame());
     resolveNorioClouds(session.frame());
+        resolveTruckBombs(session.frame());
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
@@ -3124,6 +3128,12 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
     auto* from=source?static_cast<TechnoClass*>(source):nullptr;
     const int defender=seatOf(to->Owner);
+    if(!truckBlasts.empty() && warhead && truckBlasts.back().fringe.warhead==static_cast<WarheadTypeClass*>(warhead)->ID) {
+        auto& fringe=truckBlasts.back().fringe;
+        auto* firingHouse=gHouses[fringe.seat];
+        if(from!=to && (firingHouse==to->Owner || firingHouse->IsAlliedWith(to->Owner))) return 0;
+        std::erase_if(fringe.hits,[&](const AlliedHit& hit){return hit.id==hex::Key(to->UniqueID);});
+    }
     if(!madImpacts.empty()) {
         const auto& hit=madImpacts.back();
         if(hit.seat>=0 && hit.wh && hit.wh==warhead && hex::foehn::madWarhead(hit.wh->ID)) {
@@ -3938,6 +3948,7 @@ void shotCommitted(void* ptr) {
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID;
     if((id=="FAFILD" || id=="FACONF") && a.has("HX_F_V1C_23")) foehnGridWarning(u,nullptr);
+    if((id=="FACOMP" || id=="FACOMPAI") && a.has("HX_F_V1R_21")) recordCutterShot(u);
     auto& m=gUnitMods[u->UniqueID];
     if(epsilonWorld.active) epsilonFired(u,id,a,m.epsilon);
     if(id=="MORALES" && m.soviet.rifleShot && a.has("HX_LC_MORA_03")) {
@@ -3996,7 +4007,6 @@ int alliedSpread(void* projectile,int percent) {
         if(a.has("HX_FL_V1R_08") && (wh=="MadMineWH" || wh=="MadMine2WH" || wh=="BoidBlitzWH")) ++extra;
         if(model=="HTNK" && wh.starts_with("TeslaAP") && a.has("HX_USR_RHINO_01"))
             return int(50.0/b->WH->CellSpread+0.5);
-        if((model=="DTRUCK" || model=="BGGY") && a.has("HX_S_BOMB_02")) ++extra;
         if(model=="NAIRDM" && a.has("HX_S_DEF_02")) extra+=2;
         if(model=="NAFTUR" && a.has("HX_LC_FIRE_02")) ++extra;
         if((model=="DESO" || model=="DESOR") && wh.starts_with("RadE")) {
@@ -4329,6 +4339,42 @@ void ivanBombBlastEnd(void* ptr) {
     if(seat>=0 && seat<int(gHouses.size()))
         gPendingIvanChains.push_back({seat,check.cell});
 }
+// Both suicide shots and FireDeathWeapon reach DamageArea. Scale only once.
+int beginTruckBlast(unsigned frame,void* warhead,void* source,void* house,const void* point,int& damage,float baseSpread) {
+    if(gState!=State::Active || !gDriver || !warhead || !point || damage<=0 || baseSpread<=0) return 100;
+    auto* wh=static_cast<WarheadTypeClass*>(warhead);
+    if(!demoWarhead(wh->ID)) return 100;
+    auto* truck=static_cast<TechnoClass*>(source);
+    if(truck && (!truck->GetTechnoType() || !demoTruck(truck->GetTechnoType()->ID))) return 100;
+    auto* owner=truck && truck->Owner?truck->Owner:static_cast<HouseClass*>(house);
+    const int h=seatOf(owner);
+    if(h<0 || !alliedSeats[h].has("HX_S_BOMB_02")) return 100;
+    damage=truckDamage(damage);
+    const int extra=gCatalog->at("HX_S_BOMB_02").splashAdd;
+    const int radius=int(baseSpread+0.5f)+extra;
+    // The native offset table ends at ten cells. Filter out multi-cell targets
+    // already struck by the engine before dispatching the outer ring.
+    SecondaryBatch fringe{h,truck?hex::Key(truck->UniqueID):0u,wh->ID,{}};
+    if(radius>10) {
+        const auto center=CellClass::Coord2Cell(*static_cast<const CoordStruct*>(point));
+        for(auto* t:TechnoClass::Array) {
+            if(!usable(t) || t->IsInAir() || !opponents(owner,t->Owner)) continue;
+            const auto c=t->GetMapCoords();
+            const int dist=int(CellSpread::GetDistance(c.X-center.X,c.Y-center.Y));
+            if(dist<=10 || dist>radius) continue;
+            const int hit=int(damage*(1.0-(1.0-wh->PercentAtMax)*dist/radius)+0.5);
+            if(hit>0) fringe.hits.push_back({hex::Key(t->UniqueID),hit,false});
+        }
+    }
+    truckBlasts.push_back({frame,std::move(fringe)});
+    return 100+int(100.0*extra/baseSpread+0.5);
+}
+void endTruckBlast(unsigned frame) {
+    if(truckBlasts.empty() || truckBlasts.back().frame!=frame) return;
+    auto& fringe=truckBlasts.back().fringe;
+    if(!fringe.hits.empty()) secondaryHits.push_back(std::move(fringe));
+    truckBlasts.pop_back();
+}
 int ivanDeathSpread(void* warhead,void* source,void* house) {
     if(gState!=State::Active || !gDriver || !warhead) return 100;
     auto* wh=static_cast<WarheadTypeClass*>(warhead);
@@ -4425,6 +4471,7 @@ bool forgetFallout(const void* site) {return !fallout.empty() && fallout.erase(s
 void forgetProjectile(unsigned id) {
     epsilonWorld.salvos.erase(id);epsilonWorld.charged.erase(id);
     if(!sovietRounds.empty()) sovietRounds.erase(id);
+    if(!hammerFragments.empty()) hammerFragments.erase(id);
     if(!kingsShots.empty()) kingsShots.erase(id);
     if(!madShots.empty()) madShots.erase(id);
     if(!gCryoShots.empty()) gCryoShots.erase(id);
@@ -4537,7 +4584,11 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
             gUnitMods[launcher->UniqueID].soviet.cloakEnd=gDriver->current().frame()+75;
     }
     if(!erased) {
-        sovietLoss(v,int(victim-gHouses.begin()));
+        const auto seat=int(victim-gHouses.begin());
+        if(demoTruck(type->ID) && alliedSeats[seat].has("HX_S_BOMB_03") &&
+           inBounds(v->GetMapCoords().X,v->GetMapCoords().Y))
+            pendingAllied.push_back({seat,v->GetMapCoords(),"IVAN",false,false,false});
+        sovietLoss(v,seat);
         alliedLoss(v,int(victim-gHouses.begin()));
     }
     if(!combat && (kind!=AbstractType::Unit || (!gOnline && v->Owner!=local))) return;

@@ -94,7 +94,15 @@ static void processAllied(hex::Frame now) {
         auto* u=static_cast<TechnoClass*>(type->CreateObject(gHouses[drop.seat]));
         if(!u) continue;
         auto point=cell->GetCoordsWithBridge();
-        if(drop.model=="DESOR") {
+        if(drop.model=="IVAN") {
+            // The wreck normally vacates its cell before this deferred placement.
+            auto place=[&](CellStruct xy) {
+                return freeCell(xy,type->SpeedType,type->MovementZone) &&
+                    u->Unlimbo(MapClass::Instance.TryGetCellAt(xy)->GetCoordsWithBridge(),DirType::North);
+            };
+            if(!place(drop.cell) && !nearby(drop.cell,8,place)) {u->UnInit();continue;}
+            u->QueueMission(Mission::Guard,false);
+        } else if(drop.model=="DESOR") {
             // Same ground placement as surviving passengers, never a parachute.
             if(!nearby(drop.cell,8,[&](CellStruct pos) {
                 if(pos==drop.cell || !freeCell(pos,type->SpeedType,type->MovementZone)) return false;

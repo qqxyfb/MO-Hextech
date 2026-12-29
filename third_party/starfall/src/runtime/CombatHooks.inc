@@ -144,6 +144,17 @@ DEFINE_HOOK(0x489280,SF_AreaSpreadEnter,6) {
         enterSpread(impact.areaFrame,R->Stack<WarheadTypeClass*>(8),impact.snapshot.scale*epsilon/100);
         return 0;
     }
+    auto* areaWH=R->Stack<WarheadTypeClass*>(8);
+    const float baseSpread=!spreadScopes.empty() && spreadScopes.back().wh==areaWH
+        ?spreadScopes.back().original:(areaWH?areaWH->CellSpread:0.0f);
+    const auto areaFrame=R->ESP()-sizeof(DWORD);
+    const int truckSpread=HexRuntime::beginTruckBlast(areaFrame,areaWH,R->Stack<TechnoClass*>(4),
+        R->Stack<HouseClass*>(0x10),R->ECX<CoordStruct*>(),amount,baseSpread);
+    if(truckSpread!=100) {
+        R->EDX(amount);
+        enterSpread(areaFrame,areaWH,truckSpread);
+        return 0;
+    }
     const int ivanDeath=HexRuntime::ivanDeathSpread(R->Stack<WarheadTypeClass*>(8),
         R->Stack<TechnoClass*>(4),R->Stack<HouseClass*>(0x10));
     if(ivanDeath!=100) {
@@ -201,6 +212,7 @@ DEFINE_HOOK_AGAIN(0x489B3B,SF_AreaSpreadLeave,5)
 DEFINE_HOOK_AGAIN(0x48A4DA,SF_AreaSpreadLeave,5)
 DEFINE_HOOK(0x48A4AE,SF_AreaSpreadLeave,5) {
     auto frame=R->EBP();
+    HexRuntime::endTruckBlast(frame);
     leaveImpactCenter(frame);endReapplyImpact(frame);leaveSpread(frame);
     finishWarheadScript(frame);
     return 0;
@@ -859,6 +871,7 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
             auto extra=weapon->Projectile->CreateBullet(target,unit,damage,wh,weapon->Speed,weapon->Bright);
             if(!extra) return;
             extra->SetWeaponType(weapon);
+            if(warhead) extra->WH=warhead;
             extra->DamageMultiplier=bullet->DamageMultiplier;
             extra->Range=bullet->Range;
             extra->InheritedColor=bullet->InheritedColor;
@@ -879,7 +892,11 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
         if(salvo) launch(bullet->Target,bullet->WeaponType,bullet->Health);
         if(shots==-5) launch(bullet->Target,bullet->WeaponType,bullet->Health/2);
         else if(shots==-4) launch(bullet->Target,bullet->WeaponType,bullet->Health);
-        else if(shots==-1) launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4,bullet->WH);
+        else if(shots==-1) {
+            // Keep the beacon weapon's trajectory, but never repeat its damage to ZTARGET.
+            if(auto* wh=WarheadTypeClass::Find("HowitzerWH"))
+                launch(bullet->Target,bullet->WeaponType,bullet->Health*3/4,wh);
+        }
         else if(shots<0) {
             auto mount=unit->GetWeapon(shots==-2?1:0);
             if(mount && mount->WeaponType && unit->IsCloseEnough(bullet->Target,shots==-2?1:0))

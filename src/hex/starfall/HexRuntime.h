@@ -92,6 +92,8 @@ bool blockDominance(void* victim);
 void epsilonHealing(void* target,void* warhead,int amount);
 void ivanBombBlastBegin(void* bomb,const void* coords,void* warhead);
 void ivanBombBlastEnd(void* bomb);
+int beginTruckBlast(unsigned frame,void* warhead,void* source,void* house,const void* point,int& damage,float baseSpread);
+void endTruckBlast(unsigned frame);
 int ivanDeathSpread(void* warhead,void* source,void* house);
 void onDirectBlast(void* firer,const void* coords,void* warhead);
 bool assaultTransport(void* carrier);

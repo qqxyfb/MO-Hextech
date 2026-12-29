@@ -280,10 +280,10 @@ bool holdsCard(const CardSession& s, House h, const Id& id) {
     return std::any_of(gs.begin(), gs.end(), [&](const Grant& g){ return g.card == id; });
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==578);
+    CHECK(catalog.all().size()==579);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==196 && count[1]==186 && count[2]==196);
+    CHECK(count[0]==196 && count[1]==187 && count[2]==196);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -2862,6 +2862,30 @@ void networkDraft() {
         CHECK(ra.results.at(0).second==Result::Ok && rb.results.at(0).second==Result::Ok);
         CHECK(sa.session.save()==sb.session.save() && !holdsCard(sa.session,1,"HX_U_ECO_04"));
 
+        // Both strip effects must reject a hidden card even when sent directly over the network.
+        auto protectedDefs=subset({"HX_U_ECO_04","HX_U_INT_02","HX_U_DRF_13","HX_U_STR_26"});
+        for(const Id stripId:{"HX_U_DRF_13","HX_U_STR_26"}) {
+            Game guarded(crossMatch,protectedDefs);
+            draftFor(guarded,1,"HX_U_ECO_04");
+            draftFor(guarded,1,"HX_U_INT_02");
+            openForNewCard(guarded,0,stripId);
+            auto choices=guarded.session.crossChoicesFor(0,stripId,&guarded.facts);
+            CHECK(choices.size()==1 && crossHas(choices,1,"HX_U_INT_02"));
+            const auto pickSlot=slotOf(guarded,0,stripId);
+            const auto& view=guarded.session.view(0);
+            Intent hidden{0,view.lastSequence+1,Operation::Pick,view.queue.front().id,view.offer.version,pickSlot,{"HX_U_ECO_04"}};
+            hidden.targetHouse=1;
+            auto packet=net::encode(hidden,&protectedDefs);
+            net::Sync sync;
+            sync.humans=sync.received=1;
+            CHECK(packet && sync.accept(0,*packet,view,&protectedDefs));
+            auto rejected=guarded.session.step(guarded.facts,sync.inbox);
+            CHECK(rejected.results.at(0).second==Result::Invalid);
+            stepIntent(guarded,0,Operation::Pick,pickSlot,{"HX_U_INT_02"},1);
+            choices=guarded.session.crossChoicesFor(0,stripId,&guarded.facts);
+            CHECK(choices.size()==1 && crossHas(choices,1,"HX_U_ECO_04"));
+        }
+
         // A self-targeted packet must fail even when it bypasses the panel.
         auto giftDefs=subset({"HX_U_ECO_04","HX_U_UNI_06","HX_U_ECO_05","HX_U_DRF_14","HX_U_DRF_13","HX_U_ARM_11"});
         Game giftGame(crossMatch,giftDefs);
@@ -3517,7 +3541,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==578);
+    CHECK(enabled==579);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -3739,7 +3763,7 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
-    CHECK(pools["Faction:Foehn"]==37 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["Faction:Foehn"]==38 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==24 && pools["SubFaction:Guild3"]==24);
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
@@ -3749,6 +3773,34 @@ void foehnSuite() {
     auto defs=parse(text);
     Match m;
     m.factions={"Foehn"};m.sides={3};m.subfactions={"Guild1"};
+    {
+        const Id id="HX_F_V1R_21";
+        const auto& c=catalog.at(id);
+        CHECK(c.rarity==Rarity::Rare && c.pool=="Faction:Foehn" && !c.deferred);
+        CHECK(c.all.empty() && c.any.empty() && c.groups.empty() && c.exclude.empty());
+        CHECK(c.base.v1==300 && c.base.v2==15);
+        auto match=m;
+        match.testMode=true;
+        Game cutting(match,subset({"HX_F_V1R_21"}));
+        draftFor(cutting,0,id);
+        CHECK(cutting.session.query(0,Category::Defense,"FACOMP").healthBP==12000);
+        CHECK(cutting.session.query(0,Category::Defense,"FACOMPAI").healthBP==12000);
+        CHECK(cutting.session.query(0,Category::Defense,"FARAIL").healthBP==10000);
+        CutterLock first,second;
+        first.fire(0,11,10,15);
+        first.fire(0,11,10,15);
+        first.fire(0,11,24,15);
+        second.fire(0,11,12,15);
+        CHECK(!first.due(24,15) && first.due(25,15) && !first.due(25,15));
+        CHECK(!second.due(25,15) && second.due(27,15));
+        CHECK(first.due(40,15));
+        first.fire(0,22,54,15);
+        CHECK(!first.due(55,15) && first.due(69,15));
+        first.fire(1,22,70,15);
+        CHECK(!first.due(84,15) && first.due(85,15));
+        CHECK(cutterDamage(1000,300)==30 && cutterDamage(1650,300)==49);
+        CHECK(cutterDamage(10,300)==1 && cutterDamage(10000000,300)==300000);
+    }
     auto ore=section("HX_F_V1C_25");
     if(auto pos=ore.find("Deferred=1");pos!=Id::npos) ore.erase(pos,10);
     auto mine=parse(ore);

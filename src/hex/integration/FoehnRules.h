@@ -7,6 +7,25 @@
 
 namespace hex::foehn {
 using Tick=std::int64_t;
+struct CutterLock {
+    int seat=-1;
+    std::uint32_t target=0;
+    Tick next=0;
+    void fire(int owner,std::uint32_t victim,Tick now,int period) {
+        if(seat==owner && target==victim) return; // Both barrels share one clock.
+        seat=owner;
+        target=victim;
+        next=now+period;
+    }
+    bool due(Tick now,int period) {
+        if(seat<0 || now<next) return false;
+        next=now+period;
+        return true;
+    }
+};
+inline int cutterDamage(int maximum,int bp) {
+    return maximum>0 && bp>0 ? std::max(1,int(std::int64_t(maximum)*bp/10000)) : 0;
+}
 // Money.Amount is signed. Preserve positive rewards and all unrelated skills.
 template<class Cards>
 inline int powerAmount(std::string_view id,int amount,const Cards& cards,bool gift) {

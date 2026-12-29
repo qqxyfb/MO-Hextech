@@ -26,6 +26,39 @@ static void foehnGridWarning(TechnoClass* source,const CoordStruct* at) {
         if(usable(t) && t->Owner==grid->Owner && !t->IsInAir() && t->WhatAmI()!=AbstractType::Building &&
            around(t->GetMapCoords(),grid->GetMapCoords(),6)) addStatus(t,h,"firepower",12000,225);
 }
+// Start only on actual fire. Ground fire and incidental splash cannot start a lock.
+static void recordCutterShot(TechnoClass* tower) {
+    auto* aim=tower->Target;
+    if(!aim || (aim->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None) return;
+    auto* victim=static_cast<TechnoClass*>(aim);
+    if(!usable(victim) || !opponents(tower->Owner,victim->Owner)) return;
+    const int h=seatOf(tower->Owner);
+    const auto& p=gCatalog->at("HX_F_V1R_21").base;
+    if(h>=0 && p.v2>0)
+        cutterLocks[tower->UniqueID].fire(h,victim->UniqueID,gDriver->current().frame(),p.v2);
+}
+static void resolveCutterLocks(hex::Frame now) {
+    if(cutterLocks.empty()) return;
+    const auto& p=gCatalog->at("HX_F_V1R_21").base;
+    for(auto it=cutterLocks.begin();it!=cutterLocks.end();) {
+        auto& lock=it->second;
+        auto* tower=findLive(it->first);
+        auto* victim=findLive(lock.target);
+        if(!tower || tower->WhatAmI()!=AbstractType::Building || !operational(static_cast<BuildingClass*>(tower)) ||
+           tower->Owner!=gHouses[lock.seat] || !alliedSeats[lock.seat].has("HX_F_V1R_21") ||
+           !tower->IsPowerOnline() || tower->Deactivated || tower->IsUnderEMP() ||
+           !victim || tower->Target!=victim || !opponents(tower->Owner,victim->Owner) ||
+           !tower->IsCloseEnough(victim,0)) {
+            it=cutterLocks.erase(it);
+            continue;
+        }
+        ++it;
+        if(!lock.due(now,p.v2) || victim->IsIronCurtained() || victim->TemporalTargetingMe) continue;
+        int damage=hex::foehn::cutterDamage(UnitHealth::read(victim).maximum,p.v1);
+        // The HP percentage is already the final amount. Retain native death and kill credit.
+        if(damage>0) victim->ReceiveDamage(&damage,0,RulesClass::Instance->C4Warhead,tower,true,false,tower->Owner);
+    }
+}
 static void foehnImpact(BulletClass* b,const CoordStruct& pos) {
     if(b && b->WH) {
         const std::string_view w=b->WH->ID;
