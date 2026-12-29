@@ -17,6 +17,11 @@ void PV_Poll(void);
 int PV_ButtonsEnabled(void);
 void PV_SetButtonsEnabled(int enable);
 
+/* 单机选卡暂停独立于 F5 和按钮显示。 */
+int PV_DraftEnabled(void);
+void PV_SetDraftEnabled(int enable);
+int PV_DraftOnline(void);
+
 /* 当前是否停在单机暂停态 (联机恒 0)。供键盘移动等输入轮询做门控。 */
 int PV_Paused(void);
 

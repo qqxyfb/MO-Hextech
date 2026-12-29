@@ -23,6 +23,8 @@
 #include "Shot.h"
 #include "FrameCap.h"
 #include "GameSpeed.h"
+#include "../../../../src/hex/integration/DisplayModules.h"
+#include "../../../../src/hex/integration/DraftPause.h"
 
 #define PV_SECTION "BottomBar"
 
@@ -44,6 +46,7 @@
 
 /* ---------------- 配置 ---------------- */
 static int s_Init = 0;
+static int s_DraftEnabled = 1;
 static int s_BtnShowInit = 0;    /* [BottomBar] PauseEnable: 按钮初始显示, 默认隐藏 */
 static OU_Hotkey s_Hk;          /* [BottomBar] PauseHotkey (默认 F5) */
 static int s_HkOk = 0;
@@ -67,6 +70,7 @@ void PV_EnsureInit(void)
     if (s_Init) return;
     s_Init = 1;
     BuildPaths();
+    s_DraftEnabled = GetPrivateProfileIntA("Hextech", "PauseOnDraft", 1, g_IniPath) ? 1 : 0;
     GtEnsureLog();
     s_Hk.vk = VK_F5KEY; s_Hk.mods = 0; s_Hk.nExtra = 0; s_Hk.disabled = 0;
     s_HkOk = 1;
@@ -220,9 +224,48 @@ int PV_ButtonsEnabled(void)
     return PV_ShowButtons();
 }
 
+int PV_DraftEnabled(void)
+{
+    PV_EnsureInit();
+    return s_DraftEnabled;
+}
+
+void PV_SetDraftEnabled(int enable)
+{
+    PV_EnsureInit();
+    s_DraftEnabled = enable ? 1 : 0;
+}
+
+/* Both plugins are resident before the first scenario. Missing/older HEXCore = no request. */
+static hxpause::State PV_DraftQuery(int permitStep)
+{
+    typedef int (__cdecl *Query)(int);
+    static Query query = NULL;
+    static int resolved = 0;
+    if (!resolved)
+    {
+        HMODULE core = hxdisplay::coreModule();
+        if (core) query = reinterpret_cast<Query>(GetProcAddress(core, "HX_DraftPauseV1"));
+        resolved = 1;
+    }
+    return query ? static_cast<hxpause::State>(query(permitStep)) : hxpause::Inactive;
+}
+
+int PV_DraftOnline(void)
+{
+    return PV_DraftQuery(0) == hxpause::Online;
+}
+
+static hxpause::State PV_DraftState(int permitStep)
+{
+    if (!s_DraftEnabled || *(volatile int*)(size_t)ADDR_SESSION_MODE != 5 /* Skirmish */ ||
+        *(volatile int*)(size_t)ADDR_SPECDLG) return hxpause::Inactive;
+    return PV_DraftQuery(permitStep && *(volatile unsigned char*)(size_t)ADDR_ISFOCUSED);
+}
+
 int PV_Paused(void)
 {
-    return s_Paused ? 1 : 0;
+    return PV_CanRun() && (s_Paused || PV_DraftState(0) == hxpause::Hold);
 }
 
 void PV_SetButtonsEnabled(int enable)
@@ -363,7 +406,7 @@ static DWORD PV_MainGateBody(void* regs)
 
     /* 暂停中不推进游戏帧: 这时候不能限速(没帧可限)。只同步一下原版速度页,
      * 玩家暂停时改原版滑块也能生效。 */
-    if (s_Paused && s_Step <= 0)
+    if (hxpause::stop(PV_DraftState(1), s_Paused != 0, s_Step > 0))
     {
         GameSpeed_Poll();
         PV_MiniLoop();
@@ -375,12 +418,8 @@ static DWORD PV_MainGateBody(void* regs)
     tSeg = Perf_Now();
     GameSpeed_Frame(); /* >60 的自建毫秒节拍 + 原版速度页同步 (见 GameSpeed.cpp) */
     Perf_Add(PF_GS, tSeg);
-    if (!s_Paused) return 0;
-    if (s_Step > 0) { s_Step--; return 0; }   /* 步进帧: 走原循环 */
-    PV_MiniLoop();
-    if (regs) *(DWORD*)((char*)regs + REG_OFF_EAX) =
-        *(volatile unsigned char*)(size_t)ADDR_ISACTIVE ? 0 : 1;
-    return PV_LOOP_EXIT;
+    if (s_Step > 0) s_Step--;
+    return 0;
 }
 
 extern "C" __declspec(dllexport) DWORD __cdecl PV_MainGate(void* regs)

@@ -1,5 +1,6 @@
 #pragma once
 #include "hex/integration/RuntimeRules.h"
+#include "hex/integration/DraftPause.h"
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -328,6 +329,21 @@ struct Controller {
     }
     int selected=-1;
     std::optional<Intent> pending;
+    unsigned draftSteps = 0;
+    hxpause::State draftPause(bool online, bool permitStep) {
+        if(online) return hxpause::Online;
+        if(!visible || (collection.held && !restorePanel)) return hxpause::Inactive;
+        if(!permitStep || !pending) return hxpause::Hold;
+        // Allow a short retry for a duplicate tick or a higher-priority command.
+        // A stalled hand must not run the simulation forever or block the close button.
+        if(draftSteps >= 3) {
+            pending.reset();
+            clear();
+            return hxpause::Hold;
+        }
+        ++draftSteps;
+        return hxpause::Step;
+    }
     Key selectedToken=0, selectedVersion=0;
     bool targeting=false;
     unsigned page=0;
@@ -420,6 +436,7 @@ struct Controller {
                 next.targets=choices;
             }
         }
+        draftSteps=0;
         pending=std::move(next);
         clear();
         return true;

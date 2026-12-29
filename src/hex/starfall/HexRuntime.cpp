@@ -2587,7 +2587,10 @@ void onFrame() {
                     for(auto& opt:list.options) if(gameCards.models.count(opt.id))
                         opt.title=std::string(gameCards.models.at(opt.id)->name)+"  "+opt.id;
                 gPanel.refresh(gView);
-                gPanel.openNext(gView);
+                // A rejected local Open must not grant itself a new step budget every frame.
+                if(gOnline || !submit || std::none_of(rejected.begin(),rejected.end(),[](const auto& c){
+                    return c.house==gLocal && c.op==hex::Operation::Open;
+                })) gPanel.openNext(gView);
                 const bool firstNotice=gNotice.last==0;
                 if(gNotice.observe(gView.queued,GetTickCount64())) {
                     // Delay the initial cue until the loading screen has closed.

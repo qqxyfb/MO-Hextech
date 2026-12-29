@@ -36,6 +36,8 @@
 #include <windows.h>
 #include "EngineAddr.h"
 #include "GdiText.h"
+#include "HexDisplay.h"
+#include "BuildQueueLimit.h"
 
 #define BQ_SECTION "Features"
 
@@ -349,7 +351,6 @@ static void BQ_RemoveAt(int idx);
 static int BQ_ClearType(void* house, int heap);
 static int BQ_SimCount(void* house, void* type);
 static int BQ_VisibleCount(void* house, void* type);
-static int BQ_LimitOf(void* type);
 static int BQ_LocalTypeCount(void* house, void* type);
 static DWORD BQ_PeelOne(void* house, void* type);
 static int BQ_RoomLeft(void* house, void* type, int others);
@@ -544,8 +545,7 @@ void BuildQueue_Poll(void)
             break;
         }
         /* 限造余量不足的直接丢 (=原版"点不下"语义, 队列自愈)。 */
-        if (BQ_LimitOf(e->type) &&
-            BQ_RoomLeft(cur, e->type,
+        if (BQ_RoomLeft(cur, e->type,
                         BQ_LocalCount(cur, BQ_HeapOf(e->type)) - 1) <= 0)
         {
             BQ_RemoveAt(i);
@@ -634,7 +634,7 @@ extern "C" __declspec(dllexport) DWORD __cdecl BQ_QueueClick(void* regs)
     if (house != g_BQHouse) return 0;
     /* 限造: 只记余量内的条数 (余量 0 则不记, 交回原版拒绝路径)。 */
     {
-        int room = BQ_RoomLeft(house, pType, 0);
+        int room = BQ_RoomLeft(house, pType, BQ_LocalTypeCount(house, pType));
         if (want > room) want = room;
     }
     if (want <= 0) return 0;
@@ -685,7 +685,7 @@ extern "C" __declspec(dllexport) DWORD __cdecl BQ_FreeShift(void* regs)
     if (want > free) want = free;
     /* 已有在途首单时它已占建造上限; 否则给原生即将下的首单留位。 */
     {
-        int room = BQ_RoomLeft(house, pType, pendingOrder ? 0 : 1);
+        int room = BQ_RoomLeft(house, pType, BQ_LocalTypeCount(house, pType) + (pendingOrder ? 0 : 1));
         if (want > room) want = room;
     }
     if (want <= 0) return pendingOrder ? TO_CLICK_EXIT : 0;
@@ -962,34 +962,23 @@ static int BQ_VisibleCount(void* house, void* type)
     return sim + local - reflected;
 }
 
-/* 本型的 rules.ini BuildLimit (0=不限, 正=总数上限, 负=历史上限)。 */
-static int BQ_LimitOf(void* type)
-{
-    if (!type) return 0;
-    return *(int*)((char*)type + OFF_TT_BUILDLIMIT);
-}
-
 /* 本家本型还能再排几条 (无限制返 BQ_CAP, 不足截 0)。
  * others=同型其余本地条目数 (含已发单未认领的)。正限扣 Owned, 负限扣历史;
  * 在排=各厂 CountTotal 之和再扣掉正在造本型的厂数 (在产已计入计数器)。
  * 全只读, 不碰模拟。 */
 static int BQ_RoomLeft(void* house, void* type, int others)
 {
-    int limit = BQ_LimitOf(type);
-    int idx;
-    int room;
     int sim = 0;
     int dup = 0;
 
-    if (!limit || !house || !type) return BQ_CAP;
-    idx = BQ_HeapOf(type);
-    room = (limit > 0) ? limit - FN_COUNTERGET((char*)house + OFF_HOUSE_OWNEDBLD,
-                                               idx)
-                       : -limit - FN_COUNTERGET((char*)house + OFF_HOUSE_PRODBLD,
-                                                idx);
+    if (!house || !type) return BQ_CAP;
+    const int native = *(int*)((char*)type + OFF_TT_BUILDLIMIT);
+    const int limit = hxdisplay::buildLimit(HexDisplay(), house, type, native);
+    if (!limit) return BQ_CAP;
+    const unsigned offset = limit > 0 ? OFF_HOUSE_OWNEDBLD : OFF_HOUSE_PRODBLD;
+    const int counted = FN_COUNTERGET((char*)house + offset, BQ_HeapOf(type));
     BQ_CountSimDup(house, type, &sim, &dup);
-    room -= sim - dup + others;
-    return room > 0 ? room : 0;
+    return BQ_Remaining(limit, counted, sim, dup, others, BQ_CAP);
 }
 
 /* 0x6A9C86 (5): DrawStrip 的 CountTotal 取数点 (mov ebx,eax + cmp ebx,1)。

@@ -31,6 +31,8 @@ struct Api {
     int32_t (HX_DISPLAY_CALL *healthVisible)(void*)=nullptr;
     // Optional: non-weapon field/aura radius in map cells (0 = none). Appended in V1.
     int32_t (HX_DISPLAY_CALL *fieldRadius)(void*)=nullptr;
+    // Final signed limit for (ordering house, type, native limit), not a delta.
+    int32_t (HX_DISPLAY_CALL *buildLimit)(void*,void*,int32_t)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -48,7 +50,11 @@ HX_OPTIONAL(shield)
 HX_OPTIONAL(support)
 HX_OPTIONAL(healthVisible)
 HX_OPTIONAL(fieldRadius)
+HX_OPTIONAL(buildLimit)
 #undef HX_OPTIONAL
+inline int buildLimit(const Api* api,void* house,void* type,int native) {
+    return house && type && has_buildLimit(api) ? api->buildLimit(house,type,native) : native;
+}
 inline bool read(const Api* api, void* unit, Health& out) {
     Health value{};
     if (!unit || !compatible(api) || !api->health(unit,&value) ||

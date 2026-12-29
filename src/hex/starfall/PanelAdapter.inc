@@ -18,6 +18,21 @@ static bool panelReady() {
         Unsorted::TacticalActive && Unsorted::ScenarioStarted && Game::IsActive;
 }
 
+extern "C" __declspec(dllexport) int __cdecl HX_DraftPauseV1(int permitStep) noexcept {
+    if(gOnline) return hxpause::Online;
+    if(!gPanel.visible || gPaused || !SessionClass::IsSkirmish() || !panelReady() ||
+       !WWMouseClass::Instance || !ScenarioClass::Instance || Unsorted::UserInputLocked ||
+       ScenarioClass::Instance->UserInputLocked || !HouseClass::CurrentPlayer ||
+       HouseClass::CurrentPlayer->Defeated || HouseClass::CurrentPlayer->IsObserver())
+        return hxpause::Inactive;
+    const bool pending = gPanel.pending.has_value();
+    const auto state = gPanel.draftPause(gOnline, permitStep != 0);
+    if(pending && !gPanel.pending) {
+        try { gPanelStatus="结算超时，请重试或重新打开面板"; } catch(...) {}
+    }
+    return state;
+}
+
 static hex::ui::Rect testButton(const hex::ui::Layout& l) {
     return {l.tab.x-112,l.tab.y,104,l.tab.h};
 }

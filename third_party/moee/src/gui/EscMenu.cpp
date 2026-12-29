@@ -252,6 +252,7 @@ enum {
     GUI_ITEM_WR_H,              /*   格: 对空圈抬高 ([Features] WeaponRangeAAZ) */
     GUI_ITEM_NO_APPROACH,       /* 阻止无攻击力单位靠近目标 ([Features] NoApproach) */
     GUI_ITEM_MC_LOSS,           /* 静音心控单位损失提示 ([Features] MCLossMute) */
+    GUI_ITEM_DRAFT_PAUSE,
     GUI_ITEM_COUNT
 };
 
@@ -902,7 +903,7 @@ static void Esc_QuickEnsure(void)
 }
 
 typedef struct {
-    int scale, pause, grid, shot, sws, fill, rows, skin, color;
+    int scale, pause, draftPause, grid, shot, sws, fill, rows, skin, color;
     int bq, scatter, placePrev, sideScroll, hide, swsSide, rally;
     int chatEdit, chatName, speed, speedOn, ore;
     int wthMode, wthRain, wthSnow, wthFire, wthThunder, wthCloud, wthStyle;
@@ -921,6 +922,7 @@ typedef struct {
 #define ESC_SETTING_LIST(X) \
     X(scale, SB_Enabled, SB_SetEnabled) \
     X(pause, PV_ButtonsEnabled, PV_SetButtonsEnabled) \
+    X(draftPause, PV_DraftEnabled, PV_SetDraftEnabled) \
     X(grid, GV_IsOn, GV_SetOn) \
     X(shot, Shot_Visible, Shot_SetVisible) \
     X(sws, SWS_Enabled, SWS_SetEnabled) \
@@ -1030,7 +1032,7 @@ static const char* const kLabelKey[GUI_ITEM_COUNT] = {
     "GuiHkFuzzy", "GuiHkMind", "GuiHkAttackMove", "GuiHkAggressive",
     "GuiRepair", "GuiTooltip", "GuiPipSize", "GuiSaveShot", "GuiObserver",
     "GuiScoreExit", "GuiWeaponRange", "GuiWeaponRangeOn", "GuiWeaponRangeH",
-    "GuiNoApproach", "GuiMcLoss"
+    "GuiNoApproach", "GuiMcLoss", "GuiDraftPause"
 };
 static const char* const kLightKey[LIGHT_PRESET_COUNT + 1] = {
     "GuiLightOrig", "GuiLightStandard", "GuiLightMorning", "GuiLightAfternoon",
@@ -1657,6 +1659,8 @@ typedef struct {
  * House 的 ColorSchemeIndex 与 LightConvert 调色板), 不碰模拟, 联机各改各的。 */
 static int Esc_MpLocked(int page, int item)
 {
+    if (page == EDIT_PAGE_GUI && item == GUI_ITEM_DRAFT_PAUSE)
+        return s_Mp || PV_DraftOnline();
     if (!s_Mp || page == EDIT_PAGE_TEXT) return 0;
     switch (item)
     {
@@ -1687,6 +1691,7 @@ static const EscGuiRowInfo s_GuiLayout[] = {
     { EG_GROUP,  GUI_GROUP_BOTTOM },
     { EG_SWITCH, GUI_ITEM_SCALE },
     { EG_SWITCH, GUI_ITEM_PAUSE },
+    { EG_SWITCH, GUI_ITEM_DRAFT_PAUSE },
     { EG_SWITCH, GUI_ITEM_GRID },
     { EG_SWITCH, GUI_ITEM_SHOT },
     { EG_GROUP,  GUI_GROUP_SIDEBAR },
@@ -2306,6 +2311,7 @@ typedef struct {
 static const EscToggle s_Toggle[] = {
     { GUI_ITEM_SCALE,        "BottomBar", "ScaleEnable",  SB_Enabled,        SB_SetEnabled },
     { GUI_ITEM_PAUSE,        "BottomBar", "PauseEnable",  PV_ButtonsEnabled, PV_SetButtonsEnabled },
+    { GUI_ITEM_DRAFT_PAUSE,  "Hextech",   "PauseOnDraft", PV_DraftEnabled,   PV_SetDraftEnabled },
     { GUI_ITEM_GRID,         "BottomBar", "GridEnable",   GV_IsOn,           GV_SetOn },
     { GUI_ITEM_SHOT,         "BottomBar", "ShotEnable",   Shot_Visible,      Shot_SetVisible },
     { GUI_ITEM_FPS,          "FrameCap",  "Enable",       FrameCap_Enabled,  FrameCap_SetEnabled },

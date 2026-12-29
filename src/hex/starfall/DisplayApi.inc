@@ -138,7 +138,11 @@ static int32_t __cdecl displayFieldRadius(void* object) noexcept {
         return base;
     } catch(...) { return 0; }
 }
+static int32_t __cdecl displayBuildLimit(void* house,void* type,int32_t native) noexcept {
+    try { return HexRuntime::buildLimit(house,type,native); }
+    catch(...) { return native; }
+}
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius,displayBuildLimit};
     return &api;
 }

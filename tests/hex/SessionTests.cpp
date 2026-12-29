@@ -12,6 +12,7 @@
 #include "hex/integration/EpsilonRules.h"
 #include "hex/integration/TechNodes.h"
 #include "hex/integration/DisplayApi.h"
+#include "../../third_party/moee/src/sidebar/BuildQueueLimit.h"
 #include "hex/core/CardSession.h"
 #include "hex/integration/FrameDriver.h"
 #include "hex/world/FactsTracker.h"
@@ -659,19 +660,28 @@ void timeline() {
         ui::Controller panel;
         auto view=ui::present(chain.session,catalog,0,0);
         panel.peek(true); panel.openNext(view); CHECK(!panel.pending);
+        CHECK(panel.draftPause(false,true)==hxpause::Inactive);
         panel.peek(false); panel.show(view);
         for(int n=2;n>=1;--n) {
             CHECK(panel.pending && panel.pending->op==Operation::Open);
+            CHECK(panel.draftPause(true,true)==hxpause::Online && !panel.draftSteps);
+            CHECK(panel.draftPause(false,false)==hxpause::Hold && !panel.draftSteps);
+            CHECK(panel.draftPause(false,true)==hxpause::Step && panel.draftSteps==1);
             chain.step({*panel.pending}); panel.pending.reset();
             view=ui::present(chain.session,catalog,0,0);
             panel.openNext(view); CHECK(!panel.pending && !view.cards.empty());
+            CHECK(panel.draftPause(false,true)==hxpause::Hold);
             panel.select(view,0); CHECK(panel.submit(view,Operation::Pick));
+            CHECK(panel.draftPause(false,true)==hxpause::Step && panel.draftSteps==1);
             chain.step({*panel.pending}); panel.pending.reset();
             view=ui::present(chain.session,catalog,0,0);
             panel.refresh(view); panel.openNext(view);
             CHECK(view.queued==unsigned(n-1) && panel.visible);
         }
         CHECK(!panel.pending);
+        CHECK(panel.draftPause(false,true)==hxpause::Hold);
+        panel.close();
+        CHECK(panel.draftPause(false,true)==hxpause::Inactive);
     }
     Game g;
     for (int f=0; f<=TimeBeatFrames[5]; ++f) {
@@ -3043,6 +3053,9 @@ void displaySuite() {
     api.support=[](void*,int32_t,int32_t*)->int32_t{return 1;};
     api.healthVisible=[](void*)->int32_t{return 0;};
     api.fieldRadius=[](void*)->int32_t{return 4;};
+    api.buildLimit=[](void* house,void* type,int32_t native)->int32_t {
+        return *static_cast<int*>(house) ? *static_cast<int*>(type) : native;
+    };
 #define CHECK_FIELD(member) do { \
     api.size=offsetof(Api,member); CHECK(!has_##member(&api)); \
     api.size+=sizeof(api.member)-1; CHECK(!has_##member(&api)); \
@@ -3051,7 +3064,20 @@ void displaySuite() {
 } while(false)
     CHECK_FIELD(drain); CHECK_FIELD(typedDrain); CHECK_FIELD(ranges);
     CHECK_FIELD(shield); CHECK_FIELD(support); CHECK_FIELD(healthVisible); CHECK_FIELD(fieldRadius);
+    CHECK_FIELD(buildLimit);
 #undef CHECK_FIELD
+    int holder=1, other=0, cap=2;
+    CHECK(buildLimit(nullptr,&holder,&cap,1)==1);
+    api.size=offsetof(Api,buildLimit);
+    CHECK(buildLimit(&api,&holder,&cap,1)==1);
+    api.size=sizeof(Api);
+    CHECK(buildLimit(&api,&other,&cap,1)==1 && buildLimit(&api,&holder,&cap,1)==2);
+    CHECK(buildLimit(&api,nullptr,&cap,-2)==-2 && buildLimit(&api,&holder,nullptr,1)==1);
+    cap=4;
+    CHECK(buildLimit(&api,&holder,&cap,4)==4); // fixed clone: no second addition
+    CHECK(BQ_Remaining(4,2,1,1,0,50)==2); // factory object already counted
+    CHECK(BQ_Remaining(4,2,2,1,1,50)==0); // plus one queued and one local
+    CHECK(BQ_Remaining(-2,2,0,0,0,50)==0 && BQ_Remaining(0,3,0,0,0,50)==50);
     api.size=offsetof(Api,healthVisible);
     CHECK(healthVisible(&api,&pool) && !fieldRadius(&api,&pool));
     api.size=sizeof(Api);
@@ -3254,6 +3280,12 @@ void runtimeSuite() {
 }
 
 void panelSuite() {
+    CHECK(!hxpause::stop(hxpause::Inactive,false,false));
+    CHECK(!hxpause::stop(hxpause::Online,false,false));
+    CHECK(hxpause::stop(hxpause::Hold,false,false));
+    CHECK(hxpause::stop(hxpause::Inactive,true,false)); // F5 survives closing the panel
+    CHECK(!hxpause::stop(hxpause::Step,true,false));
+    CHECK(!hxpause::stop(hxpause::Hold,true,true));
     Match m; m.houses=2;
     Game g(m); g.step();
     g.facts[1].nodes[0]=true;
@@ -3264,6 +3296,12 @@ void panelSuite() {
     CHECK(!panel.pending);
     panel.click(v,l,l.buy[0].x+4,l.buy[0].y+4);
     CHECK(panel.pending && panel.pending->house==1 && panel.pending->op==Operation::Buy);
+    auto stalled=panel;
+    for(int i=0;i<3;++i) CHECK(stalled.draftPause(false,true)==hxpause::Step);
+    CHECK(stalled.draftPause(false,true)==hxpause::Hold && !stalled.pending);
+    stalled.click(v,l,l.close.x+1,l.close.y+1);
+    CHECK(!stalled.visible);
+    CHECK(panel.draftPause(false,true)==hxpause::Step);
     g.step({*panel.pending}); panel.pending.reset();
     CHECK(g.session.view(1).queue.size()==2 && g.state().queue.size()==1);
     g.open();
@@ -3296,11 +3334,13 @@ void panelSuite() {
     CHECK(!cue.observe(1,7010) && !cue.observe(0,7011) && !cue.bright(7012));
     auto board=ui::scoreboard({0,0,1280,720},2);
     panel.peek(true);panel.peek(true);
+    CHECK(panel.draftPause(false,true)==hxpause::Hold);
     CHECK(panel.collection.held && panel.collection.visible && panel.visible);
     panel.peek(false);
     CHECK(panel.visible && !panel.collection.visible && panel.selected==2);
     panel.click(v,l,l.collection.x+1,l.collection.y+1);
     CHECK(panel.collection.visible);
+    CHECK(panel.draftPause(false,true)==hxpause::Hold);
     auto next=board.nextPage;
     for(int i=0;i<3;++i) panel.click(v,board,next.x,next.y,25);
     CHECK(panel.collection.page==2 && !panel.submit(v,Operation::Buy,1));
@@ -4202,6 +4242,20 @@ void standaloneSuite() {
             if(x.card==c.id) granted=true;
         }
         CHECK(granted && g.state().grants.size()==1);
+        if(c.buildLimitAdd>0 && c.unlockModels.empty()) {
+            CHECK(runtime::changesProduction(c));
+            for(const auto& model:c.target.models) {
+                const int bonus=g.session.buildLimitBonus(0,model);
+                CHECK(bonus==c.buildLimitAdd);
+                const int native=model=="NAIRDM"?2:1;
+                const int cap=native+bonus;
+                CHECK(BQ_Remaining(cap,native,0,0,0,50)==bonus);
+                CHECK(BQ_Remaining(cap,cap,0,0,0,50)==0);
+                CHECK(BQ_Remaining(cap,cap-1,0,0,0,50)==1); // destroyed or sold
+                CHECK(BQ_Remaining(cap,cap-1,0,0,1,50)==0); // replacement reserved
+                CHECK(BQ_Remaining(cap,cap,1,1,0,50)==0); // awaiting placement
+            }
+        }
         if(c.id=="HX_FC_V1P_10") {
             CHECK(g.session.weapon(0,"EUREKA").rangeAdd==4);
             CHECK(g.session.weapon(0,"AHVYBOT2B").rangeAdd==0);
@@ -4492,7 +4546,6 @@ void alliedSuite() {
     CHECK(alliedFactoryLicense("PANTHER","GAWEAP",true) && alliedFactoryLicense("PANTHER","GAWEAPB",true));
     CHECK(alliedFactoryLicense("AHVYBOT","GAWEAP",true) && alliedFactoryLicense("AHVYBOT","GAWEAPB",true));
     CHECK(sniperBlock==225);
-
     {
         const auto& p=catalog.at("HX_PA_INF_20").base;
         CHECK(p.v1==12 && p.v2==75 && p.v5==8 && p.v6==26);
@@ -5787,4 +5840,3 @@ int main(int argc,char** argv) {
         return 1;
     }
 }
-
