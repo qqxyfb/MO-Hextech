@@ -21,6 +21,7 @@ F R18 KNIGHT,COVE BuildTimeBP=7000
 F R19 BUZZ,COND PriceBP=8000
 F R20 DESOR,EMPR UnlockModels=DESOR,EMPR
 F R21 FACOMP,FACOMPAI HealthBP=12000 Value=300 Value2=15
+F R22 - PowerIds=GreatTempestSpecial PowerCooldownBP=8500 PowerCountAdd=6 Value=9
 F P12 YUNRU,RHAD,TANY UnlockModels=YUNRU,RHAD,TANY HealthBP=15000 BuildTimeBP=7500 Value=1050 Value2=15000 UnlockCards=HX_CN_YUN_01,HX_CN_YUN_02,HX_CN_YUN_03,HX_CN_YUN_04
 F P13 BUZZ,COND FirepowerBP=12000 BuildTimeBP=8000
 FH C01 CYCL PriceBP=7500 BuildTimeBP=7500
@@ -63,7 +64,7 @@ def render():
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==109 and len(names)==109
+    assert len(rows)==110 and len(names)==110
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')

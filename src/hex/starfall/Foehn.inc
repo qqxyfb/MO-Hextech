@@ -155,6 +155,7 @@ static void updateRouteGas(FoehnHouse& state,HouseClass* owner,bool changed,hex:
 static void foehnTick(hex::Frame now) {
     resolveCutterLocks(now);
     for(int h=0;h<int(gHouses.size());++h) {
+        resolveTempest(h,foehnHouses[h].tempest,now);
         trackZephyrDelivery(h,foehnHouses[h],now);
         auto* owner=gHouses[h];
         if(!owner->Type || owner->Type->SideIndex!=3) continue;

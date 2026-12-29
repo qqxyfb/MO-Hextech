@@ -223,10 +223,13 @@ static bool boardAirborne(const DropZone& zone) {
             plane->Passengers.AddPassenger(passenger);
         };
         if(zone.vehicles) {
-            for(int n=0;n<2;++n) board(UnitTypeClass::Find("ETNK"));
-            if(zone.cavalry) {board(UnitTypeClass::Find("ABRM"));board(UnitTypeClass::Find("AERO"));}
-        } else for(int i=0;i<zone.pairs;++i)
-            for(int n=0;n<2;++n) board(InfantryTypeClass::Find(hex::runtime::airbornePairs[i]));
+            for(auto* id:hex::runtime::houndExtras) board(UnitTypeClass::Find(id));
+            if(zone.cavalry) for(auto* id:hex::runtime::cavalryExtras) board(UnitTypeClass::Find(id));
+        } else {
+            for(int i=0;i<zone.pairs;++i)
+                for(int n=0;n<2;++n) board(InfantryTypeClass::Find(hex::runtime::airbornePairs[i]));
+            if(zone.pairs==std::size(hex::runtime::airbornePairs)) board(InfantryTypeClass::Find(hex::runtime::legionExtra));
+        }
         if(plane->NumParadropsLeft==base) plane->NumParadropsLeft=char(plane->Passengers.NumPassengers);
         left=plane->Passengers.NumPassengers;
         for(auto* p=plane->Passengers.FirstPassenger;p && left-->0;p=static_cast<FootClass*>(p->NextObject)) {
@@ -239,9 +242,9 @@ static bool boardAirborne(const DropZone& zone) {
     }
     return false;
 }
-static void spendMercury(SuperClass* sw,AlliedSeat& a,int seat) {
+static void spendStoredPower(SuperClass* sw,PowerBank& bank,int seat) {
     const int period=mercuryPeriod(sw,seat);
-    const int left=a.reserve.spend(period);
+    const int left=bank.reserve.spend(period);
     if(!left) {
         sw->RechargeTimer.Start(0);
         sw->SetCharge(100);
@@ -251,7 +254,7 @@ static void spendMercury(SuperClass* sw,AlliedSeat& a,int seat) {
         const int native=std::max(1,int(std::int64_t(left)*sw->Type->RechargeTime/period));
         sw->RechargeTimer.TimeLeft+=native-sw->RechargeTimer.GetTimeLeft();
     }
-    a.mercuryReady=sw->IsReady;
+    bank.ready=sw->IsReady;
     log(std::string(sw->Type->ID)+" seat="+std::to_string(seat)+" remaining="+std::to_string(left));
 }
 static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame now) {
@@ -259,6 +262,10 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
     const std::string_view id=sw->Type->ID;
     auto& a=alliedSeats[cast.seat];
     const auto p=gDriver->current().queryPower(hex::House(cast.seat),sw->Type->ID);
+    if(id=="GreatTempestSpecial" && a.has("HX_F_V1R_22") && p.countAdd>0) {
+        // The native storm has a 230-frame warning. Wait for the vortex, not just the timer.
+        foehnHouses[cast.seat].tempest={cast.cell,now+300,p.countAdd};
+    }
     epsilonPower(cast.seat,id,cast.cell,now);
     sovietPower(cast.seat,id,cast.cell,cast.existing,now,p.priceBP);
     const int full=id=="KnightfallSpecial"?4000:id=="AmericanParaDropSpecial"?1000:id=="BloodhoundsSpecial"?1500:
@@ -312,18 +319,19 @@ static void applyAlliedPower(const PendingPower& cast,SuperClass* sw,hex::Frame 
             }
         }
     }
-    if((id=="WallbusterSpecial" || id=="HarbingerSpecial") && p.chargesAdd) spendMercury(sw,a,cast.seat);
+    if(p.chargesAdd>0) for(size_t i=0;i<a.banks.size();++i) {
+        if(id!=storedPowers[i].power || !a.has(storedPowers[i].card)) continue;
+        spendStoredPower(sw,a.banks[i],cast.seat);
+        break;
+    }
     if(id=="MercurySpecial") {
         a.mercuryUntil=now+450;
-        if(p.chargesAdd) {
-            burns.push_back({cast.seat,cast.cell,now});
-            spendMercury(sw,a,cast.seat);
-        }
+        if(p.chargesAdd) burns.push_back({cast.seat,cast.cell,now});
         if(a.has("HX_US_SAT_10")) addField(cast.seat,"slow",cast.cell,4,8000,75,false);
     }
     if(id=="TargetPainterSpecial") {
         a.painterUntil=now+300;
-        const auto spec=hex::runtime::painterSpec(a.has("HX_US_SAT_02"),a.has("HX_US_SAT_11"),a.has("HX_US_SAT_21"));
+        const auto spec=hex::runtime::painterSpec(a.has("HX_US_SAT_02"),a.has("HX_US_SAT_11"),a.has("HX_US_SAT_21"),p.rangeAdd);
         for(auto* u:TechnoClass::Array) {
             if(!usable(u) || !opponents(owner,u->Owner) || !around(cast.cell,u->GetMapCoords(),spec.radius)) continue;
             auto& state=gUnitMods[u->UniqueID];
@@ -599,6 +607,34 @@ static void processPowers(hex::Frame now) {
         auto* owner=gHouses[h];
         auto& a=alliedSeats[h];
         syncFreeze(hex::House(h),a);
+        // Each skill owns its native charge and a separate reserve, even on the same station.
+        for(size_t i=0;i<a.banks.size();++i) {
+            auto& bank=a.banks[i];
+            const auto& def=storedPowers[i];
+            SuperClass* sw=nullptr;
+            if(a.has(def.card)) for(auto* candidate:owner->Supers) {
+                if(candidate && candidate->Type && candidate->IsPresent &&
+                   std::string_view(candidate->Type->ID)==def.power) {sw=candidate;break;}
+            }
+            if(!sw) {bank={};continue;}
+            const int period=mercuryPeriod(sw,int(h));
+            const int extra=gCatalog->at(def.card).power.chargesAdd;
+            if(extra<=0) {bank={};continue;}
+            if(bank.period>0 && bank.period!=period)
+                bank.reserve.ticks=int(std::int64_t(bank.reserve.ticks)*period/bank.period);
+            bank.period=period;
+            bank.capacity=1+extra;
+            // Ares may spend without a Launch event. A queued launch is consumed below.
+            if(bank.ready && !sw->IsReady && !sw->IsSuspended &&
+               sw->RechargeTimer.GetTimeLeft()>=sw->Type->RechargeTime-3) {
+                const bool queued=std::any_of(alliedPowers.begin(),alliedPowers.end(),[&](const auto& p){
+                    return p.seat==int(h) && p.index==sw->Type->ArrayIndex;
+                });
+                if(!queued) spendStoredPower(sw,bank,int(h));
+            }
+            bank.ready=sw->IsReady;
+            bank.reserve.advance(true,bank.ready && !sw->IsSuspended && !owner->HasLowPower(),period*extra);
+        }
         if(a.cards.empty() && !a.docksAdded && !a.paladinReady && !a.futureReady) {
             bool expanded=false;
             for(auto* b:owner->Buildings) if(operational(b) && b->RadioLinks.Capacity==8 &&
@@ -634,23 +670,6 @@ static void processPowers(hex::Frame now) {
         };
         if(a.has("HX_EU_INF_11") || a.paladinReady) refreshTank("PANTHER",a.paladinReady);
         if(a.has("HX_PA_ROB_11") || a.futureReady) refreshTank("AHVYBOT",a.futureReady);
-        // The two pools are mutually exclusive, including mirror and card copy.
-        if(a.has("HX_US_SAT_20") || a.has("HX_CN_BUNK_02") || a.has("HX_FC_V1P_08")) for(auto* sw:owner->Supers) {
-            if(!sw || !sw->Type || std::string_view(sw->Type->ID)!=(a.has("HX_FC_V1P_08")?"HarbingerSpecial":a.has("HX_CN_BUNK_02")?"WallbusterSpecial":"MercurySpecial")) continue;
-            const int period=mercuryPeriod(sw,int(h));
-            a.mercuryPeriodTicks=sw->IsPresent?period:0;
-            // Ares may spend the charge without a Launch event. Look for a
-            // full native recharge reset and merge it with any observed cast.
-            if(a.mercuryReady && sw->IsPresent && !sw->IsReady && !sw->IsSuspended &&
-               sw->RechargeTimer.GetTimeLeft()>=sw->Type->RechargeTime-3) {
-                const auto queued=std::any_of(alliedPowers.begin(),alliedPowers.end(),[&](const auto& p){
-                    return p.seat==int(h) && p.index==sw->Type->ArrayIndex;
-                });
-                if(!queued) spendMercury(sw,a,int(h));
-            }
-            a.mercuryReady=sw->IsPresent && sw->IsReady;
-            a.reserve.advance(sw->IsPresent,a.mercuryReady && !sw->IsSuspended && !owner->HasLowPower(),period*(a.has("HX_FC_V1P_08")?2:1));
-        }
         if(gameCards.minerBonus[h]) {owner->GiveMoney(gameCards.minerBonus[h]);gameCards.minerBonus[h]=0;}
         if(a.has("HX_A_CHR_04") && owner->HasLowPower()) {
             for(auto* sw:owner->Supers) {
@@ -660,14 +679,11 @@ static void processPowers(hex::Frame now) {
             }
         }
         int purifiers=0,extraDocks=0,baseDocks=0;
-        bool station=false;
         for(auto* b:owner->Buildings) if(operational(b)) {
             if(std::string_view(b->Type->ID)=="GAOREP" && !b->Deactivated) ++purifiers;
             if(b->Type->Helipad) baseDocks+=b->Type->NumberOfDocks;
             if(hex::runtime::alliedAirfield(b->Type->ID))
                 extraDocks+=updateRunway(b,a.has("HX_A_AIR_12"));
-            if(std::string_view(b->Type->ID)=="GAAIRC")
-                for(auto* upgrade:b->Upgrades) if(upgrade && std::string_view(upgrade->ID)=="GAAIRC_D") station=true;
         }
         if(a.has("HX_A_AIR_12") || a.docksAdded) {
             // The engine can rebuild the house total from the native building types.
@@ -678,24 +694,6 @@ static void processPowers(hex::Frame now) {
                 owner->RecheckTechTree=true;
                 log("runway house="+std::to_string(h)+" capacity="+std::to_string(total));
             }
-        }
-        if(a.has("HX_US_ABN_03")) {
-            for(auto* sw:owner->Supers) {
-                if(!sw || !sw->Type) continue;
-                const std::string_view id=sw->Type->ID;
-                if(id!="AmericanParaDropSpecial" && id!="BloodhoundsSpecial") continue;
-                int slot=id=="AmericanParaDropSpecial"?0:1;
-                int full=sw->Type->RechargeTime;
-                if(a.station && !station) a.saved[slot]=a.progress[slot]/2;
-                if(station && sw->IsPresent) {
-                    if(a.saved[slot] && !sw->IsReady) {
-                        sw->RechargeTimer.TimeLeft-=std::min(a.saved[slot],std::max(0,sw->RechargeTimer.GetTimeLeft()-1));
-                        a.saved[slot]=0;
-                    }
-                    a.progress[slot]=sw->IsReady?full:std::clamp(full-sw->RechargeTimer.GetTimeLeft(),0,full);
-                }
-            }
-            a.station=station;
         }
         int pct=purifiers*((a.has("HX_A_ECO_10")?15:0)+(a.has("HX_A_ECO_22")?5:0));
         if(a.has("HX_A_ECO_20")) {

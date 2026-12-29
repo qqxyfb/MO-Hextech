@@ -1,3 +1,44 @@
+// Observe the actual first animation so an aborted warning never creates hurricanes.
+static void resolveTempest(int seat,FoehnHouse::Tempest& pending,hex::Frame now) {
+    if(!pending.count) return;
+    if(now>pending.expires) { pending={}; return; }
+    auto* owner=gHouses[seat];
+    auto* vortex=AnimTypeClass::Find("FVORTEX");
+    if(!owner || !vortex || !ScenarioClass::Instance) return;
+    bool formed=false;
+    for(auto* anim:AnimClass::Array) {
+        if(!anim || anim->Type!=vortex || (anim->Owner && anim->Owner!=owner)) continue;
+        const auto cell=anim->GetMapCoords();
+        if(cell.X==pending.center.X && cell.Y==pending.center.Y) { formed=true; break; }
+    }
+    if(!formed) return;
+    const auto cast=pending;
+    pending={};
+    auto* wind=AnimTypeClass::Find("HURRANIM");
+    if(!wind) return;
+    const int radius=std::clamp(gCatalog->at("HX_F_V1R_22").base.v1,0,511);
+    std::vector<CellStruct> cells;
+    for(int y=-radius;y<=radius;++y) for(int x=-radius;x<=radius;++x) {
+        if(x*x+y*y>radius*radius) continue;
+        const int cx=cast.center.X+x,cy=cast.center.Y+y;
+        if(inBounds(cx,cy)) cells.push_back({short(cx),short(cy)});
+    }
+    // Sample without replacement in scenario RNG order, outside the animation traversal.
+    for(int i=0;i<cast.count && !cells.empty();++i) {
+        const int index=ScenarioClass::Instance->Random.RandomRanged(0,int(cells.size())-1);
+        const auto xy=cells[index];
+        cells[index]=cells.back();
+        cells.pop_back();
+        auto* ground=MapClass::Instance.TryGetCellAt(xy);
+        if(!ground) continue;
+        // HURRANIM supplies the damage, warhead, loop count and rocker trailer.
+        if(auto* fx=GameCreate<AnimClass>(wind,ground->GetCoordsWithBridge())) {
+            fx->Owner=owner;
+            fx->RemainingIterations=static_cast<byte>(wind->LoopCount);
+        }
+    }
+}
+
 // The effect of EMP and psychedelic warheads is applied after detonation.
 // Confirm the native transition on a later tick before awarding a proc.
 // Stun/Turmoil grid segments fire once at an intruder. Trigger from both the

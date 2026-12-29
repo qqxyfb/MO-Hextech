@@ -240,6 +240,9 @@ inline bool americanManifest(int passengers,int gi,int guardian) {
     return passengers==10 && gi==6 && guardian==4;
 }
 inline constexpr const char* airbornePairs[]={"GHOST","ENFO","RIOT","AMEDIC"};
+inline constexpr const char* houndExtras[]={"ETNK","ETNK","FV"};
+inline constexpr const char* cavalryExtras[]={"ABRM","AERO","BASS"};
+inline constexpr const char* legionExtra="CLEG";
 inline int airbornePairsFor(bool rare,bool prismatic) {
     return prismatic?4:rare?2:0;
 }
@@ -444,12 +447,13 @@ struct SniperMagazine {
 // HX_US_SAT_02 / 11 / 21 resolved from card flags so launch, area warhead and unit logic agree.
 struct PainterSpec {
     int radius=4, armorPercent=80, durationFrames=600, decloakFrames=0;
-    bool weakenAttack=false;
+    bool weakenAttack=false,fullSpectrum=false;
 };
-inline PainterSpec painterSpec(bool s2,bool s11,bool s21) {
+inline PainterSpec painterSpec(bool s2,bool s11,bool s21,int rangeAdd=1) {
     PainterSpec p;
     const bool area=s11 || s21, stronger=s2 || s21;
-    p.radius=area?3:4;
+    p.fullSpectrum=s21;
+    p.radius=area?3+(s21?rangeAdd:0):4;
     p.armorPercent=stronger?70:80;
     p.durationFrames=s2?750:600;
     p.decloakFrames=(s2 || s21)?150:0;
@@ -457,9 +461,10 @@ inline PainterSpec painterSpec(bool s2,bool s11,bool s21) {
     return p;
 }
 inline const char* painterCloneId(const PainterSpec& p) {
-    if(p.radius==4) return "HXPainterT2WH";
+    if(p.fullSpectrum) return p.durationFrames==750?"HXPainterFull50WH":"HXPainterFull40WH";
+    if(!p.weakenAttack) return "HXPainterT2WH";
     if(p.armorPercent==80) return "HXPainterBaseAreaWH";
-    return p.durationFrames==750?"HXPainterArea50WH":"HXPainterArea40WH";
+    return "HXPainterArea50WH";
 }
 // YR Mission enum values (GeneralDefinitions.h): Move=2, AttackMove=29, Guard=5, Area_Guard=11.
 // Manual Attack (1) and non-combat missions are left to player orders.

@@ -280,10 +280,10 @@ bool holdsCard(const CardSession& s, House h, const Id& id) {
     return std::any_of(gs.begin(), gs.end(), [&](const Grant& g){ return g.card == id; });
 }
 void catalogSuite() {
-    CHECK(catalog.all().size()==579);
+    CHECK(catalog.all().size()==580);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==196 && count[1]==187 && count[2]==196);
+    CHECK(count[0]==196 && count[1]==188 && count[2]==196);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -3541,7 +3541,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==579);
+    CHECK(enabled==580);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -3763,7 +3763,7 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
-    CHECK(pools["Faction:Foehn"]==38 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["Faction:Foehn"]==39 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==24 && pools["SubFaction:Guild3"]==24);
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());
@@ -3773,6 +3773,20 @@ void foehnSuite() {
     auto defs=parse(text);
     Match m;
     m.factions={"Foehn"};m.sides={3};m.subfactions={"Guild1"};
+    {
+        const Id id="HX_F_V1R_22";
+        const auto& c=catalog.at(id);
+        CHECK(c.rarity==Rarity::Rare && c.pool=="Faction:Foehn" && !c.deferred);
+        CHECK(c.all.empty() && c.any.empty() && c.groups.empty() && c.exclude.empty());
+        CHECK(c.base.v1==9);
+        auto match=m;
+        match.testMode=true;
+        Game tempest(match,subset({"HX_F_V1R_22"}));
+        draftFor(tempest,0,id);
+        const auto power=tempest.session.queryPower(0,"GreatTempestSpecial");
+        CHECK(power.cooldownBP==8500 && power.countAdd==6);
+        CHECK(tempest.session.queryPower(0,"SpinbladeSpecial").cooldownBP==10000);
+    }
     {
         const Id id="HX_F_V1R_21";
         const auto& c=catalog.at(id);
@@ -4117,14 +4131,16 @@ void sovietSuite() {
             const auto p=painterSpec(mask&1,mask&2,mask&4);
             const std::string id=painterCloneId(p);
             if(!(mask&7)) {CHECK(p.radius==4 && !p.weakenAttack);continue;}
-            CHECK((p.radius==3)==bool(mask&6));
+            CHECK(p.radius==((mask&2) && !(mask&4)?3:4));
             CHECK(p.durationFrames==(mask&1?750:600));
             CHECK(p.decloakFrames==((mask&1 || mask&4)?150:0));
             CHECK(p.weakenAttack==bool(mask&6));
-            if(!(mask&6)) CHECK(id=="HXPainterT2WH" && p.armorPercent==70);
-            else if(p.armorPercent==80) CHECK(id=="HXPainterBaseAreaWH" && p.armorPercent==80 && p.decloakFrames==0);
-            else if(p.durationFrames==750) CHECK(id=="HXPainterArea50WH" && p.armorPercent==70);
-            else CHECK(id=="HXPainterArea40WH" && p.armorPercent==70);
+            if(mask&4) {
+                CHECK(p.armorPercent==70 && p.radius==4 && p.weakenAttack && p.decloakFrames==150);
+                CHECK(id==((mask&1)?"HXPainterFull50WH":"HXPainterFull40WH"));
+            } else if(!(mask&2)) CHECK(id=="HXPainterT2WH" && p.armorPercent==70);
+            else if(mask&1) CHECK(id=="HXPainterArea50WH" && p.armorPercent==70);
+            else CHECK(id=="HXPainterBaseAreaWH" && p.armorPercent==80 && p.decloakFrames==0);
         }
         // Mingwei auto-aim: Guard/Area_Guard/Move/AttackMove yes; manual Attack/Capture/Repair no.
         CHECK(mingweiAutoAcquireMission(5) && mingweiAutoAcquireMission(11) &&
@@ -4597,6 +4613,16 @@ void alliedSuite() {
         CHECK(!runtime::domeRange(11,2,0) && runtime::domeRange(15,0,3));
     }
     {
+        runtime::SpareCharge mercury,infantry,hounds;
+        for(int i=0;i<20;++i) {
+            mercury.advance(true,true,15);
+            infantry.advance(true,true,5);
+            hounds.advance(true,true,7);
+        }
+        CHECK(mercury.ticks==15 && infantry.ticks==5 && hounds.ticks==7);
+        CHECK(infantry.spend(5)==0 && infantry.ticks==0 && hounds.ticks==7);
+        CHECK(mercury.spend(5)==0 && mercury.spend(5)==0 && mercury.spend(5)==0);
+        CHECK(mercury.spend(5)==5 && hounds.spend(7)==0);
         runtime::SpareCharge reserve;
         reserve.advance(true,false,5);
         CHECK(!reserve.ticks);
@@ -4656,12 +4682,20 @@ void alliedSuite() {
     }
     {
         Match m; m.factions={"Allied"};m.subfactions={"USA"};
+        Game station(m,subset({"HX_US_ABN_03"}));
+        initPick(station,"HX_US_ABN_03");
+        const auto upgrade=station.session.query(0,Category::Building,"GAAIRC_D");
+        CHECK(upgrade.priceBP==5000 && upgrade.buildTimeBP==5000);
+        CHECK(station.session.queryPower(0,"AmericanParaDropSpecial").chargesAdd==1);
+        CHECK(station.session.queryPower(0,"BloodhoundsSpecial").chargesAdd==1);
+        CHECK(station.session.queryPower(0,"MercurySpecial").chargesAdd==0);
+        CHECK(catalog.at("HX_US_SAT_21").power.rangeAdd==1);
         Game g(m,subset({"HX_US_SAT_01","HX_US_SAT_10","HX_US_SAT_20"}));
         initPick(g,"HX_US_SAT_01");
         reliefToken(g);g.open();g.pick("HX_US_SAT_10");
         buyTier(g,3);g.open();g.pick("HX_US_SAT_20");
         const auto power=g.session.queryPower(0,"MercurySpecial");
-        CHECK(power.chargesAdd==1 && power.cooldownBP==4760 && power.priceBP==5600);
+        CHECK(power.chargesAdd==3 && power.cooldownBP==4760 && power.priceBP==5600);
         CHECK(g.session.queryPower(0,"TargetPainterSpecial").cooldownBP==8000);
     }
     {
@@ -4717,6 +4751,9 @@ void alliedSuite() {
     CHECK(hex::soviet::radiationDuration(30,1,90,0)==0);
     CHECK(americanManifest(10,6,4) && !americanManifest(10,7,3));
     CHECK(!americanManifest(14,6,4) && !americanManifest(9,5,4));
+    CHECK(catalog.at("HX_US_ABN_11").power.countAdd==int(std::size(houndExtras)) && std::string_view(houndExtras[2])=="FV");
+    CHECK(catalog.at("HX_US_ABN_21").power.countAdd==int(std::size(cavalryExtras)) && std::string_view(cavalryExtras[2])=="BASS");
+    CHECK(catalog.at("HX_US_ABN_20").power.countAdd==5 && std::string_view(legionExtra)=="CLEG");
     CHECK(airbornePairsFor(false,false)==0 && airbornePairsFor(true,false)==2);
     CHECK(airbornePairsFor(true,true)==4 && airbornePairsFor(false,true)==4);
     CHECK(std::string_view(airbornePairs[0])=="GHOST" && std::string_view(airbornePairs[1])=="ENFO");

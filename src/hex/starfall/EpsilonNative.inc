@@ -86,15 +86,19 @@ static void prepareAlliedP0(std::set<hex::Id>& failed) {
         // Ares AttachEffect reads these keys in LoadFromINI. Clone whole warheads and
         // swap SW.Warhead only inside the synchronous GenericWarhead vtable RAII scope
         // so ArmorMultiplier comes solely from Ares AttachEffect (no manual damage stacking).
-        const bool base=epCloneType<WarheadTypeClass>("HXPainterBaseAreaWH","TargetPainterWH","TargetPainterWH",
-            {{"AttachEffect.ArmorMultiplier","0.8"},{"AttachEffect.Duration","600"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","yes"}})!=nullptr;
-        const bool t2=epCloneType<WarheadTypeClass>("HXPainterT2WH","TargetPainterWH","TargetPainterWH",
-            {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","750"},{"CellSpread","4"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
-        const bool a50=epCloneType<WarheadTypeClass>("HXPainterArea50WH","TargetPainterWH","TargetPainterWH",
-            {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","750"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
-        const bool a40=epCloneType<WarheadTypeClass>("HXPainterArea40WH","TargetPainterWH","TargetPainterWH",
-            {{"AttachEffect.ArmorMultiplier","0.7"},{"AttachEffect.Duration","600"},{"CellSpread","3"},{"AttachEffect.ForceDecloak","no"}})!=nullptr;
-        const bool clonesOk=base && t2 && a50 && a40 && SuperWeaponTypeClass::Find("TargetPainterSpecial")!=nullptr;
+        const int extra=enabled("HX_US_SAT_21")?gCatalog->at("HX_US_SAT_21").power.rangeAdd:0;
+        auto preparePainter=[&](bool s2,bool s11,bool s21) {
+            const auto spec=hex::runtime::painterSpec(s2,s11,s21,extra);
+            return epCloneType<WarheadTypeClass>(hex::runtime::painterCloneId(spec),"TargetPainterWH","TargetPainterWH",
+                {{"AttachEffect.ArmorMultiplier",spec.armorPercent==70?"0.7":"0.8"},
+                 {"AttachEffect.Duration",std::to_string(spec.durationFrames)},
+                 {"CellSpread",std::to_string(spec.radius)},
+                 {"AttachEffect.ForceDecloak",spec.decloakFrames?"no":"yes"}})!=nullptr;
+        };
+        const bool clonesOk=preparePainter(false,true,false) && preparePainter(true,false,false) &&
+            preparePainter(true,true,false) && SuperWeaponTypeClass::Find("TargetPainterSpecial")!=nullptr;
+        if(enabled("HX_US_SAT_21") && (!preparePainter(false,false,true) || !preparePainter(true,true,true)))
+            failed.insert("HX_US_SAT_21");
         const bool hookOk=clonesOk && installPainterGenericWarheadHook();
         if(!hookOk)
             for(const char* id:{"HX_US_SAT_02","HX_US_SAT_11","HX_US_SAT_21"}) if(enabled(id)) failed.insert(id);

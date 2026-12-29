@@ -1,17 +1,28 @@
 // Runtime effects are looked up per owner. Never store engine pointers across frames.
+struct StoredPowerDef {const char* card;const char* power;const char* label;};
+static constexpr StoredPowerDef storedPowers[]={
+    {"HX_US_SAT_20","MercurySpecial","墨丘利"},
+    {"HX_US_ABN_03","AmericanParaDropSpecial","空降部队"},
+    {"HX_US_ABN_03","BloodhoundsSpecial","空降猎犬"},
+    {"HX_CN_BUNK_02","WallbusterSpecial","壁垒杀手"},
+    {"HX_FC_V1P_08","HarbingerSpecial","先锋炮艇"}
+};
+struct PowerBank {
+    hex::runtime::SpareCharge reserve;
+    int period=0,capacity=0;
+    bool ready=false;
+};
 struct AlliedSeat {
     std::set<std::string,std::less<>> cards;
     bool hasMountRules=true;
-    bool station=false;
     int docksAdded=0;
-    bool paladinReady=false,futureReady=false,mercuryReady=false;
-    int mercuryPeriodTicks=0;
+    bool paladinReady=false,futureReady=false;
     bool freezeCameo=false;
-    hex::runtime::SpareCharge reserve;
+    std::array<PowerBank,std::size(storedPowers)> banks{};
     CellStruct source{};
     int warpKind=0;
     std::map<hex::Key,CellStruct> warpTargets;
-    int saved[2]{},progress[2]{},oreFraction=0;
+    int oreFraction=0;
     hex::Frame skyUntil=0, airUntil=0, mercuryUntil=0, painterUntil=0;
     bool has(std::string_view id) const;
     bool has(const char* s) const { return has(std::string_view(s)); }

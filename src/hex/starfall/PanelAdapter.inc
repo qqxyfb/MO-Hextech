@@ -430,14 +430,15 @@ void drawPanel() {
         }
         if(testAvailable()) button(testButton(l),"测试 +30",!gPanel.pending,gold);
         const auto& seat=alliedSeats[gLocal];
-        const bool harbinger=seat.has("HX_FC_V1P_08");
-        if((seat.has("HX_US_SAT_20") || seat.has("HX_CN_BUNK_02") || harbinger) && seat.mercuryPeriodTicks>0) {
-            const int capacity=harbinger?3:2;
-            const int n=seat.mercuryReady?std::min(capacity,1+seat.reserve.ticks/seat.mercuryPeriodTicks):0;
-            const int pct=n==capacity?100:int(100LL*(seat.reserve.ticks%seat.mercuryPeriodTicks)/seat.mercuryPeriodTicks);
+        for(size_t i=0;i<seat.banks.size();++i) {
+            const auto& bank=seat.banks[i];
+            if(bank.period<=0) continue;
+            const int n=bank.ready?std::min(bank.capacity,1+bank.reserve.ticks/bank.period):0;
+            const int pct=n==bank.capacity?100:int(100LL*(bank.reserve.ticks%bank.period)/bank.period);
             box({right-172,y,172,25},color(10,26,39),color(48,91,113));
-            text(right-165,y+2,164,14,n==capacity?gold:cyan,std::string(harbinger?"先锋炮艇 ":seat.has("HX_CN_BUNK_02")?"壁垒杀手 ":"墨丘利  ")+std::to_string(n)+"/"+std::to_string(capacity)+
-                (n>0 && n<capacity?"   储备 "+std::to_string(pct)+"%":""));
+            text(right-165,y+2,164,14,n==bank.capacity?gold:cyan,std::string(storedPowers[i].label)+" "+
+                std::to_string(n)+"/"+std::to_string(bank.capacity)+
+                (n>0 && n<bank.capacity?"   储备 "+std::to_string(pct)+"%":""));
             if(pct) bar(right-170,y+21,168*pct/100,2,gold);
             y+=27;
         }

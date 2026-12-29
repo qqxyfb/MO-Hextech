@@ -224,6 +224,11 @@ struct FoehnUnit {
     std::array<hex::Frame,8> marks{};
 };
 struct FoehnHouse {
+    struct Tempest {
+        CellStruct center{};
+        hex::Frame expires=0;
+        int count=0;
+    } tempest;
     bool rallied=false;
     hex::Frame nextTower=0,spinCast=-1;
     std::set<hex::Key> towers;
@@ -2024,6 +2029,10 @@ void activateScenario() {
     prepareSovietWeapons(failed);
     prepareEpsilon(failed);
     prepareAlliedP0(failed);
+    if(gCatalog->all().count("HX_F_V1R_22") &&
+       (!SuperWeaponTypeClass::Find("GreatTempestSpecial") || !AnimTypeClass::Find("FVORTEX") ||
+        !AnimTypeClass::Find("HURRANIM") || !WarheadTypeClass::Find("HurricaneWH")))
+        failed.insert("HX_F_V1R_22");
     const bool ares=prepareAres();
     if(sovietEnabled("HX_S_NUK_07") && (!ares || !installSiloNative() || !prepareSecondNuke()))
         failed.insert("HX_S_NUK_07");
@@ -4146,7 +4155,8 @@ static void beginPainterLaunchSwap(SuperClass* sw) {
     const auto& a=alliedSeats[h];
     const bool s2=a.has("HX_US_SAT_02"),s11=a.has("HX_US_SAT_11"),s21=a.has("HX_US_SAT_21");
     if(!s2 && !s11 && !s21) return;
-    auto* clone=WarheadTypeClass::Find(hex::runtime::painterCloneId(hex::runtime::painterSpec(s2,s11,s21)));
+    const auto spec=hex::runtime::painterSpec(s2,s11,s21,s21?gCatalog->at("HX_US_SAT_21").power.rangeAdd:0);
+    auto* clone=WarheadTypeClass::Find(hex::runtime::painterCloneId(spec));
     if(!clone) return;
     void* ext=painterSuperExtData(sw->Type);
     if(!ext) return;
