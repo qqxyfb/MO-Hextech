@@ -73,7 +73,7 @@ internal static class Launch
         return null;
     }
 
-    private static string Digest(Stream stream)
+    internal static string Digest(Stream stream)
     {
         using (var sha = SHA256.Create())
             return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
@@ -85,7 +85,7 @@ internal static class Launch
             return @"Local\MO-Hextech.Start." + Digest(path);
     }
 
-    private static int CountRunning(string root, string relative)
+    internal static int CountRunning(string root, string relative)
     {
         string path = Path.GetFullPath(Path.Combine(root, relative));
         int count = 0;
@@ -125,7 +125,7 @@ internal static class Launch
     }
 
     internal static int Run(string root, string[] args, Func<string,bool> confirm, Action<string> progress,
-                            out string detail)
+                            out string detail, Func<bool> update = null)
     {
         detail = "";
         bool attach = args.Length == 1 && String.Equals(args[0], "-Attach", StringComparison.OrdinalIgnoreCase);
@@ -166,6 +166,7 @@ internal static class Launch
             if (!names[0].Equals("Syringe.exe", StringComparison.OrdinalIgnoreCase) &&
                 !names[0].Equals("SyringeEx.exe", StringComparison.OrdinalIgnoreCase) &&
                 !confirm("此目录使用其他启动程序 " + names[0] + "。\r\n\r\n仍要启动海克斯吗？")) return 14;
+            if (!attach && update != null && update()) return 0;
             progress(attach ? "正在连接已打开的客户端…" : "正在启动心灵终结客户端…");
             var start = new ProcessStartInfo {
                 FileName = Path.Combine(root, Helper), WorkingDirectory = root,

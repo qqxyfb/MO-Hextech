@@ -1,5 +1,6 @@
 """Exercise the built GUI and preflight in temporary installations with a mock helper only."""
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,7 +46,7 @@ def main():
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
         args = [str(game / app.name)]
-        with subprocess.Popen(args, cwd=base, startupinfo=startup) as first:
+        with subprocess.Popen(args, cwd=base, startupinfo=startup, env=dict(os.environ, MO_HEXTECH_OFFLINE='1')) as first:
             try:
                 stamp = game / "fixture.started"
                 until = time.monotonic() + 10

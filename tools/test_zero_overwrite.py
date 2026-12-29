@@ -86,7 +86,7 @@ def test_make_release_script():
         pos = text.index(token)
         assert pos > last_pos, f"{token} order wrong"
         last_pos = pos
-    assert "python tools\\build_bridge.py || goto fail" in text
+    assert "python tools\\build_bridge.py --release || goto fail" in text
     assert "python tools\\test_launcher.py || goto fail" in text
     assert "python tools\\test_bridge_panel.py || goto fail" in text
     assert "pause" in text

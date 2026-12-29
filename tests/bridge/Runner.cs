@@ -59,7 +59,8 @@ public static class Runner
 
         var sharedIni = new IniFile(Path.Combine(root, "GameOptions.ini"));
 
-        ClientCore.ClientConfiguration.InitWithPath(defsPath);
+        bool delayedConfig = Environment.GetEnvironmentVariable("HEX_MOCK_DELAY_CONFIG") == "1";
+        if (!delayedConfig) ClientCore.ClientConfiguration.InitWithPath(defsPath);
         ClientCore.ProgramConstants.GamePath = root + Path.DirectorySeparatorChar;
         var asmDta = typeof(SkirmishLobby).Assembly;
         Console.WriteLine("Mock client assembly full name: " + asmDta.FullName);
@@ -72,8 +73,28 @@ public static class Runner
         using (var status = new BridgeStatus(client))
         {
             Check(status.Wait(client, 0) == 13, "no success before bridge initialization");
+            bool loading = false, loaded = false, nested = false;
+            ClientCore.ClientConfiguration.OnInstanceRead = delegate {
+                if (loading) { nested = true; return; }
+                if (loaded) return;
+                loading = true;
+                try
+                {
+                    AppDomain.CurrentDomain.DefineDynamicAssembly(new AssemblyName("ClientCore"),
+                        System.Reflection.Emit.AssemblyBuilderAccess.Run);
+                    loaded = true;
+                }
+                finally { loading = false; }
+            };
             int runRc = (int)bootType.GetMethod("Run").Invoke(null, new object[] { bridgeDir });
+            ClientCore.ClientConfiguration.OnInstanceRead = null;
+            Check(loaded && !nested, "ClientCore load during configuration does not recursively read Instance");
             Check(runRc == 0, "HexBridgeBootstrap.Run returns 0");
+            if (delayedConfig)
+            {
+                Check(status.Wait(client, 0) == 13, "late configuration does not report premature readiness");
+                ClientCore.ClientConfiguration.InitWithPath(defsPath);
+            }
             Check(status.Wait(client, 3000) == 0, "bridge ready for this client");
         }
 
@@ -268,6 +289,20 @@ public static class Runner
         Check(lh.HostLaunchCount == 1 && lh.BroadcastedMessages.Any(m => m.StartsWith("HXOPT1 ", StringComparison.Ordinal)),
             "LAN HostLaunchGame prefix broadcasts final HXOPT1 before native launch");
 
+        string version = bridgeAsm.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
+        int expected = version == "dev" ? 0 : 1;
+        Check(new MultiplayerGameLobby[] { h,c,lh,lc }.All(x => x.Chat.Count == 0), "no version chat on refresh, options or launch");
+        lc.SetUp(false, null, null);
+        Check(lc.Chat.Count == 0, "LAN client waits for PostJoin");
+        lh.SetUp(true, null, null);
+        h.OnJoined(); c.OnJoined(); lc.PostJoin();
+        c.OnJoined(); lc.PostJoin(); c.Refresh(false);
+        foreach (var room in new MultiplayerGameLobby[] { h,c,lh,lc })
+            Check(room.Chat.Count == expected && room.Chat.All(x => x == "[MO-Hextech] \u5f53\u524d\u7248\u672c\uff1a" + version),
+                room.GetType().Name + " host=" + room.IsHost + " version chat once for " + version);
+        c.Clear(); lc.Clear(); c.FailChat = true;
+        c.OnJoined(); c.OnJoined(); lc.PostJoin();
+        Check(c.Chat.Count == expected * 2 && lc.Chat.Count == expected * 2, "rejoin resets version; chat failure isolated without retry");
         Console.WriteLine("[ALL PASS] bridge integration assertions = " + passCount);
         return 0;
     }

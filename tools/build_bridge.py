@@ -251,6 +251,7 @@ def find_vc_x64_env_script(work_dir):
             script.write_text(
                 "@echo off\r\n"
                 f'call "{devcmd}" >nul\r\n'
+                'if not exist "%VCToolsInstallDir%\\bin\\Hostx64\\x64\\cl.exe" exit /b 1\r\n'
                 'set "VSCMD_ARG_TGT_ARCH=x64"\r\n'
                 'set "LIB=%VCToolsInstallDir%\\lib\\x64;%WindowsSDKDir%\\Lib\\%WindowsSDKVersion%\\ucrt\\x64;%WindowsSDKDir%\\Lib\\%WindowsSDKVersion%\\um\\x64"\r\n'
                 'set "PATH=%VCToolsInstallDir%\\bin\\Hostx64\\x64;%WindowsSDKDir%\\bin\\%WindowsSDKVersion%\\x64;%PATH%"\r\n'
@@ -383,7 +384,26 @@ def build_bootstrap(stage, log_lines):
     raise RuntimeError("x64 bootstrap compile failed with both MinGW and MSVC:\n" + "\n\n".join(failures))
 
 
-def build(out_dir=None, cache_dir=None, no_test_mode=False):
+def launcher_metadata(target, version, include_paths=True):
+    import re
+    import build_moee as bundle
+    number = r'(?:0|[1-9][0-9]{0,7})'
+    if version != 'dev' and not re.fullmatch(fr'v{number}\.{number}\.{number}(?:-beta\.{number})?', version):
+        raise ValueError('Expected vX.Y.Z or vX.Y.Z-beta.N in VERSION')
+    attribute = f'[assembly:System.Reflection.AssemblyInformationalVersion("{version}")]\n'
+    if not include_paths:
+        target.write_text(attribute, encoding='ascii')
+        return
+    paths = sorted(bundle.expected_package_paths() | {'MO-Hextech/SHA256SUMS'})
+    assert len(paths) == bundle.EXPECTED_ENTRIES
+    for path in paths:
+        bundle.check_safe_relative_path(path)
+    target.write_text(attribute +
+                      'internal static class Package { internal static readonly string[] Paths = {\n'
+                      + ''.join(f'"{p}",\n' for p in paths) + '}; }', encoding='ascii')
+
+
+def build(out_dir=None, cache_dir=None, no_test_mode=False, release=False):
     out = Path(out_dir) if out_dir else ROOT / "build" / "release" / "bridge"
     out.mkdir(parents=True, exist_ok=True)
     cache = Path(cache_dir) if cache_dir else ROOT / "build" / "cache"
@@ -411,7 +431,11 @@ def build(out_dir=None, cache_dir=None, no_test_mode=False):
     print("[bridge] test mode control:", "off" if "/define:HEX_NO_TEST_MODE" in defines else "on")
     args = [csc, "/nologo", "/target:library", "/platform:anycpu", "/optimize+", *refs,
             *defines, f"/out:{bridge_out}", str(bridge_src), str(status_src)]
-    run_csc_args(args, log_lines)
+    version = (ROOT / 'VERSION').read_text().strip() if release else 'dev'
+    with tempfile.TemporaryDirectory() as td:
+        metadata = Path(td) / 'Version.cs'
+        launcher_metadata(metadata, version, include_paths=False)
+        run_csc_args([*args, '/codepage:65001', str(metadata)], log_lines)
 
     injector_src = ROOT / "src" / "launcher_injector" / "Program.cs"
     injector_out = out / "HEX.LauncherInjector.exe"
@@ -422,9 +446,13 @@ def build(out_dir=None, cache_dir=None, no_test_mode=False):
     app = ROOT / "src/launcher_app"
     icon = ROOT / "assets/brand/clienticon.ico"
     play = out / PLAY_EXE
-    run_csc_args([csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/langversion:5",
-                  "/codepage:65001", "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
-                  f"/win32icon:{icon}", f"/out:{play}", str(app / "Launch.cs"), str(app / "Program.cs")], log_lines)
+    with tempfile.TemporaryDirectory() as td:
+        metadata = Path(td) / 'Package.cs'
+        launcher_metadata(metadata, version)
+        run_csc_args([csc, '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/langversion:5',
+                      '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
+                      '/reference:System.IO.Compression.dll', '/reference:System.Runtime.Serialization.dll',
+                      f'/win32icon:{icon}', f'/out:{play}', str(metadata), *map(str, sorted(app.glob('*.cs')))], log_lines)
     if pe_info(play) != (0x8664, True, False):
         raise ValueError("Expected a managed x64 launcher")
 
@@ -478,9 +506,10 @@ if __name__ == "__main__":
     parser.add_argument("--out", default=None, help="Output directory (default: build/release/bridge)")
     parser.add_argument("--cache", default=None, help="Dependency cache directory (default: build/cache)")
     parser.add_argument("--no-test-mode", action="store_true", help="Build without the test checkbox")
+    parser.add_argument('--release', action='store_true', help='Embed VERSION and enable GitHub update checks')
     args = parser.parse_args()
     try:
-        build(args.out, args.cache, args.no_test_mode)
+        build(args.out, args.cache, args.no_test_mode, args.release)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)

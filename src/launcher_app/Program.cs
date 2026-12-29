@@ -18,6 +18,7 @@ internal sealed class LauncherWindow : Form
     private readonly Color accent = Color.FromArgb(119, 228, 248);
     private string detail = "";
     private int code = 14;
+    private volatile bool stopping;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool SHObjectProperties(IntPtr owner, uint type, string path, string page);
@@ -27,10 +28,17 @@ internal sealed class LauncherWindow : Form
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length == 1 && args[0] == "--apply") return UpdateInstall.Apply();
         bool first;
         using (var guard = new Mutex(false, Launch.MutexName(AppDomain.CurrentDomain.BaseDirectory), out first))
         {
             if (!first) return 12;
+            string pending = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, UpdateInstall.Marker);
+            if (File.Exists(pending))
+            {
+                MessageBox.Show("上次更新未完成。请保留备份并修复完整插件包。备份位置见：\r\n" + pending, "MO-Hextech");
+                return 11;
+            }
             using (var window = new LauncherWindow(args))
             {
                 Application.Run(window);
@@ -96,7 +104,14 @@ internal sealed class LauncherWindow : Form
             heading.Text = (string)e.UserState;
         };
         worker.DoWork += delegate(object sender, DoWorkEventArgs e) {
-            e.Result = Launch.Run(root, args, Confirm, s => worker.ReportProgress(0, s), out detail);
+            Action<string> status = s => worker.ReportProgress(0, s);
+            Guid id;
+            bool restarted = Guid.TryParseExact(Environment.GetEnvironmentVariable(UpdateInstall.Restart), "N", out id);
+            Environment.SetEnvironmentVariable(UpdateInstall.Restart, null);
+            if (restarted) UpdateInstall.Cleanup(Path.Combine(root, "MO-Hextech", "update-" + id.ToString("N")));
+            e.Result = Launch.Run(root, args, Confirm, status, out detail, () => !restarted &&
+                Environment.GetEnvironmentVariable("MO_HEXTECH_OFFLINE") != "1" &&
+                ReleaseCheck.Offer(root, Confirm, status, () => stopping));
         };
         worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e) {
             if (IsDisposed) return;
@@ -117,7 +132,7 @@ internal sealed class LauncherWindow : Form
         Shown += delegate { worker.RunWorkerAsync(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (worker.IsBusy && e.CloseReason == CloseReason.UserClosing)
-                e.Cancel = !Confirm("停止等待吗？已经启动的客户端将继续运行。");
+                e.Cancel = !(stopping = Confirm("停止等待吗？已经启动的客户端将继续运行。"));
         };
     }
 
