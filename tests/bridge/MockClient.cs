@@ -252,6 +252,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
     public abstract class MultiplayerGameLobby : GameLobbyBase
     {
         public bool IsHost;
+        public readonly List<string> Chat = new List<string>();
+        public bool FailChat;
+        protected void RecordChat(string message)
+        {
+            Chat.Add(message);
+            if (FailChat) throw new System.InvalidOperationException();
+        }
         public MultiplayerGameLobby(object wm, string name, IniFile sharedIni, bool isHost) : base(wm, name, sharedIni) { IsHost = isHost; }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -284,6 +291,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         public List<string> BroadcastedMessages = new List<string>();
         public int NativeLanHandledCount = 0;
         public LANGameLobby(object wm, IniFile sharedIni, bool isHost) : base(wm, "MultiplayerGameLobby", sharedIni, isHost) { }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void SetUp(bool host, object endpoint, object client) { IsHost = host; }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void PostJoin() { }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void Clear() { }
+        private void SendChatMessage(string message) { RecordChat(message); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public void BroadcastMessage(string message)
@@ -315,6 +326,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         public DTAClient.Online.Channel ChannelRef { get { return channel; } }
 
         public CnCNetGameLobby(object wm, IniFile sharedIni, bool isHost) : base(wm, "MultiplayerGameLobby", sharedIni, isHost) { }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void OnJoined() { }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void Clear() { }
+        private void SendChatMessage(string message) { RecordChat(message); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override void HostLaunchGame()

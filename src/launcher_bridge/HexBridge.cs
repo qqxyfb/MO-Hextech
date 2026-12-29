@@ -397,6 +397,8 @@ public static class HexBridge
             catch (Exception ex) { Log("HostLaunchGame patch skipped on " + t.FullName + ": " + ex.Message); }
         }
 
+        HookVersionChat(harmony, cncType, "OnJoined");
+        HookVersionChat(harmony, lanType, "PostJoin");
         _requiredLobbyMethods = required && writesSpawn && saveSettings != null && optChanged != null &&
                                 receivers == 2 && hostLaunches >= 1;
         Interlocked.Exchange(ref _hooksInstalled, 1);
@@ -408,6 +410,60 @@ public static class HexBridge
         }
         _loggedMissingLobbyTypes = false;
         Log("Bridge installed on assembly " + clientAssembly.GetName().FullName + "; SwitchOn/Refresh/ChangeMap/WriteSpawnIni/MP sync hooks applied.");
+    }
+
+    private static readonly ConditionalWeakTable<object, object> Announced = new ConditionalWeakTable<object, object>();
+    private static string versionMessage;
+
+    private static void HookVersionChat(Harmony harmony, Type type, string joined)
+    {
+        if (type == null) return;
+        try
+        {
+            var info = typeof(HexBridge).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+            if (info == null || !Regex.IsMatch(info.InformationalVersion, @"\Av\d+\.\d+\.\d+(-beta\.\d+)?\z")) return;
+            versionMessage = "[MO-Hextech] 当前版本：" + info.InformationalVersion;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            MethodInfo clear = type.GetMethod("Clear", flags, null, Type.EmptyTypes, null);
+            MethodInfo enter = type.GetMethod(joined, flags, null, Type.EmptyTypes, null);
+            if (clear == null || enter == null || type.GetMethod("SendChatMessage", flags, null, new[] { typeof(string) }, null) == null) return;
+            harmony.Patch(clear, new HarmonyMethod(typeof(HexBridge).GetMethod("OnRoomClear")));
+            harmony.Patch(enter, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnRoomJoined")));
+            // LANLobby.GameCreationWindow_NewGame calls SetUp but never PostJoin.
+            if (joined == "PostJoin")
+            {
+                var setup = type.GetMethod("SetUp", flags);
+                if (setup != null && setup.GetParameters().Length > 0 && setup.GetParameters()[0].ParameterType == typeof(bool))
+                    harmony.Patch(setup, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnLanRoomSetup")));
+            }
+        }
+        catch (Exception ex) { Log("Optional room chat unavailable: " + ex.Message); }
+    }
+
+    public static void OnLanRoomSetup(object __instance, bool __0)
+    {
+        if (__0) OnRoomJoined(__instance);
+    }
+
+    public static void OnRoomClear(object __instance)
+    {
+        lock (Announced) Announced.Remove(__instance);
+    }
+
+    public static void OnRoomJoined(object __instance)
+    {
+        try
+        {
+            lock (Announced)
+            {
+                object marker;
+                if (Announced.TryGetValue(__instance, out marker)) return;
+                Announced.Add(__instance, new object()); // Never retry an ambiguous send.
+            }
+            __instance.GetType().GetMethod("SendChatMessage", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new[] { typeof(string) }, null).Invoke(__instance, new object[] { versionMessage });
+        }
+        catch (Exception ex) { Log("Room version chat skipped: " + ex.GetType().Name); }
     }
 
     private static Assembly OnAssemblyResolve(object sender, ResolveEventArgs args)
