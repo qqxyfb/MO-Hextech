@@ -104,6 +104,7 @@ public static class HexBridge
     private static Assembly _harmonyAssembly = null;
     private static int _hooksInstalled = 0;
     private static int _launcherCfgApplied = 0;
+    [ThreadStatic] private static bool _readingConfig;
     private static int _launcherGetterHooksInstalled = 0;
     private static int _inGameProcess = 0;
     private static bool _applyingRemote = false;
@@ -132,77 +133,55 @@ public static class HexBridge
             _status = new BridgeStatus(client);
         _bridgeDir = bridgeDir == null ? "" : bridgeDir;
         AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
-        AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
         EnsureHarmonyLoaded();
+        InitializePass();
+        bool ready = Ready();
+
+        lock (InitLock)
+        {
+            if (!ready && _retryTimer == null && (_hooksInstalled == 0 || _requiredLobbyMethods))
+                _retryTimer = new Timer(RetryTimerCallback, null, 500, Timeout.Infinite);
+            if (_heartbeatTimer == null)
+                _heartbeatTimer = new Timer(HeartbeatTimerCallback, null, 2000, 2000);
+        }
+
+        if (ready) _status.Publish(true);
+        return ready;
+    }
+
+    // AssemblyLoad is synchronous and Monitor is reentrant. Discover late dependencies
+    // only after the previous pass has returned, never on the loader's stack.
+    private static void InitializePass()
+    {
         try
         {
             lock (SyncLock)
             {
+                if (_retryCount == 0) Log("Initializing client configuration.");
                 EnsureLauncherConfigInMemory();
+                if (_retryCount == 0) Log("Initializing launcher properties.");
                 EnsureLauncherGetterHooks();
+                if (_retryCount == 0) Log("Initializing lobby.");
                 ApplyPatches();
             }
         }
         catch (Exception ex)
         {
-            Log("Initial hook application error: " + ex.GetType().Name + " " + ex.Message);
-        }
-
-        lock (InitLock)
-        {
-            if (_retryTimer == null)
-                _retryTimer = new Timer(RetryTimerCallback, null, 500, 500);
-            if (_heartbeatTimer == null)
-                _heartbeatTimer = new Timer(HeartbeatTimerCallback, null, 2000, 2000);
-        }
-
-        bool ready = Ready();
-        if (ready) _status.Publish(true);
-        return ready;
-    }
-
-    private static void OnAssemblyLoad(object sender, AssemblyLoadEventArgs args)
-    {
-        try
-        {
-            string n = args.LoadedAssembly != null ? args.LoadedAssembly.GetName().Name : "";
-            if (n == "ClientCore")
-            {
-                lock (SyncLock)
-                {
-                    EnsureLauncherConfigInMemory();
-                    EnsureLauncherGetterHooks();
-                }
-            }
-            else if (n == "DTAClient" || n == "clientdx" || n == "clientogl" || n == "clientxna")
-            {
-                lock (SyncLock) ApplyPatches();
-            }
-        }
-        catch (Exception ex)
-        {
-            Log("OnAssemblyLoad error: " + ex.GetType().Name + " " + ex.Message);
+            Log("Initialization pass error: " + ex.GetType().Name + " " + ex.Message);
         }
     }
 
     private static void RetryTimerCallback(object state)
     {
-        try
-        {
-            lock (SyncLock)
-            {
-                EnsureLauncherConfigInMemory();
-                EnsureLauncherGetterHooks();
-                if (Interlocked.CompareExchange(ref _hooksInstalled, 0, 0) == 0) ApplyPatches();
-            }
-        }
-        catch (Exception ex)
-        {
-            Log("RetryTimer error: " + ex.GetType().Name + " " + ex.Message);
-        }
+        ++_retryCount;
+        InitializePass();
         bool done = Ready();
-        bool expired = ++_retryCount > 240; // stop retrying after ~2 minutes of failed attempts
-        if (!done && !expired && !(_hooksInstalled != 0 && !_requiredLobbyMethods)) return;
+        bool expired = _retryCount >= 240;
+        if (!done && !expired && (_hooksInstalled == 0 || _requiredLobbyMethods))
+        {
+            _retryTimer.Change(500, Timeout.Infinite);
+            return;
+        }
         _status.Publish(done);
         if (!done && expired) Log("Stopped background hook retry after timeout.");
         Timer t = null;
@@ -866,6 +845,8 @@ public static class HexBridge
 
     private static void EnsureLauncherConfigInMemory()
     {
+        if (_readingConfig) return;
+        _readingConfig = true;
         try
         {
             List<Type> cfgTypes = GetLoadedTypes("ClientCore.ClientConfiguration");
@@ -911,6 +892,7 @@ public static class HexBridge
         {
             Log("EnsureLauncherConfigInMemory error: " + ex.Message);
         }
+        finally { _readingConfig = false; }
     }
 
     private static string LauncherExtraParams(string mask)

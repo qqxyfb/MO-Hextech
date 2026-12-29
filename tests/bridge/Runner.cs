@@ -59,7 +59,8 @@ public static class Runner
 
         var sharedIni = new IniFile(Path.Combine(root, "GameOptions.ini"));
 
-        ClientCore.ClientConfiguration.InitWithPath(defsPath);
+        bool delayedConfig = Environment.GetEnvironmentVariable("HEX_MOCK_DELAY_CONFIG") == "1";
+        if (!delayedConfig) ClientCore.ClientConfiguration.InitWithPath(defsPath);
         ClientCore.ProgramConstants.GamePath = root + Path.DirectorySeparatorChar;
         var asmDta = typeof(SkirmishLobby).Assembly;
         Console.WriteLine("Mock client assembly full name: " + asmDta.FullName);
@@ -72,8 +73,28 @@ public static class Runner
         using (var status = new BridgeStatus(client))
         {
             Check(status.Wait(client, 0) == 13, "no success before bridge initialization");
+            bool loading = false, loaded = false, nested = false;
+            ClientCore.ClientConfiguration.OnInstanceRead = delegate {
+                if (loading) { nested = true; return; }
+                if (loaded) return;
+                loading = true;
+                try
+                {
+                    AppDomain.CurrentDomain.DefineDynamicAssembly(new AssemblyName("ClientCore"),
+                        System.Reflection.Emit.AssemblyBuilderAccess.Run);
+                    loaded = true;
+                }
+                finally { loading = false; }
+            };
             int runRc = (int)bootType.GetMethod("Run").Invoke(null, new object[] { bridgeDir });
+            ClientCore.ClientConfiguration.OnInstanceRead = null;
+            Check(loaded && !nested, "ClientCore load during configuration does not recursively read Instance");
             Check(runRc == 0, "HexBridgeBootstrap.Run returns 0");
+            if (delayedConfig)
+            {
+                Check(status.Wait(client, 0) == 13, "late configuration does not report premature readiness");
+                ClientCore.ClientConfiguration.InitWithPath(defsPath);
+            }
             Check(status.Wait(client, 3000) == 0, "bridge ready for this client");
         }
 

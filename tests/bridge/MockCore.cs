@@ -8,7 +8,15 @@ namespace ClientCore
         private static ClientConfiguration _instance = new ClientConfiguration();
         private IniFile clientDefinitionsIni;
         private string _path;
-        public static ClientConfiguration Instance { get { return _instance; } }
+        public static Action OnInstanceRead;
+        public static ClientConfiguration Instance
+        {
+            get
+            {
+                if (OnInstanceRead != null) OnInstanceRead();
+                return _instance;
+            }
+        }
 
         public string ExtraExeCommandLineParameters
         {
