@@ -23,7 +23,7 @@
             ↓
        原有引导与托管桥接 → 选项面板、房主参数同步、内存启动配置
             ↓ 玩家在客户端开始对局
-       SyringeEx.exe → gamemd.exe + 原有模块 + MOExperience.syx + HEXCore.syx
+       SyringeEx.exe → gamemd.exe + 原有模块 + [AutoLoad_nolog.dll（若存在）] + MOExperience.syx + HEXCore.syx
 ```
 
 - 旧启动 CMD 设置工作目录、传参、回传退出码、打印结果，两种结果都执行 pause。实际启动逻辑已经在 [Program.cs](../src/launcher_injector/Program.cs#L61) 中。已装 CMD 与仓库相同。

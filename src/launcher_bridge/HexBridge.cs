@@ -899,7 +899,10 @@ public static class HexBridge
     {
         // SyringeEx with -i= skips the default *.dll scan, so official hook modules (Ares/cncnet) must be listed too.
         // FindDLLs opens/loads cFileName relative to CWD, so .syx plugin files live in game root (ignored by vanilla *.dll scan).
-        return " -i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll -i=MOExperience.syx -i=HEXCore.syx --args=\"-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:" + mask + "\" --nodetach";
+        string autoLoad = File.Exists(Path.Combine(GetGameRootPath(), "AutoLoad_nolog.dll"))
+            ? " -i=AutoLoad_nolog.dll" : "";
+        return " -i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll" + autoLoad
+            + " -i=MOExperience.syx -i=HEXCore.syx --args=\"-SPAWN -CD -SPEEDCONTROL -LOG -AFFINITY:" + mask + "\" --nodetach";
     }
 
     // StartGameProcess reads ExtraExeCommandLineParameters into a local before GameProcessStarting, and

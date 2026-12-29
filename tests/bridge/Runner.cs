@@ -179,6 +179,19 @@ public static class Runner
               ClientGUI.GameProcessLogic.LastLaunchArguments.Contains("--args="),
               "StartGameProcess prefix writes -i= into even a directly replaced INI field before launch args are built");
 
+        string baseline = ClientGUI.GameProcessLogic.LastLaunchArguments;
+        string autoLoadPath = Path.Combine(root, "AutoLoad_nolog.dll");
+        Check(!baseline.Contains("AutoLoad_nolog.dll"), "missing AutoLoad is skipped");
+        File.WriteAllBytes(autoLoadPath, new byte[0]);
+        ClientGUI.GameProcessLogic.StartGameProcess();
+        string withAutoLoad = baseline.Replace("-i=MOExperience.syx", "-i=AutoLoad_nolog.dll -i=MOExperience.syx");
+        Check(ClientGUI.GameProcessLogic.LastLaunchArguments == withAutoLoad, "optional AutoLoad precedes MOExperience");
+        ClientGUI.GameProcessLogic.StartGameProcess();
+        Check(ClientGUI.GameProcessLogic.LastLaunchArguments == withAutoLoad, "repeat launch includes AutoLoad exactly once");
+        File.Delete(autoLoadPath);
+        ClientGUI.GameProcessLogic.StartGameProcess();
+        Check(ClientGUI.GameProcessLogic.LastLaunchArguments == baseline, "removed AutoLoad is skipped on next launch");
+
         var h = new CnCNetGameLobby(wm, sharedIni, true) { SpawnPath = Path.Combine(root, "spawn_cnc_host.ini") };
         h.SwitchOn();
         var c = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_cnc_client.ini") };

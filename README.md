@@ -10,6 +10,8 @@
 
 安装包全部落在**新增文件路径**上（游戏根的 `HEXCore.syx`/`MOExperience.syx` 两个非 `.dll` 扩展名插件文件、`HEXCore.ini`/`HEXCore.mix`、`MOExperience.ini`/双语资源、`SyringeEx.exe`、`MO-Hextech/Audio/` 六个音效、`MO-Hextech/Bridge/` 桥接与卸载文件、`MO-Hextech-Play.exe`、`MO-Hextech-Uninstall.cmd` 等共 29 项），**不包含也不修改** `Resources\ClientDefinitions.ini`、`GameOptions.ini`、`clientdx.exe`、`MentalOmegaClient.exe` 或 `Syringe.exe`，并且**不在游戏根目录放入任何新 `.dll` 文件**。
 
+**可选自动装载插件**　每次开局时，海克斯桥接检查游戏根目录的 `AutoLoad_nolog.dll`。文件存在时自动加载，缺失时跳过。安装包不含该插件，不修改 `AutoLoad.ini`。
+
 > 为什么两个 Syringe 插件用 `.syx` 扩展名放在游戏根？实测与反汇编确认：①原版 `Syringe.exe` 默认只扫 `*.dll`，不会匹配 `.syx`；②`SyringeEx` 一旦带 `-i=` 就会**跳过默认 `*.dll` 扫描**，只处理 `-i=` 显式列出的文件，所以桥接必须同时列出 `-i=Ares.dll -i=cncnet5.dll -i=cncnet5mo.dll`；③`SyringeEx` 的 `FindDLLs` 只用 `cFileName`（纯文件名）在当前目录打开与加载，**不支持 `-i=` 子目录路径**。两个插件内容仍是标准 32 位 PE Syringe DLL（含 `.syhks00` 与 `SyringeHandshake`），以非 `.dll` 的 `.syx` 名放在游戏根后：海克斯模式经 `-i=HEXCore.syx -i=MOExperience.syx` 正常识别和加载，原版启动则完全无视它们。
 
 1. **安装**：关闭游戏和客户端，在干净的官方《心灵终结 3.3.6》目录中，将 `MO-Hextech.zip` 全部内容直接解压到 `MentalOmegaClient.exe` 所在目录（合并新文件夹即可，纯净官方目录不会出现覆盖提示）。**若目录曾用旧覆盖式方式安装过本插件**（根目录留有旧 `HEXCore.dll`/`MOExperience.dll`，或 `Resources\ClientDefinitions.ini` 已被改成 `GameLauncherExecutableName=SyringeEx.exe`），必须先移除根目录那两个旧插件 DLL 并把 `Resources\ClientDefinitions.ini` 恢复为官方原版内容（或换干净官方目录）再解压——零覆盖包不会替你删除或还原这些旧文件，否则原版 `Syringe.exe` 仍会加载根目录旧 DLL，`MO-Hextech\Bridge` 的 `bridge.log` 也会给出迁移警告。
