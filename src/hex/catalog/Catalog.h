@@ -82,6 +82,7 @@ struct Card {
     int weight = 100;
     bool early = false;
     int maxStack = 1;
+    Id requiresBuildable;          // 本席位拥有该渗透型号的生产许可
     bool deferred = false;          // 暂不实现：排除发牌/复制/弃换/升格
     Id group, branch, evolves;      // ExcludeGroup 首项、推荐来源、被替换来源
     std::vector<Id> groups;         // ExcludeGroup（可多个）
@@ -148,6 +149,7 @@ class Catalog {
 public:
     static Catalog parse(std::istream& ini);
     const std::map<Id, Card>& all() const { return cards_; }
+    const std::vector<Id>& previews() const { return previews_; }
     // Apply after parsing so references stay intact. Bind the snapshot to this profile.
     template<class Predicate> void restrictTo(Predicate enabled) {
         for (auto& item : cards_) {
@@ -166,6 +168,7 @@ public:
     }
 private:
     std::map<Id, Card> cards_;
+    std::vector<Id> previews_; // Explicit previews only, never capability failures.
     std::array<std::array<unsigned,3>,3> rarityWeights_{{{75,20,5},{20,70,10},{5,25,70}}};
     std::uint32_t fingerprint_ = 0;
 };

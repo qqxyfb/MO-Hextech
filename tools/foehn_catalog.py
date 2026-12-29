@@ -56,6 +56,8 @@ FL P12 URAGAN HealthBP=7500
 """
 data={key(a,b):(['TargetModels='+model] if model!='-' else [])+fields
       for a,b,model,*fields in (s.split() for s in mods.splitlines() if s)}
+for number, model in enumerate(('PHNT', 'SEITAAD', 'ARCH', 'RAMW'), 14):
+    data[f'HX_F_V1P_{number}'] = ['Deferred=1', 'RequiresBuildable=' + model]
 # Last Bastion-exclusive card whose historical ID keeps the shared F prefix.
 POOL={'HX_F_V1C_18':'SubFaction:Guild3'}
 def render():
@@ -64,7 +66,7 @@ def render():
         if line.startswith('| `HX_'):
             rows.append([x.strip().replace('`','').replace('**','') for x in line.split('|')[1:5]])
     names={name:id for id,name,_,_ in rows}
-    assert len(rows)==110 and len(names)==110
+    assert len(rows)==114 and len(names)==114
     sections=[]
     for id,name,relation,text in rows:
         _,pool,tier,_=id.split('_')

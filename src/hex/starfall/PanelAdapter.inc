@@ -5,7 +5,7 @@ static hex::ui::Layout panelLayout() {
     const auto& r=DSurface::ViewBounds;
     const hex::ui::Rect viewport{r.X,r.Y,r.Width,r.Height};
     if(gPanel.collection.visible) return hex::ui::scoreboard(viewport,int(gHouses.size()));
-    return hex::ui::layout(viewport,int(gView.cards.size()));
+    return hex::ui::layout(viewport,int(gPanel.displayed(gView).size()));
 }
 static size_t longestRow() {
     size_t longest=0;
@@ -592,14 +592,19 @@ void drawPanel() {
             "确认后失去所选卡牌，随机获得符合条件的新卡。":"再次点击可取消勾选。");
         return;
     }
-    {
+    if(gPanel.previewing) {
+        textFit(p.x+16,p.y+12,p.w-175,16,gold,"渗透炫彩   待实现 · 不可选");
+        button(l.action,"返回候选",true,cyan);
+        textFit(p.x+16,l.buy[0].y,p.w-32,14,muted,"仅展示已获建造权限的型号。悬停查看完整效果，不占选卡名额。");
+    } else {
+        if(!gView.previews.empty()) button(l.preview,"渗透预览 "+std::to_string(gView.previews.size()),true,gold);
         // Three compact info capsules (queue / money / rerolls) instead of one crowded line.
         const std::string capTexts[3]={"海克斯 ×"+std::to_string(gView.queued),"$"+thousands(gView.balance),"重抽 "+std::to_string(gView.rerolls)};
         int capW[3];
         int total=0;
         for(int i=0;i<3;++i){capW[i]=ResearchText::maskFor(ConfigText::displayText(capTexts[i]).c_str(),14).w+20;total+=capW[i];}
         total+=12;
-        const int avail=l.collection.x-(p.x+14)-12;
+        const int avail=(gView.previews.empty()?l.collection.x:l.preview.x)-(p.x+14)-12;
         if(avail>=240 && total<=avail) {
             int cx=p.x+14;
             const int fills[3]={color(20,36,50),color(13,25,38),color(13,25,38)};
@@ -617,57 +622,60 @@ void drawPanel() {
         center({p.x+12,p.y+52,p.w-24,38},gView.queued?"选择一项战场强化":"等待下一次强化",20,ink);
         center({p.x+12,p.y+90,p.w-24,30},mine.empty()?"获得卡片后可在右上角查看":("最近选择   "+mine.front().face.title),14,cyan);
     }
+    const auto& displayed=gPanel.displayed(gView);
     int hoverCard=-1;
-    for(int i=0;i<int(gView.cards.size());++i) {
+    for(int i=0;i<int(displayed.size());++i) {
         const auto& r=l.cards[i];
-        const auto& c=gView.cards[i];
+        const auto& c=displayed[i];
         const bool hover=r.contains(pointer.X,pointer.Y);
         if(hover) hoverCard=i;
         paintFace(r.x,r.y,r.w,r.h,c.icon.c_str(),c.title.c_str(),summary(c).c_str(),
-                  int(c.rarity),int(c.theme),i==gPanel.selected,hover);
+                  int(c.rarity),int(c.theme),!gPanel.previewing && i==gPanel.selected,hover);
     }
-    for(int i=0;i<int(gView.cards.size()) && i<4;++i) {
-        const bool isLocked=i<int(gView.locked.size()) && gView.locked[i];
-        const auto& lr=l.locks[i];
-        const bool lhov=lr.contains(pointer.X,pointer.Y);
-        box(lr,isLocked?color(82,60,18):(lhov?color(32,64,86):color(16,30,44)),
-            isLocked?gold:(lhov?cyan:color(98,138,166)));
-        center(lr,isLocked?"已锁":"锁定",11,isLocked?gold:(lhov?ink:color(176,200,216)));
+    if(!gPanel.previewing) {
+        for(int i=0;i<int(gView.cards.size()) && i<4;++i) {
+            const bool isLocked=i<int(gView.locked.size()) && gView.locked[i];
+            const auto& lr=l.locks[i];
+            const bool lhov=lr.contains(pointer.X,pointer.Y);
+            box(lr,isLocked?color(82,60,18):(lhov?color(32,64,86):color(16,30,44)),
+                isLocked?gold:(lhov?cyan:color(98,138,166)));
+            center(lr,isLocked?"已锁":"锁定",11,isLocked?gold:(lhov?ink:color(176,200,216)));
+        }
+        bool allCardsLocked=!gView.cards.empty();
+        for(size_t i=0;i<gView.cards.size();++i) if(i>=gView.locked.size() || !gView.locked[i]) allCardsLocked=false;
+        button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0 && !allCardsLocked,cyan);
+        if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
+        if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
+            "选择目标":"确认选择",gPanel.selected>=0,gold);
+        for(int i=0;i<3;++i) {
+            const auto& why=gView.disabled[i];
+            const auto r=l.buy[i];
+            const bool live=why.empty(),hover=live && r.contains(pointer.X,pointer.Y);
+            const int accent=tierColor(i), tone=live?accent:muted;
+            const int fill=hover?color(34,71,91):!live?color(17,27,37):
+                i==2?color(57,39,23):i==1?color(12,46,62):color(25,37,51);
+            box(r,fill,hover?ink:live?accent:color(44,63,78));
+            bar(r.x+3,r.y+2,r.w-6,2,live?accent:color(44,63,78));
+            // Miniature new-style card frames (universal frame at each purchase tier) with tier stack backing.
+            const int ch=std::max(20,std::min(r.h-8,38)), cw=std::max(14,ch*2/3), cy=r.y+(r.h-ch)/2, cx0=r.x+9;
+            for(int k=i;k>=1;--k) box({cx0+3*k,cy-2*k,cw,ch},fill,tone);
+            paintMiniFrame(cx0,cy,cw,ch,0,i);
+            const int offset=9+cw+std::max(0,i)*3+8;
+            const auto cost="$"+std::to_string(hex::BuyPrices[i]);
+            if(r.h>36) {
+                center({r.x+offset,r.y+r.h/2-21,r.w-offset,20},std::string(tierName(i))+"  "+cost,14,tone);
+                center({r.x+offset,r.y+r.h/2,r.w-offset,20},live?(gView.buyReadyHint.empty()?"购买一次":gView.buyReadyHint):why,13,live?ink:muted);
+            } else center({r.x+offset,r.y,r.w-offset,r.h},std::string(tierName(i))+" "+(live?cost:why),12,tone);
+        }
+        if(arrival && gView.queued)
+            bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
+        textFit(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
+            gPanel.selected>=0?"已选中  "+gView.cards[gPanel.selected].title+"    确认选择或重抽未锁卡":
+            gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    点卡片右上角锁定后重抽只刷未锁卡    按住 ~ 速览":gPanelStatus);
     }
-    bool allCardsLocked=!gView.cards.empty();
-    for(size_t i=0;i<gView.cards.size();++i) if(i>=gView.locked.size() || !gView.locked[i]) allCardsLocked=false;
-    button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0 && !allCardsLocked,cyan);
-    if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
-    if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
-        "选择目标":"确认选择",gPanel.selected>=0,gold);
-    for(int i=0;i<3;++i) {
-        const auto& why=gView.disabled[i];
-        const auto r=l.buy[i];
-        const bool live=why.empty(),hover=live && r.contains(pointer.X,pointer.Y);
-        const int accent=tierColor(i), tone=live?accent:muted;
-        const int fill=hover?color(34,71,91):!live?color(17,27,37):
-            i==2?color(57,39,23):i==1?color(12,46,62):color(25,37,51);
-        box(r,fill,hover?ink:live?accent:color(44,63,78));
-        bar(r.x+3,r.y+2,r.w-6,2,live?accent:color(44,63,78));
-        // Miniature new-style card frames (universal frame at each purchase tier) with tier stack backing.
-        const int ch=std::max(20,std::min(r.h-8,38)), cw=std::max(14,ch*2/3), cy=r.y+(r.h-ch)/2, cx0=r.x+9;
-        for(int k=i;k>=1;--k) box({cx0+3*k,cy-2*k,cw,ch},fill,tone);
-        paintMiniFrame(cx0,cy,cw,ch,0,i);
-        const int offset=9+cw+std::max(0,i)*3+8;
-        const auto cost="$"+std::to_string(hex::BuyPrices[i]);
-        if(r.h>36) {
-            center({r.x+offset,r.y+r.h/2-21,r.w-offset,20},std::string(tierName(i))+"  "+cost,14,tone);
-            center({r.x+offset,r.y+r.h/2,r.w-offset,20},live?(gView.buyReadyHint.empty()?"购买一次":gView.buyReadyHint):why,13,live?ink:muted);
-        } else center({r.x+offset,r.y,r.w-offset,r.h},std::string(tierName(i))+" "+(live?cost:why),12,tone);
-    }
-    if(arrival && gView.queued)
-        bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
-    textFit(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
-        gPanel.selected>=0?"已选中  "+gView.cards[gPanel.selected].title+"    确认选择或重抽未锁卡":
-        gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    点卡片右上角锁定后重抽只刷未锁卡    按住 ~ 速览":gPanelStatus);
     if(hoverCard>=0) {
         const auto& r=l.cards[hoverCard];
-        const auto& c=gView.cards[hoverCard];
+        const auto& c=displayed[hoverCard];
         if(detailTitle!=c.title) {detailTitle=c.title;detailPage=0;}
         paintCardDetail(r.x,r.y,r.w,r.h,c.title.c_str(),summary(c).c_str(),int(c.rarity),int(c.theme),detailPage);
     } else {detailTitle.clear();detailPage=0;}
@@ -782,7 +790,7 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
             gPanel.collection.click(l,target.x,target.y,longestRow());
         }
         else if(!gPanel.targeting && !detailTitle.empty()) {
-            for(int i=0;i<int(gView.cards.size());++i) if(l.cards[i].contains(p.X,p.Y)) {
+            for(int i=0;i<int(gPanel.displayed(gView).size());++i) if(l.cards[i].contains(p.X,p.Y)) {
                 detailPage=std::max(0,detailPage+(GET_WHEEL_DELTA_WPARAM(key)>0?-1:1));
                 break;
             }

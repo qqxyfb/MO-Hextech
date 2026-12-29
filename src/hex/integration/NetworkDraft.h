@@ -38,7 +38,8 @@ inline bool valid(Operation op,unsigned arg) {
 inline std::vector<Id> orderedTargets(const Catalog& catalog) {
     std::vector<Id> ids;
     ids.reserve(catalog.all().size());
-    for(const auto& entry:catalog.all()) ids.push_back(entry.first);
+    // Keep indices stable across profiles but reserve no usable target for deferred cards.
+    for(const auto& entry:catalog.all()) ids.push_back(entry.second.deferred ? Id{} : entry.first);
     // T4 picks carry a unit model. Availability is checked against live Facts at execution.
     for(const auto& model:runtime::infiltration) ids.emplace_back(model.id);
     return ids;
@@ -64,6 +65,7 @@ inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nul
         if(!catalog || cmd.token>0xffffu || cmd.version>0xffffu) return {};
         const auto ids=orderedTargets(*catalog);
         const auto index=[&](const Id& id)->unsigned {
+            if(id.empty()) return 0;
             for(size_t i=0;i<ids.size();++i) if(ids[i]==id) return unsigned(i)+1;
             return 0;
         };
@@ -118,13 +120,13 @@ struct Sync {
         if(count) {
             const auto ids=orderedTargets(*catalog);
             const unsigned first=p.token>>16;
-            if(!first || first>ids.size()) return false;
+            if(!first || first>ids.size() || ids[first-1].empty()) return false;
             targets.push_back(ids[first-1]);
             originalToken=p.token&0xffffu;
             originalVersion=p.version&0xffffu;
             if(count==2) {
                 const unsigned second=p.version>>16;
-                if(!second || second>ids.size()) return false;
+                if(!second || second>ids.size() || ids[second-1].empty()) return false;
                 targets.push_back(ids[second-1]);
             }
         }

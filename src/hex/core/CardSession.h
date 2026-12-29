@@ -353,6 +353,7 @@ public:
     bool unlocks(House h, const Id& model) const;
     int buildLimitBonus(House h, const Id& model, const std::vector<Id>& traits = {}) const;
     WeaponStats weapon(House h, const Id& model, const std::vector<Id>& traits = {}) const;
+    std::vector<Id> infiltrationPreviews(House h, const Facts* facts) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::vector<CrossChoice> crossChoicesFor(House h, const Id& card, const std::vector<Facts>* world=nullptr) const;
     std::string save() const;
@@ -367,6 +368,7 @@ private:
     bool owns(const HouseState&, Effect) const;
     const Grant* grantOf(const HouseState&, Effect) const;
     const Params& paramsOf(const HouseState&, const Grant&) const;
+    bool hasProductionAccess(const HouseState&, const Card&, const Facts*) const;
     bool legal(const HouseState&, const Card&, const Facts* = nullptr, const std::vector<Facts>* world = nullptr) const;
     void issue(House, Source);
     Rarity rollSlotRarity(HouseState&, Rarity tier, unsigned slot);

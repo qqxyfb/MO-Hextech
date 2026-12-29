@@ -1,5 +1,6 @@
 #include "hex/catalog/Catalog.h"
 #include "hex/catalog/EffectSpec.h"
+#include "hex/integration/TrialModels.h"
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -117,6 +118,7 @@ Catalog Catalog::parse(std::istream& ini) {
             throw std::invalid_argument("Invalid field at line " + std::to_string(lineNo));
     }
     if (ini.bad() || sections.empty()) throw std::invalid_argument("Cannot read card catalog");
+    std::set<Id> infiltrationModels;
     out.fingerprint_ = 2166136261u;
     auto hash = [&](const std::string& text) {
         for (unsigned char ch : text) out.fingerprint_ = (out.fingerprint_ ^ ch) * 16777619u;
@@ -152,7 +154,7 @@ Catalog Catalog::parse(std::istream& ini) {
         c.id = entry.first;
         hash(c.id);
         static const std::set<std::string> known{"Name","Rarity","Pool","Effect","Weight","Early",
-            "MaxStack","Deferred","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom","Summary",
+            "MaxStack","Deferred","RequiresBuildable","BranchOf","ExcludeGroup","Exclude","Prereq","PrereqAny","EvolveFrom","Summary",
             "Value","Value2","Value3","Value4","Value5","Value6",
             "TargetModels","ExcludeModels","TargetTags","ExcludeTags",
             "SourceModels","ExcludeSourceModels","SourceTags","ExcludeSourceTags",
@@ -362,6 +364,17 @@ Catalog Catalog::parse(std::istream& ini) {
         c.veteranUnits = f["VeteranUnits"] == "1";
         c.radarFull = f["RadarFull"] == "1";
         c.radarImmune = f["RadarImmune"] == "1";
+        if (f.count("RequiresBuildable")) {
+            c.requiresBuildable = f.at("RequiresBuildable");
+            static const char* pools[] = {"Faction:Allied","Faction:Soviet","Faction:Epsilon","Faction:Foehn"};
+            bool valid = false;
+            for (const auto& model : runtime::infiltration)
+                if (model.id == c.requiresBuildable && c.pool == pools[model.side]) valid = true;
+            if (!valid || !infiltrationModels.insert(c.requiresBuildable).second ||
+                c.rarity != Rarity::Prismatic || c.effect != Effect::Data || c.summary.empty())
+                throw std::invalid_argument("Invalid infiltration card " + c.id);
+            if (c.deferred) out.previews_.push_back(c.id);
+        }
         out.cards_.emplace(c.id, c);
     }
     std::set<Id> visiting, checked;

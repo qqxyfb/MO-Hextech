@@ -279,11 +279,97 @@ bool holdsCard(const CardSession& s, House h, const Id& id) {
     const auto& gs = s.view(h).grants;
     return std::any_of(gs.begin(), gs.end(), [&](const Grant& g){ return g.card == id; });
 }
+void infiltrationPreviewTests() {
+    CHECK(catalog.previews().size()==16);
+    Match m;
+    m.houses=4;
+    m.sides={0,1,2,3};
+    m.factions={"Allied","Soviet","Epsilon","Foehn"};
+    std::string previewIni;
+    for(const auto& id:catalog.previews()) {
+        const auto& c=catalog.at(id);
+        CHECK(c.deferred && c.rarity==Rarity::Prismatic && c.all.empty() && c.any.empty() && c.branch.empty());
+        CHECK(!net::encode({0,1,Operation::Pick,1,1,0,{id}},&catalog));
+        previewIni+=section(id);
+    }
+    // Force a prismatic hand from an ordinary opening token. With only
+    // previews defined all three slots must remain usable reserve tactics.
+    const auto defs=parseRaw(previewIni+"[HX.DRAFT]\nCommonWeights=0,0,100\n");
+    Game g(m,defs);
+    for(const auto& model:runtime::infiltration) g.facts[model.side].buildable.insert(model.id);
+    g.step();
+    for(House h=0;h<4;++h) {
+        stepIntent(g,h,Operation::Open);
+        auto& f=g.facts[h];
+        auto view=ui::present(g.session,defs,h,0,&f);
+        CHECK(view.cards.size()==3 && view.previews.size()==4);
+        for(const auto& face:view.cards) CHECK(face.id[0]=='B');
+        const auto before=g.session.save();
+        ui::Controller panel;
+        const auto layout=ui::layout({0,0,800,600},3);
+        panel.select(view,0);
+        panel.click(view,layout,layout.preview.x,layout.preview.y);
+        panel.refresh(view);
+        CHECK(panel.previewing && panel.displayed(view).size()==4);
+        const auto page=ui::layout({0,0,800,600},4);
+        panel.click(view,page,page.cards[3].x,page.cards[3].y);
+        panel.click(view,page,page.confirm.x,page.confirm.y);
+        CHECK(!panel.submit(view,Operation::Pick) && !panel.submit(view,Operation::Lock));
+        CHECK(!panel.pending && panel.selected==0 && g.session.save()==before);
+        panel.click(view,page,page.action.x,page.action.y);
+        CHECK(!panel.previewing && panel.selected==0);
+        panel.click(view,layout,layout.preview.x,layout.preview.y);
+        f.fielded=f.buildable;
+        f.buildable.clear();
+        panel.refresh(ui::present(g.session,defs,h,0,&f));
+        CHECK(!panel.previewing && g.session.infiltrationPreviews(h,&f).empty());
+        for(const auto& model:runtime::infiltration) {
+            f.buildable={model.id};
+            const auto ids=g.session.infiltrationPreviews(h,&f);
+            if(model.side!=int(h)) { CHECK(ids.empty()); continue; }
+            CHECK(ids.size()==1 && defs.at(ids[0]).requiresBuildable==model.id);
+            CHECK(defs.at(ids[0]).summary.find(model.name)!=Id::npos);
+            CHECK(g.session.infiltrationPreviews(h,nullptr).empty());
+        }
+    }
+    Facts f; f.buildable={"QUICK"}; f.copyable={"HX_A_T4_01"};
+    Game ordinary(m);
+    ordinary.step(); ordinary.open();
+    CHECK(ordinary.session.infiltrationPreviews(0,&f).empty());
+    CHECK(ordinary.session.choicesFor(0,"HX_U_STR_25",&f).empty());
+    // Exercise the access gate independently of the current implementation switch.
+    auto text=section("HX_A_T4_01");
+    text.replace(text.find("Deferred=1"),10,"Deferred=0");
+    auto enabled=parseRaw(text+section("HX_U_STR_25")+"[HX.DRAFT]\nCommonWeights=0,0,100\n");
+    Game gated(m,enabled);
+    gated.step(); gated.open();
+    CHECK(!gated.has("HX_A_T4_01"));
+    CHECK(gated.session.choicesFor(0,"HX_U_STR_25",nullptr).empty());
+    gated.facts[0]=f;
+    gated.act(Operation::Reroll);
+    CHECK(gated.has("HX_A_T4_01") && gated.session.infiltrationPreviews(0,&f).empty());
+    CHECK(gated.session.choicesFor(0,"HX_U_STR_25",&f)==std::vector<Id>{"HX_A_T4_01"});
+    gated.facts[0].buildable.clear();
+    gated.act(Operation::Pick,slotOf(gated,0,"HX_A_T4_01"),Result::Stale);
+    CHECK(!gated.has("HX_A_T4_01"));
+    m.infantryOnly=true;
+    Game infantry(m,defs);
+    infantry.step(); infantry.open();
+    CHECK(infantry.session.infiltrationPreviews(0,&f).empty());
+    // Reject a forged network reference even if the sender bypasses encode().
+    net::Sync peer{7,3,3};
+    auto packet=net::encode({0,1,Operation::Pick,7,4,0,{"QUICK"}},&defs);
+    CHECK(packet && peer.accept(0,*packet,HouseState{},&defs));
+    packet->token=(1u<<16)|7u;
+    CHECK(!peer.accept(1,*packet,HouseState{},&defs));
+}
+
 void catalogSuite() {
-    CHECK(catalog.all().size()==580);
+    infiltrationPreviewTests();
+    CHECK(catalog.all().size()==596);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==196 && count[1]==188 && count[2]==196);
+    CHECK(count[0]==196 && count[1]==188 && count[2]==212);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -2619,7 +2705,7 @@ void networkDraft() {
         CHECK(peer.inbox.front().targets==std::vector<Id>{id});
         CHECK(!peer.accept(1,*packet,HouseState{},&defs));
     }
-    CHECK(epCount==129 && epDeferred==0);
+    CHECK(epCount==133 && epDeferred==4);
     for(auto id:{"HX_E_MIND_09","HX_A_CHR_23","HX_EU_ARM_20","HX_US_ARM_20",
                  "HX_PA_ARM_10","HX_US_SAT_10","HX_A_CHR_14","HX_A_CHR_13","HX_A_AIR_01","HX_U_INT_10",
                  "HX_A_IFV_21","HX_A_CHR_04","HX_PA_CRYO_12","HX_U_INT_02","HX_F_V1P_12","HX_ES_RASH_01","HX_E_STL_03","HX_USR_HERO_01",
@@ -3536,7 +3622,7 @@ void universalRuntime() {
     for(const auto& entry:catalog.all()) {
         const auto& c=entry.second;
         if(!runtime::available(c.effect,true,0)) continue;
-        ++enabled;
+        if(!c.deferred) ++enabled;
         auto face=ui::cardFace(c);
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
@@ -3763,7 +3849,7 @@ void foehnSuite() {
         ++pools[c.pool];
         CHECK(c.branch.empty());
     }
-    CHECK(pools["Faction:Foehn"]==39 && pools["SubFaction:Guild1"]==23);
+    CHECK(pools["Faction:Foehn"]==43 && pools["SubFaction:Guild1"]==23);
     CHECK(pools["SubFaction:Guild2"]==24 && pools["SubFaction:Guild3"]==24);
     CHECK(catalog.at("HX_FL_V1P_12").groups==catalog.at("HX_FL_V1P_11").groups);
     CHECK(!catalog.at("HX_FL_V1P_12").groups.empty());

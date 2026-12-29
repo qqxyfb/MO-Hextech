@@ -4,8 +4,28 @@
 #include <stdexcept>
 
 namespace hex {
+bool CardSession::hasProductionAccess(const HouseState& p, const Card& c, const Facts* facts) const {
+    return c.requiresBuildable.empty() ||
+        (!match_.infantryOnly && facts && facts->buildable.count(c.requiresBuildable) && poolAllows(p,c));
+}
+
+// Never put a preview into Offer. This keeps every guaranteed slot playable
+// and makes inspecting the designs independent of the simulation RNG.
+std::vector<Id> CardSession::infiltrationPreviews(House h, const Facts* facts) const {
+    const auto& p = players_.at(h);
+    const auto& tiers = p.offer.rarities;
+    std::vector<Id> ids;
+    if (!facts || facts->buildable.empty() || !p.offer.version ||
+        std::find(tiers.begin(),tiers.end(),Rarity::Prismatic)==tiers.end()) return ids;
+    for (const auto& id : rules_->previews()) {
+        const auto& card = rules_->at(id);
+        if (hasProductionAccess(p,card,facts)) ids.push_back(id);
+    }
+    return ids;
+}
+
 bool CardSession::legal(const HouseState& p, const Card& c, const Facts* facts, const std::vector<Facts>* world) const {
-    if (c.deferred) return false;
+    if (c.deferred || !hasProductionAccess(p,c,facts)) return false;
     if(c.id=="HX_F_V1C_25" && (p.extensionBuilt || p.miteDeliveries>=5)) return false;
     if (!sideAllows(c.effect, p.side)) return false;
     if (!poolAllows(p, c) && !poolGranted(p, c)) return false;
@@ -102,8 +122,8 @@ bool CardSession::poolGranted(const HouseState& p,const Card& c) const {
     return false;
 }
 
-bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts*) const {
-    if (c.deferred || !sideAllows(c.effect,p.side) || !modeAllowed(c.effect)) return false;
+bool CardSession::freeChoiceAllowed(const HouseState& p,const Card& c,const Facts* facts) const {
+    if (c.deferred || !hasProductionAccess(p,c,facts) || !sideAllows(c.effect,p.side) || !modeAllowed(c.effect)) return false;
     if(c.id=="HX_F_V1C_25" && (p.extensionBuilt || p.miteDeliveries>=5)) return false;
     if (!poolAllows(p,c)) return false;
     for (const auto& g : p.grants) {

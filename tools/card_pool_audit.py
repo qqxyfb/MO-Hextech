@@ -41,7 +41,7 @@ def read_tables():
             cards[key] = (i, line_no, name, relation, effect, tier)
             if 'Deferred=1' in row[4]:
                 deferred_keys.add(key)
-    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (196, 188, 196))), 'tier counts')
+    require(Counter(v[-1] for v in cards.values()) == dict(zip(TIERS, (196, 188, 212))), 'tier counts')
     return cards
 
 
@@ -110,7 +110,9 @@ def index_text():
         path = chain(key)
         flags = []
         if key in deferred_keys:
-            flags.append('未实现')
+            flags.append('待实现')
+            if key in licenses:
+                flags.append('不可选，需建造权限 ' + licenses[key])
         if '焚风池排除' in rel:
             flags.append('排除焚风')
         if tier == '炫彩' and len(path) == 1:
@@ -173,6 +175,17 @@ for section in ini.sections():
     expected = source if source in (14, 15) else None
     require(block == expected, f'Unexpected catalog position for [{section}] in HEXCore.ini')
 require(deferred_keys == ini_deferred, ('Deferred mismatch between docs and INI', sorted(deferred_keys ^ ini_deferred)))
+licenses = {k: ini[k]['RequiresBuildable'] for k in ini_cards if 'RequiresBuildable' in ini[k]}
+require(len(licenses) == len(set(licenses.values())) == 16, 'expected one preview per infiltration model')
+review = next(DOCS.glob('16_*.md')).read_text('utf-8-sig')
+for key, model in licenses.items():
+    source, line, name, rel, _, rarity = cards[key]
+    section = ini[key]
+    row = next(DOCS.glob(f'{source}_*.md')).read_text('utf-8-sig').splitlines()[line - 1]
+    require(key in deferred_keys and rel == '独立' and rarity == '炫彩' and section['Rarity'] == 'Prismatic'
+            and section['Name'] == name and section['Summary'] == row.split('|')[4].strip()
+            and f'RequiresBuildable={model}`' in row and '不可选' in row
+            and f"`{key}`\n\n> {section['Summary']}\n" in review, ('infiltration preview mismatch', key))
 checks = 0
 for tier in 'CRP':
     for width in (3, 4):
@@ -199,7 +212,7 @@ print('cards, links, OR, exclusions, reserve checks:',
       len(cards), sum(map(len, parents.values())),
       sum(map(bool, either.values())), len(groups), checks)
 for tier in TIERS:
-    print(tier, 'open, dependents:', sum(v[-1] == tier and len(chain(k)) == 1 for k, v in cards.items()),
+    print(tier, 'open, dependents:', sum(k not in deferred_keys and v[-1] == tier and len(chain(k)) == 1 for k, v in cards.items()),
           sum(v[-1] == tier and bool(dependents[k]) for k, v in cards.items()))
 
 total = 0
@@ -234,7 +247,7 @@ require(not legal('HX_U_STR_13', set()) and legal('HX_U_STR_13', {'HX_U_UNI_11'}
 require(all(legal('HX_A_IFV_20', {p}) for p in ('HX_A_IFV_10', 'HX_A_IFV_11')), 'OR')
 require(not legal('HX_A_IFV_20', set()), 'missing both')
 # Check Allied tiers and prism route.
-for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 15), (10, 7, 9), (8, 8, 11), (9, 9, 11)]):
+for prefix, expected in zip(FACTIONS[0].split(), [(18, 16, 19), (10, 7, 9), (8, 8, 11), (9, 9, 11)]):
     counts = Counter(v[-1] for k, v in cards.items() if k.split('_')[1] == prefix)
     require(tuple(counts[t] for t in TIERS) == expected, (prefix, counts))
 for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
@@ -243,7 +256,7 @@ for key, tier in [('HX_A_CHR_13', '炫彩'), ('HX_A_INF_11', '普通'),
 require(parents['HX_EU_ARM_20'] == ['HX_EU_ARM_10'], 'prism route')
 
 # Epsilon v1.5 keeps four pools; Headquarters Guard is rebalanced to 10/6/9.
-epsilon_tiers = {'E': (17, 16, 18), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
+epsilon_tiers = {'E': (17, 16, 22), 'EP': (8, 10, 9), 'ES': (10, 9, 7), 'EH': (10, 6, 9)}
 for prefix in FACTIONS[2].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)
@@ -268,7 +281,7 @@ for group, members in (
             require(not legal(a, {b}) and not legal(b, {a}), group)
 
 # Foehn routes use soft recommendations, with two-way exclusions at the endpoint.
-foehn_tiers = {'F': (18, 14, 8), 'FH': (8, 8, 7), 'FC': (8, 8, 8), 'FL': (8, 7, 8)}
+foehn_tiers = {'F': (18, 14, 12), 'FH': (8, 8, 7), 'FC': (8, 8, 8), 'FL': (8, 7, 8)}
 for prefix in FACTIONS[-1].split():
     subset = [k for k in cards if k.split('_')[1] == prefix]
     counts = tuple(sum(cards[k][-1] == t for k in subset) for t in TIERS)

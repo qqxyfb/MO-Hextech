@@ -35,6 +35,7 @@ struct Campaign {
     std::vector<hex::Event> pending;
     std::vector<Box> boxes;
     std::array<std::vector<std::string>,8> available;
+    std::array<std::set<hex::Id>,8> licensed;
     std::array<std::string,8> trialId,reverseId,reverseId2;
     std::array<int,8> quota{};
     std::array<bool,8> reverseReady{},reverseReady2{};
@@ -407,12 +408,21 @@ static void collectExtra(int seat,hex::Frame frame,hex::Facts& f,const std::vect
     if(st.needOptions[seat] || frame%15==0 || (!gOnline && seat==int(gLocal) && gPanel.pending)) {
         st.available[seat].clear();
         const int side=owner->Type?owner->Type->SideIndex:-1;
-        if(side>=0 && side<4) for(auto* t:st.trialSides[side])
-            if(t->TechLevel>=0 && st.trialId[seat]!=t->ID && !(st.quota[seat]!=0 && (st.reverseId[seat]==t->ID || st.reverseId2[seat]==t->ID)) &&
-               owner->CanBuild(t,false,false)==CanBuildResult::Unbuildable) st.available[seat].emplace_back(t->ID);
+        st.licensed[seat].clear();
+        if(side>=0 && side<4) for(auto* t:st.trialSides[side]) {
+            if(t->TechLevel<0) continue;
+            // A temporarily grey cameo still carries the license. Disabled
+            // types belong to neither list, even when a unit is on the map.
+            const bool licensed=st.trialId[seat]==t->ID ||
+                (st.quota[seat]!=0 && (st.reverseId[seat]==t->ID || st.reverseId2[seat]==t->ID)) ||
+                owner->CanBuild(t,false,false)!=CanBuildResult::Unbuildable;
+            if(licensed) st.licensed[seat].emplace(t->ID);
+            else st.available[seat].emplace_back(t->ID);
+        }
         st.needOptions[seat]=false;
     }
     f.t4Options=st.available[seat];
+    f.buildable=st.licensed[seat];
     for(unsigned other=0;other<gHouses.size();++other) {
         if(other==unsigned(seat) || !gFrameFacts[other].active) continue;
         for(const auto& grant:gDriver->current().view(other).grants) f.copyable.push_back(grant.card);

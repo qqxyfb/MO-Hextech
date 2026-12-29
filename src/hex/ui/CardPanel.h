@@ -41,7 +41,7 @@ struct Notice {
     bool bright(std::uint64_t now) const {return last && now<until;}
 };
 struct Layout {
-    Rect panel, tab, close, action, back, confirm, collection, prevPage, nextPage, detail, sortToggle;
+    Rect panel, tab, close, preview, action, back, confirm, collection, prevPage, nextPage, detail, sortToggle;
     int columns=0, pitch=0, rowHeight=0, labelWidth=0;
     Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
     Rect cards[4], buy[3], locks[4];
@@ -63,8 +63,9 @@ inline Layout layout(Rect v,int count) {
     l.panel={x,y,w,h};
     l.close={x+w-42,y+9,28,26};
     l.collection={x+w-148,y+9,98,26};
+    l.preview={l.collection.x-110,y+9,102,26};
     for(int i=0;i<count && i<4;++i) {
-        l.cards[i]={x+16+i*(width+gap),y+51,width,width*3/2};
+        l.cards[i]={x+16+(n-count)*(width+gap)/2+i*(width+gap),y+51,width,width*3/2};
         const int lw=std::max(30,std::min(44,width/6)), lh=std::max(18,std::min(24,width/12));
         l.locks[i]={l.cards[i].x+l.cards[i].w-lw-8,l.cards[i].y+8,lw,lh}; // 卡片贴图内部右上角
     }
@@ -232,7 +233,7 @@ struct View {
     std::int64_t balance=0;
     std::array<std::string,3> disabled;
     std::string buyReadyHint;
-    std::vector<Face> cards;
+    std::vector<Face> cards, previews;
     std::vector<bool> locked; // 与 cards 平行：当前格是否锁定防重抽
     std::array<TargetList,4> targets;
 };
@@ -265,6 +266,8 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     }
     if(p.queue.empty()) return v;
     v.token=p.queue.front().id;
+    for(const auto& id:game.infiltrationPreviews(h,facts))
+        v.previews.push_back(cardFace(catalog.at(id)));
     size_t cardSlot=0;
     for(const auto& id:p.offer.choices) {
         if(catalog.all().count(id)) {
@@ -345,7 +348,10 @@ struct Controller {
         return hxpause::Step;
     }
     Key selectedToken=0, selectedVersion=0;
-    bool targeting=false;
+    bool targeting=false,previewing=false;
+    const std::vector<Face>& displayed(const View& v) const {
+        return previewing ? v.previews : v.cards;
+    }
     unsigned page=0;
     std::vector<Id> choices;
     std::optional<House> stripHouse;
@@ -358,7 +364,7 @@ struct Controller {
         return list.options;
     }
     void backToPlayers() {stripHouse.reset(); page=playerPage; choices.clear();}
-    void clear() {selected=-1; targeting=false; playerPage=0; backToPlayers();}
+    void clear() {previewing=false; selected=-1; targeting=false; playerPage=0; backToPlayers();}
     void choose(const TargetList& list,unsigned index) {
         const auto& rows=options(list);
         if(index>=rows.size()) return;
@@ -370,6 +376,7 @@ struct Controller {
     }
     void close() {visible=false; collection={}; clear();}
     void refresh(const View& v) {
+        if(previewing && v.previews.empty()) previewing=false;
         if(v.token!=selectedToken || v.version!=selectedVersion || selected>=int(v.cards.size())) clear();
         if(targeting && selected>=0) {
             const auto& list=v.targets[selected];
@@ -385,11 +392,11 @@ struct Controller {
         }
     }
     void select(const View& v,int index) {
-        if(collection.visible || pending || index<0 || size_t(index)>=v.cards.size()) return;
+        if(collection.visible || previewing || pending || index<0 || size_t(index)>=v.cards.size()) return;
         clear(); selected=index; selectedToken=v.token; selectedVersion=v.version;
     }
     bool submit(const View& v,Operation op,unsigned arg=0) {
-        if(collection.visible || pending) return false;
+        if(collection.visible || previewing || pending) return false;
         refresh(v);
         if(targeting && op!=Operation::Pick) return false;
         if(op==Operation::Buy) {
@@ -457,6 +464,16 @@ struct Controller {
         }
         if(collection.visible) {collection.click(l,x,y,cards);return;}
         refresh(v);
+        if(previewing) {
+            if(l.action.contains(x,y)) previewing=false;
+            return;
+        }
+        if(!targeting && !v.previews.empty() && l.preview.contains(x,y)) {
+            selectedToken=v.token;
+            selectedVersion=v.version;
+            previewing=true;
+            return;
+        }
         if(targeting) {
             const auto& list=v.targets[selected];
             if(l.action.contains(x,y)) {
