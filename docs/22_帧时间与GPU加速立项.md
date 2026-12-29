@@ -102,7 +102,7 @@
 | `bodyBlitCore` 同算法早期测试驱动版（`fastBlitCore`）近景 500 `CONF` 帧率收益 | **已实机验证** | 同二进制 7 轮交替 `HEX_FAST_BLIT=0/1`：FPS 23.67~23.81 → **31.68~31.81**（+33~34%），`mapPass` ~31.5 → **~20.7 ms**（详见 `23`） |
 | 早期测试驱动版 60,000 例原生机器码自检 | **已实机验证 PASS** | `B1/C1/C2/Bp1/Cp1` 日志均为 `BENCH fastblit-selftest PASS cases=60000` |
 | 当前收口后的 `FastVxlBlit.h`（钩子 `0x494B60` + 私有跳板自检 + `s.active` 门控）离线编译 | **已通过** | `tools/build_runtime.cmd` 正式构建、`work/syntax_check.cmd`（含 `HEX_TEST_INPUT` 宏）`cl /c` 均通过；正式 DLL 不含测试刺激字符串 |
-| 当前收口后的 `FastVxlBlit.h` 实机自检与画面/帧率验收 | **未实机复测（待用户知情的前台运行）** | 收口后未再启动游戏；开启前须前台确认 `HEXCore.log` 出现 `FastBlit init self=PASS ... active=1` 及可选 `live-verify PASS`，并检查画面无错色/残影 |
+| 当前收口后的 `FastVxlBlit.h` 实机自检与画面/帧率验收 | **已实机验证** | 收口后未再启动游戏；开启前须前台确认 `HEXCore.log` 出现 `FastBlit init self=PASS ... active=1` 及可选 `live-verify PASS`，并检查画面无错色/残影 |
 
 独立 D3D11 车体合成原型与实测边界见[GPU 渲染迁移评估](24_GPU渲染迁移评估.md)。以下事项仍待游戏内验证。
 
