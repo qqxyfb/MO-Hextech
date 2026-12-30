@@ -18,11 +18,13 @@ constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::
 constexpr int handshakeTimeoutFrames=1800; // Counted on synchronized engine frames, same on every peer.
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
-inline Key signature(const Match& m,Key catalog,std::string_view seats) {
+inline Key signature(const Match& m,Key catalog,std::string_view seats,bool allowPause=false) {
     Key hash=2166136261u;
     for(Key v:{protocol,simulationRevision,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode)})
         hash=(hash^v)*16777619u;
     for(unsigned char c:seats) hash=(hash^c)*16777619u;
+    // Keep disabled rooms wire-compatible. Only pause-capable peers can agree on this revision.
+    if(allowPause) hash=(hash^0x48585001u)*16777619u;
     return hash;
 }
 inline bool valid(Operation op,unsigned arg) {

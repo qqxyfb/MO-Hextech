@@ -31,6 +31,34 @@ public static class Runner
         m.Invoke(target, args);
     }
 
+    static string SpawnPause(GameLobbyBase lobby)
+    {
+        lobby.WriteSpawnIni();
+        return new IniFile(lobby.SpawnPath).GetStringValue("Settings", "HexAllowPause", "");
+    }
+
+    static void Receive(CnCNetGameLobby lobby, string message, string sender = "HostPlayer")
+    {
+        InvokePrivate(lobby, "Channel_CTCPReceived", lobby.ChannelRef,
+            new DTAClient.Online.ChannelCTCPEventArgs { UserName = sender, Message = message });
+    }
+
+    static void CheckPauseLayout(MultiplayerGameLobby lobby, bool testMode)
+    {
+        var pause = Chk(lobby, "mpHexAllowPause");
+        Check(pause.Visible && pause.Text == "允许联机暂停（F5）" && pause.ToolTip.Contains("实验") &&
+              !pause.Checked && pause.AllowChanges == lobby.IsHost && pause.InputEnabled == lobby.IsHost &&
+              pause.ToolTip.Contains("联机由房主统一设定") == !lobby.IsHost && lobby.CheckBoxes.Count == 0,
+              lobby.GetType().Name + " pause starts off, follows host lock and stays outside native options");
+        var rect = pause.ClientRectangle;
+        var rr = Drop(lobby, "mpHexRerollCount").ClientRectangle;
+        var test = Chk(lobby, "mpHexTestMode");
+        Check(rect.X >= rr.X + rr.W && rect.X + rect.W <= 1188 && rect.W >= 170 &&
+              rect.Y >= 301 && rect.Y + rect.H <= 352 && (testMode ? test.X >= 368 &&
+              test.X + test.ClientRectangle.W <= 774 && test.Y >= 288 && test.Y + test.ClientRectangle.H <= 352 : test == null),
+              "pause and optional test checkbox fit existing panel extensions without overlap");
+    }
+
     public static int Main(string[] args)
     {
         try { return MainInner(args); }
@@ -139,6 +167,10 @@ public static class Runner
 
         sk.SaveSettings();
         var savedIni = new IniFile(skSetPath);
+        Check(Child(sk, "HexAllowPause") == null && Child(sk, "mpHexAllowPause") == null &&
+              spawnIni.GetStringValue("Settings", "HexAllowPause", "") == "" &&
+              savedIni.GetStringValue("GameOptions", "HexAllowPause", "") == "" &&
+              (!testMode || Chk(sk, "HexTestMode").X == 994), "skirmish has no pause option, spawn key or saved setting");
         Check(savedIni.GetStringValue("Settings", "Map", "") == "abc123" &&
               savedIni.GetStringValue("GameOptions", "cmbCredits", "") != "" &&
               savedIni.GetStringValue("GameOptions", "chkShortGame", "") == "True", "SaveSettings preserves native skirmish settings keys");
@@ -197,6 +229,10 @@ public static class Runner
         var c = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_cnc_client.ini") };
         c.SwitchOn();
         Check(h.DropDowns.Count == 0 && c.DropDowns.Count == 0, "CnCNet native DropDowns counts unchanged by bridge");
+        CheckPauseLayout(h, testMode);
+        CheckPauseLayout(c, testMode);
+        Check(h.ChannelRef.Sent.Single().Message == "HXOPT1 0;1;2;0" && SpawnPause(h) == "0" && SpawnPause(c) == "0",
+            "pause off keeps legacy four fields and writes explicit multiplayer zero");
 
         var bridgeType = bridgeAsm.GetType("HexBridge");
         const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
@@ -267,16 +303,18 @@ public static class Runner
             "HostLaunchGame prefix broadcasts final HXOPT1 instantly before native body queues START");
 
         var cLate = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_cnc_late.ini") };
-        InvokePrivate(cLate, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = "HXOPT1 9;3;8;1" });
+        Receive(cLate, "HXOPT1 9;3;8;1;1");
         Check(cLate.NativeCtcpHandledCount == 0, "HXOPT1 received before non-host controls exist is still intercepted");
         cLate.WriteSpawnIni();
         var lateIni = new IniFile(cLate.SpawnPath);
         Check(lateIni.GetStringValue("Settings", "HexExtraTimeCards", "") == "9" &&
+              lateIni.GetStringValue("Settings", "HexAllowPause", "") == "1" &&
               lateIni.GetStringValue("Settings", "HexBuyRounds", "") == "3" &&
               lateIni.GetStringValue("Settings", "HexRerollCount", "") == "8" &&
               lateIni.GetStringValue("Settings", "HexTestMode", "") == (testMode ? "1" : ""), "non-host spawn.ini uses authoritative received host params even before controls are built");
         cLate.SwitchOn();
-        Check(Drop(cLate, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(cLate, "mpHexRerollCount").SelectedIndex == 4 &&
+        Check(Chk(cLate, "mpHexAllowPause").Checked && !Chk(cLate, "mpHexAllowPause").AllowChanges &&
+              Drop(cLate, "mpHexExtraTimeCards").SelectedIndex == 3 && Drop(cLate, "mpHexRerollCount").SelectedIndex == 4 &&
               Drop(cLate, "mpHexBuyRounds").SelectedIndex == 3 && (testMode ? Chk(cLate, "mpHexTestMode").Checked : Chk(cLate, "mpHexTestMode") == null),
               "late-created non-host bridge controls adopt cached host params on SwitchOn");
 
@@ -285,6 +323,63 @@ public static class Runner
 
         InvokePrivate(c, "Channel_CTCPReceived", null, new DTAClient.Online.ChannelCTCPEventArgs { UserName = "OtherPlayer", Message = "HXOPT1 0;0;0;0" });
         Check(Drop(c, "mpHexExtraTimeCards").SelectedIndex == 3 && c.NativeCtcpHandledCount == 1, "HXOPT1 from non-host sender ignored");
+
+        var hostPause = Chk(h, "mpHexAllowPause");
+        var memberPause = Chk(c, "mpHexAllowPause");
+        string legacy = "HXOPT1 6;4;10;" + (testMode ? "1" : "0");
+        string extended = legacy + ";1";
+        hostPause.SimulateUserToggle();
+        Check(h.ChannelRef.Sent.Count == 1 && h.ChannelRef.Sent.Last().Message == legacy,
+            "pause-only edit respects CnCNet throttle");
+        tick();
+        Check(h.ChannelRef.Sent.Count == 2 && h.ChannelRef.Sent.Last().Message == extended &&
+              h.ChannelRef.Sent.Last().QmType == 13 && SpawnPause(h) == "1", "pause-only edit is sent on next eligible tick");
+        h.HostLaunchGame();
+        Check(h.ChannelRef.Sent.Count == 3 && h.ChannelRef.Sent.Last().Message == extended,
+            "CnCNet launch flush includes pause independently of test flag");
+        Receive(c, extended, "OtherPlayer");
+        Receive(c, extended, null);
+        Receive(c, legacy + ";2");
+        Receive(c, extended + ";1");
+        Check(!memberPause.Checked && SpawnPause(c) == "0", "missing sender, non-host and malformed extensions cannot enable pause");
+        Receive(c, extended);
+        memberPause.HostChecked = false;
+        c.ChangeMap(null, null);
+        memberPause.SimulateUserToggle();
+        Check(memberPause.Checked && memberPause.HostChecked && memberPause.UserChecked && !memberPause.InputEnabled &&
+              c.NativeOnGameOptionChangedCount == 0 && c.ChannelRef.Sent.Count == 0,
+              "member pause is read-only after map changes; remote values never trigger native option changes");
+        memberPause.Checked = false;
+        Check(SpawnPause(c) == "1", "member spawn trusts cached pause despite local UI drift");
+        c.Refresh(false);
+        Check(memberPause.Checked && c.Children.Count(x => x.Name == "mpHexAllowPause") == 1, "refresh restores pause without duplication");
+        hostPause.SimulateUserToggle();
+        h.HostLaunchGame();
+        Receive(c, h.ChannelRef.Sent.Last().Message);
+        Check(h.ChannelRef.Sent.Last().Message == legacy && !memberPause.Checked && SpawnPause(c) == "0" && SpawnPause(h) == "0",
+            "legacy snapshot clears previously enabled pause on both peers");
+
+        Receive(cLate, legacy + ";0");
+        Check(SpawnPause(cLate) == "0", "explicit zero extension clears pause");
+        Receive(cLate, extended);
+        cLate.Clear();
+        cLate.SwitchOn();
+        Check(!Chk(cLate, "mpHexAllowPause").Checked && SpawnPause(cLate) == "0" &&
+              Drop(cLate, "mpHexBuyRounds").SelectedIndex == 1, "CnCNet Clear drops stale member cache in all builds");
+        Receive(cLate, extended);
+        var oldChannel = cLate.ChannelRef;
+        typeof(CnCNetGameLobby).GetField("channel", BindingFlags.NonPublic | BindingFlags.Instance)
+            .SetValue(cLate, new DTAClient.Online.Channel());
+        cLate.Refresh(false);
+        InvokePrivate(cLate, "Channel_CTCPReceived", oldChannel,
+            new DTAClient.Online.ChannelCTCPEventArgs { UserName = "HostPlayer", Message = extended });
+        Check(!Chk(cLate, "mpHexAllowPause").Checked && SpawnPause(cLate) == "0",
+            "CnCNet channel replacement resets pause and rejects delayed snapshots from previous room");
+        hostPause.SimulateUserToggle();
+        h.Clear();
+        h.SwitchOn();
+        Check(!hostPause.Checked && h.ChannelRef.Sent.Last().Message == "HXOPT1 0;1;2;0" && SpawnPause(h) == "0",
+            "reused CnCNet host starts off and sends immediately without stale throttling");
 
         var vanillaMixClient = new CnCNetGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_mix.ini") };
         vanillaMixClient.SwitchOn();
@@ -299,6 +394,8 @@ public static class Runner
         lh.SwitchOn();
         var lc = new LANGameLobby(wm, sharedIni, false) { SpawnPath = Path.Combine(root, "spawn_lan_client.ini") };
         lc.SwitchOn();
+        CheckPauseLayout(lh, testMode);
+        CheckPauseLayout(lc, testMode);
 
         Drop(lh, "mpHexExtraTimeCards").SimulateUserSelect(2);
         Drop(lh, "mpHexRerollCount").SimulateUserSelect(2);
@@ -326,12 +423,34 @@ public static class Runner
         Check(lh.HostLaunchCount == 1 && lh.BroadcastedMessages.Any(m => m.StartsWith("HXOPT1 ", StringComparison.Ordinal)),
             "LAN HostLaunchGame prefix broadcasts final HXOPT1 before native launch");
 
+        Chk(lh, "mpHexAllowPause").SimulateUserToggle();
+        string lanExtended = "HXOPT1 6;3;4;" + (testMode ? "1" : "0") + ";1";
+        Check(lh.BroadcastedMessages.Last() == lanExtended && SpawnPause(lh) == "1", "LAN host immediately broadcasts enabled pause");
+        lh.BroadcastedMessages.Clear();
+        lh.HostLaunchGame();
+        Check(lh.BroadcastedMessages.Last() == lanExtended, "LAN launch flush preserves enabled pause");
+        InvokePrivate(lc, "HandleMessageFromServer", lanExtended);
+        Chk(lc, "mpHexAllowPause").SimulateUserToggle();
+        Check(Chk(lc, "mpHexAllowPause").Checked && SpawnPause(lc) == "1" && lc.NativeOnGameOptionChangedCount == 0 &&
+              lc.BroadcastedMessages.Count == 0, "LAN member mirrors pause without local changes or rebroadcast");
+        Chk(lc, "mpHexAllowPause").Checked = false;
+        Check(SpawnPause(lc) == "1", "LAN member spawn trusts cached pause");
+        lc.Clear();
+        lc.SwitchOn();
+        Check(!Chk(lc, "mpHexAllowPause").Checked && SpawnPause(lc) == "0", "LAN Clear discards member snapshot");
+        lc.Refresh(true);
+        Chk(lc, "mpHexAllowPause").SimulateUserToggle();
+        Check(SpawnPause(lc) == "1", "promoted LAN host can edit pause");
+
         string version = bridgeAsm.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
         int expected = version == "dev" ? 0 : 1;
         Check(new MultiplayerGameLobby[] { h,c,lh,lc }.All(x => x.Chat.Count == 0), "no version chat on refresh, options or launch");
         lc.SetUp(false, null, null);
         Check(lc.Chat.Count == 0, "LAN client waits for PostJoin");
+        Check(!Chk(lc, "mpHexAllowPause").InputEnabled && !Chk(lc, "mpHexAllowPause").Checked && SpawnPause(lc) == "0",
+            "LAN SetUp as member clears and locks a previous host's pause");
         lh.SetUp(true, null, null);
+        Check(!Chk(lh, "mpHexAllowPause").Checked && SpawnPause(lh) == "0", "LAN SetUp resets prior host pause");
         h.OnJoined(); c.OnJoined(); lc.PostJoin();
         c.OnJoined(); lc.PostJoin(); c.Refresh(false);
         foreach (var room in new MultiplayerGameLobby[] { h,c,lh,lc })

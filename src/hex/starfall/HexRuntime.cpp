@@ -8,6 +8,7 @@
 #endif
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/MatchPause.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/SpatialIndex.h"
 #include "hex/integration/FrameTypeCache.h"
@@ -132,6 +133,9 @@ State gState = State::Idle;
 bool gPaused = false;
 bool gOnline=false;
 hex::net::Sync gSync;
+hex::net::MatchPause gMatchPause;
+hex::net::PauseClock gPauseClock;
+bool gF5Down=false;
 int gHelloStart=-1, gSentAt=-1, gLastHelloSent=-1;
 bool gNetMismatchLogged=false;
 std::vector<std::pair<int,hex::net::Packet>> gEarlyHellos;
@@ -618,6 +622,7 @@ void closeSession() {
     checkMountCards=true;
 #endif
     gOnline=false; gSync={}; gHelloStart=gSentAt=gLastHelloSent=-1; gPeerKills={};
+    gMatchPause={}; gF5Down=false;
     gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
     gameCards.needOptions.fill(true);
@@ -672,6 +677,7 @@ void closeSession() {
 }
 
 void teardown(const char* reason) {
+    gPauseClock={};
     if (gState == State::Active) logFrameSummary(reason);
     gState = State::Idle;
     gPaused = false;
@@ -2117,7 +2123,8 @@ void activateScenario() {
         std::string seats;
         for(const auto& row:mapping) seats+=row+"|";
         gSync.humans=((1u<<match.houses)-1)&~match.aiMask;
-        gSync.expected=hex::net::signature(match,gCatalog->fingerprint(),seats);
+        gMatchPause.enabled=mp.allowPause && (mode==GameMode::LAN || mode==GameMode::Internet);
+        gSync.expected=hex::net::signature(match,gCatalog->fingerprint(),seats,gMatchPause.enabled);
         log("net waiting signature="+std::to_string(gSync.expected)+" humans="+std::to_string(gSync.humans));
     }
     gTracker = std::make_unique<hex::FactsTracker>();
@@ -2219,6 +2226,7 @@ int onCollectCrate(void* cellPtr,void* collectorPtr) {
 }
 
 void onStartScenarioRequest(const char* fileName, bool briefing, int campaignIndex) {
+    gPauseClock={};
     if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
     gPending = true;
     gPendingLoad = false;
@@ -2227,6 +2235,7 @@ void onStartScenarioRequest(const char* fileName, bool briefing, int campaignInd
 }
 
 void onLoadGameRequest(const char* fileName) {
+    gPauseClock={};
     if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
     gPending = true;
     gPendingLoad = true;
@@ -2258,6 +2267,8 @@ static bool sendDraft(hex::net::Packet packet) {
         static_cast<AbstractType>(packet.code),int(packet.sequence),int(packet.token),payload);
     return EventClass::OutList.Add(event);
 }
+
+#include "OnlinePause.inc"
 
 // The original factory is still responsible for payment and the queue.
 // At the successful infantry exit, the foot is registered on the map, but
@@ -2403,6 +2414,10 @@ bool receiveDraft(void* ptr) {
     for(hex::House h=0;h<gHouses.size();++h) {
         if(gHouses[h]->ArrayIndex!=event->HouseIndex) continue;
         acceptedHouse=int(h);
+        if(packet.code==hex::net::MatchPause::control) {
+            receivePause(h,packet);
+            return true;
+        }
         const bool accepted=gSync.accept(h,packet,gDriver->current().view(h),gCatalog.get());
         if(traceEnabled) log("net receive seat="+std::to_string(h)+" code="+std::to_string(packet.code)+
             " seq="+std::to_string(packet.sequence)+" token="+std::to_string(packet.token)+
@@ -2663,6 +2678,7 @@ void onFrame() {
 }
 
 void onMainLoop() {
+    if(gF5Down && !(GetAsyncKeyState(VK_F5)&0x8000)) gF5Down=false;
     if ((gState == State::Active || gState == State::Handshaking) && !Unsorted::ScenarioStarted && (gFrames.ticks > 0 || gHelloStart>=0)) {
         teardown("scenario exit");
     }

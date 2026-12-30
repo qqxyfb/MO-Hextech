@@ -57,17 +57,23 @@ public static class HexBridge
         public ChoiceSpec Spec;
     }
 
+    private sealed class LobbyParams
+    {
+        public int Extra = Choices[0].DefaultValue, Buy = 1, Rerolls = Choices[1].DefaultValue;
+        public bool Test, AllowPause;
+    }
+
     private sealed class LobbyEntry
     {
         public object Lobby;
         public bool IsSkirmish;
-        public object BuyDrop, TestCb;
+        public object BuyDrop, PauseCb;
+        public object TestCb = null; // Absent in HEX_NO_TEST_MODE builds.
         public long LastCustomBroadcastTicks;
-        public object LastChannel;
+        public object RoomChannel;
         public string LastChannelMessage;
         public bool SyncNewMembers;
-        public bool HasHostParams;
-        public int HostExtra, HostBuy, HostRerolls, HostTestFlag;
+        public LobbyParams HostParams;
     }
 
     private const string LobbyTypeNs = "DTAClient.DXGUI.Multiplayer.GameLobby.";
@@ -78,6 +84,7 @@ public static class HexBridge
     private const string IniHexExtraKey = "HexExtraTimeCards";
     private const string IniHexBuyKey = "HexBuyRounds";
     private const string IniHexRerollKey = "HexRerollCount";
+    private const string IniHexPauseKey = "HexAllowPause";
 #if !HEX_NO_TEST_MODE
     private const string IniHexTestKey = "HexTestMode";
 #endif
@@ -384,8 +391,8 @@ public static class HexBridge
             catch (Exception ex) { Log("HostLaunchGame patch skipped on " + t.FullName + ": " + ex.Message); }
         }
 
-        HookVersionChat(harmony, cncType, "OnJoined");
-        HookVersionChat(harmony, lanType, "PostJoin");
+        HookRoomEvents(harmony, cncType, "OnJoined");
+        HookRoomEvents(harmony, lanType, "PostJoin");
         _requiredLobbyMethods = required && writesSpawn && saveSettings != null && optChanged != null &&
                                 receivers == 2 && hostLaunches >= 1;
         Interlocked.Exchange(ref _hooksInstalled, 1);
@@ -402,29 +409,30 @@ public static class HexBridge
     private static readonly ConditionalWeakTable<object, object> Announced = new ConditionalWeakTable<object, object>();
     private static string versionMessage;
 
-    private static void HookVersionChat(Harmony harmony, Type type, string joined)
+    private static void HookRoomEvents(Harmony harmony, Type type, string joined)
     {
         if (type == null) return;
         try
         {
+            // Lobby instances survive room changes, even in builds without version chat.
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            MethodInfo clear = type.GetMethod("Clear", flags, null, Type.EmptyTypes, null);
+            if (clear != null) harmony.Patch(clear, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnRoomClear")));
+            MethodInfo setup = joined == "PostJoin" ? type.GetMethod("SetUp", flags) : null;
+            if (setup != null) harmony.Patch(setup, new HarmonyMethod(typeof(HexBridge).GetMethod("OnRoomReset")),
+                new HarmonyMethod(typeof(HexBridge).GetMethod("OnLanRoleChanged")));
+
             var info = typeof(HexBridge).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
             if (info == null || !Regex.IsMatch(info.InformationalVersion, @"\Av\d+\.\d+\.\d+(-beta\.\d+)?\z")) return;
             versionMessage = "[MO-Hextech] 当前版本：" + info.InformationalVersion;
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            MethodInfo clear = type.GetMethod("Clear", flags, null, Type.EmptyTypes, null);
             MethodInfo enter = type.GetMethod(joined, flags, null, Type.EmptyTypes, null);
             if (clear == null || enter == null || type.GetMethod("SendChatMessage", flags, null, new[] { typeof(string) }, null) == null) return;
-            harmony.Patch(clear, new HarmonyMethod(typeof(HexBridge).GetMethod("OnRoomClear")));
             harmony.Patch(enter, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnRoomJoined")));
             // LANLobby.GameCreationWindow_NewGame calls SetUp but never PostJoin.
-            if (joined == "PostJoin")
-            {
-                var setup = type.GetMethod("SetUp", flags);
-                if (setup != null && setup.GetParameters().Length > 0 && setup.GetParameters()[0].ParameterType == typeof(bool))
-                    harmony.Patch(setup, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnLanRoomSetup")));
-            }
+            if (setup != null && setup.GetParameters().Length > 0 && setup.GetParameters()[0].ParameterType == typeof(bool))
+                harmony.Patch(setup, null, new HarmonyMethod(typeof(HexBridge).GetMethod("OnLanRoomSetup")));
         }
-        catch (Exception ex) { Log("Optional room chat unavailable: " + ex.Message); }
+        catch (Exception ex) { Log("Room event hook unavailable: " + ex.Message); }
     }
 
     public static void OnLanRoomSetup(object __instance, bool __0)
@@ -435,6 +443,26 @@ public static class HexBridge
     public static void OnRoomClear(object __instance)
     {
         lock (Announced) Announced.Remove(__instance);
+        OnRoomReset(__instance);
+    }
+
+    public static void OnRoomReset(object __instance)
+    {
+        try
+        {
+            lock (SyncLock)
+            {
+                LobbyEntry entry = FindLobbyEntry(__instance);
+                if (entry != null) ResetRoom(entry);
+            }
+        }
+        catch (Exception ex) { Log("OnRoomReset error: " + ex.Message); }
+    }
+
+    public static void OnLanRoleChanged(object __instance)
+    {
+        try { lock (SyncLock) SyncLobbyLocks(__instance); }
+        catch (Exception ex) { Log("OnLanRoleChanged error: " + ex.Message); }
     }
 
     public static void OnRoomJoined(object __instance)
@@ -512,7 +540,9 @@ public static class HexBridge
         {
             lock (SyncLock)
             {
-                if (FindLobbyEntry(__instance) == null) EnsureLobbyControls(__instance);
+                LobbyEntry entry = FindLobbyEntry(__instance);
+                if (entry == null) EnsureLobbyControls(__instance);
+                else if (!entry.IsSkirmish) RestoreRoomParams(entry);
                 SyncLobbyControlsState(__instance);
             }
         }
@@ -531,25 +561,24 @@ public static class HexBridge
             {
                 if (FindLobbyEntry(__instance) == null) EnsureLobbyControls(__instance);
                 EnsureLauncherConfigInMemory();
-                int extra, buy, rerolls;
-                bool test;
-                ReadUiParams(__instance, out extra, out buy, out rerolls, out test);
                 LobbyEntry entry = FindLobbyEntry(__instance);
-                if (entry != null && !entry.IsSkirmish && entry.HasHostParams && !IsLobbyHost(__instance))
-                {
-                    extra = entry.HostExtra;
-                    buy = entry.HostBuy;
-                    rerolls = entry.HostRerolls;
-                    test = entry.HostTestFlag != 0;
-                }
+                bool multiplayer = IsMpLobby(__instance);
+                if (multiplayer && entry != null) SyncRoom(entry);
+                // A member never grants permission from local UI, even before the first snapshot.
+                LobbyParams values;
+                if (entry == null) values = new LobbyParams();
+                else if (multiplayer && !IsLobbyHost(__instance)) values = entry.HostParams ?? new LobbyParams();
+                else values = ReadUiParams(entry);
                 MethodInfo setStr = FindMethod(iniFile.GetType(), "SetStringValue", 3);
                 if (setStr == null) return;
-                setStr.Invoke(iniFile, new object[] { "Settings", IniHexExtraKey, extra.ToString(CultureInfo.InvariantCulture) });
-                setStr.Invoke(iniFile, new object[] { "Settings", IniHexBuyKey, buy.ToString(CultureInfo.InvariantCulture) });
-                setStr.Invoke(iniFile, new object[] { "Settings", IniHexRerollKey, rerolls.ToString(CultureInfo.InvariantCulture) });
+                setStr.Invoke(iniFile, new object[] { "Settings", IniHexExtraKey, values.Extra.ToString(CultureInfo.InvariantCulture) });
+                setStr.Invoke(iniFile, new object[] { "Settings", IniHexBuyKey, values.Buy.ToString(CultureInfo.InvariantCulture) });
+                setStr.Invoke(iniFile, new object[] { "Settings", IniHexRerollKey, values.Rerolls.ToString(CultureInfo.InvariantCulture) });
 #if !HEX_NO_TEST_MODE
-                setStr.Invoke(iniFile, new object[] { "Settings", IniHexTestKey, test ? "1" : "0" });
+                setStr.Invoke(iniFile, new object[] { "Settings", IniHexTestKey, values.Test ? "1" : "0" });
 #endif
+                if (multiplayer)
+                    setStr.Invoke(iniFile, new object[] { "Settings", IniHexPauseKey, values.AllowPause ? "1" : "0" });
             }
         }
         catch (Exception ex)
@@ -628,7 +657,7 @@ public static class HexBridge
         }
     }
 
-    public static bool OnChannelCtcpReceived(object __instance, object e)
+    public static bool OnChannelCtcpReceived(object __instance, object __0, object e)
     {
         try
         {
@@ -637,10 +666,11 @@ public static class HexBridge
             lock (SyncLock)
             {
                 string senderName = GetProp(e, "UserName") as string;
-                object hostObj = GetFieldDeep(__instance.GetType(), __instance, "hostName");
-                string hostName = hostObj as string;
-                if (hostName != null && senderName != null && !string.Equals(senderName, hostName, StringComparison.OrdinalIgnoreCase))
+                string hostName = GetFieldDeep(__instance.GetType(), __instance, "hostName") as string;
+                if (string.IsNullOrWhiteSpace(hostName) || !string.Equals(senderName, hostName, StringComparison.OrdinalIgnoreCase))
                     return false;
+                object channel = GetFieldDeep(__instance.GetType(), __instance, "channel");
+                if (channel == null || (channel.GetType().IsInstanceOfType(__0) && !ReferenceEquals(__0, channel))) return false;
                 ApplyIncomingCustomParams(__instance, message.Substring(CustomMpPrefix.Length));
             }
             return false;
@@ -688,33 +718,51 @@ public static class HexBridge
 
     // ---------- MP custom parameter sync ----------
 
-    private static void ReadUiParams(object lobby, out int extra, out int buy, out int rerolls, out bool test)
+    private static void ResetRoom(LobbyEntry entry)
     {
-        extra = Choices[0].DefaultValue;
-        buy = 1;
-        rerolls = Choices[1].DefaultValue;
-        test = false;
+        entry.RoomChannel = null;
+        entry.LastCustomBroadcastTicks = 0;
+        entry.LastChannelMessage = null;
+        entry.SyncNewMembers = false;
+        entry.HostParams = null;
+        ApplyUiParams(entry, new LobbyParams());
+    }
+
+    private static void SyncRoom(LobbyEntry entry)
+    {
+        object channel = GetFieldDeep(entry.Lobby.GetType(), entry.Lobby, "channel");
+        if (entry.RoomChannel != null && !ReferenceEquals(entry.RoomChannel, channel)) ResetRoom(entry);
+        entry.RoomChannel = channel;
+    }
+
+    private static void RestoreRoomParams(LobbyEntry entry)
+    {
+        SyncRoom(entry);
+        if (!IsLobbyHost(entry.Lobby)) ApplyUiParams(entry, entry.HostParams ?? new LobbyParams());
+    }
+
+    private static LobbyParams ReadUiParams(LobbyEntry entry)
+    {
+        var values = new LobbyParams();
         foreach (ChoiceBinding b in Bindings)
         {
-            if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
+            if (!ReferenceEquals(b.Lobby, entry.Lobby) || b.Drop == null) continue;
             int idx = Clamp(Convert.ToInt32(GetProp(b.Drop, "SelectedIndex")), 0, b.Spec.Values.Length - 1);
             int val = b.Spec.Values[idx];
-            if (b.Spec.SpawnOption == IniHexExtraKey) extra = val;
-            else if (b.Spec.SpawnOption == IniHexRerollKey) rerolls = val;
+            if (b.Spec.SpawnOption == IniHexExtraKey) values.Extra = val;
+            else if (b.Spec.SpawnOption == IniHexRerollKey) values.Rerolls = val;
         }
-        LobbyEntry entry = FindLobbyEntry(lobby);
-        if (entry != null)
-        {
-            if (entry.BuyDrop != null)
-                buy = Clamp(Convert.ToInt32(GetProp(entry.BuyDrop, "SelectedIndex")), 0, 4);
-            if (entry.TestCb != null)
-                test = Convert.ToBoolean(GetProp(entry.TestCb, "Checked"));
-        }
+        if (entry.BuyDrop != null)
+            values.Buy = Clamp(Convert.ToInt32(GetProp(entry.BuyDrop, "SelectedIndex")), 0, 4);
+        values.Test = Convert.ToBoolean(GetProp(entry.TestCb, "Checked"));
+        values.AllowPause = Convert.ToBoolean(GetProp(entry.PauseCb, "Checked"));
+        return values;
     }
 
     private static void BroadcastCustomParams(LobbyEntry entry, long nowTicks, bool heartbeat = false, bool final = false)
     {
-        object channel = GetFieldDeep(entry.Lobby.GetType(), entry.Lobby, "channel");
+        SyncRoom(entry);
+        object channel = entry.RoomChannel;
         long elapsed = nowTicks - entry.LastCustomBroadcastTicks;
         if (channel != null)
         {
@@ -723,18 +771,15 @@ public static class HexBridge
         }
         else if (heartbeat && elapsed < TimeSpan.FromSeconds(4).Ticks) return;
 
-        int extra, buy, rerolls;
-        bool test;
-        ReadUiParams(entry.Lobby, out extra, out buy, out rerolls, out test);
-        string payload = extra.ToString(CultureInfo.InvariantCulture) + ";" +
-                         buy.ToString(CultureInfo.InvariantCulture) + ";" +
-                         rerolls.ToString(CultureInfo.InvariantCulture) + ";" +
-                         (test ? "1" : "0");
-        string msg = CustomMpPrefix + payload;
+        LobbyParams values = ReadUiParams(entry);
+        // Preserve the original four-field wire format unless pause is explicitly enabled.
+        string msg = CustomMpPrefix + values.Extra.ToString(CultureInfo.InvariantCulture) + ";" +
+                     values.Buy.ToString(CultureInfo.InvariantCulture) + ";" +
+                     values.Rerolls.ToString(CultureInfo.InvariantCulture) + ";" +
+                     (values.Test ? "1" : "0") + (values.AllowPause ? ";1" : "");
         if (channel != null)
         {
-            if (!final && !entry.SyncNewMembers && ReferenceEquals(entry.LastChannel, channel)
-                && entry.LastChannelMessage == msg) return;
+            if (!final && !entry.SyncNewMembers && entry.LastChannelMessage == msg) return;
             MethodInfo m = FindMethod(channel.GetType(), "SendCTCPMessage", 3);
             if (m != null)
             {
@@ -745,7 +790,6 @@ public static class HexBridge
                 object qm = ps[1].ParameterType.IsEnum ? Enum.ToObject(ps[1].ParameterType, 13) : Convert.ChangeType(13, ps[1].ParameterType, CultureInfo.InvariantCulture);
                 entry.LastCustomBroadcastTicks = nowTicks;
                 m.Invoke(channel, new object[] { msg, qm, 11 });
-                entry.LastChannel = channel;
                 entry.LastChannelMessage = msg;
                 entry.SyncNewMembers = false;
                 return;
@@ -764,32 +808,30 @@ public static class HexBridge
         if (!IsMpLobby(lobby) || IsLobbyHost(lobby)) return;
         if (payload == null) return;
         string[] parts = payload.Split(';');
-        if (parts.Length < 4) return;
+        if (parts.Length != 4 && parts.Length != 5) return;
+        if (parts.Length == 5 && parts[4] != "0" && parts[4] != "1") return;
         int extra, buy, rerolls, testFlag;
         if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out extra)) return;
         if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out buy)) return;
         if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out rerolls)) return;
         if (!int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out testFlag)) return;
-        extra = Clamp(extra, 0, 9);
-        buy = Clamp(buy, 0, 4);
-        rerolls = Clamp(rerolls, 0, 10);
-        bool test = testFlag != 0;
         LobbyEntry entry = FindLobbyEntry(lobby);
         if (entry == null)
         {
             entry = new LobbyEntry { Lobby = lobby, IsSkirmish = false };
             LobbyEntries.Add(entry);
         }
-        entry.HasHostParams = true;
-        entry.HostExtra = extra;
-        entry.HostBuy = buy;
-        entry.HostRerolls = rerolls;
-        entry.HostTestFlag = testFlag != 0 ? 1 : 0;
-        ApplyUiParams(lobby, extra, buy, rerolls, test);
+        SyncRoom(entry);
+        entry.HostParams = new LobbyParams {
+            Extra = Clamp(extra, 0, 9), Buy = Clamp(buy, 0, 4), Rerolls = Clamp(rerolls, 0, 10),
+            Test = testFlag != 0, AllowPause = parts.Length == 5 && parts[4] == "1"
+        };
+        ApplyUiParams(entry, entry.HostParams);
     }
 
-    private static void ApplyUiParams(object lobby, int extra, int buy, int rerolls, bool test)
+    private static void ApplyUiParams(LobbyEntry entry, LobbyParams values)
     {
+        object lobby = entry.Lobby;
         object oldSuppress = GetFieldDeep(lobby.GetType(), lobby, "disableGameOptionUpdateBroadcast");
         bool prevApplying = _applyingRemote;
         try
@@ -799,28 +841,17 @@ public static class HexBridge
             foreach (ChoiceBinding b in Bindings)
             {
                 if (!ReferenceEquals(b.Lobby, lobby) || b.Drop == null) continue;
-                int val = b.Spec.SpawnOption == IniHexExtraKey ? extra : rerolls;
+                int val = b.Spec.SpawnOption == IniHexExtraKey ? values.Extra : values.Rerolls;
                 int idx = NearestOptionIndex(b.Spec, val);
                 SetProp(b.Drop, "SelectedIndex", idx);
                 SetProp(b.Drop, "UserSelectedIndex", idx);
                 SetProp(b.Drop, "HostSelectedIndex", idx);
             }
-            LobbyEntry entry = FindLobbyEntry(lobby);
-            if (entry != null)
-            {
-                if (entry.BuyDrop != null)
-                {
-                    SetProp(entry.BuyDrop, "SelectedIndex", buy);
-                    SetProp(entry.BuyDrop, "UserSelectedIndex", buy);
-                    SetProp(entry.BuyDrop, "HostSelectedIndex", buy);
-                }
-                if (entry.TestCb != null)
-                {
-                    SetProp(entry.TestCb, "Checked", test);
-                    SetProp(entry.TestCb, "UserChecked", test);
-                    SetProp(entry.TestCb, "HostChecked", test);
-                }
-            }
+            SetProp(entry.BuyDrop, "SelectedIndex", values.Buy);
+            SetProp(entry.BuyDrop, "UserSelectedIndex", values.Buy);
+            SetProp(entry.BuyDrop, "HostSelectedIndex", values.Buy);
+            SetCheckBox(entry.TestCb, values.Test);
+            SetCheckBox(entry.PauseCb, values.AllowPause);
         }
         finally
         {
@@ -829,6 +860,13 @@ public static class HexBridge
             _applyingRemote = prevApplying;
         }
         SyncLobbyLocks(lobby);
+    }
+
+    private static void SetCheckBox(object cb, bool value)
+    {
+        SetProp(cb, "Checked", value);
+        SetProp(cb, "UserChecked", value);
+        SetProp(cb, "HostChecked", value);
     }
 
     // ---------- Lobby UI construction ----------
@@ -1131,22 +1169,32 @@ public static class HexBridge
         }
         entry.BuyDrop = buyDrop;
 
+        if (!isSkirmish)
+        {
+            // Use the existing second-row slot; no further reduction of the map preview.
+            const string pauseName = "mp" + IniHexPauseKey;
+            object pause;
+            if (!children.TryGetValue(pauseName, out pause))
+            {
+                pause = CreateCheckBox(cbType, wm, gameOptionsIni, pauseName, IniHexPauseKey,
+                                       "允许联机暂停（F5）", 994, 312, 184);
+                AddChild(lobby, pause);
+                HookNativeLobbyEvent(lobby, pause, "ChkBox_CheckedChanged", "CheckedChanged");
+            }
+            entry.PauseCb = pause;
+        }
+
 #if !HEX_NO_TEST_MODE
-        string testName = pref + "HexTestMode";
+        string testName = pref + IniHexTestKey;
         object cb = children.ContainsKey(testName) ? children[testName] : null;
         if (cb == null)
         {
-            cb = CreateCheckBox(cbType, wm, gameOptionsIni, testName, 994, 312);
-            if (isSkirmish)
-            {
-                bool savedTest = ReadSkirmishBoolOption(testName, false);
-                SetProp(cb, "UserChecked", savedTest);
-                SetProp(cb, "HostChecked", savedTest);
-                SetProp(cb, "Checked", savedTest);
-            }
+            // In MP the player panel already has a matching empty 64px extension (y=288..352).
+            cb = CreateCheckBox(cbType, wm, gameOptionsIni, testName, IniHexTestKey,
+                                "测试模式", isSkirmish ? 994 : 644, 312, 120);
+            if (isSkirmish) SetCheckBox(cb, ReadSkirmishBoolOption(testName, false));
             AddChild(lobby, cb);
             HookNativeLobbyEvent(lobby, cb, "ChkBox_CheckedChanged", "CheckedChanged");
-            SetToolTip(cb, "开启后本局显示“测试 +30”按钮（每席位限1次，发30张卡并加60次重抽）；联机开启需房主同步、全员一致");
         }
         entry.TestCb = cb;
 #endif
@@ -1189,8 +1237,7 @@ public static class HexBridge
             else
                 found.Drop = drop;
         }
-        if (entry.HasHostParams && !IsLobbyHost(lobby))
-            ApplyUiParams(lobby, entry.HostExtra, entry.HostBuy, entry.HostRerolls, entry.HostTestFlag != 0);
+        if (!isSkirmish) RestoreRoomParams(entry);
     }
 
     private static void SyncLobbyControlsState(object lobby)
@@ -1233,6 +1280,12 @@ public static class HexBridge
                 SetProp(entry.TestCb, "AllowChanges", editable);
                 SetProp(entry.TestCb, "InputEnabled", editable);
                 SetToolTip(entry.TestCb, "开启后本局显示“测试 +30”按钮（每席位限1次，发30张卡并加60次重抽）；联机开启需房主同步、全员一致" + (editable ? "" : lockSuffix));
+            }
+            if (entry.PauseCb != null)
+            {
+                SetProp(entry.PauseCb, "AllowChanges", editable);
+                SetProp(entry.PauseCb, "InputEnabled", editable);
+                SetToolTip(entry.PauseCb, "实验功能：允许参战玩家按 F5 暂停或恢复游戏，替代嘲讽 1。需全员支持且设置一致。" + (editable ? "" : lockSuffix));
             }
         }
     }
@@ -1277,16 +1330,17 @@ public static class HexBridge
         return dd;
     }
 
-    private static object CreateCheckBox(Type cbType, object wm, object ini, string name, int x, int y)
+    private static object CreateCheckBox(Type cbType, object wm, object ini, string name, string spawnOption,
+                                         string text, int x, int y, int width)
     {
         object cb = Activator.CreateInstance(cbType, new object[] { wm });
         SetProp(cb, "Name", name);
-        ApplyIniAttr(cb, ini, "Text", "测试模式");
-        ApplyIniAttr(cb, ini, "SpawnIniOption", "HexTestMode");
+        ApplyIniAttr(cb, ini, "Text", text);
+        ApplyIniAttr(cb, ini, "SpawnIniOption", spawnOption);
         ApplyIniAttr(cb, ini, "EnabledSpawnIniValue", "1");
         ApplyIniAttr(cb, ini, "DisabledSpawnIniValue", "0");
         ApplyIniAttr(cb, ini, "Checked", "False");
-        SetClientRect(cb, x, y, 120, 22);
+        SetClientRect(cb, x, y, width, 22);
         return cb;
     }
 
