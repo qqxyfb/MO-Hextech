@@ -23,19 +23,20 @@ struct InfPhantShot {
 struct InfDropJob { int seat=-1; CellStruct cell{}; };
 struct InfShock { int seat=-1; CellStruct cell{}; hex::Key source=0; int damage=80; };
 struct InfMagZone { int seat=-1; CellStruct cell{}; hex::Frame end=0, nextVisual=0; std::vector<hex::Key> anims; };
-struct InfIronImpact { CoordStruct point{}; hex::Frame frame=0; };
+struct WormShot { unsigned id, generation; bool finalBolt; };
 
 std::map<unsigned,InfPhantShot> gInfPhantShots;
-std::map<unsigned,hex::Key> gInfWormBullets;
+std::map<unsigned,WormShot> gInfWormBullets;
 std::map<hex::Key,CoordStruct> gInfWormLandPos;
 std::map<hex::Key,std::pair<hex::Key,hex::Frame>> gInfLionLastHit;
 std::vector<InfDropJob> gInfPendingDrops;
 std::vector<InfShock> gInfShocks;
 std::vector<InfMagZone> gInfMagZones;
-std::vector<InfIronImpact> gInfIronImpacts;
+std::map<unsigned,int> gInfIronImpacts;
 std::map<hex::Key,int> gInfIronExtraLeft;
 hex::inf::IronResidueDedup gInfIronDedup;
 std::vector<CoordStruct> gInfNanoPoints;
+std::set<unsigned> gInfMagVisuals;
 }
 
 static hex::Frame infNow() { return gDriver?gDriver->current().frame():0; }
@@ -76,14 +77,14 @@ static BulletVelocity infBulletVelocity(WeaponTypeClass* weapon,int speedValue,c
 // Native projectile/warhead launch for derived card shots (same CreateBullet +
 // MoveTo contract as SF_MultiShotLaunch). Never re-enters prepareShot.
 static BulletClass* infFireBullet(TechnoClass* shooter,AbstractClass* target,WeaponTypeClass* gun,
-                                  WarheadTypeClass* wh,int damage,const CoordStruct& origin,bool playFx) {
+                                  WarheadTypeClass* wh,int damage,const CoordStruct& origin,bool playFx,BulletClass* original=nullptr,int reach=0) {
     if(!shooter || !target || !gun || !gun->Projectile || !wh) return nullptr;
     auto* b=gun->Projectile->CreateBullet(target,shooter,std::max(0,damage),wh,gun->Speed,gun->Bright);
     if(!b) return nullptr;
     b->SetWeaponType(gun);
     b->WH=wh;
-    b->DamageMultiplier=256;
-    b->Range=gun->Range;
+    b->DamageMultiplier=original?original->DamageMultiplier:256;
+    b->Range=original?original->Range:(reach>0?reach:gun->Range);
     if(!b->MoveTo(origin,infBulletVelocity(gun,b->Speed,origin,target->GetCenterCoords()))) {
         b->UnInit();
         return nullptr;
@@ -115,7 +116,19 @@ static bool infInWeaponRange(TechnoClass* u,AbstractClass* t,WeaponTypeClass* w)
 }
 static WeaponTypeClass* infSlotWeapon(TechnoClass* u,int slot) {
     if(!u || !u->GetTechnoType()) return nullptr;
-    return u->GetTechnoType()->GetWeapon(size_t(std::max(0,slot)),u->Veterancy.IsElite()).WeaponType;
+    if(slot<0 || slot>=21 || slot>=u->GetTechnoType()->WeaponCount) return nullptr;
+    // Resolve extended slots by their merged rules ID, never index YRpp's 18-element arrays.
+    auto* ini=*reinterpret_cast<CCINIClass**>(0x887048u);
+    if(!ini) return nullptr;
+    const std::string key="Weapon"+std::to_string(slot+1);
+    char name[128]{};
+    ini->ReadString("TRACTOR",key.c_str(),"",name,sizeof(name));
+    if(u->Veterancy.IsElite()) {
+        char elite[128]{};
+        ini->ReadString("TRACTOR",("Elite"+key).c_str(),"",elite,sizeof(elite));
+        if(*elite) return WeaponTypeClass::Find(elite);
+    }
+    return *name?WeaponTypeClass::Find(name):nullptr;
 }
 
 static void infPrepareCards(std::set<hex::Id>& failed) {
@@ -166,6 +179,11 @@ static void infPrepareCards(std::set<hex::Id>& failed) {
     if(infCardActive("HX_F_V1P_14") && !gInfPhantWeapon) failed.insert("HX_F_V1P_14");
 }
 
+static void infRemoveAnimation(hex::Key key) {
+    AnimClass* victim=nullptr;
+    for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==key) { victim=fx; break; }
+    if(victim) victim->UnInit();
+}
 static void infResetTransient() {
     gInfPhantShots.clear();
     gInfWormBullets.clear();
@@ -173,10 +191,8 @@ static void infResetTransient() {
     gInfLionLastHit.clear();
     gInfPendingDrops.clear();
     gInfShocks.clear();
-    if(!gInfMagZones.empty())
-        for(const auto& z:gInfMagZones)
-            for(auto key:z.anims)
-                for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==key) {fx->UnInit();break;}
+    for(const auto& z:gInfMagZones)
+        for(auto key:z.anims) infRemoveAnimation(key);
     gInfMagZones.clear();
     gInfIronImpacts.clear();
     gInfIronExtraLeft.clear();
@@ -210,21 +226,22 @@ static void infWormFireEffect(int seat,hex::Key source,const CellStruct& cell) {
 static void infWormBulletDone(unsigned bulletId,bool landed,const CoordStruct* coords) {
     auto it=gInfWormBullets.find(bulletId);
     if(it==gInfWormBullets.end()) return;
-    const hex::Key wormKey=it->second;
+    const auto shot=it->second;
     gInfWormBullets.erase(it);
-    if(landed && coords) gInfWormLandPos[wormKey]=*coords;
-    auto* w=findLive(wormKey);
+    auto* w=findLive(shot.id);
     if(!w || !infHas(w,"HX_E_T4_02")) return;
-    auto& s=gUnitMods[wormKey].infil.worm;
-    s.onBulletLeftFlight();
-    const auto now=infNow();
-    if(s.done(now,45)) {
-        s.consumeIfDone(now,15);
-        auto posIt=gInfWormLandPos.find(wormKey);
-        const CoordStruct pos=posIt!=gInfWormLandPos.end()?posIt->second:w->GetCenterCoords();
-        const CellStruct cell=posIt!=gInfWormLandPos.end()?CellClass::Coord2Cell(pos):w->GetMapCoords();
-        gInfWormLandPos.erase(wormKey);
-        infWormFireEffect(seatOf(w->Owner),w->UniqueID,cell);
+    auto& state=gUnitMods[shot.id].infil;
+    auto& salvo=state.worm;
+    if(state.seat!=seatOf(w->Owner) || shot.generation!=salvo.generation || !salvo.active) return;
+    const bool finalHit=shot.finalBolt && landed && coords;
+    if(finalHit) gInfWormLandPos[shot.id]=*coords;
+    salvo.onBulletLeftFlight(finalHit);
+    if(salvo.consumeIfDone(infNow(),45)) {
+        auto pos=gInfWormLandPos.find(shot.id);
+        if(pos!=gInfWormLandPos.end()) {
+            infWormFireEffect(state.seat,shot.id,CellClass::Coord2Cell(pos->second));
+            gInfWormLandPos.erase(pos);
+        }
     }
 }
 
@@ -254,8 +271,8 @@ static int infRamDamageTaken(TechnoClass* to,int damage) {
     if(it==gUnitMods.end()) return damage;
     const auto& s=it->second.infil;
     const auto now=infNow();
-    const bool active=s.ramDeploy && (!s.ramClearAt || now<s.ramClearAt) && now-s.ramStart<=60;
-    if(!active) return damage;
+    if(!s.deployment.protectedAt(now) || s.seat!=seatOf(to->Owner) ||
+       !infHas(to,"HX_F_V1P_17")) return damage;
     const int cut=std::clamp(infParam("HX_F_V1P_17",1,50),0,90);
     return std::max(1,hex::inf::scalePercent(damage,100-cut));
 }
@@ -280,12 +297,15 @@ static void infiltrationPrepareShot(TechnoClass* u,BulletClass* b,int slot) {
         if(target) {
             const CoordStruct origin=b->GetCoords();
             for(int i=0;i<extra;++i)
-                infFireBullet(u,target,gInfGrumbleRocket,gInfGrumbleRocket->Warhead,scaled,origin,false);
+                infFireBullet(u,target,gInfGrumbleRocket,gInfGrumbleRocket->Warhead,scaled,origin,false,b);
         }
     }
     if(id=="WORMQ" && b->WeaponType==gInfWormWeapon && infHas(u,"HX_E_T4_02")) {
         auto& s=gUnitMods[u->UniqueID].infil.worm;
-        if(s.onFire(now,gInfWormWeapon->Burst,45)) gInfWormBullets[b->UniqueID]=u->UniqueID;
+        if(s.onFire(now,gInfWormWeapon->Burst,45)) {
+            if(s.fired==1) gInfWormLandPos.erase(u->UniqueID);
+            gInfWormBullets[b->UniqueID]={unsigned(u->UniqueID),s.generation,s.fired==s.expected};
+        }
     }
     if(id=="SEITAAD" && b->WeaponType==gInfSeitaadWeapon && gInfSeitaadWH && infHas(u,"HX_F_V1P_15"))
         b->WH=gInfSeitaadWH;
@@ -297,7 +317,7 @@ static void infiltrationPrepareShot(TechnoClass* u,BulletClass* b,int slot) {
         }
     }
     if(id=="RAMW" && infHas(u,"HX_F_V1P_17") && widRam(b)) {
-        gUnitMods[u->UniqueID].infil.ramClearAt=now+1;
+        gUnitMods[u->UniqueID].infil.deployment.discharge(now);
     }
     if(id=="PHNT" && b->WeaponType==gInfPhantWeapon && infHas(u,"HX_F_V1P_14")) {
         InfPhantShot ps;
@@ -323,7 +343,7 @@ static void infiltrationOnImpact(BulletClass* b,const CoordStruct& point) {
             double bestD2=maxD2;
             for(auto* t:TechnoClass::Array) {
                 if(!usable(t) || !t->Owner || !t->GetTechnoType() || !t->GetTechnoType()->LegalTarget) continue;
-                if(t->UniqueID==info.target || !opponents(info.owner,t->Owner)) continue;
+                if(!hex::inf::bounceTarget(t->WhatAmI()==AbstractType::Building,t->UniqueID==info.target) || !opponents(info.owner,t->Owner)) continue;
                 if(gInfPhantWeapon->Projectile &&
                    !(t->IsInAir()?gInfPhantWeapon->Projectile->AA:gInfPhantWeapon->Projectile->AG)) continue;
                 const CoordStruct tc=t->GetCenterCoords();
@@ -334,7 +354,8 @@ static void infiltrationOnImpact(BulletClass* b,const CoordStruct& point) {
                 }
             }
             if(best) {
-                const bool cross=best->IsInAir()!=info.targetWasAir;
+                auto* primary=findLive(info.target);
+                const bool cross=best->IsInAir()!=(primary?primary->IsInAir():info.targetWasAir);
                 const int pct=hex::inf::bouncePercent(cross,infParam("HX_F_V1P_14",1,80),infParam("HX_F_V1P_14",2,150));
                 infFireBullet(shooter,best,gInfPhantWeapon,gInfPhantWeapon->Warhead,
                     hex::inf::scalePercent(info.damage,pct),point,true);
@@ -345,10 +366,7 @@ static void infiltrationOnImpact(BulletClass* b,const CoordStruct& point) {
         const CoordStruct p=point;
         infWormBulletDone(b->UniqueID,true,&p);
     }
-    if(b->WH && b->WH->ID && std::string_view(b->WH->ID)=="IronDragonWarhead" &&
-       b->Owner && infHas(b->Owner,"HX_S_T4_04")) {
-        gInfIronImpacts.push_back({point,infNow()});
-    }
+
 }
 
 static void infiltrationForgetProjectile(unsigned id) {
@@ -357,16 +375,14 @@ static void infiltrationForgetProjectile(unsigned id) {
 }
 
 static bool infUnitInMagField(TechnoClass* unit,TechnoTypeClass* type) {
-    if(!unit || !type || unit->WhatAmI()==AbstractType::Building || unit->IsInAir()) return false;
+    if(gInfMagZones.empty() || !unit || !type || !usable(unit) || unit->WhatAmI()==AbstractType::Building || unit->IsInAir()) return false;
     if(!unit->Owner || alliedFor(unit->Owner).has("HX_EP_FIELD_01")) return false;
     for(const auto& z:gInfMagZones) {
         if(z.seat<0 || z.seat>=int(gHouses.size()) || !gHouses[z.seat]) continue;
         const bool kind=unit->WhatAmI()==AbstractType::Unit || unit->WhatAmI()==AbstractType::Infantry;
         if(!kind || !around(unit->GetMapCoords(),z.cell,4)) continue;
         if(!opponents(gHouses[z.seat],unit->Owner)) continue;
-        if(auto* wh=WarheadTypeClass::Find("MagnetShiftWH")) {
-            if(MapClass::GetTotalDamage(10000,wh,type->Armor,0)!=0) return true;
-        }
+        return true;
     }
     return false;
 }
@@ -444,31 +460,22 @@ static void infiltrationGlobalTick(hex::Frame now) {
         }
         ++it;
     }
-    if(!killAnims.empty())
-        for(auto* fx:AnimClass::Array) if(fx)
-            for(auto key:killAnims) if(fx->UniqueID==key) {fx->UnInit();break;}
+    for(auto key:killAnims) infRemoveAnimation(key);
 
     gInfNanoPoints.clear();
     std::vector<hex::Key> doneIronKeys;
     const auto* ironType=gInfIronExpType?gInfIronExpType:AnimTypeClass::Find("IRONEXP");
     std::set<hex::Key> liveTrackedIron;
-    for(auto* fx:AnimClass::Array) {
+    const bool nano=gInfHuntHealB && std::any_of(gHouses.begin(),gHouses.end(),
+        [](HouseClass* owner){return alliedFor(owner).has("HX_F_V1P_16");});
+    gInfMagVisuals.clear();
+    if(nano || !gInfIronExtraLeft.empty() || !gInfMagZones.empty()) for(auto* fx:AnimClass::Array) {
         if(!fx || !fx->Type) continue;
-        if(gInfHuntHealB && fx->Type==gInfHuntHealB) gInfNanoPoints.push_back(fx->GetCoords());
+        if(!gInfMagZones.empty() && std::string_view(fx->Type->ID)=="TELEMAG")
+            gInfMagVisuals.insert(fx->UniqueID);
+        if(nano && fx->Type==gInfHuntHealB) gInfNanoPoints.push_back(fx->GetCoords());
         if(ironType && fx->Type==ironType) {
             auto it=gInfIronExtraLeft.find(fx->UniqueID);
-            if(it==gInfIronExtraLeft.end() && fx->Animation.Value<=2) {
-                const auto pos=fx->GetCoords();
-                for(const auto& imp:gInfIronImpacts) {
-                    const double dx=double(pos.X)-imp.point.X,dy=double(pos.Y)-imp.point.Y;
-                    if(dx*dx+dy*dy<=300.0*300.0 && std::abs(pos.Z-imp.point.Z)<=256.0) {
-                        const int extra=std::max(0,(120*infParam("HX_S_T4_04",1,50)+50)/100);
-                        if(extra>0) gInfIronExtraLeft[fx->UniqueID]=extra;
-                        break;
-                    }
-                }
-                it=gInfIronExtraLeft.find(fx->UniqueID);
-            }
             if(it!=gInfIronExtraLeft.end()) {
                 liveTrackedIron.insert(fx->UniqueID);
                 const int end=fx->Type->End>0?fx->Type->End:120;
@@ -480,8 +487,6 @@ static void infiltrationGlobalTick(hex::Frame now) {
     for(auto key:doneIronKeys) gInfIronExtraLeft.erase(key);
     for(auto it=gInfIronExtraLeft.begin();it!=gInfIronExtraLeft.end();)
         it=liveTrackedIron.count(it->first)?std::next(it):gInfIronExtraLeft.erase(it);
-    for(auto it=gInfIronImpacts.begin();it!=gInfIronImpacts.end();)
-        it=now-it->frame>30?gInfIronImpacts.erase(it):std::next(it);
     for(auto it=gInfLionLastHit.begin();it!=gInfLionLastHit.end();)
         it=now-it->second.second>30?gInfLionLastHit.erase(it):std::next(it);
     infSpawnParachuteJobs();
@@ -501,14 +506,19 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
     const std::string_view id=type?type->ID:"";
     if(id.empty() || !unit || !unit->Owner) return;
     auto& s=mods.infil;
+    if(s.seat!=seat) {
+        if(s.seat!=-1) {
+            s={};
+            gInfWormLandPos.erase(unit->UniqueID);
+        }
+        s.seat=seat;
+    }
 
     // Magnetic field TELEMAG tracking visual (cleaned when out of field).
     const bool magnetic=infUnitInMagField(unit,type);
     auto& fxId=s.magnetFx;
     if(magnetic) {
-        bool found=false;
-        if(fxId) for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==fxId) {found=true;break;}
-        if(!found) {
+        if(!fxId || !gInfMagVisuals.count(fxId)) {
             fxId=0;
             if(auto* t=AnimTypeClass::Find("TELEMAG"))
                 if(auto* fx=GameCreate<AnimClass>(t,unit->GetCenterCoords(),0,255)) {
@@ -516,7 +526,7 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
                 }
         }
     } else if(fxId) {
-        for(auto* fx:AnimClass::Array) if(fx && fx->UniqueID==fxId) {fx->UnInit();break;}
+        infRemoveAnimation(fxId);
         fxId=0;
     }
 
@@ -529,7 +539,7 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
         auto* foot=unit->Passengers.FirstPassenger;
         for(int i=0;foot && i<32;++i,foot=static_cast<FootClass*>(foot->NextObject)) {
             curIds.push_back(foot->UniqueID);
-            if(std::find(s.prevPassengerIds.begin(),s.prevPassengerIds.end(),foot->UniqueID)==s.prevPassengerIds.end() &&
+            if(hex::inf::newCapture(s.passengersKnown,s.prevPassengerIds,foot->UniqueID) &&
                foot->WhatAmI()==AbstractType::Unit) {
                 const int maxHp=UnitHealth::read(unit).maximum;
                 const int hp=std::max(1,maxHp*infParam("HX_A_T4_03",1,10)/100);
@@ -537,18 +547,14 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
             }
         }
         std::sort(curIds.begin(),curIds.end());
-        s.prevPassengerIds=std::move(curIds);
-    } else s.capShield.slots.fill({});
+        s.prevPassengerIds=std::move(curIds); s.passengersKnown=true;
+    } else if(s.passengersKnown) { s.capShield={}; s.passengersKnown=false; }
 
     // 2. WORMQ full-mag state tracking & fallback completion.
     if(id=="WORMQ" && infHas(unit,"HX_E_T4_02")) {
         s.worm.onAmmo(unit->Ammo,type->Ammo);
-        if(s.worm.consumeIfDone(now,45)) {
-            auto posIt=gInfWormLandPos.find(unit->UniqueID);
-            const CellStruct cell=posIt!=gInfWormLandPos.end()?CellClass::Coord2Cell(posIt->second):unit->GetMapCoords();
-            gInfWormLandPos.erase(unit->UniqueID);
-            infWormFireEffect(seat,unit->UniqueID,cell);
-        }
+        s.worm.consumeIfDone(now,45); // timeout cancels an incomplete burst
+        if(!s.worm.active) gInfWormLandPos.erase(unit->UniqueID);
     }
 
     // 3. SEIZER mind-control gained -> block-layer shields.
@@ -560,19 +566,22 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
         std::sort(curIds.begin(),curIds.end());
         int added=0;
         for(auto idv:curIds)
-            if(!std::binary_search(s.prevControlIds.begin(),s.prevControlIds.end(),idv)) ++added;
+            if(hex::inf::newCapture(s.controlsKnown,s.prevControlIds,idv)) ++added;
         const auto dur=static_cast<long long>(infParam("HX_E_T4_03",1,60))*hex::TicksPerSecond;
         const int maxLayers=infParam("HX_E_T4_03",2,5);
         for(int i=0;i<added;++i) s.psiShield.grant(now,dur,maxLayers);
-        s.prevControlIds=std::move(curIds);
+        s.prevControlIds=std::move(curIds); s.controlsKnown=true;
         s.psiShield.expire(now);
-    } else s.psiShield.slots.fill({});
+    } else if(s.controlsKnown) { s.psiShield={}; s.controlsKnown=false; }
 
     // 4. MAMM EMP duration x0.5 on final duration and independent air volleys.
     if(id=="MAMM" && infHas(unit,"HX_S_T4_02")) {
         unit->EMPLockRemaining=hex::soviet::empTime(unit->EMPLockRemaining,s.previousEMP,infParam("HX_S_T4_02",3,5000));
         s.previousEMP=unit->EMPLockRemaining;
-        if(now>=s.nextAirAt && !unit->IsUnderEMP() && !unit->IsIronCurtained() && !unit->Deactivated) {
+        const bool operational=usable(unit) && !unit->Transporter && !unit->IsUnderEMP() &&
+            !unit->Deactivated && !frozen(unit) && !unit->IsBeingWarpedOut();
+        if(now>=s.nextAirAt && hex::inf::parallelAA(operational,unit->Target!=nullptr,
+            unit->Target && unit->Target->IsInAir())) {
             auto* gun=WeaponTypeClass::Find(unit->Veterancy.IsElite()?"ApocMissileE":"ApocMissile");
             if(!gun) gun=WeaponTypeClass::Find("ApocMissile");
             TechnoClass* best=nullptr;
@@ -581,7 +590,8 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
                 for(auto* t:TechnoClass::Array) {
                     if(!t || !t->IsInAir() || !infValidEnemy(unit,t) || !infWeaponCanHit(gun,t)) continue;
                     const int dist=unit->DistanceFrom(t);
-                    if(dist>gun->Range) continue;
+                    if(dist>gun->Range+type->AirRangeBonus || dist<gun->MinimumRange ||
+                       MapClass::GetTotalDamage(gun->Damage,gun->Warhead,t->GetTechnoType()->Armor,0)<=0) continue;
                     if(!best || dist<bestDist || (dist==bestDist && t->UniqueID<best->UniqueID)) {
                         best=t; bestDist=dist;
                     }
@@ -589,7 +599,7 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
             if(best && gun) {
                 const int burst=std::clamp(gun->Burst,1,6);
                 for(int i=0;i<burst;++i)
-                    infFireBullet(unit,best,gun,gun->Warhead,gun->Damage,unit->GetCenterCoords(),i==0);
+                    infFireBullet(unit,best,gun,gun->Warhead,gun->Damage,unit->GetCenterCoords(),i==0, nullptr,gun->Range+type->AirRangeBonus);
                 s.nextAirAt=now+std::max(1,gun->ROF);
             } else s.nextAirAt=now+5;
         }
@@ -603,6 +613,9 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
         if(grant>0) {
             unit->IronCurtainTimer.Start(int(grant));
             cardFlash(unit->GetMapCoords(),"IRONBLST",30);
+            if(auto* a=AnimTypeClass::Find("IRONBLST"))
+                if(a->Report>=0 && a->Report<VocClass::Array.Count)
+                    VocClass::PlayAt(a->Report,unit->GetCenterCoords());
         }
     }
 
@@ -614,90 +627,50 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
             infParam("HX_A_T4_04",1,50),cap);
     }
 
-    // 7. QUICK passenger outward fire (each passenger's own weapon & cooldown).
-    if(id=="QUICK" && infHas(unit,"HX_A_T4_01")) {
-        auto* foot=unit->Passengers.FirstPassenger;
-        for(int i=0;foot && i<4;++i,foot=static_cast<FootClass*>(foot->NextObject)) {
-            if(!foot->IsAlive || foot->WhatAmI()!=AbstractType::Infantry) continue;
-            auto& ready=s.passengerReady[foot->UniqueID];
-            if(now<ready) continue;
-            // Choose preferred carrier target first, else nearest legal target.
-            TechnoClass* chosen=nullptr;
-            WeaponTypeClass* wBest=nullptr;
-            int bestD2=INT_MAX;
-            for(int pass=0;pass<2;++pass) {
-                for(auto* t:TechnoClass::Array) {
-                    if(!infValidEnemy(unit,t)) continue;
-                    if(pass==0 && t!=infTargetTechno(unit->Target)) continue;
-                    for(int ws=0;ws<2;++ws) {
-                        auto* mount=foot->GetWeapon(ws);
-                        auto* w=mount?mount->WeaponType:nullptr;
-                        if(!infWeaponCanHit(w,t) || !infInWeaponRange(unit,t,w)) continue;
-                        const int d2=unit->DistanceFrom(t);
-                        if(!chosen || d2<bestD2 || (d2==bestD2 && t->UniqueID<chosen->UniqueID) ||
-                           (d2==bestD2 && t->UniqueID==chosen->UniqueID && ws==0)) {
-                            chosen=t; wBest=w; bestD2=d2;
-                        }
-                        break;
-                    }
-                }
-                if(chosen) break;
-            }
-            if(chosen && wBest) {
-                infFireBullet(unit,chosen,wBest,wBest->Warhead,wBest->Damage,unit->GetCenterCoords(),true);
-                ready=now+std::max(1,wBest->ROF);
-            } else ready=now+15;
-        }
-        // Prune passenger cooldown entries for passengers no longer aboard.
-        for(auto it=s.passengerReady.begin();it!=s.passengerReady.end();) {
-            bool aboard=false;
-            for(auto* f=unit->Passengers.FirstPassenger;f;f=static_cast<FootClass*>(f->NextObject)) {
-                if(f->UniqueID==it->first) {aboard=true;break;}
-            }
-            it=aboard?std::next(it):s.passengerReady.erase(it);
-        }
-    }
-
-    // 8. TRACTOR absorb new slot -> random extra unlocked slot + dual fire.
+    // QUICK and RAVA share the native passenger fire path.
     if(id=="TRACTOR" && infHas(unit,"HX_E_T4_01")) {
-        const int maxSlots=std::clamp(int(type->WeaponCount),2,21);
-        const int nativeSlot=std::clamp(unit->CurrentWeaponNumber,0,maxSlots-1);
-        if(nativeSlot>=1 && !(s.tractorUnlocked&(1u<<nativeSlot))) {
-            const auto& cands=hex::inf::tractorCandidates(s.tractorUnlocked|(1u<<nativeSlot),maxSlots);
-            const int roll=cands.empty()?0:ScenarioClass::Instance->Random.RandomRanged(0,int(cands.size())-1);
-            const auto r=hex::inf::tractorOnSlot(s.tractorUnlocked,nativeSlot,maxSlots,roll);
-            if(r.newAbsorb) { s.tractorPairA=nativeSlot; s.tractorPairB=r.bonusSlot; }
+        const int n=std::clamp(int(type->WeaponCount),1,21);
+        const int slot=unit->CurrentWeaponNumber;
+        if(slot<0 || slot>=n) return;
+        const unsigned bit=1u<<slot;
+        if(!s.tractorKnown) { s.tractorUnlocked|=bit; s.tractorKnown=true; }
+        if(!(s.tractorUnlocked&bit)) {
+            unsigned excluded=0;
+            for(int i:hex::inf::tractorCandidates(s.tractorUnlocked|bit,n)) {
+                auto* gun=infSlotWeapon(unit,i);
+                if(!gun || !gun->Projectile || !gun->Warhead || gun->Warhead->Temporal ||
+                   gun->Warhead->MindControl || gun->Damage<=0) excluded|=1u<<i;
+            }
+            auto choices=hex::inf::tractorCandidates(s.tractorUnlocked|bit|excluded,n);
+            const int roll=choices.empty()?0:ScenarioClass::Instance->Random.RandomRanged(0,int(choices.size())-1);
+            auto pair=hex::inf::tractorOnSlot(s.tractorUnlocked,slot,n,roll,excluded);
+            if(pair.bonusSlot>0) {
+                s.partners[slot]=pair.bonusSlot;
+                s.partners[pair.bonusSlot]=slot;
+            }
         }
-        const int partner=hex::inf::tractorPartnerSlot(unit->CurrentWeaponNumber,s.tractorPairA,s.tractorPairB);
-        if(partner>=0 && now>=s.nextPairAt && !unit->IsUnderEMP() && !unit->IsIronCurtained() && !unit->Deactivated) {
+        const int partner=s.partners[slot];
+        if(partner>0 && now>=s.nextPairAt && usable(unit) && !unit->Transporter &&
+           !unit->IsUnderEMP() && !unit->Deactivated && !frozen(unit)) {
             auto* w=infSlotWeapon(unit,partner);
             auto* target=infTargetTechno(unit->Target);
-            if(w && target && infValidEnemy(unit,target) && infWeaponCanHit(w,target) && infInWeaponRange(unit,target,w)) {
-                const int burst=std::clamp(w->Burst,1,4);
-                for(int i=0;i<burst;++i)
+            if(w && w->Warhead && target && infValidEnemy(unit,target) && infWeaponCanHit(w,target) &&
+               infInWeaponRange(unit,target,w)) {
+                for(int i=0;i<std::clamp(w->Burst,1,4);++i)
                     infFireBullet(unit,target,w,w->Warhead,w->Damage,unit->GetCenterCoords(),i==0);
                 s.nextPairAt=now+std::max(1,w->ROF);
             } else s.nextPairAt=now+5;
         }
     }
-
-    // 8b. RAMW deployment window damage reduction.
-    if(id=="RAMW" && infHas(unit,"HX_F_V1P_17")) {
-        if(s.ramClearAt && now>=s.ramClearAt) { s.ramDeploy=false; s.ramClearAt=0; }
-        const bool deployMission=unit->CurrentMission==Mission::Unload;
-        if(deployMission && !s.ramDeploy) {
-            s.ramDeploy=true; s.ramStart=now; s.ramClearAt=0;
-        } else if(!deployMission && s.ramDeploy && !s.ramClearAt) {
-            s.ramDeploy=false;
-        }
-        if(now-s.ramStart>60) { s.ramDeploy=false; s.ramClearAt=0; }
+    if(id=="RAMW") {
+        if(infHas(unit,"HX_F_V1P_17")) s.deployment.tick(unit->CurrentMission==Mission::Unload);
+        else s.deployment={};
     }
 
     // 9. ARCH full-cloak transition ambush qualification & nanocloud regen.
     if((id=="ARCH" || id=="ARCH2") && infHas(unit,"HX_F_V1P_16")) {
         s.archCloak.onCloak(unit->CloakState==CloakState::Cloaked);
-        if(infNearNano(unit->GetCenterCoords())) s.lastNanoSeen=now;
-        if(now-s.lastNanoSeen<=20) {
+        if(usable(unit) && infNearNano(unit->GetCenterCoords())) {
             if(s.nextNanoAt==0) s.nextNanoAt=now+hex::TicksPerSecond;
             if(now>=s.nextNanoAt) {
                 healBy(unit,std::max(1,infParam("HX_F_V1P_16",3,5)));

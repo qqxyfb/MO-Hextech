@@ -66,12 +66,14 @@ HouseClass* EntityWalls::firingHouse(BulletClass* bullet) {
 }
 DEFINE_HOOK(0x469BD4,SF_ExplosionBegin,8) {
     auto bullet=R->ESI<BulletClass*>();
+    HexRuntime::beginIronExplosion(bullet,R->EBP());
     auto found=VisualScale::projectiles.find(bullet->UniqueID);
     if(found!=VisualScale::projectiles.end())
         explosionBatches[R->EBP()]={AnimClass::Array.Count,found->second};
     return 0;
 }
 DEFINE_HOOK(0x469D06,SF_ExplosionEnd,6) {
+    HexRuntime::endIronExplosion(R->EBP());
     finishExplosions(R->EBP());
     return 0;
 }

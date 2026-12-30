@@ -122,12 +122,30 @@ static bool drakuvPassengerTargetOk(const TechnoClass* owner,TechnoClass* t) {
         owner && owner->Owner && t->Owner && t!=owner && opponents(owner->Owner,t->Owner);
 }
 
-static void processDrakuvPrisoners(hex::Frame now) {
-    if(gState!=State::Active || !drakuvCardKnown()) return;
-    const int rangeCells=drakuvRangeParam();
+static bool quickCarrier(TechnoClass* u) {
+    return u && u->Owner && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="QUICK"
+        && alliedFor(u->Owner).has("HX_A_T4_01");
+}
+static WeaponTypeClass* passengerGun(TechnoClass* foot,int slot,bool quick) {
+    const int specified=foot->GetTechnoType()->OpenTransportWeapon;
+    if(quick && (specified==0 || specified==1) && specified!=slot) return nullptr;
+    auto* w=drakuvPassengerWeapon(foot,slot);
+    return quick && w && !w->FireInTransport?nullptr:w;
+}
+static void processArmedPassengers(hex::Frame now) {
+    if(gState!=State::Active) return;
+    bool any=false;
+    for(auto* house:gHouses) {
+        const auto& cards=alliedFor(house);
+        if(cards.has(kDrakuvCardId) || cards.has("HX_A_T4_01")) {any=true;break;}
+    }
+    if(!any) return;
     // TechnoClass::Array index order is synchronized across multiplayer peers.
     for(auto* u:TechnoClass::Array) {
-        if(!drakuvCarrierEligible(u) || !usable(u) || !u->Owner) continue;
+        if(!usable(u) || !u->Passengers.NumPassengers) continue;
+        const bool quick=quickCarrier(u);
+        if(!quick && !drakuvCarrierEligible(u)) continue;
+        const int rangeCells=quick?0:drakuvRangeParam();
         if(u->Deactivated || u->IsUnderEMP() || u->Transporter || u->IsInAir() || frozen(u) || u->IsBeingWarpedOut())
             continue;
         auto& cooldowns=gUnitMods[u->UniqueID].drakuvReady;
@@ -136,12 +154,12 @@ static void processDrakuvPrisoners(hex::Frame now) {
         for(auto* foot=u->Passengers.FirstPassenger;foot && left-->0;foot=static_cast<FootClass*>(foot->NextObject)) {
             if(foot->Transporter!=u || foot->WhatAmI()!=AbstractType::Infantry) continue;
             aboardIds.push_back(foot->UniqueID);
-            if(!foot->IsAlive || foot->Health<=0 || foot->Owner!=u->Owner || foot->Deactivated ||
+            if(!foot->GetTechnoType() || !foot->IsAlive || foot->Health<=0 || foot->Owner!=u->Owner || foot->Deactivated ||
                foot->IsUnderEMP() || frozen(foot) || foot->IsBeingWarpedOut()) continue;
             auto& ready=cooldowns[foot->UniqueID];
             if(now<ready) continue;
             int maxReach=0;
-            for(int ws=0;ws<2;++ws) if(auto* w=drakuvPassengerWeapon(foot,ws))
+            for(int ws=0;ws<2;++ws) if(auto* w=passengerGun(foot,ws,quick))
                 maxReach=std::max(maxReach,int(w->Range)+rangeCells*256);
             if(maxReach<=0) {ready=now+15;continue;}
             int delay=0,shotRof=1;
@@ -158,7 +176,7 @@ static void processDrakuvPrisoners(hex::Frame now) {
                             auto* t=static_cast<TechnoClass*>(raw);
                             if(drakuvPassengerTargetOk(u,t)) {
                                 for(int ws=0;ws<2;++ws) {
-                                    if(!drakuvPassengerWeapon(foot,ws)) continue;
+                                    if(!passengerGun(foot,ws,quick)) continue;
                                     if(foot->GetFireError(t,ws,false)==FireError::OK) {best=t;bestSlot=ws;break;}
                                 }
                             }
@@ -170,7 +188,7 @@ static void processDrakuvPrisoners(hex::Frame now) {
                         const int dist=u->DistanceFrom(t);
                         if(dist>maxReach+8*256) continue;
                         for(int ws=0;ws<2;++ws) {
-                            if(!drakuvPassengerWeapon(foot,ws)) continue;
+                            if(!passengerGun(foot,ws,quick)) continue;
                             if(foot->GetFireError(t,ws,false)!=FireError::OK) continue;
                             if(!best || dist<bestDist || (dist==bestDist && t->UniqueID<bestId) ||
                                (dist==bestDist && t->UniqueID==bestId && ws<bestSlot)) {
@@ -181,7 +199,7 @@ static void processDrakuvPrisoners(hex::Frame now) {
                     }
                 }
                 if(best && bestSlot>=0) {
-                    auto* w=drakuvPassengerWeapon(foot,bestSlot);
+                    auto* w=passengerGun(foot,bestSlot,quick);
                     shotRof=w?std::max(1,int(w->ROF)):1;
                     scope.aimAt(best);
                     foot->Fire(best,bestSlot);

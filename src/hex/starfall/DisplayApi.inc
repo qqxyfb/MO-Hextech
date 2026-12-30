@@ -95,7 +95,24 @@ static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexce
         result=base+foehnRange(u,id,gun->Range,cards,gun,targetAir)+(targetAir?type->AirRangeBonus:0);
     };
     read(0,0,*ground);
-    if(id!="BANE_N") read(id=="KNIGHT"?1:0,1,*air);
+    if(id=="RAMW") *air=0;
+    else if(id!="BANE_N") read(id=="KNIGHT"?1:0,1,*air);
+}
+static void __cdecl displayRangeDetails(void* ptr,int32_t* minimum,int32_t* passengers) noexcept {
+    auto* u=static_cast<TechnoClass*>(ptr);
+    if(!minimum || !passengers || !usable(u) || gState!=State::Active || !gDriver) return;
+    *minimum=minimumRange(u,*minimum);
+    const bool quick=quickCarrier(u);
+    if(!quick && !drakuvCarrierEligible(u)) return;
+    int left=std::clamp(u->Passengers.NumPassengers,0,64);
+    for(auto* foot=u->Passengers.FirstPassenger;foot && left-->0;foot=static_cast<FootClass*>(foot->NextObject)) {
+        if(foot->Transporter!=u || !foot->GetTechnoType() || foot->Owner!=u->Owner ||
+           !foot->IsAlive || foot->WhatAmI()!=AbstractType::Infantry) continue;
+        for(int i=0;i<2;++i) if(auto* w=passengerGun(foot,i,quick)) {
+            const int extra=quick || foot->InOpenToppedTransport?0:drakuvRangeParam()*256;
+            *passengers=std::max(int(*passengers),adjustWeaponRange(foot,w->Range,w,0)+extra);
+        }
+    }
 }
 static int32_t __cdecl displayShield(void* object,int32_t* protection) noexcept {
     if(protection) *protection=0;
@@ -153,6 +170,6 @@ static int32_t __cdecl displayBuildLimit(void* house,void* type,int32_t native) 
     catch(...) { return native; }
 }
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius,displayBuildLimit,displayShieldBlocks};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius,displayBuildLimit,displayShieldBlocks,displayRangeDetails};
     return &api;
 }

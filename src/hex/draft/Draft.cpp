@@ -5,6 +5,7 @@
 
 namespace hex {
 bool CardSession::hasProductionAccess(const HouseState& p, const Card& c, const Facts* facts) const {
+    if (c.id=="HX_S_RAVA_01" && match_.infantryOnly) return false;
     return c.requiresBuildable.empty() ||
         (!match_.infantryOnly && facts && facts->buildable.count(c.requiresBuildable) && poolAllows(p,c));
 }

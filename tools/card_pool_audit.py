@@ -178,6 +178,9 @@ require(deferred_keys == ini_deferred, ('Deferred mismatch between docs and INI'
 licenses = {k: ini[k]['RequiresBuildable'] for k in ini_cards if 'RequiresBuildable' in ini[k]}
 require(len(licenses) == len(set(licenses.values())) == 16, 'expected one preview per infiltration model')
 review = next(DOCS.glob('16_*.md')).read_text('utf-8-sig')
+require('HX_S_RAVA_01' not in deferred_keys and ini['HX_S_RAVA_01']['Pool']=='Faction:Soviet'
+        and ini['HX_S_RAVA_01']['Rarity']=='Rare' and 'RequiresBuildable' not in ini['HX_S_RAVA_01'],
+        'missing Soviet prison card')
 for key, model in licenses.items():
     source, line, name, rel, _, rarity = cards[key]
     section = ini[key]

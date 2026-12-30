@@ -35,6 +35,7 @@ struct Api {
     int32_t (HX_DISPLAY_CALL *buildLimit)(void*,void*,int32_t)=nullptr;
     // Optional: remaining per-hit immunity shield layers (0..5). Appended in V1.
     int32_t (HX_DISPLAY_CALL *shieldBlocks)(void*)=nullptr;
+    void (HX_DISPLAY_CALL *rangeDetails)(void*,int32_t*,int32_t*)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -54,6 +55,7 @@ HX_OPTIONAL(healthVisible)
 HX_OPTIONAL(fieldRadius)
 HX_OPTIONAL(buildLimit)
 HX_OPTIONAL(shieldBlocks)
+HX_OPTIONAL(rangeDetails)
 #undef HX_OPTIONAL
 inline int buildLimit(const Api* api,void* house,void* type,int native) {
     return house && type && has_buildLimit(api) ? api->buildLimit(house,type,native) : native;

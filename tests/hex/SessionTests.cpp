@@ -368,6 +368,22 @@ void infiltrationRuleTests() {
         for(int b=0;b<6;++b) s.onBulletLeftFlight();
         CHECK(s.consumeIfDone(510,15));
     }
+    {
+        WormqueenSalvo w;
+        w.onAmmo(2,6); CHECK(!w.onFire(100,6,45));
+        w.onAmmo(6,6); CHECK(w.onFire(200,6,45)); w.onBulletLeftFlight();
+        CHECK(!w.consumeIfDone(245,45));
+        w.onAmmo(6,6);
+        for(int j=0;j<6;++j) { CHECK(w.onFire(300+j,6,45)); w.onBulletLeftFlight(false); }
+        CHECK(!w.consumeIfDone(305,45));
+        Deployment d; d.discharge(25); CHECK(d.protectedAt(25));
+        d.tick(true); CHECK(!d.protectedAt(26)); d.tick(false);
+        d.tick(true); CHECK(d.protectedAt(28)); d.tick(false); CHECK(!d.protectedAt(29));
+        CHECK(!newCapture(false,{},4) && !newCapture(true,{4},4) && newCapture(true,{4},5));
+        CHECK(!parallelAA(true,true,true) && !parallelAA(false,true,false) && parallelAA(true,true,false));
+        CHECK(!bounceTarget(true,false) && !bounceTarget(false,true) && bounceTarget(false,false));
+        CHECK(tractorPartnerSlot(0,3,4)==-1 && tractorPartnerSlot(5,3,4)==-1);
+    }
     // ARCH ambush qualification only on transition into full cloak; consumed on first shot.
     {
         CloakAmbush c;
@@ -389,6 +405,12 @@ void infiltrationRuleTests() {
     // TRACTOR: only new slots count; bonus drawn from un-unlocked candidates; pool exhaustion.
     {
         std::uint32_t mask=1u;
+        for(int roll=0;roll<18;++roll) {
+            unsigned slots=1;
+            auto got=tractorOnSlot(slots,1,21,roll,1u<<14);
+            CHECK(got.bonusSlot==(roll<12?roll+2:roll+3));
+            CHECK(!(slots&(1u<<14)));
+        }
         auto r1=tractorOnSlot(mask,3,21,0); // slot 3 new; candidates after mask update are {1,2,4..20}
         CHECK(r1.newAbsorb && r1.bonusSlot==1);
         CHECK(mask & (1u<<3));
@@ -536,6 +558,11 @@ void infiltrationPreviewTests() {
 
         // Draft offer draws the card iff production permission is present; revoking -> Stale + repair.
         const auto draftDefs=parseRaw(section(id)+"\n[HX.DRAFT]\nCommonWeights=0,0,100\n");
+        {
+            Game unlicensed(gm,draftDefs);
+            unlicensed.step(); unlicensed.open();
+            CHECK(!unlicensed.has(id));
+        }
         Game draft(gm,draftDefs);
         draft.facts[0].buildable={model.id};
         draft.step(); draft.open();
@@ -555,6 +582,13 @@ void infiltrationPreviewTests() {
         copy.facts[0].buildable.clear();
         copy.step();
         CHECK(copy.session.choicesFor(0,"HX_U_STR_25",&copy.facts[0]).empty());
+    }
+    {
+        const auto defs=parseRaw(section("HX_S_RAVA_01")+"\n[HX.DRAFT]\nCommonWeights=0,100,0\n");
+        Match matchRava; matchRava.houses=1; matchRava.sides={1}; matchRava.factions={"Soviet"};
+        Game prison(matchRava,defs); prison.step(); prison.open(); CHECK(prison.has("HX_S_RAVA_01")); prison.pick("HX_S_RAVA_01");
+        matchRava.infantryOnly=true;
+        Game inf(matchRava,defs); inf.step(); inf.open(); CHECK(!inf.has("HX_S_RAVA_01"));
     }
     // Wrong faction pool cannot pick another faction's infiltration card even with model buildable.
     {
@@ -3368,6 +3402,12 @@ void displaySuite() {
         *value=*static_cast<Health*>(obj);
         return 1;
     },[](void*,int32_t frames) -> int32_t { return estimate(frames,1000); }};
+    CHECK(!has_rangeDetails(&api));
+    api.rangeDetails=[](void*,int32_t* lo,int32_t* rider) { *lo=0; *rider=6*256; };
+    CHECK(has_rangeDetails(&api));
+    api.size=offsetof(Api,rangeDetails);
+    CHECK(!has_rangeDetails(&api));
+    api.size=sizeof(Api);
     CHECK(!read(nullptr,&pool,hp) && hp.maximum==135);
     CHECK(!read(&api,nullptr,hp));
     CHECK(read(&api,&pool,hp) && hp.maximum==148 && hp.maximum-hp.base==13);

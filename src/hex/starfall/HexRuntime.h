@@ -70,6 +70,8 @@ void notePassengerShot(void* unit,void* warhead);
 int gunnerSlot(void* unit);
 void foehnProjectile(void* projectile);
 int beginFoehnImpact(void* projectile,unsigned frame);
+void beginIronExplosion(void*,unsigned);
+void endIronExplosion(unsigned);
 void endFoehnImpact(unsigned frame);
 int secondaryDamage(void* unit,void* projectile);
 void* secondaryOrb(void* unit,void* projectile);

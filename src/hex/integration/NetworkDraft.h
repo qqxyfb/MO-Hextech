@@ -13,7 +13,7 @@ constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
 constexpr Key protocol=10; // Protocol 10: Lock command (op 8); Pick code bits 10-13 carry optional cross-player targetHouse (bit 13 valid flag); catalog fingerprint in signature.
 // Same wire layout, different same-frame cash and rejection semantics.
-constexpr Key simulationRevision=1;
+constexpr Key simulationRevision=2;
 constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::accept is idempotent for duplicates.
 constexpr int handshakeTimeoutFrames=1800; // Counted on synchronized engine frames, same on every peer.
 struct Packet { Key code, sequence, token, version; };

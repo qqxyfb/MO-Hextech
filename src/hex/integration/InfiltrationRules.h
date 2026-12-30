@@ -113,45 +113,60 @@ struct TimedShieldPool {
 // WORMQ: trigger only for the last landed bolt of a full-magazine volley, and
 // re-arm only when the magazine has been refilled to full again.
 struct WormqueenSalvo {
-    bool ready = true;          // initial magazine is full
-    bool active = false;        // tracking an eligible full-mag volley
-    int fired = 0, expected = 0, left = 0;
-    FrameT lastShot = kNoFrame;
-
-    void onAmmo(int ammo, int maxAmmo) {
-        if (maxAmmo > 0 && ammo >= maxAmmo) ready = true;
+    bool ready=false, active=false, lastLanded=false;
+    int fired=0, expected=0, left=0;
+    FrameT lastShot=kNoFrame;
+    unsigned generation=0;
+    void onAmmo(int ammo,int capacity) {
+        ready=capacity>0 && ammo>=capacity;
     }
-    // Call per native projectile created by WORMQ. Returns true when this bolt
-    // belongs to the tracked full-mag volley.
-    bool onFire(FrameT now, int burst, FrameT gap) {
-        if (now - lastShot > gap) {
-            const bool eligible = ready;
-            active = eligible;
-            fired = 0;
-            expected = std::max(1, burst);
-            left = 0;
-            if (eligible) ready = false; // consume until full magazine observed again
+    bool onFire(FrameT now,int burst,FrameT gap) {
+        if(now-lastShot>gap) {
+            ++generation;
+            active=ready;
+            ready=lastLanded=false;
+            expected=std::max(1,burst);
+            left=fired=0;
         }
-        lastShot = now;
-        if (!active) return false;
-        ++fired;
-        ++left;
+        lastShot=now;
+        if(!active || fired>=expected) return false;
+        ++fired; ++left;
         return true;
     }
-    void onBulletLeftFlight() { if (active && left > 0) --left; }
-    bool done(FrameT now, FrameT gap) const {
-        return active && left == 0 && ((expected > 0 && fired >= expected) || now - lastShot >= gap);
+    void onBulletLeftFlight(bool finalHit=true) {
+        if(!active || !left) return;
+        --left;
+        lastLanded |= finalHit && fired==expected;
     }
-    bool consumeIfDone(FrameT now, FrameT gap) {
-        if (!done(now, gap)) return false;
-        active = false;
-        left = 0;
-        fired = 0;
-        return true;
+    bool done(FrameT,FrameT) const {
+        return active && lastLanded && fired==expected && !left;
+    }
+    bool consumeIfDone(FrameT now,FrameT gap) {
+        bool ok=done(now,gap);
+        if(ok || (active && now-lastShot>=gap)) active=false;
+        return ok;
     }
 };
 
-// ARCH: one empowered first shot after each entry into full cloak.
+struct Deployment {
+    bool unloading=false, spent=false;
+    FrameT fired=kNoFrame;
+    void tick(bool mission) {
+        unloading=mission;
+        if(!mission) spent=false;
+    }
+    void discharge(FrameT now) { fired=now; spent=true; }
+    bool protectedAt(FrameT now) const { return fired==now || (unloading && !spent); }
+};
+inline bool newCapture(bool initialized,const std::vector<unsigned>& prior,unsigned id) {
+    return initialized && !std::binary_search(prior.begin(),prior.end(),id);
+}
+inline bool parallelAA(bool operational,bool hasTarget,bool targetAir) {
+    return operational && hasTarget && !targetAir;
+}
+inline bool bounceTarget(bool building,bool original) { return !building && !original; }
+
+// ARCH:// ARCH: one empowered first shot after each entry into full cloak.
 struct CloakAmbush {
     bool wasCloaked = false, ready = false;
     void onCloak(bool fullyCloaked) {
@@ -190,13 +205,13 @@ inline std::vector<int> tractorCandidates(std::uint32_t mask, int maxSlots) {
         if (!(mask & (1u << s))) out.push_back(s);
     return out;
 }
-inline TractorAbsorb tractorOnSlot(std::uint32_t& mask, int nativeSlot, int maxSlots, int randomIndex) {
+inline TractorAbsorb tractorOnSlot(std::uint32_t& mask, int nativeSlot, int maxSlots, int randomIndex, std::uint32_t excluded=0) {
     if (nativeSlot < 0 || nativeSlot >= maxSlots || nativeSlot >= 30) return {};
     const auto bit = 1u << nativeSlot;
     if (mask & bit) return {};
     mask |= bit;
     if (nativeSlot == 0) return {}; // slot 0 is RuptureBeam, never a stolen weapon
-    const auto cands = tractorCandidates(mask, maxSlots);
+    const auto cands = tractorCandidates(mask | excluded, maxSlots);
     TractorAbsorb r;
     r.newAbsorb = true;
     if (!cands.empty()) {
@@ -211,7 +226,7 @@ inline TractorAbsorb tractorOnSlot(std::uint32_t& mask, int nativeSlot, int maxS
 // partner slot shoot together without firing the same slot twice.
 inline int tractorPartnerSlot(int currentNativeSlot, int pairA, int pairB) {
     if (pairB < 0) return -1;
-    return currentNativeSlot == pairB ? pairA : pairB;
+    return currentNativeSlot == pairB ? pairA : currentNativeSlot == pairA ? pairB : -1;
 }
 
 // AHVYBOT2: add extra GattlingValue progress so warmup time scales by (100-pct).
@@ -277,14 +292,14 @@ struct UnitState {
     CloakAmbush archCloak;
     SyckleCycle syckle;
     std::uint32_t tractorUnlocked = 1u;
-    int tractorPairA = 0, tractorPairB = -1;
-    FrameT nextAirAt = 0, nextPairAt = 0, nextNanoAt = 0, lastNanoSeen = kNoFrame;
+    std::array<int,21> partners{};
+    FrameT nextAirAt=0, nextPairAt=0, nextNanoAt=0;
+    int seat=-1;
+    bool passengersKnown=false, controlsKnown=false, tractorKnown=false;
+    Deployment deployment;
     int lastGattValue = -1;
     unsigned previousEMP = 0;
     unsigned magnetFx = 0;
-    bool ramDeploy = false;
-    FrameT ramClearAt = 0, ramStart = 0;
-    std::map<unsigned, FrameT> passengerReady;
     std::vector<unsigned> prevPassengerIds, prevControlIds;
 };
 } // namespace hex::inf

@@ -1372,7 +1372,7 @@ void applyStatsToEngine() {
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
-        processDrakuvPrisoners(session.frame());
+        processArmedPassengers(session.frame());
         processIvanChains(session.frame());
     foehnTick(session.frame());
     epsilonTick(session.frame());
@@ -1489,7 +1489,8 @@ void applyStatsToEngine() {
                             }
                             if(run.batch==3) {
                                 gameCards.noteLine=lineOf(type);
-                                gameCards.batchNote=std::string(type->ID)+"  批次生产就绪  ·  下一辆工时 −40%";
+                                const auto pct=gCatalog->at("HX_U_STR_08").base.v1/100;
+                                gameCards.batchNote=std::string(type->ID)+"  批次生产就绪  ·  下一辆工时 −"+std::to_string(pct)+"%";
                                 gameCards.noteUntil=session.frame()+60;
                             } else if(gameCards.noteLine==lineOf(type))
                                 gameCards.noteUntil=0;
@@ -2923,6 +2924,8 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     }
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v3*256;
     range+=foehnRange(unit,type->ID,range,alliedSeats[seat],static_cast<const WeaponTypeClass*>(weapon),air);
+    if(std::string_view(type->ID)=="RAMW" && weapon &&
+       std::string_view(static_cast<const WeaponTypeClass*>(weapon)->ID)=="RamHackArena") return range;
     const auto extra=std::int64_t(w.rangeAdd)+thorPassengerRange(unit)+drakuvPassengerRange(unit);
     if(!extra) return range;
     const int out=int(std::clamp<std::int64_t>(std::int64_t(range)+extra*256,1,INT_MAX/2));
@@ -4121,7 +4124,29 @@ int beginFoehnImpact(void* projectile,unsigned frame) {
     madImpacts.push_back({frame,seat,b->WH});
     return seat<0?-1:gHouses[seat]->ArrayIndex;
 }
+void beginIronExplosion(void* projectile,unsigned frame) {
+    auto* b=static_cast<BulletClass*>(projectile);
+    if(gState==State::Active && b && b->WH && b->Owner && b->Owner->GetTechnoType() &&
+       std::string_view(b->Owner->GetTechnoType()->ID)=="IDRAG" &&
+       std::string_view(b->WH->ID)=="IronDragonWarhead" && infHas(b->Owner,"HX_S_T4_04"))
+        gInfIronImpacts[frame]=AnimClass::Array.Count;
+}
+void endIronExplosion(unsigned frame) {
+    auto it=gInfIronImpacts.find(frame);
+    if(it==gInfIronImpacts.end()) return;
+    const int first=it->second;
+    gInfIronImpacts.erase(it);
+    for(int i=first;i<AnimClass::Array.Count;++i) {
+        auto* fx=AnimClass::Array.Items[i];
+        if(fx && fx->Type==gInfIronExpType) {
+            const int end=fx->Type->End>0?fx->Type->End:120;
+            gInfIronExtraLeft[fx->UniqueID]=(end*infParam("HX_S_T4_04",1,50)+50)/100;
+            break;
+        }
+    }
+}
 void endFoehnImpact(unsigned frame) {
+    endIronExplosion(frame);
     if(!sovietBursts.empty() && sovietBursts.back().frame==frame) sovietBursts.pop_back();
     if(!kingsImpacts.empty() && kingsImpacts.back().frame==frame) kingsImpacts.pop_back();
     if(!madImpacts.empty() && madImpacts.back().frame==frame) madImpacts.pop_back();

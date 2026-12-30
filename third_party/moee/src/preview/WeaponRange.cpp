@@ -288,6 +288,7 @@ typedef struct
     int ok;
     int range;   /* 当前武器最大射程, leptons */
     int minRange;/* 当前武器最小射程, leptons */
+    int passengerRange;
     int aaRange; /* 对空武器射程 (+AirRangeBonus), leptons (0=无) */
     int depRange;  /* 部署武器作用半径 (弹头 CellSpread 为主), leptons (0=无) */
     int thCur;     /* 诊断: 当前武器威胁位掩码 */
@@ -440,7 +441,7 @@ static WRInfo WR_Resolve(void* u)
     void* wt;
     int j;
     int sensC = 0, disC = 0;
-    r.ok = 0; r.range = 0; r.minRange = 0; r.aaRange = 0;
+    r.ok = 0; r.range = 0; r.minRange = 0; r.passengerRange = 0; r.aaRange = 0;
     r.thCur = 0;
     r.depRange = 0; r.depDf = 0; r.depFw = 1; r.depCs = 0; r.depWhy = 0;
     r.sensRange = 0; r.disRange = 0;
@@ -521,6 +522,8 @@ static WRInfo WR_Resolve(void* u)
     {
         if (hxdisplay::has_ranges(api))
             api->ranges(u, &r.range, &r.aaRange);
+        if (hxdisplay::has_rangeDetails(api))
+            api->rangeDetails(u, &r.minRange, &r.passengerRange);
     }
     /* 部署圈: 仅 DeployFire 单位, 半径取弹头 CellSpread (回落武器 Range)。 */
     if (g_WrRangeOff != WR_OFF_NONE)
@@ -725,6 +728,8 @@ void WeaponRange_Draw(void* surf, int w, int h, int pitch)
     /* 地面蓝圈 (当前武器) + 最小红圈 (0 不画) + 空中青虚线圈
      * + 隐形探测黄圈 + 间谍识别紫圈 (后两者 0 不画)。 */
     WR_Circle(r.center.X, r.center.Y, r.center.Z, r.range, 64, 128, 255, 230, 0);
+    if (r.passengerRange >= 256)
+        WR_Circle(r.center.X, r.center.Y, r.center.Z, r.passengerRange, 255, 195, 65, 230, 1);
     if (r.minRange >= 256)
         WR_Circle(r.center.X, r.center.Y, r.center.Z, r.minRange, 255, 64, 64, 230, 0);
     if (r.aaRange >= 256)
