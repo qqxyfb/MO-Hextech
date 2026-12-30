@@ -56,7 +56,7 @@ E_BLD_05 HXCAE02 UnlockModels=HXCAE02 BuildLimitAdd=4 Value=2000 Value2=900
 E_DEF_01 YAGGUN,YTNK Value=25
 E_DEF_02 - PowerIds=PsychicFlashSpecial PowerPriceBP=5000 PowerCooldownBP=7500 Value=6000
 E_DEF_03 YAHADE,YARAIL PriceBP=7000 BuildTimeBP=7000 Value=70
-E_ECO_03 YAPOWR CompletePassengers=YDOG,YDOG,YDOG,YDOG,YDOG
+E_ECO_03 YAPOWR Value=12000 CompletePassengers=YDOG,YDOG,YDOG,YDOG,YDOG
 E_INF_01 HARP Value=20 Value2=30
 EP_TNK_01 LTNK HealthBP=11500 Value=7000
 EP_TNK_02 LTNK BuildTimeBP=8500 Value=20 Value2=80 Value3=450

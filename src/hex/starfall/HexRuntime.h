@@ -14,6 +14,7 @@ void barracksExit(void* door,void* product);
 bool guidedBeacon(void* unit,void* target);
 bool receiveDraft(void* event);
 bool reactorBonus(const void* owner);
+int adjustReactorOutput(const void* owner,const char* model,int output);
 int adjustDrain(int drain,void* owner,void* building);
 int reverseLicense(const void* owner,void* type,bool processing);
 bool licensed(const void* owner,void* type);

@@ -1748,8 +1748,8 @@ DEFINE_HOOK(0x508D07,SF_BuildingPowerOutput,7) {
     // Recover the unscaled contribution even if the native addition wrapped.
     const int output=static_cast<int>(static_cast<unsigned>(house->PowerOutput)-static_cast<unsigned>(before));
     if(output>0) {
-        const int scaled=reactor && building && building->Type && !strcmp(building->Type->ID,"NANRCT") ?
-            output+output/2 : output;
+        const int scaled=reactor && building && building->Type ?
+            HexRuntime::adjustReactorOutput(house,building->Type->ID,output) : output;
         house->PowerOutput=before+powerContribution(building,scaled,before);
     }
     return 0;
@@ -1763,10 +1763,11 @@ DEFINE_HOOK(0x508D0E,SF_BuildingPowerDrain,6) {
 // The blackout check queries output a second time, outside the accumulation.
 DEFINE_HOOK(0x508D29,SF_BuildingPowerOutageCheck,5) {
     auto building=R->EDI<BuildingClass*>();
-    const bool reactor=building && building->Type && !strcmp(building->Type->ID,"NANRCT") && HexRuntime::reactorBonus(building->Owner);
+    const bool reactor=building && building->Type && HexRuntime::reactorBonus(building->Owner);
     if(buildingPower.empty() && !reactor) return 0;
     const int output=building->GetPowerOutput();
-    R->EAX(powerContribution(building,reactor?output+output/2:output,0));
+    const int scaled=reactor?HexRuntime::adjustReactorOutput(building->Owner,building->Type->ID,output):output;
+    R->EAX(powerContribution(building,scaled,0));
     return 0x508D2E;
 }
 void ActionSequence::executeSteps(DWORD id,const Cast& cast,const vector<Skill>& steps) {

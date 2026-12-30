@@ -1328,6 +1328,7 @@ void applyStatsToEngine() {
     bool hasAuras=false;
     for(size_t h=0;h<gHouses.size();++h) {
         auto& active=alliedSeats[h].cards;
+        const bool hadBioPower=active.count("HX_E_ECO_03")!=0;
         gAlliedCardHash[h].ready=false;
         active.clear();
         if(!session.view(hex::House(h)).tactics.empty()) gCombatMods=true;
@@ -1338,6 +1339,7 @@ void applyStatsToEngine() {
             hasAuras |= card.auraRadius>0;
             if(card.cryo.active()) gCryoSeats|=1u<<h;
         }
+        if(hadBioPower!=(active.count("HX_E_ECO_03")!=0)) gHouses[h]->RecheckPower=true;
         alliedSeats[h].hasMountRules = hasMountRules(active);
         rebuildAlliedCardHash(h, active);
     }
@@ -3025,8 +3027,19 @@ bool powerBypass(void* superPtr) {
     return false;
 }
 bool reactorBonus(const void* ptr) {
-    auto* owner=static_cast<const HouseClass*>(ptr);
-    return gState==State::Active && alliedFor(owner).has("HX_S_NUK_01");
+    if(gState!=State::Active) return false;
+    const auto& cards=alliedFor(static_cast<const HouseClass*>(ptr));
+    return cards.has("HX_S_NUK_01") || cards.has("HX_E_ECO_03");
+}
+int adjustReactorOutput(const void* ptr,const char* model,int output) {
+    if(gState!=State::Active || !model || output<=0) return output;
+    const auto& cards=alliedFor(static_cast<const HouseClass*>(ptr));
+    if(!strcmp(model,"NANRCT") && cards.has("HX_S_NUK_01")) return output+output/2;
+    if(!strcmp(model,"YAPOWR") && cards.has("HX_E_ECO_03")) {
+        const int bp=ep("HX_E_ECO_03").v1;
+        if(bp>0) return hex::epsilon::scale(output,bp);
+    }
+    return output;
 }
 int adjustDrain(int drain,void* owner,void* building) {
     if(gState!=State::Active || !gDriver) return drain;

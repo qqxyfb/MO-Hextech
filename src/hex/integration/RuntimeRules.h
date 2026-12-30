@@ -100,7 +100,7 @@ inline constexpr Binding bindings[] = {
     {Effect::SuperweaponResearch,"预","达到 T2 科技可建造支援超武，所有超武建筑建造时间 −%1%。",6},
     {Effect::SuperweaponPrep,"核","达到 T2 科技可建造攻击超武，所有超武建筑耗电 −%1%。",6},
     {Effect::SuperweaponAccel,"耀","超武剩余倒计时与后续冷却 −%1%，超武建筑血量 +%2%。",6},
-    {Effect::DeathMarch,"爆","载具血量 −15%，死亡后立即对 1.5 格内敌军和中立目标造成死亡载具最大血量 %1% 的伤害。",6},
+    {Effect::DeathMarch,"爆","载具死亡后立即对 1.5 格内敌军和中立目标造成死亡载具最大血量 %1% 的伤害。",6},
     {Effect::AirSupremacy,"翔","飞行器价格和建造时间 −%1%。战机死亡有 %2% 概率在机场重生。",6},
     {Effect::T4Trial,"研","选择一种尚未解锁的本阵营渗透单位，本局可生产。",6},
     {Effect::ReverseEngineering,"逆","随机解锁两种敌方本局损失过的 T3 及以上非史诗单位型号，拥有对应生产设施后可重复生产（仍遵守原生建造上限）。",6},

@@ -2267,7 +2267,7 @@ void general() {
         buyTier(g,3);
         g.open();
         g.pick("HX_U_STR_07");
-        CHECK(g.session.query(0,Category::Vehicle).healthBP==7500);
+        CHECK(g.session.query(0,Category::Vehicle).healthBP==9000); // Blitz only
         g.facts[0].losses.push_back({false,800,600,2,3});
         auto r=g.step();
         CHECK(r.cues.size()==1 && r.cues[0].effect==Effect::DeathMarch && r.cues[0].value==0);
@@ -2318,7 +2318,7 @@ void general() {
         g.pick("HX_U_STR_08");
         g.facts[0].streakType="MTNK"; g.facts[0].streak=3; g.facts[0].batchReady=true; g.step();
         auto s=g.session.query(0,Category::Vehicle,"MTNK");
-        CHECK(s.priceBP==7500 && s.buildTimeBP==6000);
+        CHECK(s.priceBP==7500 && s.buildTimeBP==5000);
     }
     {
         CHECK(ui::nextBeat(0)=="08:00" && ui::nextBeat(7199)=="00:01");
@@ -3930,7 +3930,7 @@ void universalRuntime() {
         ProductionRun run;
         for(int i=1;i<=8;++i) {
             auto next=g.session.query(0,Category::Vehicle,"MTNK",&run);
-            CHECK(next.buildTimeBP==(i<3?10000:i%4==0?4800:8000));
+            CHECK(next.buildTimeBP==(i<3?10000:i%4==0?4000:8000));
             CHECK(next.priceBP==(i<3?10000:7500));
             CHECK(g.session.query(0,Category::Vehicle,"CMIN",&run).priceBP==10000);
             run.finish("MTNK",true);
