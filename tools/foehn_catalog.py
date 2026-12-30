@@ -56,8 +56,13 @@ FL P12 URAGAN HealthBP=7500
 """
 data={key(a,b):(['TargetModels='+model] if model!='-' else [])+fields
       for a,b,model,*fields in (s.split() for s in mods.splitlines() if s)}
-for number, model in enumerate(('PHNT', 'SEITAAD', 'ARCH', 'RAMW'), 14):
-    data[f'HX_F_V1P_{number}'] = ['Deferred=1', 'RequiresBuildable=' + model]
+for number, model, extra in (
+        (14, 'PHNT', ['Value=80', 'Value2=150', 'Value3=5']),
+        (15, 'SEITAAD', ['TargetModels=SEITAAD', 'SpeedBP=12000', 'Value=30']),
+        (16, 'ARCH', ['Value=20', 'Value2=5', 'Value3=5']),
+        (17, 'RAMW', ['TargetModels=RAMW', 'RangeAdd=1', 'Value=50']),
+):
+    data[f'HX_F_V1P_{number}'] = ['RequiresBuildable=' + model] + extra
 # Last Bastion-exclusive card whose historical ID keeps the shared F prefix.
 POOL={'HX_F_V1C_18':'SubFaction:Guild3'}
 def render():

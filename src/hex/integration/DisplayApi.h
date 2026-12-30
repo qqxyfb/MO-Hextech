@@ -33,6 +33,8 @@ struct Api {
     int32_t (HX_DISPLAY_CALL *fieldRadius)(void*)=nullptr;
     // Final signed limit for (ordering house, type, native limit), not a delta.
     int32_t (HX_DISPLAY_CALL *buildLimit)(void*,void*,int32_t)=nullptr;
+    // Optional: remaining per-hit immunity shield layers (0..5). Appended in V1.
+    int32_t (HX_DISPLAY_CALL *shieldBlocks)(void*)=nullptr;
 };
 using GetApi = const Api* (HX_DISPLAY_CALL *)();
 
@@ -51,6 +53,7 @@ HX_OPTIONAL(support)
 HX_OPTIONAL(healthVisible)
 HX_OPTIONAL(fieldRadius)
 HX_OPTIONAL(buildLimit)
+HX_OPTIONAL(shieldBlocks)
 #undef HX_OPTIONAL
 inline int buildLimit(const Api* api,void* house,void* type,int native) {
     return house && type && has_buildLimit(api) ? api->buildLimit(house,type,native) : native;
@@ -83,6 +86,10 @@ inline int fieldRadius(const Api* api,void* object) {
     if(!object || !has_fieldRadius(api)) return 0;
     const int value=api->fieldRadius(object);
     return value>0 && value<=64 ? value : 0;
+}
+inline int shieldBlocks(const Api* api,void* unit) {
+    const int value=unit && has_shieldBlocks(api) ? api->shieldBlocks(unit) : 0;
+    return value>0 ? value : 0;
 }
 inline bool healthVisible(const Api* api,void* unit) {
     if (!unit || !has_healthVisible(api)) return true;

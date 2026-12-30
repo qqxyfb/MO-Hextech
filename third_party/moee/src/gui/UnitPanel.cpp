@@ -3170,6 +3170,7 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
     adv = g_G->adv;
     int seconds = 0;
     const int shield = Up_Shield(e->obj, &seconds);
+    const int blocks = hxdisplay::shieldBlocks(HexDisplay(), e->obj);
     Up_Health(e->obj, e->type, &hp, &mx);
     if (mx <= 0) mx = 1;
     if (hp < 0) hp = 0;
@@ -3193,7 +3194,7 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
      * 再不行就由下面的守卫丢掉经验文本, 条照画, 绝不越出格子。 */
     if (bar1 + adv + bar2 + adv > UP_CELL_H) { bar1 = 4; bar2 = 3; }
 
-    if (full || shield || seconds)
+    if (full || shield || seconds || blocks)
         by = y + (UP_CELL_H - (bar1 + adv + bar2 + adv)) / 2;
     else
         by = y + (UP_CELL_H - (bar1 + adv)) / 2;      /* 敌方(非观战): 只有条 + 血量, 竖向居中 */
@@ -3215,6 +3216,15 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
     if (shield) {
         extra[0] = L'+';
         extraN = 1 + Up_Num(extra + 1, 19, shield);
+        if (blocks && extraN + 3 <= 18) {
+            int bn = 1 + Up_Num(extra + extraN + 1, 18 - extraN, blocks);
+            extra[extraN] = L'+';
+            extraN += bn;
+            extra[extraN] = 0;
+        }
+    } else if (blocks) {
+        extra[0] = L'+';
+        extraN = 1 + Up_Num(extra + 1, 19, blocks);
     } else if (seconds) {
         extraN = Up_Num(extra, 19, seconds);
         extra[extraN++] = L's';
@@ -3227,7 +3237,7 @@ static void Up_DrawInfoCell(unsigned char* base, int pitch, int W, int H,
             n = Up_Num(t, 24, hp);
             tw = RenderLine(t, n);
         }
-        const int cr = shield ? 38 : 193, cg = shield ? 228 : 158;
+        const int cr = (shield || blocks) ? 38 : 193, cg = (shield || blocks) ? 228 : 158;
         if (tw + 2 + ew <= UP_CELL_W - 4) {
             int start = x + (UP_CELL_W - tw - ew - 2) / 2;
             Up_Text(base, pitch, W, H, start, ty, t, n, 235, 235, 235, 0, 0, 0);

@@ -8,6 +8,7 @@
 #endif
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/InfiltrationRules.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/SpatialIndex.h"
 #include "hex/integration/FrameTypeCache.h"
@@ -114,6 +115,8 @@ bool checkMountCards=true; // Fail open during startup and every card rebuild.
 void processPhaseErasureJobs(hex::Frame now);
 bool installPainterGenericWarheadHook();
 namespace {
+
+static void infResetTransient();
 
 enum class State { Idle, Active, Handshaking, Disabled };
 
@@ -324,7 +327,8 @@ struct UnitMods {
     hex::runtime::SniperMagazine sniperMag;
     bool clipActive=false;
     int sight=0, x=-1, y=-1;
-    double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false; };
+    double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false;
+    hex::inf::UnitState infil{}; };
 std::map<hex::Key, UnitMods> gUnitMods;
 struct TypeTraitsCacheEntry {
     hex::Category category;
@@ -639,6 +643,7 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
+    infResetTransient();
     gTypeTraitsCache.clear();
     epsilonWorld={};
     resetEpsilonExtraState();
@@ -932,6 +937,7 @@ static void epsilonPower(int,std::string_view,CellStruct,hex::Frame);
 #include "Foehn.inc"
 #include "FoehnNative.inc"
 #include "Epsilon.inc"
+#include "InfiltrationCards.inc"
 static void handleProduced(TechnoClass* unit) {
     if(!unit || !unit->Owner || !unit->GetTechnoType() || !gDriver || !gCatalog || gState!=State::Active) return;
     const int seat=seatOf(unit->Owner);
@@ -1358,6 +1364,7 @@ void applyStatsToEngine() {
         processIvanChains(session.frame());
     foehnTick(session.frame());
     epsilonTick(session.frame());
+    infiltrationGlobalTick(session.frame());
     alliedOrders();
     observeFactories();
     applyStatusFields(session.frame(),hasAuras);
@@ -1436,6 +1443,7 @@ void applyStatsToEngine() {
             epStillStealth(unit,mapped,mods.epsilon,session.frame());
             epFields(unit,mapped,type->ID,mods.epsilon,stats,session.frame());
         }
+        infiltrationModifyStats(unit,type,stats);
         mods.arrows.fireUp|=stats.firepowerBP>beforeFire;
         mods.arrows.fireDown|=stats.firepowerBP<beforeFire;
         int flat=stats.speedFlat,extra=0;
@@ -1635,6 +1643,7 @@ void applyStatsToEngine() {
                 foot->SpeedMultiplier=hex::foehn::corridorSpeed(foot->SpeedMultiplier,mods.foehn.inCorridor);
             mods.speedLast = foot->SpeedMultiplier;
         }
+        infiltrationUnitTick(unit,mapped,type,mods,session.frame());
         if(unit->Passengers.NumPassengers==2 && isIFV(type->ID) && nativeRider(unit))
             riderHosts.push_back(unit->UniqueID);
         mods.visited=true;
@@ -2029,6 +2038,7 @@ void activateScenario() {
     prepareSovietWeapons(failed);
     prepareEpsilon(failed);
     prepareAlliedP0(failed);
+    infPrepareCards(failed);
     if(gCatalog->all().count("HX_F_V1R_22") &&
        (!SuperWeaponTypeClass::Find("GreatTempestSpecial") || !AnimTypeClass::Find("FVORTEX") ||
         !AnimTypeClass::Find("HURRANIM") || !WarheadTypeClass::Find("HurricaneWH")))
@@ -2157,6 +2167,7 @@ void activateScenario() {
 
     installSeats();
     installSuperThorHooks();
+    infResetTransient();
     if(gOnline) {
         // Stay out of State::Active until the synchronized greeting exchange completes,
         // so all gState==State::Active gameplay hooks stay inert and identical on every peer.
@@ -2852,6 +2863,7 @@ int minimumRange(const void* ptr,int range) {
        std::string_view(u->GetTechnoType()->ID)=="TARCHIA" && alliedFor(u->Owner).has("HX_FC_V1C_05")) return 3*256;
     if(range>256 && gState==State::Active && u && u->GetTechnoType() &&
        std::string_view(u->GetTechnoType()->ID)=="PROME" && alliedFor(u->Owner).has("HX_FL_V1C_05")) return 256;
+    if(gState==State::Active && u && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="IDRAG" && infHas(u,"HX_S_T4_04")) return 0;
     return range;
 }
 static int thorPassengerRange(const TechnoClass* unit) {
@@ -3132,11 +3144,15 @@ bool damagePipelineActive() {
 }
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner) {
     HexHookPerfScope hookPerf(true);
-    if(amount<=0 || !target || !damagePipelineActive()) return amount;
+    const bool ironResidue=infIsIronResidueWarhead(warhead);
+    if(amount<=0 || !target || (!damagePipelineActive() && !ironResidue)) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
     auto* from=source?static_cast<TechnoClass*>(source):nullptr;
     const int defender=seatOf(to->Owner);
+    if(ironResidue && !infIronResidueAllowed(to)) return 0;
+    if(defender>=0) infRecordLionHit(from,to,static_cast<WarheadTypeClass*>(warhead));
+    if(defender>=0) infOnSalamanderBeam(from,to,static_cast<WarheadTypeClass*>(warhead));
     if(!truckBlasts.empty() && warhead && truckBlasts.back().fringe.warhead==static_cast<WarheadTypeClass*>(warhead)->ID) {
         auto& fringe=truckBlasts.back().fringe;
         auto* firingHouse=gHouses[fringe.seat];
@@ -3185,6 +3201,12 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
     // 补位战术 B02：受击中断脱战计时，30 秒后重新开始每 30 秒回复。
     if(gDriver && to->WhatAmI()!=AbstractType::Building && tacticBonus(defender,"B02")>0)
         gUnitMods[to->UniqueID].tacticHealNext=gDriver->current().frame()+30*hex::TicksPerSecond;
+    if(!to->IsIronCurtained() && gDriver) {
+        auto psiIt=gUnitMods.find(to->UniqueID);
+        if(psiIt!=gUnitMods.end() && psiIt->second.infil.psiShield.tryBlock(gDriver->current().frame())) return 0;
+    }
+    amount=infRamDamageTaken(to,amount);
+    if(!amount) return 0;
     if(tideGateImmune(to,warhead,owner)) return 0;
     if(epsilonWorld.active) amount=epsilonDamage(from,to,amount,static_cast<WarheadTypeClass*>(warhead),static_cast<HouseClass*>(owner));
     if(!amount) return 0;
@@ -3257,6 +3279,7 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         damage=state.foehn.shields.absorb(damage);
         state.epsilon.shields.expire(gDriver->current().frame());
         damage=state.epsilon.shields.absorb(damage);
+        damage=state.infil.capShield.absorb(damage,gDriver->current().frame());
         if(state.shield>0) {
             damage=hex::runtime::shieldLoss(state.shield,damage);
         }
@@ -3534,6 +3557,7 @@ void prepareShot(void* unit,void* projectile,int slot) {
     auto* b=static_cast<BulletClass*>(projectile);
     if(!u->GetTechnoType() || !b->WeaponType) return;
     onLaunch(b->UniqueID,u);
+    infiltrationPrepareShot(u,b,slot);
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID,weapon=b->WeaponType->ID;
@@ -4037,6 +4061,7 @@ void alliedBlast(void* ptr,const void* coords) {
         foehnImpact(bullet,*static_cast<const CoordStruct*>(coords));
         sovietImpact(bullet,*static_cast<const CoordStruct*>(coords));
         alliedImpact(bullet,*static_cast<const CoordStruct*>(coords));
+        infiltrationOnImpact(bullet,*static_cast<const CoordStruct*>(coords));
     }
 }
 int gunnerSlot(void* ptr) {
@@ -4485,6 +4510,7 @@ void forgetProjectile(unsigned id) {
     if(!kingsShots.empty()) kingsShots.erase(id);
     if(!madShots.empty()) madShots.erase(id);
     if(!gCryoShots.empty()) gCryoShots.erase(id);
+    infiltrationForgetProjectile(id);
 }
 
 void onCombat(void* victim,void* attacker) {
@@ -4546,6 +4572,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     if(gOnline && !gSync.ready()) return;
 
     gDeaths.insert(v->UniqueID);
+    infiltrationDeathChecks(v,combat,erased);
     std::erase_if(capturedBases,[&](const auto& base){return base.id==v->UniqueID;});
     if(!erased && epsilonWorld.active) epsilonDeath(v,combat?k:nullptr);
     if(combat) alliedKill(k,v);

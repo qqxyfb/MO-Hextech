@@ -136,10 +136,10 @@ EH_LARIN_03 ASSN HealthBP=14000
 EH_LARIN_04 ASSN FirepowerBP=12500 Value=4000 Value2=150 Value3=10 Value4=5
 EH_BARRIER_01 - PowerIds=KineticBarrierSpecial PowerCooldownBP=7500 Value=25 Value2=720
 EH_HADES_01 HEPH UnlockModels=HEPH Value=3000 Value2=3600 Value3=16 Value4=4000
-E_T4_01 - Deferred=1 RequiresBuildable=TRACTOR
-E_T4_02 - Deferred=1 RequiresBuildable=WORMQ
-E_T4_03 - Deferred=1 RequiresBuildable=SEIZER
-E_T4_04 - Deferred=1 RequiresBuildable=SALA
+E_T4_01 - RequiresBuildable=TRACTOR
+E_T4_02 - RequiresBuildable=WORMQ Value=10 Value2=80
+E_T4_03 - RequiresBuildable=SEIZER Value=60 Value2=5
+E_T4_04 - RequiresBuildable=SALA Value=40 Value2=6
 E_SPACE_01 HXCBRIS UnlockModels=HXCBRIS Value=500 Value2=1350
 E_DHAND_01 HXDHANDL,HXDHANDR UnlockModels=HXDHANDL,HXDHANDR Value=2000 Value2=1200 Value3=2000
 """

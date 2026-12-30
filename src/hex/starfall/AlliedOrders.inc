@@ -20,6 +20,11 @@ struct SeatCapacity {
             const auto& cards=alliedFor(host->Owner);
             type->Passengers=hex::soviet::capacity(type->ID,base,cards.has("HX_S_APC_02"),
                 cards.has("HX_CN_CENT_04"),cards.has("HX_LC_CATA_04"));
+            if(type->ID && std::string_view(type->ID)=="QUICK" && cards.has("HX_A_T4_01") &&
+               gCatalog && gCatalog->all().count("HX_A_T4_01")) {
+                const int add=std::max(0,gCatalog->at("HX_A_T4_01").passengerSlotsAdd);
+                type->Passengers=std::max(type->Passengers,base+add);
+            }
             if(std::string_view(type->ID)=="GHTNK" && (cards.has("HX_FL_V1R_04") || cards.has("HX_FL_V1P_03")))
                 type->Passengers=5;
         }

@@ -79,10 +79,11 @@ static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexce
             *ground=adjustWeaponRange(u,gun->Range,gun,0);
         return; // FTankCannon is ground-only.
     }
+    const bool t4Range=(id=="QUICK" && cards.has("HX_A_T4_01")) || (id=="RAMW" && cards.has("HX_F_V1P_17"));
     int rangeAdd=0;
-    if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]->Type && gHouses[seat]->Type->SideIndex==2)
+    if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]->Type && (t4Range || gHouses[seat]->Type->SideIndex==2))
         rangeAdd=gDriver->current().weapon(hex::House(seat),std::string(id),hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd;
-    if(!foehn && !hades && !paladin && rangeAdd==0) return;
+    if(!foehn && !hades && !paladin && !t4Range && rangeAdd==0) return;
     if(hades) { *ground=*air=ep("HX_EH_HADES_01").v3*256; return; }
     auto read=[&](int slot,int targetAir,int32_t& result) {
         auto* gun=type->GetWeapon(slot,u->Veterancy.IsElite()).WeaponType;
@@ -104,7 +105,15 @@ static int32_t __cdecl displayShield(void* object,int32_t* protection) noexcept 
     auto it=gUnitMods.find(unit->UniqueID);
     if(it==gUnitMods.end()) return 0;
     const auto& m=it->second;
-    return m.shield+m.foehn.shields.total()+m.epsilon.shields.total();
+    return m.shield+m.foehn.shields.total()+m.epsilon.shields.total()+m.infil.capShield.total(gDriver->current().frame());
+}
+static int32_t __cdecl displayShieldBlocks(void* object) noexcept {
+    if(!object || gState!=State::Active || !gDriver) return 0;
+    auto* unit=static_cast<TechnoClass*>(object);
+    if(!unit->IsAlive || unit->Health<=0) return 0;
+    auto it=gUnitMods.find(unit->UniqueID);
+    if(it==gUnitMods.end()) return 0;
+    return it->second.infil.psiShield.layers(gDriver->current().frame());
 }
 static int32_t __cdecl displaySupport(void* ptr,int32_t amount,int32_t* left) noexcept {
     auto* type=static_cast<SuperWeaponTypeClass*>(ptr);
@@ -143,6 +152,6 @@ static int32_t __cdecl displayBuildLimit(void* house,void* type,int32_t native) 
     catch(...) { return native; }
 }
 extern "C" __declspec(dllexport) const hxdisplay::Api* __cdecl HX_GetDisplayApiV1() noexcept {
-    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius,displayBuildLimit};
+    static constexpr hxdisplay::Api api{1,sizeof(hxdisplay::Api),displayHealth,displaySeconds,displayDrain,displayTypedDrain,displayRanges,displayShield,displaySupport,displayHealthVisible,displayFieldRadius,displayBuildLimit,displayShieldBlocks};
     return &api;
 }

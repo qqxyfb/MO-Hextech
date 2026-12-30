@@ -117,12 +117,14 @@ static void drawUnitFeedback(hex::Frame now) {
         const int timed=showBars?u->IronCurtainTimer.GetTimeLeft():0;
         const int foehn=showBars?m.foehn.shields.total():0;
         const int epsilon=showBars?m.epsilon.shields.total():0;
-        const int points=showBars?m.shield+foehn+epsilon:0;
+        const int capShield=showBars?m.infil.capShield.total(now):0;
+        const int psionic=showBars?m.infil.psiShield.layers(now):0;
+        const int points=showBars?m.shield+foehn+epsilon+capShield:0;
         const bool nuclear=m.soviet.path && now>=m.soviet.pathEnd;
         if(nuclear) a.speedUp=a.fireUp=a.armorDown=false;
         const bool station=m.foehn.maintenance && !m.foehn.pack && !u->Deactivated && !u->IsUnderEMP();
         const bool repairing=m.foehn.craneGlow>now;
-        if(!station && !repairing && !tagged && !nuclear && m.foehn.silenced<=now && !points && timed<=0 && !a.positive() && !a.negative()) continue;
+        if(!station && !repairing && !tagged && !nuclear && m.foehn.silenced<=now && !points && timed<=0 && psionic<=0 && !a.positive() && !a.negative()) continue;
         Point2D anchor{};
         if(!ArtSp::TipsLabel::project(u,viewer,anchor)) continue;
         const bool inf=u->WhatAmI()==AbstractType::Infantry;
@@ -140,7 +142,8 @@ static void drawUnitFeedback(hex::Frame now) {
             y-=5;
         };
         if(points>0) shield(points,m.shieldMax+(foehn?UnitHealth::read(u).maximum:0)+
-            (epsilon?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
+            (epsilon?UnitHealth::read(u).maximum:0)+(capShield?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
+        if(psionic>0) shield(psionic,5,Drawing::RGB_To_Int(120,235,215));
         if(timed>0) shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
         auto [at,visible]=TacticalClass::Instance->CoordsToClient(u->GetCenterCoords());
         if(!visible) continue;

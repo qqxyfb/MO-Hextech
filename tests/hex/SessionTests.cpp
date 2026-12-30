@@ -2,6 +2,7 @@
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
+#include "hex/integration/InfiltrationRules.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/UnitHealthRules.h"
@@ -279,29 +280,201 @@ bool holdsCard(const CardSession& s, House h, const Id& id) {
     const auto& gs = s.view(h).grants;
     return std::any_of(gs.begin(), gs.end(), [&](const Grant& g){ return g.card == id; });
 }
+static const char* const expectedSummary[16] = {
+        "跃迁载具载员位 +2，载员可对外开火，射程 +1 格。",
+        "狮心王轰炸机血量 +10%，消灭敌方载具后可补充 1 枚弹药。",
+        "超时空监狱每成功收押 1 辆敌方载具，获得自身最大血量 10% 的护盾，持续 60 秒，最多持有 5 层。",
+        "未来坦克阿尔法预热充能时间 −50%，最高档时伤害 +25%。",
+        "轰鸣防空导弹部署后每次发射 5 枚导弹，单枚导弹伤害降低 75%。",
+        "天启坦克受到的 EMP 瘫痪时间 −50%，可同时对空和对地开火。",
+        "镰刃摩托车每 60 秒自动获得持续 10 秒的铁幕。",
+        "铁龙坦克移除最小射程，铁幕粒子持续时间 +50%。",
+        "清道夫坦克汲取敌方武器后，额外随机解锁 1 项武器，并与本次汲取的武器同时开火。",
+        "虫群女王满弹药齐射的最后一道闪电落下后，在落点留下持续 10 秒、半径 4 格的磁力场，使范围内敌方地面步兵与载具移速降低 70%，并对 2.5 格范围造成一次中心 80 点的心灵震荡伤害。每次触发后须重新装满弹药才能再次触发。",
+        "恶灵摄魂师因敌方伤害死亡时，在原地空降一名心灵专家。每成功心控 1 个敌方单位获得 1 层心灵护盾，每层可免疫一次受到的伤害，最多持有 5 层，持续 60 秒。",
+        "被火蜥蜴空中战舰的迷惑射线命中的敌方单位受到的伤害 +40%，持续 6 秒。",
+        "幻光多管火箭炮的每枚火箭命中后，向 5 格内最近的另一个敌方单位弹射 1 次，造成原伤害的 80%。若该单位与原目标分别位于空中和地面，则造成原伤害的 150%。",
+        "塞泰龙弩炮移速 +20%，电磁脉冲炮造成的 EMP 瘫痪时间 +2 秒。",
+        "恐龟突击炮隐形后首次开火时，炮弹伤害 +20%，爆炸半径由 3 格增至 5 格。处在纳米云中时，每秒回复 5 点血量。",
+        "公羊射程 +1 格，部署时受到的伤害 −50%。",
+    };
+void infiltrationRuleTests() {
+    using namespace hex::inf;
+    // Card ID list and native model order stay aligned.
+    static const char* const pools[4]={"Faction:Allied","Faction:Soviet","Faction:Epsilon","Faction:Foehn"};
+    for(int i=0;i<16;++i) {
+        const auto& c=catalog.at(kCardIds[i]);
+        CHECK(!c.deferred && c.rarity==Rarity::Prismatic && c.effect==Effect::Data);
+        CHECK(c.requiresBuildable==runtime::infiltration[i].id);
+        CHECK(c.pool==pools[runtime::infiltration[i].side]);
+        CHECK(c.summary==expectedSummary[i]);
+        CHECK(c.summary.find("建造权限")==Id::npos);
+        CHECK(!c.name.empty());
+    }
+    // Config parameters map to runtime formulas.
+    CHECK(catalog.at("HX_A_T4_01").passengerSlotsAdd==2 && catalog.at("HX_A_T4_01").weaponRangeAdd==1);
+    CHECK(catalog.at("HX_A_T4_02").healthBP==11000);
+    CHECK(catalog.at("HX_F_V1P_15").speedBP==12000 && catalog.at("HX_F_V1P_15").base.v1==30);
+    CHECK(catalog.at("HX_F_V1P_16").base.v3==5);
+    CHECK(catalog.at("HX_S_T4_04").base.v1==50);
+
+    // SEIZER per-hit block pool: full damage blocked once per layer, 5 max, independent 60s expiry.
+    {
+        BlockShieldPool pool;
+        for(int i=0;i<5;++i) CHECK(pool.grant(0,900,5)==i+1);
+        pool.grant(10,900,5); // 6th layer replaces earliest-expiring layer (end 900 -> 910)
+        CHECK(pool.layers(10)==5);
+        for(int i=0;i<5;++i) CHECK(pool.tryBlock(11));
+        CHECK(!pool.tryBlock(11)); // 6th hit not blocked
+        BlockShieldPool expPool;
+        for(int i=0;i<5;++i) expPool.grant(0,900,5);
+        expPool.grant(50,900,5); // replaces one end=900 layer with end=950
+        CHECK(expPool.layers(899)==5 && expPool.layers(900)==1);
+        CHECK(expPool.layers(949)==1 && expPool.layers(950)==0);
+    }
+    // CHRP HP shield pool: 95 HP per layer (10% of 950), max 5 layers, absorb across layers, expiry.
+    {
+        TimedShieldPool pool;
+        for(int i=0;i<5;++i) pool.grant(95,0,900,5);
+        CHECK(pool.total(10)==475);
+        CHECK(pool.absorb(100,10)==0 && pool.total(10)==375); // consumes earliest slot 95 + 5
+        CHECK(pool.absorb(400,10)==25 && pool.total(10)==0);
+        pool.grant(95,50,900,5);
+        CHECK(pool.total(949)==95 && pool.total(950)==0);
+    }
+    // WORMQ: full-mag volley triggers once; partial reload never re-arms; refill to full re-arms.
+    {
+        WormqueenSalvo s;
+        s.onAmmo(6,6);
+        CHECK(s.ready);
+        // Full 6-bolt volley within BurstDelay 2 frames: 6 shots at t=0,2,4,6,8,10
+        int tracked=0;
+        for(int b=0;b<6;++b) if(s.onFire(b*2,6,15)) ++tracked;
+        CHECK(tracked==6 && !s.ready);
+        for(int b=0;b<5;++b) { s.onBulletLeftFlight(); CHECK(!s.consumeIfDone(12,15)); }
+        // Last (6th) bolt lands after firing window: triggers exactly once.
+        s.onBulletLeftFlight();
+        CHECK(s.done(25,15) && s.consumeIfDone(25,15));
+        CHECK(!s.consumeIfDone(30,15));
+        // Partial reload 1..5 ammo: never ready, never tracked.
+        for(int a=1;a<=5;++a) { s.onAmmo(a,6); CHECK(!s.ready); }
+        for(int shot=0;shot<5;++shot) CHECK(!s.onFire(200+shot*2,6,15));
+        CHECK(s.active==false);
+        // Refill to full 6 -> re-arms and next full volley works again.
+        s.onAmmo(6,6);
+        CHECK(s.ready);
+        for(int b=0;b<6;++b) CHECK(s.onFire(500+b*2,6,15));
+        for(int b=0;b<6;++b) s.onBulletLeftFlight();
+        CHECK(s.consumeIfDone(510,15));
+    }
+    // ARCH ambush qualification only on transition into full cloak; consumed on first shot.
+    {
+        CloakAmbush c;
+        c.onCloak(false); CHECK(!c.consume());
+        c.onCloak(true); CHECK(c.consume() && !c.consume());
+        c.onCloak(true); CHECK(!c.consume()); // staying cloaked after firing does not re-arm
+        c.onCloak(false); c.onCloak(true);
+        CHECK(c.consume());
+    }
+    // SYCKLE 60s cycle / 10s iron, fixed period and never shortens existing iron.
+    {
+        SyckleCycle sc;
+        CHECK(sc.poll(0,900,150,0)==0);
+        CHECK(sc.poll(899,900,150,0)==0);
+        CHECK(sc.poll(900,900,150,0)==150); // first trigger at 60s
+        CHECK(sc.poll(950,900,150,120)==0); // does not shorten 120 left
+        CHECK(sc.poll(1800,900,150,0)==150); // next fixed cycle at 120s (not 170s)
+    }
+    // TRACTOR: only new slots count; bonus drawn from un-unlocked candidates; pool exhaustion.
+    {
+        std::uint32_t mask=1u;
+        auto r1=tractorOnSlot(mask,3,21,0); // slot 3 new; candidates after mask update are {1,2,4..20}
+        CHECK(r1.newAbsorb && r1.bonusSlot==1);
+        CHECK(mask & (1u<<3));
+        CHECK(mask & (1u<<1));
+        CHECK(!tractorOnSlot(mask,3,21,0).newAbsorb); // re-select same slot is not new absorb
+        CHECK(!tractorOnSlot(mask,0,21,0).newAbsorb); // slot 0 never a stolen slot
+        auto r2=tractorOnSlot(mask,4,21,1);
+        CHECK(r2.newAbsorb && r2.bonusSlot>=2);
+        // Exhaust all 20 non-initial slots.
+        for(int s=1;s<21;++s) tractorOnSlot(mask,s,21,0);
+        CHECK(tractorCandidates(mask,21).empty());
+        CHECK(tractorOnSlot(mask,5,21,0).bonusSlot==-1 || !tractorOnSlot(mask,5,21,0).newAbsorb);
+        CHECK(tractorPartnerSlot(3,3,4)==4 && tractorPartnerSlot(4,3,4)==3);
+    }
+    // AHVYBOT2 warmup boost: native +10 progress increments become +20 -> half warmup beats.
+    {
+        int prev=-1;
+        CHECK(gattWarmupStep(0,prev,50,480)==0 && prev==0); // first observation initializes baseline
+        CHECK(gattWarmupStep(10,prev,50,480)==20); // native 10 -> 20 progress
+        CHECK(gattWarmupStep(30,prev,50,480)==40); // next native +10 on cur=30 with prev=20 -> out 40
+        CHECK(gattWarmupStep(35,prev,50,480)==35); // decay never boosted
+        // Full ramp: native 36 steps of +10 reach 360; boosted reaches cap in 19 native steps.
+        prev=-1; int cur=0, nativeSteps=0;
+        while(cur<360 && nativeSteps<40) { cur+=10; cur=gattWarmupStep(cur,prev,50,480); ++nativeSteps; }
+        CHECK(nativeSteps==19 && cur==370);
+    }
+    // Iron cloud extension: 120 base advances + exactly 60 extra advances = 180 advances.
+    {
+        int extra=60, end=120, advances=0;
+        // Our global tick rewinds before native AnimClass update advances Value by 1.
+        int value=0;
+        for(int tick=0; tick<400; ++tick) {
+            value=ironCloudRewindValue(value,end,extra);
+            value=std::min(end,value+1);
+            ++advances;
+            if(value>=end) break;
+        }
+        CHECK(advances==180 && extra==0);
+    }
+    // Global iron particle non-stacking: N clouds same target same frame -> 1 damage allowed.
+    {
+        IronResidueDedup d;
+        CHECK(d.allow(100,42)); // first cloud tick on target 42
+        for(int k=0;k<20;++k) CHECK(!d.allow(100,42)); // 20 overlapping clouds do not stack this frame
+        CHECK(d.allow(100,43)); // different target still gets its own particle hit
+        CHECK(d.allow(101,42)); // next simulation frame resumes normal per-frame tick
+        CHECK(!d.allow(101,42));
+    }
+    // PHNT bounce ratios & LIONH ammo refund caps.
+    CHECK(bouncePercent(false,80,150)==80 && bouncePercent(true,80,150)==150);
+    CHECK(scalePercent(50,80)==40 && scalePercent(50,150)==75);
+    CHECK(ammoRefund(0,1,1)==1 && ammoRefund(1,1,1)==1 && ammoRefund(0,1,2)==1);
+    // MAMM EMP time halving via shared empTime formula on Ares EMPLockRemaining increments.
+    {
+        CHECK(hex::soviet::empTime(300,0,5000)==150); // fresh 300-tick lock scales to 150
+        CHECK(hex::soviet::empTime(149,150,5000)==149); // countdown never re-scaled
+        CHECK(hex::soviet::empTime(150,149,5000)==150); // +1 tick increase scales by 50% rounded up (0.5 -> 1)
+    }
+}
+
 void infiltrationPreviewTests() {
-    CHECK(catalog.previews().size()==16);
+    using hex::inf::kCardIds;
+    infiltrationRuleTests();
+    // Real catalog: all 16 implemented (non-deferred) so preview list is empty.
+    CHECK(catalog.previews().empty());
+
+    // Preview page mechanism regression uses synthetic Deferred=1 fixtures.
+    std::string previewIni;
+    for(int i=0;i<16;++i) {
+        std::string s=section(kCardIds[i]);
+        const auto firstNl=s.find('\n');
+        s.insert(firstNl+1,"Deferred=1\n");
+        previewIni+=s;
+    }
     Match m;
     m.houses=4;
     m.sides={0,1,2,3};
     m.factions={"Allied","Soviet","Epsilon","Foehn"};
-    std::string previewIni;
-    for(const auto& id:catalog.previews()) {
-        const auto& c=catalog.at(id);
-        CHECK(c.deferred && c.rarity==Rarity::Prismatic && c.all.empty() && c.any.empty() && c.branch.empty());
-        CHECK(!net::encode({0,1,Operation::Pick,1,1,0,{id}},&catalog));
-        previewIni+=section(id);
-    }
-    // Force a prismatic hand from an ordinary opening token. With only
-    // previews defined all three slots must remain usable reserve tactics.
-    const auto defs=parseRaw(previewIni+"[HX.DRAFT]\nCommonWeights=0,0,100\n");
-    Game g(m,defs);
+    const auto previewDefs=parseRaw(previewIni+"[HX.DRAFT]\nCommonWeights=0,0,100\n");
+    CHECK(previewDefs.previews().size()==16);
+    Game g(m,previewDefs);
     for(const auto& model:runtime::infiltration) g.facts[model.side].buildable.insert(model.id);
     g.step();
     for(House h=0;h<4;++h) {
         stepIntent(g,h,Operation::Open);
         auto& f=g.facts[h];
-        auto view=ui::present(g.session,defs,h,0,&f);
+        auto view=ui::present(g.session,previewDefs,h,0,&f);
         CHECK(view.cards.size()==3 && view.previews.size()==4);
         for(const auto& face:view.cards) CHECK(face.id[0]=='B');
         const auto before=g.session.save();
@@ -321,47 +494,99 @@ void infiltrationPreviewTests() {
         panel.click(view,layout,layout.preview.x,layout.preview.y);
         f.fielded=f.buildable;
         f.buildable.clear();
-        panel.refresh(ui::present(g.session,defs,h,0,&f));
+        panel.refresh(ui::present(g.session,previewDefs,h,0,&f));
         CHECK(!panel.previewing && g.session.infiltrationPreviews(h,&f).empty());
         for(const auto& model:runtime::infiltration) {
             f.buildable={model.id};
             const auto ids=g.session.infiltrationPreviews(h,&f);
             if(model.side!=int(h)) { CHECK(ids.empty()); continue; }
-            CHECK(ids.size()==1 && defs.at(ids[0]).requiresBuildable==model.id);
-            CHECK(defs.at(ids[0]).summary.find(model.name)!=Id::npos);
+            CHECK(ids.size()==1 && previewDefs.at(ids[0]).requiresBuildable==model.id);
+            CHECK(previewDefs.at(ids[0]).summary.find(model.name)!=Id::npos);
             CHECK(g.session.infiltrationPreviews(h,nullptr).empty());
         }
     }
-    Facts f; f.buildable={"QUICK"}; f.copyable={"HX_A_T4_01"};
-    Game ordinary(m);
-    ordinary.step(); ordinary.open();
-    CHECK(ordinary.session.infiltrationPreviews(0,&f).empty());
-    CHECK(ordinary.session.choicesFor(0,"HX_U_STR_25",&f).empty());
-    // Exercise the access gate independently of the current implementation switch.
-    auto text=section("HX_A_T4_01");
-    text.replace(text.find("Deferred=1"),10,"Deferred=0");
-    auto enabled=parseRaw(text+section("HX_U_STR_25")+"[HX.DRAFT]\nCommonWeights=0,0,100\n");
-    Game gated(m,enabled);
-    gated.step(); gated.open();
-    CHECK(!gated.has("HX_A_T4_01"));
-    CHECK(gated.session.choicesFor(0,"HX_U_STR_25",nullptr).empty());
-    gated.facts[0]=f;
-    gated.act(Operation::Reroll);
-    CHECK(gated.has("HX_A_T4_01") && gated.session.infiltrationPreviews(0,&f).empty());
-    CHECK(gated.session.choicesFor(0,"HX_U_STR_25",&f)==std::vector<Id>{"HX_A_T4_01"});
-    gated.facts[0].buildable.clear();
-    gated.act(Operation::Pick,slotOf(gated,0,"HX_A_T4_01"),Result::Stale);
-    CHECK(!gated.has("HX_A_T4_01"));
-    m.infantryOnly=true;
-    Game infantry(m,defs);
-    infantry.step(); infantry.open();
-    CHECK(infantry.session.infiltrationPreviews(0,&f).empty());
-    // Reject a forged network reference even if the sender bypasses encode().
-    net::Sync peer{7,3,3};
-    auto packet=net::encode({0,1,Operation::Pick,7,4,0,{"QUICK"}},&defs);
-    CHECK(packet && peer.accept(0,*packet,HouseState{},&defs));
-    packet->token=(1u<<16)|7u;
-    CHECK(!peer.accept(1,*packet,HouseState{},&defs));
+
+    // Implemented cards: RequiresBuildable gate works for draft, free choice and network in both modes.
+    for(int idx=0;idx<16;++idx) {
+        const Id id=kCardIds[idx];
+        const auto& model=runtime::infiltration[idx];
+        // All implemented cards are network-encodable and decode to card IDs.
+        auto packet=net::encode({0,1,Operation::Pick,7,4,0,{id}},&catalog);
+        CHECK(packet.has_value());
+        net::Sync peer{7,3,3};
+        CHECK(peer.accept(0,*packet,HouseState{},&catalog));
+        CHECK(peer.inbox.front().targets==std::vector<Id>{id});
+
+        Match gm;
+        gm.houses=1;
+        gm.sides={model.side};
+        gm.factions={model.side==0?"Allied":model.side==1?"Soviet":model.side==2?"Epsilon":"Foehn"};
+
+        // Draft offer draws the card iff production permission is present; revoking -> Stale + repair.
+        const auto draftDefs=parseRaw(section(id)+"\n[HX.DRAFT]\nCommonWeights=0,0,100\n");
+        Game draft(gm,draftDefs);
+        draft.facts[0].buildable={model.id};
+        draft.step(); draft.open();
+        CHECK(draft.has(id));
+        draft.facts[0].buildable.clear();
+        draft.step();
+        draft.act(Operation::Pick,slotOf(draft,0,id),Result::Stale);
+        CHECK(!draft.has(id));
+
+        // Free-copy choice (HX_U_STR_25) follows hasProductionAccess via freeChoiceAllowed.
+        const auto copyDefs=parseRaw(section(id)+section("HX_U_STR_25")+"\n[HX.DRAFT]\nCommonWeights=0,0,100\n");
+        Game copy(gm,copyDefs);
+        copy.facts[0].buildable={model.id};
+        copy.facts[0].copyable={id};
+        copy.step(); copy.open();
+        CHECK(copy.session.choicesFor(0,"HX_U_STR_25",&copy.facts[0])==std::vector<Id>{id});
+        copy.facts[0].buildable.clear();
+        copy.step();
+        CHECK(copy.session.choicesFor(0,"HX_U_STR_25",&copy.facts[0]).empty());
+    }
+    // Wrong faction pool cannot pick another faction's infiltration card even with model buildable.
+    {
+        const auto defs=parseRaw(section("HX_A_T4_01")+section("HX_U_STR_25")+"\n[HX.DRAFT]\nCommonWeights=0,0,100\n");
+        Match gm; gm.houses=1; gm.sides={1}; gm.factions={"Soviet"};
+        Game wrong(gm,defs);
+        wrong.facts[0].buildable={"QUICK"};
+        wrong.facts[0].copyable={"HX_A_T4_01"};
+        wrong.step(); wrong.open();
+        CHECK(!wrong.has("HX_A_T4_01"));
+        CHECK(wrong.session.choicesFor(0,"HX_U_STR_25",&wrong.facts[0]).empty());
+    }
+    // Infantry-only mode blocks buildable-gated cards.
+    {
+        Match gm; gm.houses=1; gm.sides={0}; gm.factions={"Allied"}; gm.infantryOnly=true;
+        const auto defs=parseRaw(section("HX_A_T4_01")+section("HX_U_STR_25")+"\n[HX.DRAFT]\nCommonWeights=0,0,100\n");
+        Game inf(gm,defs);
+        inf.facts[0].buildable={"QUICK"};
+        inf.facts[0].copyable={"HX_A_T4_01"};
+        inf.step(); inf.open();
+        CHECK(!inf.has("HX_A_T4_01"));
+        CHECK(inf.session.choicesFor(0,"HX_U_STR_25",&inf.facts[0]).empty());
+    }
+    // Network target index table: QUICK is a T4 model target and roundtrips; forged indices rejected.
+    {
+        auto modelPacket=net::encode({0,1,Operation::Pick,7,4,0,{"QUICK"}},&catalog);
+        CHECK(modelPacket.has_value());
+        net::Sync modelPeer{7,3,3};
+        CHECK(modelPeer.accept(0,*modelPacket,HouseState{},&catalog));
+        CHECK(modelPeer.inbox.front().targets==std::vector<Id>{"QUICK"});
+
+        auto forged=net::encode({0,1,Operation::Pick,7,4,0,{kCardIds[0]}},&catalog);
+        CHECK(forged.has_value());
+        const Key totalTargets=Key(catalog.all().size()+16);
+        forged->token=((totalTargets+1)<<16)|(forged->token&0xffffu);
+        net::Sync peer2{7,3,3};
+        CHECK(!peer2.accept(0,*forged,HouseState{},&catalog));
+
+        // Deferred catalog slots have empty wire targets: encode refuses them and accept rejects slot 1.
+        CHECK(!net::encode({0,1,Operation::Pick,7,4,0,{kCardIds[0]}},&previewDefs));
+        net::Packet rawDef{net::tag|(Key(Operation::Pick)<<4)|0x100u,1,(1u<<16)|7u,4};
+        net::Sync peer3{7,3,3};
+        CHECK(!peer3.accept(0,rawDef,HouseState{},&previewDefs));
+    }
 }
 
 void catalogSuite() {
@@ -2693,7 +2918,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==341+129+foehn);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==596 && foehn==114);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -2705,7 +2930,7 @@ void networkDraft() {
         CHECK(peer.inbox.front().targets==std::vector<Id>{id});
         CHECK(!peer.accept(1,*packet,HouseState{},&defs));
     }
-    CHECK(epCount==133 && epDeferred==4);
+    CHECK(epCount==133 && epDeferred==0);
     for(auto id:{"HX_E_MIND_09","HX_A_CHR_23","HX_EU_ARM_20","HX_US_ARM_20",
                  "HX_PA_ARM_10","HX_US_SAT_10","HX_A_CHR_14","HX_A_CHR_13","HX_A_AIR_01","HX_U_INT_10",
                  "HX_A_IFV_21","HX_A_CHR_04","HX_PA_CRYO_12","HX_U_INT_02","HX_F_V1P_12","HX_ES_RASH_01","HX_E_STL_03","HX_USR_HERO_01",
@@ -3627,7 +3852,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==580);
+    CHECK(enabled==596);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -4374,6 +4599,7 @@ void standaloneSuite() {
         if(isFoehnPool(c)) m.factions={"Foehn"};
         if(epsilon::card(c.id)) {m.factions={"Epsilon"};m.sides={2};}
         Game g(m,isolated);
+        if(!c.requiresBuildable.empty()) g.facts[0].buildable.insert(c.requiresBuildable);
         g.step(); g.open();
         const auto& first=g.state().offer.choices;
         auto tactic=std::find_if(first.begin(),first.end(),isTactic);
@@ -4435,7 +4661,10 @@ void standaloneSuite() {
     }
     int extra=0;
     for(auto& [id,c]:catalog.all()) if(!c.deferred && isFoehnPool(c)) ++extra;
-    CHECK(checked==326+129+extra);
+    int expectedChecked=0;
+    for(const auto& [id,c]:catalog.all())
+        if(!c.deferred && c.effect!=Effect::CardCopy && copyableEffect(c.effect)) ++expectedChecked;
+    CHECK(checked==expectedChecked && checked==581 && extra==114);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

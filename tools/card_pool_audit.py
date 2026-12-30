@@ -111,8 +111,8 @@ def index_text():
         flags = []
         if key in deferred_keys:
             flags.append('待实现')
-            if key in licenses:
-                flags.append('不可选，需建造权限 ' + licenses[key])
+        if key in licenses:
+            flags.append('需建造权限 ' + licenses[key])
         if '焚风池排除' in rel:
             flags.append('排除焚风')
         if tier == '炫彩' and len(path) == 1:
@@ -182,10 +182,11 @@ for key, model in licenses.items():
     source, line, name, rel, _, rarity = cards[key]
     section = ini[key]
     row = next(DOCS.glob(f'{source}_*.md')).read_text('utf-8-sig').splitlines()[line - 1]
-    require(key in deferred_keys and rel == '独立' and rarity == '炫彩' and section['Rarity'] == 'Prismatic'
+    require(key not in deferred_keys and section.get('Deferred', '0') != '1'
+            and rel == '独立' and rarity == '炫彩' and section['Rarity'] == 'Prismatic'
             and section['Name'] == name and section['Summary'] == row.split('|')[4].strip()
-            and f'RequiresBuildable={model}`' in row and '不可选' in row
-            and f"`{key}`\n\n> {section['Summary']}\n" in review, ('infiltration preview mismatch', key))
+            and f'RequiresBuildable={model}`' in row
+            and f"`{key}`\n\n> {section['Summary']}\n" in review, ('infiltration card mismatch', key))
 checks = 0
 for tier in 'CRP':
     for width in (3, 4):
