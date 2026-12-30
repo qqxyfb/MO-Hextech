@@ -25,6 +25,11 @@ struct SeatCapacity {
                 const int add=std::max(0,gCatalog->at("HX_A_T4_01").passengerSlotsAdd);
                 type->Passengers=std::max(type->Passengers,base+add);
             }
+            if(type->ID && std::string_view(type->ID)=="RAVA" && gCatalog &&
+               gCatalog->all().count("HX_S_RAVA_01")) {
+                const int add=gCatalog->at("HX_S_RAVA_01").passengerSlotsAdd;
+                type->Passengers=hex::soviet::drakuvCapacity(base,cards.has("HX_S_RAVA_01"),add);
+            }
             if(std::string_view(type->ID)=="GHTNK" && (cards.has("HX_FL_V1R_04") || cards.has("HX_FL_V1P_03")))
                 type->Passengers=5;
         }

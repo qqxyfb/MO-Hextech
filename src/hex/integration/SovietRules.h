@@ -71,6 +71,19 @@ inline int capacity(string_view id,int base,bool transport,bool fortress,bool he
     if(id=="APOC" && heavy) return 0;
     return base;
 }
+inline bool drakuvPrison(string_view id) {return id=="RAVA";}
+inline int drakuvCapacity(int base,bool holderHasCard,int add) {
+    return base+(holderHasCard && add>0?add:0);
+}
+inline bool drakuvPassengerActive(bool active,bool holderHasCard,string_view carrierId,
+    bool inOpenToppedTransport,bool ownerMatchesCarrier) {
+    return active && holderHasCard && carrierId=="RAVA" && inOpenToppedTransport && ownerMatchesCarrier;
+}
+inline int drakuvPassengerRangeAdd(bool active,bool holderHasCard,string_view carrierId,
+    bool inOpenToppedTransport,bool ownerMatchesCarrier,int bonusCells) {
+    if(!drakuvPassengerActive(active,holderHasCard,carrierId,inOpenToppedTransport,ownerMatchesCarrier)) return 0;
+    return bonusCells>0?bonusCells:0;
+}
 inline bool conscript(int& trained,bool mass,bool flood) {
     if(flood) return true;
     if(!mass) return false;

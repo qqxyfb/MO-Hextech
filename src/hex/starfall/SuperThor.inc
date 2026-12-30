@@ -83,8 +83,9 @@ static void processSuperThorBoarding() {
 }
 
 // Native CanFire checks WeaponType::FireInTransport at 0x6FC587 only when the
-// firing unit is InOpenToppedTransport (0x6FC57D). SIEG's SiegfriedCannon(E) has
-// FireInTransport=no; bypass it solely for Siegfried riding a holder's HXSTHOR.
+// firing unit is InOpenToppedTransport (0x6FC57D). Single site for card-scoped
+// FireInTransport=no exceptions: Siegfried on HXSTHOR, and abducted passengers
+// with matching owner inside a card-holder's RAVA. Never stack a second hook here.
 DEFINE_HOOK(0x6FC587,HX_SuperThorFireInTransport,6) {
     auto* weapon=R->EDI<WeaponTypeClass*>();
     auto* unit=R->ESI<TechnoClass*>();
@@ -98,6 +99,7 @@ DEFINE_HOOK(0x6FC587,HX_SuperThorFireInTransport,6) {
         if(hex::runtime::superThorSiegfriedOpenFire(active,holder,true,
             unit->GetTechnoType()->ID,unit->Transporter->GetTechnoType()->ID))
             allow=1u;
+        if(!allow && drakuvPassengerOpenFire(unit)) allow=1u;
     }
     R->ECX((R->ECX() & 0xFFFFFF00u) | allow);
     return 0x6FC58D;

@@ -603,10 +603,10 @@ void infiltrationPreviewTests() {
 
 void catalogSuite() {
     infiltrationPreviewTests();
-    CHECK(catalog.all().size()==596);
+    CHECK(catalog.all().size()==597);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==196 && count[1]==188 && count[2]==212);
+    CHECK(count[0]==196 && count[1]==189 && count[2]==212);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -2930,7 +2930,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==596 && foehn==114);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==597 && foehn==114);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -3864,7 +3864,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==596);
+    CHECK(enabled==597);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -4248,6 +4248,67 @@ void sovietSuite() {
             CHECK(mismatch.session.choicesFor(0,id,&f)==std::vector<Id>{"HX_A_ECO_01"});
     }
     CHECK(Id(country(1,"UNKNOWN")).empty());
+    {
+        // HX_S_RAVA_01 德拉库夫·移动兵营：独立稀有、纯规则谓词、按席位隔离与联机编码。
+        CHECK(drakuvPrison("RAVA") && !drakuvPrison("HTK"));
+        CHECK(drakuvCapacity(8,true,5)==13 && drakuvCapacity(8,false,5)==8 && drakuvCapacity(8,true,0)==8);
+        CHECK(drakuvPassengerActive(true,true,"RAVA",true,true));
+        CHECK(!drakuvPassengerActive(false,true,"RAVA",true,true));
+        CHECK(!drakuvPassengerActive(true,false,"RAVA",true,true));
+        CHECK(!drakuvPassengerActive(true,true,"HTK",true,true));
+        CHECK(!drakuvPassengerActive(true,true,"RAVA",false,true));
+        CHECK(!drakuvPassengerActive(true,true,"RAVA",true,false));
+        CHECK(drakuvPassengerRangeAdd(true,true,"RAVA",true,true,1)==1);
+        CHECK(drakuvPassengerRangeAdd(true,false,"RAVA",true,true,1)==0);
+        CHECK(drakuvPassengerRangeAdd(true,true,"RAVA",false,true,1)==0);
+        CHECK(drakuvPassengerRangeAdd(true,true,"RAVA",true,false,1)==0);
+
+        const auto& rc=catalog.at("HX_S_RAVA_01");
+        CHECK(!rc.deferred && rc.rarity==Rarity::Rare && rc.pool=="Faction:Soviet" &&
+              rc.name=="德拉库夫·移动兵营" && rc.effect==Effect::Data);
+        CHECK(rc.all.empty() && rc.any.empty() && rc.group.empty() && rc.groups.empty() &&
+              rc.unlockModels.empty() && rc.powerIds.empty());
+        CHECK(rc.target.models==std::vector<Id>{"RAVA"} && rc.healthBP==12500 &&
+              rc.passengerSlotsAdd==5 && rc.base.v4==1 && rc.weaponRangeAdd==0);
+        const std::string expectedText="德拉库夫机动监狱血量 +25%，被绑架的步兵可在监狱内对外开火，载员位容量 +5，载员位射程 +1 格。";
+        CHECK(rc.summary==expectedText);
+        CHECK(ui::cardFace(rc).summary==expectedText && net::enabled(rc.effect));
+
+        {
+            Match m; m.houses=2; m.sides={1,1}; m.factions={"Soviet","Soviet"};
+            m.subfactions={"Latin","USSR"};
+            Game g(m,subset({"HX_S_RAVA_01"}));
+            rarePick(g,"HX_S_RAVA_01");
+            CHECK(holdsCard(g.session,0,"HX_S_RAVA_01") && !holdsCard(g.session,1,"HX_S_RAVA_01"));
+            CHECK(g.session.query(0,Category::Vehicle,"RAVA").healthBP==12500);
+            CHECK(g.session.query(0,Category::Vehicle,"HTNK").healthBP==10000);
+            CHECK(g.session.query(1,Category::Vehicle,"RAVA").healthBP==10000);
+            CHECK(g.session.weapon(0,"RAVA").passengerSlotsAdd==5 &&
+                  g.session.weapon(1,"RAVA").passengerSlotsAdd==0 &&
+                  g.session.weapon(0,"HTNK").passengerSlotsAdd==0);
+            CHECK(g.session.weapon(0,"RAVA").rangeAdd==0);
+        }
+        for(const char* sub:{"USSR","Chinese","Latin"}) {
+            Match m; m.houses=1; m.sides={1}; m.factions={"Soviet"}; m.subfactions={sub};
+            Game g(m,subset({"HX_S_RAVA_01","HX_U_STR_25"}));
+            Facts f; f.copyable={"HX_S_RAVA_01"};
+            CHECK(g.session.choicesFor(0,"HX_U_STR_25",&f)==std::vector<Id>{"HX_S_RAVA_01"});
+        }
+        {
+            Match m; m.houses=1; m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+            Game g(m,subset({"HX_S_RAVA_01","HX_U_STR_25"}));
+            Facts f; f.copyable={"HX_S_RAVA_01"};
+            CHECK(g.session.choicesFor(0,"HX_U_STR_25",&f).empty());
+        }
+        {
+            auto packet=net::encode({0,1,Operation::Pick,7,4,1,{"HX_S_RAVA_01"}},&catalog);
+            CHECK(packet.has_value());
+            net::Sync peer{7,3,3};
+            CHECK(peer.accept(0,*packet,HouseState{},&catalog));
+            CHECK(peer.inbox.front().targets==std::vector<Id>{"HX_S_RAVA_01"});
+            CHECK(!peer.accept(0,*packet,HouseState{},&catalog));
+        }
+    }
     {
         Match match; match.houses=2; match.sides={1,1}; match.factions={"Soviet","Soviet"};
         match.subfactions={"USSR","Chinese"};
@@ -4665,6 +4726,12 @@ void standaloneSuite() {
                   stats.healthBP==15000);
             CHECK(c.base.v1==1050 && hxdisplay::estimate(c.base.v1,stats.buildTimeBP)==53);
         }
+        if(c.id=="HX_S_RAVA_01") {
+            CHECK(g.session.query(0,Category::Vehicle,"RAVA").healthBP==12500);
+            CHECK(g.session.query(0,Category::Vehicle,"HTNK").healthBP==10000);
+            CHECK(g.session.weapon(0,"RAVA").passengerSlotsAdd==5);
+            CHECK(g.session.weapon(0,"RAVA").rangeAdd==0);
+        }
         for(Category cat:{Category::Infantry,Category::Vehicle,Category::Aircraft,Category::Building,
                           Category::Defense,Category::Production,Category::Superweapon,Category::Other})
             (void)g.session.query(0,cat);
@@ -4676,7 +4743,7 @@ void standaloneSuite() {
     int expectedChecked=0;
     for(const auto& [id,c]:catalog.all())
         if(!c.deferred && c.effect!=Effect::CardCopy && copyableEffect(c.effect)) ++expectedChecked;
-    CHECK(checked==expectedChecked && checked==581 && extra==114);
+    CHECK(checked==expectedChecked && checked==582 && extra==114);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};

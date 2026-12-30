@@ -317,6 +317,7 @@ struct UnitMods {
     WeaponStruct prism{};
     hex::Frame markedUntil=0, domeUntil=0, invertedUntil=0, weakenedUntil=0, nextWarp=0;
     hex::Frame riderReady=0;
+    std::map<unsigned, hex::Frame> drakuvReady;
     int riderSlot=-1,riderBurst=0;
     bool inRadar=false;
     int berserkLeft=0, invertPercent=0;
@@ -939,9 +940,11 @@ static bool giftUnit(HouseClass*,TechnoTypeClass*,CellStruct,CellStruct*,Mission
 static void epsilonPower(int,std::string_view,CellStruct,hex::Frame);
 #include "AlliedPowers.inc"
 #include "AlliedOrders.inc"
+static bool drakuvPassengerOpenFire(const TechnoClass* unit);
 #include "SuperThor.inc"
 #include "Foehn.inc"
 #include "FoehnNative.inc"
+#include "DrakuvPrison.inc"
 #include "Epsilon.inc"
 #include "InfiltrationCards.inc"
 static void handleProduced(TechnoClass* unit) {
@@ -1369,6 +1372,7 @@ void applyStatsToEngine() {
         processPowers(session.frame());
         resolveMindPaybackJobs();
         sovietTick(session.frame());
+        processDrakuvPrisoners(session.frame());
         processIvanChains(session.frame());
     foehnTick(session.frame());
     epsilonTick(session.frame());
@@ -2056,6 +2060,8 @@ void activateScenario() {
         failed.insert("HX_S_NUK_07");
     if(sovietEnabled("HX_LC_MORA_02") && (!ares || !installDriverNative()))
         failed.insert("HX_LC_MORA_02");
+    if(sovietEnabled("HX_S_RAVA_01") && (!ares || !installDrakuvAbductNative()))
+        failed.insert("HX_S_RAVA_01");
     const bool nativeFoehn=std::none_of(gCatalog->all().begin(),gCatalog->all().end(),[](const auto& e){
         return !e.second.deferred && (requiresFoehnNative(e.first) || (hex::epsilon::card(e.first) && e.second.power.priceBP!=10000) || e.first=="HX_USR_ANTI_01");
     }) || (ares && installFoehnNative());
@@ -2917,7 +2923,7 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     }
     if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v3*256;
     range+=foehnRange(unit,type->ID,range,alliedSeats[seat],static_cast<const WeaponTypeClass*>(weapon),air);
-    const auto extra=std::int64_t(w.rangeAdd)+thorPassengerRange(unit);
+    const auto extra=std::int64_t(w.rangeAdd)+thorPassengerRange(unit)+drakuvPassengerRange(unit);
     if(!extra) return range;
     const int out=int(std::clamp<std::int64_t>(std::int64_t(range)+extra*256,1,INT_MAX/2));
     if(traceEnabled) log("weapon range type="+std::string(type->ID)+" range="+std::to_string(range)+
@@ -2932,7 +2938,7 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     const int seat=seatOf(unit->Owner);
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return false;
-    if(thorPassengerRange(unit)) return true;
+    if(thorPassengerRange(unit) || drakuvPassengerRange(unit)) return true;
     if(std::string_view(type->ID)=="SREF" && alliedSeats[seat].has("HX_EU_ARM_20")) return true;
     if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22")) {
         const auto mit=gUnitMods.find(unit->UniqueID);

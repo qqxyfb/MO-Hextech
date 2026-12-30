@@ -83,6 +83,7 @@ static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexce
     int rangeAdd=0;
     if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]->Type && (t4Range || gHouses[seat]->Type->SideIndex==2))
         rangeAdd=gDriver->current().weapon(hex::House(seat),std::string(id),hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd;
+    rangeAdd+=drakuvPassengerRange(u);
     if(!foehn && !hades && !paladin && !t4Range && rangeAdd==0) return;
     if(hades) { *ground=*air=ep("HX_EH_HADES_01").v3*256; return; }
     auto read=[&](int slot,int targetAir,int32_t& result) {
