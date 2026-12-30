@@ -1781,6 +1781,7 @@ void ActionSequence::executeSteps(DWORD id,const Cast& cast,const vector<Skill>&
 // Shared synchronized command entry for unit orders and point superweapons.
 DEFINE_HOOK(0x4C6CB0,SF_ActionSequenceCommand,6) {
     auto event=R->ECX<EventClass*>();
+    if(HexRuntime::blockPausedOrder(event)) return 0x4C6CEF;
     if(Taunt::blocksOrder(*event) || Training::order(*event)) return 0x4C6CEF;
     if(event->Type==EventType::Deploy) if(auto unit=event->Deploy.Whom.As_Techno();alive(unit)) {
         if(unit->Owner && unit->Owner->ArrayIndex==event->HouseIndex && HexRuntime::sovietDeploy(unit,true))
@@ -1866,6 +1867,26 @@ DEFINE_HOOK(0x683549, SF_ScenarioStart, 9) {
 // per-scenario activation happens on StartScenario/LoadGame request plus the first SF_Frame.
 DEFINE_HOOK(0x55D360, Hex_MainLoop, 5) {
     HexRuntime::onMainLoop();
+    return 0;
+}
+// Keep the native render/input path and the multiplayer scheduler running.
+DEFINE_HOOK(0x55DC99, Hex_PauseSimulation, 5) {
+    return HexRuntime::beginPauseTick()?0x55DCA3:0;
+}
+DEFINE_HOOK(0x55DE40, Hex_PauseNetwork, 5) {
+    return HexRuntime::dispatchPauseNetwork()?0x55DE45:0;
+}
+DEFINE_HOOK(0x64C911, Hex_PauseDoList, 5) {
+    return HexRuntime::dispatchPauseEvent(R->ECX<EventClass*>())?0x64C916:0;
+}
+DEFINE_HOOK(0x64CC0A, Hex_PauseMegaMission, 5) {
+    return HexRuntime::dispatchPauseEvent(R->ECX<EventClass*>())?0x64CC0F:0;
+}
+DEFINE_HOOK(0x55DE73, Hex_PauseClock, 6) {
+    return HexRuntime::endPauseTick()?0x55DE9A:0;
+}
+DEFINE_HOOK(0x55DEE0, Hex_PauseKey, 5) {
+    HexRuntime::filterPauseKey(R->ECX<DWORD*>());
     return 0;
 }
 DEFINE_HOOK(0x683AB0, Hex_StartScenario, 6) {

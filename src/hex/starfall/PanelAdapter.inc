@@ -207,6 +207,16 @@ void drawPanel() {
         surface->FillRect(&native,fill);
         surface->DrawRect(&native,edge);
     };
+    if(gMatchPause.paused) {
+        const auto& v=DSurface::ViewBounds;
+        const int x=v.X+(v.Width-300)/2, y=v.Y+44;
+        box({x,y,300,52},color(12,29,43),gold);
+        const auto* name=gHouses[gMatchPause.actor]->UIName;
+        const auto title=fitWide(std::wstring(name,wcsnlen_s(name,20))+L" 暂停了游戏",16,276);
+        ResearchText::draw(title.c_str(),x+12,y+6,gold,16,276,surface);
+        textFit(x+12,y+29,276,13,ink,"F5  继续游戏     暂停期间可以聊天");
+        return;
+    }
     auto bar=[&](int x,int y,int w,int h,int rgb) {
         RectangleStruct r{x,y,w,h};surface->FillRect(&r,rgb);
     };
@@ -686,11 +696,21 @@ void drawPanel() {
 
 bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(!window || window!=Game::hWnd) return false;
+    if(msg==WM_KEYUP && key==VK_F5) gF5Down=false;
+    if(msg==WM_KEYDOWN && key==VK_F5 && ownsPauseKey() &&
+       !(GetKeyState(VK_CONTROL)&0x8000) && !(GetKeyState(VK_SHIFT)&0x8000)) {
+        if(!(coordinates&(1L<<30))) requestPause();
+        return true;
+    }
     if(msg==WM_KILLFOCUS || msg==WM_CANCELMODE || msg==WM_CAPTURECHANGED) {
         gCaptured=false; gPanel.peek(false); gPanel.clear(); return false;
     }
     if(!panelReady() || !WWMouseClass::Instance || Unsorted::UserInputLocked ||
        !ScenarioClass::Instance || ScenarioClass::Instance->UserInputLocked) return false;
+    if(gMatchPause.paused) {
+        // Do not accumulate map/sidebar clicks for the first live tick.
+        return !Unsorted::SpecialDialog && msg>=WM_LBUTTONDOWN && msg<=WM_MBUTTONDBLCLK;
+    }
     if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='R' && !gPaused && !gPanel.visible &&
        (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000) &&
        !MessageListClass::Instance.IsEdit && alliedSeats[gLocal].has("HX_F_V1P_04")) {

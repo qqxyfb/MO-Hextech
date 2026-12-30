@@ -15,6 +15,7 @@ struct MatchParams {
     unsigned buyRounds = 1;
     unsigned initialRerolls = 2;
     bool testMode = false;
+    bool allowPause = false;
 };
 
 namespace detail {
@@ -70,6 +71,9 @@ inline MatchParams parseMatchParamsFromSpawn(std::istream& in) {
         } else if(key=="hextestmode") {
             bool b=false;
             if(detail::mpParseBool(value,b)) p.testMode=b;
+        } else if(key=="hexallowpause") {
+            bool b=false;
+            p.allowPause=detail::mpParseBool(value,b) && b;
         }
     }
     return p;

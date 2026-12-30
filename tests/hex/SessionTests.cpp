@@ -3,6 +3,7 @@
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
 #include "hex/integration/InfiltrationRules.h"
+#include "hex/integration/MatchPause.h"
 #include "hex/integration/CryoFields.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/UnitHealthRules.h"
@@ -6019,6 +6020,10 @@ void matchParamsSuite() {
     {
         auto parseText=[](const std::string& txt){ std::istringstream in(txt); return parseMatchParamsFromSpawn(in); };
         auto d=parseText("");
+        CHECK(!d.allowPause);
+        CHECK(parseText("[Settings]\nHexAllowPause=1\n").allowPause);
+        CHECK(!parseText("[Other]\nHexAllowPause=1\n[Settings]\nHexAllowPause=maybe\n").allowPause);
+        CHECK(!parseText("[Settings]\nHexAllowPause=0\n").allowPause);
         CHECK(d.extraTimeCards==0 && d.buyRounds==1 && d.initialRerolls==2 && !d.testMode);
         d=parseText("[Other1]\nHexBuyRounds=4\nHexTestMode=1\n[Settings]\nHexExtraTimeCards=5\nHexBuyRounds=3\nHexRerollCount=7\nHexTestMode=YES\n");
         CHECK(d.extraTimeCards==5 && d.buyRounds==3 && d.initialRerolls==7 && d.testMode);
@@ -6222,6 +6227,58 @@ void matchParamsSuite() {
         CHECK(!badTok.accept(1,pkt2,g.state()) && badTok.mismatch);
     }
 
+    // Synchronized pause: competing requests, a delayed duplicate, different
+    // resume issuer, and scheduler advancement without a world-frame tick.
+    {
+        Game game;
+        Match m; m.houses=3; m.aiMask=4;
+        net::Sync sync; sync.humans=3; sync.received=1;
+        sync.expected=net::signature(m,12345,"A|B|AI",true);
+        auto old=sync; old.expected=net::signature(m,12345,"A|B|AI");
+        CHECK(!old.accept(1,sync.greeting(),game.state()) && old.mismatch);
+        net::MatchPause pause; pause.enabled=true;
+        const auto first=pause.request(sync);
+        CHECK(!pause.accept(sync,0,true,first));
+        CHECK(sync.accept(1,sync.greeting(),game.state()) && sync.ready());
+        CHECK(!sync.accept(1,first,game.state()) && sync.inbox.empty());
+        CHECK(!pause.accept(sync,2,true,first) && !pause.accept(sync,8,true,first));
+        CHECK(!pause.accept(sync,1,false,first));
+        pause.enabled=false;
+        CHECK(!pause.accept(sync,0,true,first));
+        pause.enabled=true;
+        auto invalid=first; invalid.token=2;
+        CHECK(!pause.accept(sync,1,true,invalid));
+        invalid=first; invalid.version^=1;
+        CHECK(!pause.accept(sync,1,true,invalid));
+        invalid=first; invalid.code=net::hello;
+        CHECK(!pause.accept(sync,1,true,invalid));
+
+        struct Peer { net::MatchPause state; net::PauseClock clock; int world=110; };
+        Peer peers[2];
+        for(auto& p:peers) p.state=pause;
+        int wire=110;
+        for(int round=0;round<100;++round) {
+            const int frozenTicks=round==0?54000:15;
+            const int initial=peers[0].world;
+            for(int tick=0;tick<=frozenTicks;++tick,++wire) {
+                const auto packet=peers[0].state.request(sync);
+                for(auto& p:peers) {
+                    CHECK(p.clock.beginTick(p.state.paused)==(tick!=0));
+                    CHECK(p.clock.networkFrame(p.world)==wire);
+                    if(!tick || tick==frozenTicks) {
+                        const House issuer=tick?0:1;
+                        CHECK(p.state.accept(sync,issuer,true,packet));
+                        CHECK(!p.state.accept(sync,1-issuer,true,packet));
+                        CHECK(p.state.actor==issuer && p.state.paused==(!tick));
+                    }
+                    CHECK(!p.state.accept(sync,1,true,first));
+                    if(!p.clock.finishTick()) ++p.world;
+                    CHECK(p.world==initial+1 && p.clock.networkFrame(p.world)==wire+1);
+                }
+            }
+        }
+        CHECK(peers[0].state.generation==201 && peers[1].world==210);
+    }
     // G. SaveCodec HX4 params & counters round-trip, restore independence from caller Match, invariant guard
     {
         Match m; m.extraTimeCards=4; m.buyRounds=3; m.initialRerolls=6; m.testMode=true;
