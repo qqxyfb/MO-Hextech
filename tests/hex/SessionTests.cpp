@@ -429,6 +429,12 @@ void infiltrationRuleTests() {
     }
     // Global iron particle non-stacking: N clouds same target same frame -> 1 damage allowed.
     {
+        int cloud=0, cannon=0;
+        CHECK(damageEnabled(true,false,&cloud,&cloud));
+        CHECK(!damageEnabled(true,false,&cannon,&cloud));
+        CHECK(!damageEnabled(true,false,nullptr,nullptr));
+        CHECK(!damageEnabled(false,true,&cloud,&cloud));
+        CHECK(damageEnabled(true,true,&cannon,&cloud));
         IronResidueDedup d;
         CHECK(d.allow(100,42)); // first cloud tick on target 42
         for(int k=0;k<20;++k) CHECK(!d.allow(100,42)); // 20 overlapping clouds do not stack this frame
@@ -440,6 +446,11 @@ void infiltrationRuleTests() {
     CHECK(bouncePercent(false,80,150)==80 && bouncePercent(true,80,150)==150);
     CHECK(scalePercent(50,80)==40 && scalePercent(50,150)==75);
     CHECK(ammoRefund(0,1,1)==1 && ammoRefund(1,1,1)==1 && ammoRefund(0,1,2)==1);
+    CHECK(lionKill(true,false,7,7,130,100));
+    CHECK(!lionKill(true,false,8,7,101,100)); // another unit finished the target
+    CHECK(!lionKill(false,false,7,7,100,100));
+    CHECK(!lionKill(true,true,7,7,100,100));
+    CHECK(!lionKill(true,false,7,7,131,100));
     // MAMM EMP time halving via shared empTime formula on Ares EMPLockRemaining increments.
     {
         CHECK(hex::soviet::empTime(300,0,5000)==150); // fresh 300-tick lock scales to 150

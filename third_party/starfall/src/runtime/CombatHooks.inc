@@ -1026,7 +1026,7 @@ DEFINE_HOOK(0x701CC2,SF_DamageWarheadOwner,6) {
 DEFINE_HOOK(0x701900,SF_DamageInput,6) {
     if(HexRuntime::epsilonWarheadImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC)))
         if(auto* dummy=WarheadTypeClass::Find("DummyWH")) R->Stack<WarheadTypeClass*>(0xC,dummy);
-    if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive()) {
+    if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive(R->Stack<WarheadTypeClass*>(0xC))) {
         auto amount=R->Stack<int*>(4);
         incomingDamage[R->ESP()]={R->ECX<TechnoClass*>(),amount,!amount || *amount<=0};
     }
@@ -1073,7 +1073,7 @@ DEFINE_HOOK(0x5F546A,SF_NativeHealMaxHealth,5) {
 DEFINE_HOOK(0x5F5498,SF_BeforeTakeDamage,12) {
     auto object=R->ESI<ObjectClass*>();
     auto amount=R->EDI<int*>();
-    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive();
+    const bool enabled=anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive(R->Stack<WarheadTypeClass*>(0x30));
     bool nonpositiveInput=false;
     if(enabled && R->Stack<DWORD>(0x24)==0x701DFD) {
         auto found=incomingDamage.find(R->ESP()+0x108);

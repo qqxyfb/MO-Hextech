@@ -3152,18 +3152,19 @@ bool ammoActive() {
         if(gAmmo[h].antiInfantry || gAmmo[h].antiArmor) return true;
     return false;
 }
-bool damagePipelineActive() {
-    return gState==State::Active && (gCombatMods || !beaconDecay.empty() || !gEffectMods.empty() || ammoActive());
+bool damagePipelineActive(const void* warhead) {
+    const bool active=gState==State::Active && gDriver;
+    const bool modifiers=active && (gCombatMods || !beaconDecay.empty() || !gEffectMods.empty() || ammoActive());
+    return hex::inf::damageEnabled(active,modifiers,warhead,gInfIronResidueWH);
 }
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner) {
     HexHookPerfScope hookPerf(true);
-    const bool ironResidue=infIsIronResidueWarhead(warhead);
-    if(amount<=0 || !target || (!damagePipelineActive() && !ironResidue)) return amount;
+    if(amount<=0 || !target || !damagePipelineActive(warhead)) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
     auto* from=source?static_cast<TechnoClass*>(source):nullptr;
     const int defender=seatOf(to->Owner);
-    if(ironResidue && !infIronResidueAllowed(to)) return 0;
+    if(warhead && warhead==gInfIronResidueWH && !infIronResidueAllowed(to)) return 0;
     if(defender>=0) infRecordLionHit(from,to,static_cast<WarheadTypeClass*>(warhead));
     if(defender>=0) infOnSalamanderBeam(from,to,static_cast<WarheadTypeClass*>(warhead));
     if(!truckBlasts.empty() && warhead && truckBlasts.back().fringe.warhead==static_cast<WarheadTypeClass*>(warhead)->ID) {
@@ -4585,7 +4586,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     if(gOnline && !gSync.ready()) return;
 
     gDeaths.insert(v->UniqueID);
-    infiltrationDeathChecks(v,combat,erased);
+    infiltrationDeathChecks(v,k,combat,erased);
     std::erase_if(capturedBases,[&](const auto& base){return base.id==v->UniqueID;});
     if(!erased && epsilonWorld.active) epsilonDeath(v,combat?k:nullptr);
     if(combat) alliedKill(k,v);

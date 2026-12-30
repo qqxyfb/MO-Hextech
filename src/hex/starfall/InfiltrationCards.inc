@@ -184,11 +184,6 @@ static void infResetTransient() {
     gInfNanoPoints.clear();
 }
 
-static bool infIsIronResidueWarhead(void* wh) {
-    if(!wh || gState!=State::Active || !gDriver) return false;
-    if(!gInfIronResidueWH) gInfIronResidueWH=WarheadTypeClass::Find("IronDragonResidue");
-    return gInfIronResidueWH && static_cast<WarheadTypeClass*>(wh)==gInfIronResidueWH;
-}
 static bool infIronResidueAllowed(TechnoClass* to) {
     if(!to || to->IsIronCurtained() || !gDriver) return false;
     return gInfIronDedup.allow(gDriver->current().frame(),to->UniqueID);
@@ -713,7 +708,7 @@ static void infiltrationUnitTick(TechnoClass* unit,int seat,TechnoTypeClass* typ
 }
 
 // Death-hook companion reading recorded maps before LIONH maps cleanup.
-static void infiltrationDeathChecks(TechnoClass* v,bool combat,bool erased) {
+static void infiltrationDeathChecks(TechnoClass* v,TechnoClass* killer,bool combat,bool erased) {
     if(!v || !v->GetTechnoType() || gState!=State::Active || !gDriver) return;
     const auto now=gDriver->current().frame();
     auto it=gInfLionLastHit.find(v->UniqueID);
@@ -721,9 +716,10 @@ static void infiltrationDeathChecks(TechnoClass* v,bool combat,bool erased) {
         const hex::Key shooterId=it->second.first;
         const hex::Frame hitFrame=it->second.second;
         gInfLionLastHit.erase(it);
-        if(v->WhatAmI()==AbstractType::Unit && now-hitFrame<=30) {
+        if(killer && v->WhatAmI()==AbstractType::Unit &&
+           hex::inf::lionKill(combat,erased,killer->UniqueID,shooterId,now,hitFrame)) {
             auto* shooter=findLive(shooterId);
-            if(shooter && shooter->IsAlive && shooter->GetTechnoType() &&
+            if(shooter==killer && shooter->IsAlive && shooter->GetTechnoType() &&
                std::string_view(shooter->GetTechnoType()->ID)=="LIONH" && infHas(shooter,"HX_A_T4_02") &&
                shooter->Owner && v->Owner && opponents(shooter->Owner,v->Owner)) {
                 shooter->Ammo=hex::inf::ammoRefund(shooter->Ammo,shooter->GetTechnoType()->Ammo,1);

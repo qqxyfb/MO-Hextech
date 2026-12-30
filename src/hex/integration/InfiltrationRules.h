@@ -238,6 +238,13 @@ inline int ironCloudRewindValue(int value, int end, int& extraLeft) {
     return value;
 }
 
+inline bool damageEnabled(bool active,bool modifiers,const void* warhead,const void* residue) {
+    return active && (modifiers || (residue && warhead==residue));
+}
+inline bool lionKill(bool combat,bool erased,unsigned killer,unsigned shooter,FrameT now,FrameT hit) {
+    return combat && !erased && killer==shooter && now>=hit && now-hit<=30;
+}
+
 // Global iron-curtain particle non-stacking: at most one cloud damage per target
 // per simulation frame. Same frame & same target only allows the first hit.
 struct IronResidueDedup {

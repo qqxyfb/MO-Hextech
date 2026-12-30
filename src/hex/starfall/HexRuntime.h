@@ -41,7 +41,7 @@ bool phaseBeamActive(void* beam);
 void observePhaseUninit(void* object);
 void eagleKill(void* killer,void* victim);
 bool powerBypass(void* superweapon);
-bool damagePipelineActive();
+bool damagePipelineActive(const void* warhead);
 bool cardCloakable(const void* unit);
 void cardStillAttack(void* unit);
 void cardStillUncloak(void* unit,unsigned long returnAddress);
