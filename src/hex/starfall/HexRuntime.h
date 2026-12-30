@@ -22,7 +22,7 @@ bool receiveDraft(void* event);
 bool reactorBonus(const void* owner);
 int adjustReactorOutput(const void* owner,const char* model,int output);
 int adjustDrain(int drain,void* owner,void* building);
-int reverseLicense(const void* owner,void* type,bool processing);
+int reverseLicense(const void* owner,void* type,bool allowIfInProduction);
 bool licensed(const void* owner,void* type);
 bool hideHealth(const void* unit);
 int buildLimit(const void* owner,void* type,int base);

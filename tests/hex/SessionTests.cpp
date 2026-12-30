@@ -2399,6 +2399,47 @@ void general() {
         CHECK(g.session.query(0,Category::Hero).buildLimitBonus==1);
         CHECK(g.session.query(0,Category::Infantry,"E1").buildLimitBonus==0);
         CHECK(g.session.query(0,Category::Vehicle,"MWF").buildLimitBonus==0);
+
+        ProductTags gotter; gotter.epic=true; gotter.multipleBP=8500; gotter.factories=2;
+        const auto g2=g.session.query(0,Category::Vehicle,"GOTTER",nullptr,gotter);
+        CHECK(g2.heroEpicMultiFactory && g2.buildTimeBP==8500);
+        gotter.factories=3;
+        CHECK(g.session.query(0,Category::Vehicle,"GOTTER",nullptr,gotter).buildTimeBP==7225);
+        gotter.multipleBP=10000;
+        CHECK(g.session.query(0,Category::Vehicle,"GOTTER",nullptr,gotter).buildTimeBP==10000);
+    }
+    { // Native multi-factory formula and allowIfInProduction cap re-checks
+        CHECK(runtime::multiFactorySpeedBP(2,8500,false)==10000);
+        CHECK(runtime::multiFactorySpeedBP(1,8500,true)==10000);
+        CHECK(runtime::multiFactorySpeedBP(4,10000,true)==10000);
+        CHECK(runtime::multiFactorySpeedBP(4,11000,true)==10000);
+        CHECK(runtime::multiFactorySpeedBP(2,8500,true)==8500);
+        CHECK(runtime::multiFactorySpeedBP(3,8500,true)==7225);
+        CHECK(runtime::multiFactorySpeedBP(4,8500,true)==6141);
+        CHECK(runtime::scaledFixedBudget(1200,10000)==1200);
+        CHECK(runtime::scaledFixedBudget(1200,8500)==1020);
+        CHECK(runtime::scaledFixedBudget(2700,8500)==2295);
+        const int scaled=runtime::scaledFixedBudget(2700,runtime::multiFactorySpeedBP(3,8500,true));
+        int budgetSum=0;
+        for(int s=0;s<54;++s) budgetSum+=runtime::fixedStepTimer(scaled,s);
+        CHECK(scaled>0 && budgetSum==scaled);
+        CHECK(runtime::aceMultiFactoryEpic("GOTTER") && runtime::aceMultiFactoryEpic("HEPH"));
+        CHECK(runtime::aceMultiFactoryEpic("HXSMAMM") && runtime::aceMultiFactoryEpic("HXPERUN"));
+        CHECK(runtime::aceMultiFactoryEpic("HXDHANDL") && runtime::aceMultiFactoryEpic("HXDHANDR"));
+        CHECK(!runtime::aceMultiFactoryEpic("MWF") && !runtime::aceMultiFactoryEpic("HXCBRIS"));
+
+        // Cap=1 with one unit already in a factory: sidebar/queue clicks stay blocked,
+        // native re-evaluation (FindFactory, allowIfInProduction=true) keeps order alive.
+        CHECK(runtime::licenseLimitAdmission(0,1,1,false,false)==-1);
+        CHECK(runtime::licenseLimitAdmission(0,1,1,true,false)==-1);
+        CHECK(runtime::licenseLimitAdmission(0,1,1,true,true)==1);
+        CHECK(runtime::licenseLimitAdmission(1,0,1,false,false)==-1);
+        CHECK(runtime::licenseLimitAdmission(1,0,1,true,false)==-1);
+        CHECK(runtime::licenseLimitAdmission(0,1,2,false,false)==1);
+        CHECK(runtime::licenseLimitAdmission(1,1,2,false,false)==-1);
+        CHECK(runtime::licenseLimitAdmission(1,1,2,true,true)==1);
+        CHECK(runtime::licenseLimitAdmission(0,0,INT_MAX,false,false)==1);
+        CHECK(runtime::licenseLimitAdmission(5,5,INT_MAX,false,false)==1);
     }
     { // T4 试产
         Game g({},subset({"HX_U_STR_11"}));

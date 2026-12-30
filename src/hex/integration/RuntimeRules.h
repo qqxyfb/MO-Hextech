@@ -54,6 +54,16 @@ inline int fixedStepBudget(int totalFrames,int stage) {
 inline int fixedStepTimer(int totalFrames,int stage) {
     return std::max(1,fixedStepBudget(totalFrames,stage));
 }
+inline int multiFactorySpeedBP(int factories,int multipleBP,bool enabled) {
+    int bp=10000;
+    if(enabled && multipleBP>0 && multipleBP<10000)
+        for(int n=1;n<factories && bp>1;++n) bp=std::max(1,int(std::int64_t(bp)*multipleBP/10000));
+    return bp;
+}
+inline int scaledFixedBudget(int baseFrames,int factorBP) {
+    if(baseFrames<=0) return 0;
+    return std::max(1,int((std::int64_t(baseFrames)*std::max(1,factorBP)+5000)/10000));
+}
 inline int stageDuration(int rate,int stage,int bp) {
     if(rate<=1 || stage<0 || stage>=54 || bp<=0 || bp==10000) return rate;
     auto elapsed=[&](int steps){return (std::int64_t(rate)*steps*bp+5000)/10000;};
@@ -281,6 +291,9 @@ inline std::string describe(const Binding& b, const Params& p) {
 inline constexpr const char* baseVehicles[]{"AMCV","SMCV","PCV","FMCV"};
 inline bool epic(std::string_view id) {
     return id=="HEPH" || id=="CNTR" || id=="GOTTER" || id=="MAD" || id=="BOID";
+}
+inline bool aceMultiFactoryEpic(std::string_view id) {
+    return epic(id) || id=="HXSMAMM" || id=="HXPERUN" || id=="HXDHANDL" || id=="HXDHANDR";
 }
 inline bool hero(std::string_view id) {
     for(auto name:{"TANY","SIEG","ARMR","VOLKOV","CHITZ","REZNOV","KRUKOV","MORALES","YUNRU","ASSN",

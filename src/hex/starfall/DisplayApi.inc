@@ -22,8 +22,9 @@ static int32_t __cdecl displaySeconds(void* object,int32_t frames) noexcept {
     try {
         const auto& session=gDriver->current();
         auto* type=static_cast<TechnoTypeClass*>(object);
-        if(const int fixed=unlockFixedFrames(type);fixed>0) return fixed/hex::TicksPerSecond;
-        if(std::string_view(type->ID)=="HEPH" && alliedSeats[gLocal].has("HX_EH_HADES_01")) return ep("HX_EH_HADES_01").v2/hex::TicksPerSecond;
+        if(const int fixed=cardFixedFrames(int(gLocal),type);fixed>0) return fixed/hex::TicksPerSecond;
+        if(std::string_view(type->ID)=="HEPH" && alliedSeats[gLocal].has("HX_EH_HADES_01"))
+            return hex::runtime::scaledFixedBudget(ep("HX_EH_HADES_01").v2,aceMultiFactoryBP(int(gLocal),type))/hex::TicksPerSecond;
         const int bp=timeFactor(type,session.query(gLocal,hex::Category::Defense).buildTimeBP,
             session.query(gLocal,hex::Category::Production).buildTimeBP);
         if(const int base=heroBaseFrames(int(gLocal),type);base>0) frames=base;

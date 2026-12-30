@@ -1,4 +1,5 @@
 #include "hex/core/CardSession.h"
+#include "hex/integration/RuntimeRules.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -261,10 +262,8 @@ Stats CardSession::queryUncached(House h, Category category,const Id& model,cons
             break;
         case Effect::AceProduction:
             s.heroEpicMultiFactory = true;
-            if (tags.ace || tags.epic || category == Category::Hero || category == Category::Epic) {
-                if(tags.multipleBP>0 && tags.multipleBP<10000)
-                    for(int n=1;n<tags.factories && timeBP>1;++n) mul(timeBP,tags.multipleBP);
-            }
+            mul(timeBP, runtime::multiFactorySpeedBP(tags.factories, tags.multipleBP,
+                tags.ace || tags.epic || category == Category::Hero || category == Category::Epic));
             break;
         case Effect::TotalMobilization:
             if (category == Category::Infantry && !tags.ace && !tags.nonCombat) {

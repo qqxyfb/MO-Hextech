@@ -1096,6 +1096,17 @@ static int heroBaseFrames(int seat,TechnoTypeClass* type) {
     probe->Type=model;
     return std::max(54,probe->TimeToBuild());
 }
+static int aceMultiFactoryBP(int seat,TechnoTypeClass* type) {
+    if(!gDriver || !type || seat<0 || seat>=int(gHouses.size())) return 10000;
+    const auto tags=productTags(seat,type);
+    if(!tags.epic && !tags.ace) return 10000;
+    const bool enabled=gDriver->current().query(hex::House(seat),hex::Category::Other).heroEpicMultiFactory;
+    return hex::runtime::multiFactorySpeedBP(tags.factories,tags.multipleBP,enabled);
+}
+static int cardFixedFrames(int seat,TechnoTypeClass* type) {
+    const int base=unlockFixedFrames(type);
+    return base>0 ? hex::runtime::scaledFixedBudget(base,aceMultiFactoryBP(seat,type)) : 0;
+}
 static int timeFactor(int seat,TechnoTypeClass* type,int,int) {
     if(unlockFixedFrames(type)>0) return 10000;
     if(lineOf(type)>=0) return orderStats(seat,type).buildTimeBP;
@@ -1135,7 +1146,7 @@ static void applyBuildTime() {
         int bp=lineOf(type)>=0 ? order.buildTimeBP : timeFactor(seat,type,0,0);
         const int heroBase=heroBaseFrames(seat,type);
         const int heroFrames=heroBase>0?std::max(1,int((std::int64_t(heroBase)*bp+5000)/10000)):0;
-        const int fixed=heroFrames?heroFrames:unlockFixedFrames(type);
+        const int fixed=heroFrames?heroFrames:cardFixedFrames(seat,type);
         if(fixed>=108) {
             // Distribute the frame budget once across the 54 native payments.
             if(stage.Value>=0 && stage.Value<54 && stage.Timer.IsTicking()) {
@@ -1155,8 +1166,10 @@ static void applyBuildTime() {
                 f.diverReserved=object->UniqueID;
             if(f.diverReserved==object->UniqueID) bp=std::max(1,bp/2);
         }
-        if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01") && stage.Rate>0)
-            bp=std::max(1,int(std::int64_t(ep("HX_EH_HADES_01").v2)*10000/(stage.Rate*54)));
+        if(std::string_view(type->ID)=="HEPH" && alliedSeats[seat].has("HX_EH_HADES_01") && stage.Rate>0) {
+            const int budget=hex::runtime::scaledFixedBudget(ep("HX_EH_HADES_01").v2,aceMultiFactoryBP(seat,type));
+            bp=std::max(1,int(std::int64_t(budget)*10000/(stage.Rate*54)));
+        }
         if(bp==10000 || stage.Rate<=0 || stage.Value<0 || stage.Value>=54 || !stage.Timer.IsTicking() ||
            stage.Timer.TimeLeft!=stage.Rate || stage.Timer.GetTimeLeft()<stage.Rate-1) continue;
         const int start=stage.Value;
@@ -2725,9 +2738,23 @@ bool hideHealth(const void* ptr) {
 #include "hex/starfall/ProductionTooltip.inc"
 #include "hex/starfall/PanelAdapter.inc"
 
+static bool factoryActivelyProducing(const HouseClass* house,const TechnoTypeClass* type) {
+    if(!house || !type) return false;
+    for(auto* f:FactoryClass::Array)
+        if(f && f->Owner==house && f->Object && f->Object->GetTechnoType()==type) return true;
+    return false;
+}
+static int licenseAdmissionAtLimit(HouseClass* house,TechnoTypeClass* type,int owned,int queuedCount,int limit,bool allowIfInProduction) {
+    const bool reached=limit>0 && limit<INT_MAX && std::int64_t(owned)+queuedCount>=limit;
+    return hex::runtime::licenseLimitAdmission(owned,queuedCount,limit,allowIfInProduction,
+        reached && allowIfInProduction && factoryActivelyProducing(house,type));
+}
 // Keep reverse engineering scoped to the recipient. Do not mutate global
 // OwnerFlags or convert a finite purchase allowance to a lifetime BuildLimit.
-int reverseLicense(const void* owner,void* ptr,bool processing) {
+// allowIfInProduction is native CanBuild arg3: FindFactory passes true when
+// re-checking factory production (e.g. on war factory placement). Never treat
+// the unit already being built as a reason to cancel that in-progress order.
+int reverseLicense(const void* owner,void* ptr,bool allowIfInProduction) {
     if(!ptr || !owner || gState!=State::Active || !gDriver) return 0;
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
     auto* t=static_cast<TechnoTypeClass*>(ptr);
@@ -2737,17 +2764,14 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
         auto* house=gHouses[seat];
         if(!cardLicense(seat,t)) return 0;
         const int limit=techBuildingLimitForId(model);
-        if(limit>0 && limit<INT_MAX) {
-            int owned=0,queued=0;
-            // Only live on-map instances of this card clone occupy slots; native captured
-            // tech buildings have the source Type pointer and never match. Selling/destroyed free slots.
-            for(auto* u:TechnoClass::Array)
-                if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo &&
-                   u->CurrentMission!=Mission::Selling) ++owned;
-            for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
-            if(owned+queued>=limit) return -1;
-        }
-        return 1;
+        int owned=0,queued=0;
+        // Only live on-map instances of this card clone occupy slots; native captured
+        // tech buildings have the source Type pointer and never match. Selling/destroyed free slots.
+        for(auto* u:TechnoClass::Array)
+            if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo &&
+               u->CurrentMission!=Mission::Selling) ++owned;
+        for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
+        return licenseAdmissionAtLimit(house,t,owned,queued,limit,allowIfInProduction);
     }
     if(isUnlockCloneModel(model)) {
         auto* house=gHouses[seat];
@@ -2759,7 +2783,7 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
             for(auto* u:TechnoClass::Array)
                 if(u && u->Owner==house && u->IsAlive && u->GetTechnoType()==t && !u->InLimbo) ++owned;
             for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
-            if(owned+queued>=cap) return -1;
+            return licenseAdmissionAtLimit(house,t,owned,queued,cap,allowIfInProduction);
         }
         return 1;
     }
@@ -2786,7 +2810,7 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
             for(auto* f:FactoryClass::Array) if(f && f->Owner==house) queued+=f->CountTotal(t);
             // Count factory queue as well so rapid clicks cannot queue several
             // limit-1 heroes before the first one leaves the production factory.
-            if(owned+queued>=limit) return -1;
+            return licenseAdmissionAtLimit(house,t,owned,queued,limit,allowIfInProduction);
         }
         return 1;
     }
@@ -2800,7 +2824,7 @@ int reverseLicense(const void* owner,void* ptr,bool processing) {
     auto count=[&](auto* type){return limit<0?house->CountOwnedEver(type):house->CountOwnedNow(type);};
     const int owned=limit==INT_MAX?0:t->WhatAmI()==AbstractType::InfantryType ?
         count(static_cast<InfantryTypeClass*>(t)):count(static_cast<UnitTypeClass*>(t));
-    return hex::runtime::reverseAdmission(gameCards.quota[seat],queued,processing,limit,owned);
+    return hex::runtime::reverseAdmission(gameCards.quota[seat],queued,allowIfInProduction,limit,owned);
 }
 bool licensed(const void* owner,void* type) {
     if(!type || gState!=State::Active || !gDriver) return false;

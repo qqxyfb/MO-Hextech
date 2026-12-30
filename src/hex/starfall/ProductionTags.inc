@@ -8,7 +8,7 @@ static hex::ProductTags productTags(int seat, TechnoTypeClass* type) {
     const auto kind=type->WhatAmI();
     const std::string_view id=type->ID;
     if(kind==AbstractType::UnitType) {
-        t.epic=hex::runtime::epic(id);
+        t.epic=hex::runtime::aceMultiFactoryEpic(id);
         t.flying=airVehicle(type);
         t.logistics=hex::runtime::logistics(id,static_cast<UnitTypeClass*>(type)->Harvester);
         if(static_cast<UnitTypeClass*>(type)->Harvester) t.traits.push_back("harvester");
@@ -22,14 +22,13 @@ static hex::ProductTags productTags(int seat, TechnoTypeClass* type) {
         t.nonCombat=!hex::runtime::combatInfantry(id,armed,inf->Engineer || inf->Infiltrate);
     }
     if(t.epic || t.ace) {
-        int n=0;
-        if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat])
-        for(auto* b:gHouses[seat]->Buildings) {
-            if(!b || !b->Type || !b->IsAlive || b->Health<=0 || b->InLimbo || !b->IsOnMap ||
-               b->Deactivated || b->BeingWarpedOut || b->Type->Factory!=kind ||
-               b->Type->Naval!=type->Naval || b->CurrentMission==Mission::Construction ||
-               b->CurrentMission==Mission::Selling) continue;
-            ++n;
+        // Same engine-maintained line counters read by native GetFactoryCount (0x500910).
+        int n=1;
+        if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]) {
+            auto* h=gHouses[seat];
+            if(kind==AbstractType::UnitType) n=type->Naval?h->NumShipyards:h->NumWarFactories;
+            else if(kind==AbstractType::InfantryType) n=h->NumBarracks;
+            else if(kind==AbstractType::AircraftType) n=h->NumAirpads;
         }
         t.factories=std::max(1,n);
         t.multipleBP=int(RulesClass::Instance->MultipleFactory*10000+0.5);

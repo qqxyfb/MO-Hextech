@@ -1,6 +1,7 @@
 #pragma once
 #include "hex/core/CardSession.h"
 #include <algorithm>
+#include <climits>
 #include <string_view>
 #include <vector>
 
@@ -249,6 +250,15 @@ inline int airbornePairsFor(bool rare,bool prismatic) {
 // A negative quota means unlimited card-granted purchases. A positive quota
 // tracks remaining purchases. An order already admitted into the factory must
 // still be allowed to finish.
+// Native CanBuild BuildLimit semantics: when allowIfInProduction is true and this
+// type is already active in one of the owner's factories, a cap-reached re-check
+// (FindFactory / factory placement) still returns Buildable instead of cancelling.
+inline int licenseLimitAdmission(int owned,int queued,int limit,bool allowIfInProduction,bool activeInFactory) {
+    if(limit<=0 || limit>=INT_MAX) return 1;
+    if(std::int64_t(owned)+queued<limit) return 1;
+    if(allowIfInProduction && activeInFactory) return 1;
+    return -1;
+}
 inline int reverseAdmission(int quota,int queued,bool processing,int limit,int owned) {
     if(quota==0) return 0;
     if(processing && queued>0) return 1;
