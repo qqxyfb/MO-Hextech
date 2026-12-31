@@ -1,6 +1,7 @@
 #pragma once
 #include "hex/core/CardSession.h"
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <string_view>
 #include <utility>
@@ -223,8 +224,29 @@ inline bool auxiliaryStep(int& credit,bool trained) {
     credit-=200;
     return true;
 }
-inline bool sphereActive(Frame now,Frame domeUntil,Frame freezeUntil,bool frozen) {
-    return now<domeUntil || (now<freezeUntil && frozen);
+// Per-caster windows use simulation frames. An overlapping cast from a
+// different team must neither extend the first team's effect nor cancel it.
+struct TimeStop {
+    std::array<Frame,8> until{};
+    Frame end=0;
+    void cast(House seat,Frame now,int duration) {
+        if(seat>=until.size() || duration<=0) return;
+        until[seat]=std::max(until[seat],now+duration);
+        end=std::max(end,until[seat]);
+    }
+    template<class EnemyOf>
+    bool affects(Frame now,EnemyOf enemyOf) const {
+        if(now>=end) return false;
+        for(House h=0;h<until.size();++h)
+            if(now<until[h] && enemyOf(h)) return true;
+        return false;
+    }
+};
+
+// MO uses short-range self triggers on power/tech buildings, zero-damage
+// placeholder weapons and a sensor spotlight with nominal damage.
+inline bool offensiveWeapon(std::string_view id,int range,int damage,bool disabled,bool special) {
+    return !disabled && range>256 && id!="SensorSpotLight" && (damage>0 || special);
 }
 inline int freezeAmbient(int tick) {
     constexpr int levels[]={95,92,89,87,85,83,81,79,77,75};

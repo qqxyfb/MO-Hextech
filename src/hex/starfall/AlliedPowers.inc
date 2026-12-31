@@ -453,7 +453,7 @@ struct FreezeLighting {
     bool active=false;
     TintStruct tint{};
     int original=0,target=0,applied=0;
-    hex::Frame start=0,end=0;
+    hex::Frame start=0;
 };
 static FreezeLighting freezeLight;
 static void freezeSound(const char* id) {
@@ -497,7 +497,7 @@ static void syncSpheres(hex::Frame now) {
         auto* unit=anim->OwnerObject;
         auto mods=gUnitMods.find(it->second);
         if(unit && unit->UniqueID==it->second && unit->IsAlive && !unit->InLimbo &&
-           mods!=gUnitMods.end() && hex::runtime::sphereActive(now,mods->second.domeUntil,freezeLight.end,frozen(unit)))
+           ((mods!=gUnitMods.end() && now<mods->second.domeUntil) || timeStopped(unit)))
             live.insert(*it);
         else expired.push_back(anim);
     }
@@ -510,7 +510,8 @@ static void updateFreeze(hex::Frame now) {
     if(!f.active) return;
     auto* sc=ScenarioClass::Instance;
     if(!sc) return;
-    if(now>=f.end) {
+    if(now>=gTimeStop.end) {
+        gTimeStop={};
         if(sc->NormalLighting.Tint==TintStruct(50,50,50)) {
             sc->NormalLighting.Tint=f.tint;
             ScenarioClass::RecalcLighting(f.tint.Red*10,f.tint.Green*10,f.tint.Blue*10,false);
@@ -521,33 +522,28 @@ static void updateFreeze(hex::Frame now) {
         f={};
         return;
     }
+    auto* sphere=AnimTypeClass::Find("SPHERE");
+    const auto attached=attachedSpheres();
+    for(auto* unit:TechnoClass::Array)
+        if(timeStopped(unit)) attachSphere(sphere,unit,attached);
     const int level=hex::runtime::freezeAmbient(int(now-f.start));
     if(level!=f.applied) {
         setAmbient(level);
         f.applied=level;
     }
 }
-static void startFreeze(HouseClass* owner,hex::Frame now) {
+static void startFreeze(hex::House seat,hex::Frame now) {
+    const int frames=gCatalog->at("HX_A_CHR_23").base.v1;
+    gTimeStop.cast(seat,now,frames>0?frames:150);
     auto* sc=ScenarioClass::Instance;
     if(!sc) return;
     auto& f=freezeLight;
     if(!f.active) {
-        f={true,sc->NormalLighting.Tint,sc->AmbientOriginal,sc->AmbientTarget,0,now,0};
+        f={true,sc->NormalLighting.Tint,sc->AmbientOriginal,sc->AmbientTarget,0,now};
         sc->NormalLighting.Tint=TintStruct(50,50,50);
         ScenarioClass::RecalcLighting(500,500,500,false);
         freezeSound("HarmonizerPowerUpSingle");
     }
-    const int frames=gCatalog->at("HX_A_CHR_23").base.v1;
-    f.end=now+(frames>0?frames:150);
-    auto* sphere=AnimTypeClass::Find("SPHERE");
-    const auto attached=attachedSpheres();
-    for(auto* t:TechnoClass::Array) {
-        if(!usable(t) || t->WhatAmI()==AbstractType::Building || !opponents(owner,t->Owner)) continue;
-        auto& mods=gUnitMods[t->UniqueID];
-        mods.frozenUntil=std::max(mods.frozenUntil,f.end);
-        if(frozen(t)) attachSphere(sphere,t,attached);
-    }
-    updateFreeze(now);
 }
 static hex::Frame freezeRemaining(hex::House seat) {
     const auto& session=gDriver->current();

@@ -264,7 +264,7 @@ static void dispatchEvents(hex::Frame now) {
             if(e.house==gLocal)
                 gPanelStatus="已解锁 "+std::string(name)+(e.kind=="GrantT4"?"":"（无限生产）");
         } else if(e.kind=="ActiveSkill") {
-            if(e.subject=="TimeFreeze") startFreeze(gHouses[e.house],now);
+            if(e.subject=="TimeFreeze") startFreeze(e.house,now);
             if(e.subject=="ReverseSync") reverseSquad(e.house,e.x,e.y);
             log("active skill house="+std::to_string(e.house)+" skill="+e.subject);
             if(e.house==gLocal) gPanelStatus="主动技能已发动  "+e.subject;

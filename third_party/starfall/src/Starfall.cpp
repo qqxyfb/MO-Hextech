@@ -996,7 +996,7 @@ void tickIntervals() {
         for(const auto& id:ids) {
             auto& timer=periodic.try_emplace({unit->UniqueID,id},PeriodicClock{frame,true}).first->second;
             timer.seen=true;
-            if(unit->TemporalTargetingMe || Stasis::frozen(unit)) {++timer.start;continue;}
+            if(unit->TemporalTargetingMe || Stasis::frozen(unit) || HexRuntime::timeStopped(unit)) {++timer.start;continue;}
             if(frame-timer.start<static_cast<unsigned>(skills.at(id).interval)) continue;
             timer.start=frame;
             auto aim=unit->Target;
@@ -1150,7 +1150,7 @@ void dispatch() {
     for(const auto& e:events) if(e.landing) landingSites.emplace(e.landing->unit,e.landing->cell);
     for(auto& e:events) {
         auto holder=findLive(objects,e.holder);
-        if(Stasis::frozen(holder) && e.trigger!="ondeath") {
+        if(e.trigger!="ondeath" && (Stasis::frozen(holder) || HexRuntime::timeStopped(holder))) {
             if(e.landing || e.delay) pending.push_back(std::move(e));
             continue;
         }
@@ -1781,7 +1781,7 @@ void ActionSequence::executeSteps(DWORD id,const Cast& cast,const vector<Skill>&
 // Shared synchronized command entry for unit orders and point superweapons.
 DEFINE_HOOK(0x4C6CB0,SF_ActionSequenceCommand,6) {
     auto event=R->ECX<EventClass*>();
-    if(HexRuntime::blockPausedOrder(event)) return 0x4C6CEF;
+    if(HexRuntime::blockGameplayOrder(event)) return 0x4C6CEF;
     if(Taunt::blocksOrder(*event) || Training::order(*event)) return 0x4C6CEF;
     if(event->Type==EventType::Deploy) if(auto unit=event->Deploy.Whom.As_Techno();alive(unit)) {
         if(unit->Owner && unit->Owner->ArrayIndex==event->HouseIndex && HexRuntime::sovietDeploy(unit,true))
@@ -1875,6 +1875,10 @@ DEFINE_HOOK(0x55DC99, Hex_PauseSimulation, 5) {
 }
 DEFINE_HOOK(0x55DE40, Hex_PauseNetwork, 5) {
     return HexRuntime::dispatchPauseNetwork()?0x55DE45:0;
+}
+DEFINE_HOOK_AGAIN(0x55DD9B, Hex_PausePlanFlush, 5)
+DEFINE_HOOK(0x55DE45, Hex_PausePlanFlush, 5) {
+    return HexRuntime::dispatchPausePlans()?R->Origin()+5:0;
 }
 DEFINE_HOOK(0x64C911, Hex_PauseDoList, 5) {
     return HexRuntime::dispatchPauseEvent(R->ECX<EventClass*>())?0x64C916:0;

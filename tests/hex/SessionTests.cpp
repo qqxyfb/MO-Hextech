@@ -5665,6 +5665,28 @@ void alliedSuite() {
             }
         }
     }
+    {
+        const int duration=catalog.at("HX_A_CHR_23").base.v1;
+        TimeStop stop;
+        auto enemy0=[](House seat){return seat==0;};
+        auto enemy1=[](House seat){return seat==1;};
+        stop.cast(0,100,duration);
+        CHECK(stop.affects(100,enemy0) && !stop.affects(100,enemy1));
+        stop.cast(1,160,duration);
+        CHECK(stop.affects(249,enemy0) && !stop.affects(250,enemy0));
+        CHECK(stop.affects(250,enemy1) && !stop.affects(310,enemy1));
+        stop.cast(1,200,duration);
+        CHECK(stop.affects(349,enemy1) && !stop.affects(350,enemy1));
+        CHECK(!stop.affects(225,[](House){return false;}));
+        CHECK(!offensiveWeapon("FakeEye",12*256,0,false,false));
+        CHECK(offensiveWeapon("RedEye2",12*256,45,false,false));
+        CHECK(offensiveWeapon("AvalonBlast",21*256,100,false,false));
+        CHECK(offensiveWeapon("Control",8*256,0,false,true));
+        CHECK(!offensiveWeapon("NuclearPathWeapon",256,1,false,false));
+        CHECK(!offensiveWeapon("SensorSpotLight",10*256,1,false,false));
+        CHECK(!offensiveWeapon("ShieldGenerator",384*256,0,false,false));
+        CHECK(!offensiveWeapon("Disabled",8*256,100,true,false));
+    }
     CHECK(freezeAmbient(0)==95 && freezeAmbient(5)==92 && freezeAmbient(45)==75 && freezeAmbient(75)==75);
     for(bool trained:{false,true}) {
         int credit=0,steps=0;
@@ -6035,6 +6057,37 @@ void capabilitiesSuite() {
         try { parse("[HX_U_CAP_21]\nName=CapBadSkill\nRarity=Common\nEffect=Discount\nActiveSkill=Freeze\n"); }
         catch(const std::invalid_argument&) { failed=true; }
         CHECK(failed);
+    }
+    { // Same time stop via direct activation and a synchronized packet.
+        auto defs=parse("[HX_A_CHR_23]\nName=TimeStop\nRarity=Common\nEffect=Data\nActiveSkill=TimeFreeze\nActiveCooldown=10800\nValue=150\n");
+        Match m; m.houses=2;
+        Game solo(m,defs),peer(m,defs);
+        initPick(solo,"HX_A_CHR_23");
+        initPick(peer,"HX_A_CHR_23");
+        Intent cast{0,solo.state().lastSequence+1,Operation::Activate,0,0,1};
+        auto packet=net::encode(cast);
+        net::Sync sync; sync.humans=sync.received=3;
+        CHECK(packet && sync.accept(0,*packet,peer.state()));
+        auto direct=solo.step({cast}),wire=peer.step(sync.inbox);
+        CHECK(direct.events.size()==1 && wire.events.size()==1);
+        CHECK(wire.events[0].subject=="TimeFreeze" && direct.events[0].subject==wire.events[0].subject);
+        CHECK(solo.session.save()==peer.session.save());
+        runtime::TimeStop window;
+        window.cast(wire.events[0].house,peer.session.frame(),defs.at("HX_A_CHR_23").base.v1);
+        net::PauseClock clock;
+        using Flush=net::PauseClock::PlanFlush;
+        CHECK(clock.planFlush()==Flush::Native);
+        for(int n=0;n<60;++n) {
+            CHECK(clock.beginTick(true) && clock.planFlush()==Flush::Hold);
+            CHECK(clock.finishTick());
+        }
+        CHECK(!clock.beginTick(false) && clock.planFlush()==Flush::Wire);
+        CHECK(clock.networkFrame(159)==219);
+        CHECK(window.end-peer.session.frame()==150);
+        solo.until(window.end);
+        peer.until(window.end);
+        CHECK(solo.session.save()==peer.session.save());
+        CHECK(peer.state().skillReady.at("HX_A_CHR_23")==window.end+10800-150);
     }
     { // 目标型主动技能：核心坐标校验与联机编码
         auto defs=parse("[HX_U_CAP_22]\nName=CapSkillT\nRarity=Common\nEffect=Discount\nActiveSkill=Freeze\nActiveCooldown=100\n");
@@ -7450,7 +7503,7 @@ void matchParamsSuite() {
         Match m; m.houses=3; m.aiMask=4;
         net::Sync sync; sync.humans=3; sync.received=1;
         sync.expected=net::signature(m,12345,"A|B|AI",true);
-        auto previous=sync; previous.expected=net::signature(m,12345,"A|B|AI",true,7);
+        auto previous=sync; previous.expected=net::signature(m,12345,"A|B|AI",true,9);
         CHECK(!previous.accept(1,sync.greeting(),game.state()) && previous.mismatch);
         auto old=sync; old.expected=net::signature(m,12345,"A|B|AI");
         CHECK(!old.accept(1,sync.greeting(),game.state()) && old.mismatch);
@@ -7471,6 +7524,16 @@ void matchParamsSuite() {
         invalid=first; invalid.code=net::hello;
         CHECK(!pause.accept(sync,1,true,invalid));
 
+        // Planned orders in flight survive pause and are replayed exactly once.
+        std::vector<int> pending{1,2,3,4},delivered;
+        auto dispatch=[&](int id){delivered.push_back(id);};
+        net::resumePlans(pending,[](int id){return id==2 || id==4;},dispatch);
+        CHECK((delivered==std::vector<int>{1,3}) && (pending==std::vector<int>{2,4}));
+        net::resumePlans(pending,[](int){return true;},dispatch);
+        CHECK(delivered.size()==2 && pending.size()==2);
+        net::resumePlans(pending,[](int){return false;},dispatch);
+        net::resumePlans(pending,[](int){return false;},dispatch);
+        CHECK((delivered==std::vector<int>{1,3,2,4}) && pending.empty());
         struct Peer { net::MatchPause state; net::PauseClock clock; int world=110; };
         Peer peers[2];
         for(auto& p:peers) p.state=pause;
@@ -7483,6 +7546,8 @@ void matchParamsSuite() {
                 for(auto& p:peers) {
                     CHECK(p.clock.beginTick(p.state.paused)==(tick!=0));
                     CHECK(p.clock.networkFrame(p.world)==wire);
+                    using Flush=net::PauseClock::PlanFlush;
+                    CHECK(p.clock.planFlush()==(tick ? Flush::Hold : round ? Flush::Wire : Flush::Native));
                     if(!tick || tick==frozenTicks) {
                         const House issuer=tick?0:1;
                         CHECK(p.state.accept(sync,issuer,true,packet));

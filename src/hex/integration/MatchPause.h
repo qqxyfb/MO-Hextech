@@ -1,5 +1,7 @@
 #pragma once
 #include "hex/integration/NetworkDraft.h"
+#include <algorithm>
+#include <vector>
 
 namespace hex::net {
 // Reserved (invalid for draft). The engine supplies the sender and orders requests.
@@ -25,6 +27,19 @@ struct MatchPause {
     }
 };
 
+// Keep blocked legs in arrival order while other units resume independently.
+// Detach before dispatch because the command hook can enqueue another leg.
+template<class Event,class Blocked,class Execute>
+void resumePlans(std::vector<Event>& pending,Blocked blocked,Execute execute) {
+    if(std::all_of(pending.begin(),pending.end(),blocked)) return;
+    std::vector<Event> held;
+    held.swap(pending);
+    for(auto& event:held) {
+        if(blocked(event)) pending.emplace_back(event);
+        else execute(event);
+    }
+}
+
 // Simulation runs BEFORE network dispatch. A pause received this tick must not
 // cancel its frame increment, nor may a resume advance a tick we skipped.
 struct PauseClock {
@@ -32,6 +47,12 @@ struct PauseClock {
     bool frozen=false;
     bool beginTick(bool paused) { return frozen=paused; }
     int networkFrame(int world) const { return world+offset; }
+    // The private waypoint queue is flushed outside network dispatch.
+    enum class PlanFlush { Native, Hold, Wire };
+    PlanFlush planFlush() const {
+        if(frozen) return PlanFlush::Hold;
+        return offset ? PlanFlush::Wire : PlanFlush::Native;
+    }
     bool finishTick() {
         if(!frozen) return false;
         ++offset;

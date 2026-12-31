@@ -761,7 +761,7 @@ DEFINE_HOOK(0x6FDD7D,SF_StartFiring,5) {
     auto u=R->ESI<TechnoClass*>(); auto key=R->EBP();shots.erase(key);
     pendingShotRearm.erase(key);
     int slot=R->Base<int>(12);
-    if(ActSp::Decoys::isLauncher(R->EBX<WeaponTypeClass*>())) return 0x6FDE03;
+    if(HexRuntime::timeStopped(u) || ActSp::Decoys::isLauncher(R->EBX<WeaponTypeClass*>())) return 0x6FDE03;
     if(UnitMount::mounted(R->Base<AbstractClass*>(8)) || Stasis::immune(R->Base<AbstractClass*>(8)) || ActSp::TurretArc::outside(u,R->Base<AbstractClass*>(8)) || ForceMove::locked(u) || actionLocked(u)) return 0x6FDE03;
     if(!UnitMount::links.empty()) {
         auto it=UnitMount::links.find(u->UniqueID);
