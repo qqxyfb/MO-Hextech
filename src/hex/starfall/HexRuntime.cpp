@@ -177,6 +177,8 @@ struct SovietUnit {
     hex::Frame repair=0,hasteEnd=0,cloakEnd=0,forcedEMP=0,overload=0,ironSpeed=0;
     hex::Frame nativeEnd=0,slowAfter=0,pulse=0,healPulse=0;
     hex::Frame yunImpact=0,wallHit=0;
+    std::shared_ptr<hex::soviet::SmokeSalvo> smokeSalvo;
+    hex::soviet::MoveGate moveGate;
     int yunCap=0,wallSeat=-1;
     bool coilBoost=false;
     int pulses=0,shots=0,drop=0,magneticSeat=-1;
@@ -335,6 +337,7 @@ struct UnitMods {
     double fireBase = 0, fireLast = 0; double speedBase = 0, speedLast = 0; bool fireInit = false, speedInit = false;
     hex::inf::UnitState infil{}; };
 std::map<hex::Key, UnitMods> gUnitMods;
+std::map<hex::Key,std::shared_ptr<hex::soviet::SmokeSalvo>> smokeRockets;
 struct TypeTraitsCacheEntry {
     hex::Category category;
     std::vector<hex::Id> traits;
@@ -649,6 +652,7 @@ void closeSession() {
     gTestCursor = 0;
     gActiveRecon.clear();
     gUnitMods.clear();
+    smokeRockets.clear();
     infResetTransient();
     gTypeTraitsCache.clear();
     epsilonWorld={};
@@ -1394,6 +1398,7 @@ void applyStatsToEngine() {
     observeFactories();
     applyStatusFields(session.frame(),hasAuras);
     std::vector<hex::Key> produced,riderHosts;
+    std::vector<std::pair<hex::Key,int>> vultureBombs;
     auto seen=[](hex::Key id) {
         auto it=gUnitMods.find(id);
         return it!=gUnitMods.end() && it->second.visited;
@@ -1460,7 +1465,7 @@ void applyStatsToEngine() {
         mods.arrows.include(effectMods.speedBP,effectMods.firepowerBP,effectMods.damageTakenBP,effectMods.damageDealtBP);
         const int beforeFire=stats.firepowerBP;
         alliedUnit(unit,type,stats,mods,session.frame());
-        sovietUnit(unit,mapped,type->ID,stats,mods,session.frame());
+        sovietUnit(unit,mapped,type->ID,stats,mods,session.frame(),vultureBombs);
         if(unit->Owner->Type && unit->Owner->Type->SideIndex==3)
             foehnUnit(unit,mapped,type->ID,stats,mods,session.frame());
         if(epsilonWorld.active) epsilonUnit(unit,mapped,type->ID,stats,mods,session.frame());
@@ -1688,6 +1693,7 @@ void applyStatsToEngine() {
         }
     }
     for(auto id:riderHosts) if(auto* host=findLive(id)) fireRider(host,session.frame());
+    for(auto [id,seat]:vultureBombs) releaseVultureBomb(id,seat);
     for(auto it=gOrders.begin();it!=gOrders.end();) {
         if(!seen(it->first) && (!it->second.queued || session.frame()-it->second.observed>90))
             it=gOrders.erase(it);
@@ -3206,11 +3212,35 @@ bool damagePipelineActive(const void* warhead) {
     const bool modifiers=active && (gCombatMods || !beaconDecay.empty() || !gEffectMods.empty() || ammoActive());
     return hex::inf::damageEnabled(active,modifiers,warhead,gInfIronResidueWH);
 }
+bool replaceJaguarCrew(const void* unit) {
+    if(gState!=State::Active || !unit) return false;
+    for(const auto& p:pilotRescues) if(p.vehicle==unit && static_cast<const TechnoClass*>(unit)->UniqueID==p.id)
+        return true;
+    return false;
+}
+bool ignoreVultureCloud(const void* particle,void* victim) {
+    if(gState!=State::Active || vultureClouds.empty() || !particle || !victim) return false;
+    auto* part=static_cast<const ParticleClass*>(particle);
+    auto* sys=part->ParticleSystem;
+    auto* obj=static_cast<ObjectClass*>(victim);
+    if(!sys || !part->Type || !part->Type->Warhead || (obj->AbstractFlags&AbstractFlags::Techno)==AbstractFlags::None) return false;
+    const auto it=vultureClouds.find(sys->UniqueID);
+    if(it==vultureClouds.end()) return false;
+    auto* from=gHouses[it->second];
+    auto* to=static_cast<TechnoClass*>(obj)->Owner;
+    return hex::soviet::vultureCloud(from && from==sys->OwnerHouse,to && (from==to || (from && from->IsAlliedWith(to))),
+        part->Type->ID,part->Type->Warhead->ID);
+}
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner) {
     HexHookPerfScope hookPerf(true);
     if(amount<=0 || !target || !damagePipelineActive(warhead)) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
+    auto* bomber=static_cast<TechnoClass*>(source);
+    if(bomber && bomber->Owner && warhead && bomber->GetTechnoType() &&
+       hex::soviet::vultureBomb(bomber->GetTechnoType()->ID,static_cast<WarheadTypeClass*>(warhead)->ID) &&
+       (bomber->Owner==to->Owner || bomber->Owner->IsAlliedWith(to->Owner)) &&
+       alliedFor(bomber->Owner).has("HX_LC_HIJACK_02")) return 0;
     auto* from=source?static_cast<TechnoClass*>(source):nullptr;
     const int defender=seatOf(to->Owner);
     if(warhead && warhead==gInfIronResidueWH && !infIronResidueAllowed(to)) return 0;
@@ -3614,6 +3644,9 @@ void notePassengerShot(void* unit,void* warhead) {
     auto* u=static_cast<TechnoClass*>(unit);
     passengerShotUntil[{u->UniqueID,static_cast<WarheadTypeClass*>(warhead)}]=gDriver->current().frame()+600;
 }
+void inheritSmokeSalvo(unsigned original,unsigned extra) {
+    if(auto it=smokeRockets.find(original);it!=smokeRockets.end()) smokeRockets[extra]=it->second;
+}
 void prepareShot(void* unit,void* projectile,int slot) {
     if(gState!=State::Active || !gDriver || !unit || !projectile) return;
     auto* u=static_cast<TechnoClass*>(unit);
@@ -3624,6 +3657,11 @@ void prepareShot(void* unit,void* projectile,int slot) {
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID,weapon=b->WeaponType->ID;
+    if(hex::soviet::buratinoRocket(id,weapon) && a.has("HX_LC_BURA_02")) {
+        auto& current=gUnitMods[u->UniqueID].soviet.smokeSalvo;
+        hex::soviet::beginRocket(current,u->CurrentBurstIndex,seatOf(u->Owner));
+        smokeRockets[b->UniqueID]=current;
+    }
     if(id=="ARMR" && a.has("HX_PA_INF_20")) norioShot(u,b,weapon);
     // The second Xifeng salvo is launched at the target center, while the
     // native first projectile keeps the engine's elevation solution. Give the
@@ -4119,6 +4157,8 @@ int alliedSpread(void* projectile,int percent) {
 void alliedBlast(void* ptr,const void* coords) {
     if(gState==State::Active && gDriver && ptr && coords) {
         auto* bullet=static_cast<BulletClass*>(ptr);
+        if(bullet==syntheticSmoke) return;
+        if(landMortar(bullet,*static_cast<const CoordStruct*>(coords))) return;
         if(gCryoSeats && !gCryoShots.count(bullet->UniqueID)) onLaunch(bullet->UniqueID,bullet->Owner);
         if(epsilonWorld.active) epsilonImpact(bullet,*static_cast<const CoordStruct*>(coords));
         foehnImpact(bullet,*static_cast<const CoordStruct*>(coords));
@@ -4136,6 +4176,7 @@ int beginFoehnImpact(void* projectile,unsigned frame) {
     if(gState!=State::Active || !projectile) return -1;
     auto* b=static_cast<BulletClass*>(projectile);
     sovietBegin(b,frame);
+    startVultureImpact(b,frame);
     if(!kingsShots.empty() || !kingsImpacts.empty()) {
         auto shot=kingsShots.find(b->UniqueID);
         if(shot!=kingsShots.end() || !kingsImpacts.empty())
@@ -4170,6 +4211,7 @@ void endIronExplosion(unsigned frame) {
     }
 }
 void endFoehnImpact(unsigned frame) {
+    finishVultureImpact(frame);
     endIronExplosion(frame);
     if(!sovietBursts.empty() && sovietBursts.back().frame==frame) sovietBursts.pop_back();
     if(!kingsImpacts.empty() && kingsImpacts.back().frame==frame) kingsImpacts.pop_back();
@@ -4589,6 +4631,8 @@ bool ownFallout(void* ptr,const void* coords) {
 }
 bool forgetFallout(const void* site) {return !fallout.empty() && fallout.erase(static_cast<const RadSiteClass*>(site))!=0;}
 void forgetProjectile(unsigned id) {
+    if(!mortarFlights.empty()) mortarFlights.erase(id);
+    if(!smokeRockets.empty()) smokeRockets.erase(id);
     epsilonWorld.salvos.erase(id);epsilonWorld.charged.erase(id);
     if(!sovietRounds.empty()) sovietRounds.erase(id);
     if(!hammerFragments.empty()) hammerFragments.erase(id);

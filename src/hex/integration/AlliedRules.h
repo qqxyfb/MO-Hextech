@@ -7,6 +7,10 @@
 #include <vector>
 
 namespace hex::runtime {
+struct ThorChain { int targets,percent; };
+inline ThorChain thorChain(bool storm,bool judgment) {
+    return judgment?ThorChain{4,60}:ThorChain{storm?2:0,50};
+}
 inline constexpr int sniperBlock=15*TicksPerSecond;
 struct NorioCharge {
     Frame readyAt=0;

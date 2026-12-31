@@ -3,9 +3,25 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <string_view>
 namespace hex::soviet {
 using std::string_view;
+inline bool buratinoRocket(string_view model,string_view weapon) {
+    return (model=="BURA" || model=="BURA2") &&
+        (weapon=="BuratinoStrike" || weapon=="BuratinoStrikeE" ||
+         weapon=="BuratinoStrikeSpread" || weapon=="BuratinoStrikeSpreadE");
+}
+// A previous burst can still be in flight when the next burst starts.
+struct SmokeSalvo {
+    int seat;
+    bool spent=false;
+    bool ready(int owner) const { return owner==seat && !spent; }
+};
+inline void beginRocket(std::shared_ptr<SmokeSalvo>& current,int index,int seat) {
+    if(!current || !index || current->seat!=seat)
+        current=std::make_shared<SmokeSalvo>(SmokeSalvo{seat});
+}
 inline int radiationDuration(int level,int multiple,int levelDelay,int lightDelay) {
     if(level<=0 || multiple<=0 || levelDelay<=0 || lightDelay<=0 || level>2147483647/multiple) return 0;
     // On the exact first decay frame the engine removes the site before
@@ -17,6 +33,68 @@ inline int radiationDuration(int level,int multiple,int levelDelay,int lightDela
 inline int formation(int base,int factor,int extra) {
     if(base<=0) return base;
     return int(std::clamp<std::int64_t>(std::int64_t(base)*factor+extra,1,64));
+}
+// Cumulative-displacement movement gate: travel >=32 leptons from the anchor latches the
+// moving state for 15 frames of low motion. Pure turning in place never reaches 32 leptons,
+// and brief slowdowns/stops inside 15 frames never flicker the gate off (anti-jitter).
+struct MoveGate {
+    int x=0, y=0;
+    std::int64_t lastMove=-100000;
+    bool init=false;
+};
+inline bool updateMoveGate(MoveGate& g, int x, int y, std::int64_t now) {
+    if(!g.init) { g.x=x; g.y=y; g.init=true; return false; }
+    const long long dx=static_cast<long long>(x)-g.x, dy=static_cast<long long>(y)-g.y;
+    if(dx*dx+dy*dy>=32LL*32LL) { g.x=x; g.y=y; g.lastMove=now; }
+    return now-g.lastMove<15;
+}
+// HX_LC_QUAD_02 bounce percentages of original impact damage for bounces 1..4 (0-based 0..3).
+inline int chainBouncePercent(int bounceIndex) {
+    static constexpr int pct[4]={80,60,40,20};
+    return bounceIndex>=0 && bounceIndex<4 ? pct[bounceIndex] : 0;
+}
+inline bool mortarHit(string_view weapon,string_view wh,int damage,int dx,int dy,int radius) {
+    return damage>0 && wh=="QuadMortarWH" && (weapon=="QuadMortar" || weapon=="QuadMortarE" ||
+        weapon=="QuadMortar2" || weapon=="QuadMortar2E") && radius>=0 &&
+        std::int64_t(dx)*dx+std::int64_t(dy)*dy<=std::int64_t(radius)*radius;
+}
+inline bool mortarGround(bool infantry,bool vehicle,bool airborne,bool naval,bool aircraft,bool passenger) {
+    return (infantry || vehicle) && !airborne && !naval && !aircraft && !passenger;
+}
+struct MortarChain {
+    std::array<std::uint32_t,5> ids{};
+    int size=1;
+    bool flying=false;
+    explicit MortarChain(std::uint32_t first) { ids[0]=first; }
+    bool candidate(std::uint32_t id,int dx,int dy) const {
+        return !flying && size<5 && std::abs(dx)<=5 && std::abs(dy)<=5 && dx*dx+dy*dy<=25 &&
+            std::find(ids.begin(),ids.begin()+size,id)==ids.begin()+size;
+    }
+    bool launch(std::uint32_t id) {
+        if(!candidate(id,0,0)) return false;
+        ids[size++]=id;
+        flying=true;
+        return true;
+    }
+    int land(std::uint32_t id,int base) {
+        if(!flying) return 0;
+        flying=false;
+        if(base<=0 || ids[size-1]!=id) return 0;
+        const auto percent=chainBouncePercent(size-2);
+        return std::max(1,int(std::int64_t(base)*percent/100));
+    }
+};
+inline bool vultureBomb(string_view model,string_view wh) {
+    return model=="SCHP" && (wh=="VultureBombsWH" || wh=="VultureBombsWHE");
+}
+inline bool vultureCloud(bool tracked,bool friendly,string_view particle,string_view wh) {
+    return tracked && friendly && particle=="NapalmCloudPart" && wh=="IvanFire";
+}
+inline bool vultureCanAct(bool active,bool disabled,bool carried) {
+    return active && !disabled && !carried;
+}
+inline const char* jaguarPilot(bool basic,bool prismatic) {
+    return prismatic?"IVAN":basic?"TERROR":nullptr;
 }
 inline bool tierTwoDriver(int tech,string_view id) {
     if(tech==5 || tech==6) return true;

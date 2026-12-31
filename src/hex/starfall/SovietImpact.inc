@@ -1,3 +1,9 @@
+static BulletClass* syntheticSmoke=nullptr;
+struct BuraSmokeGuard {
+    BulletClass* previous=syntheticSmoke;
+    explicit BuraSmokeGuard(BulletClass* b) { syntheticSmoke=b; }
+    ~BuraSmokeGuard() { syntheticSmoke=previous; }
+};
 static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
     if(!sovietBursts.empty() && sovietBursts.back().hammer) {
         if(auto* ring=AnimTypeClass::Find("YUNRING")) GameCreate<AnimClass>(ring,pos);
@@ -57,11 +63,39 @@ static void sovietImpact(BulletClass* b,const CoordStruct& pos) {
         sovietZone(h,center,SovietZone::Smoke,5,180,0,"SmokebombsWH",u->UniqueID);
     if(w.starts_with("VultureBombs") && a.has("HX_LC_HIJACK_01") && !a.has("HX_LC_PHOS_01"))
         sovietZone(h,center,SovietZone::Fire,3,30,10,"VultureBombsWH",u->UniqueID,60);
-    if((id=="MOTOR" && a.has("HX_LC_QUAD_01")) || (id=="BURA" && a.has("HX_LC_BURA_02")) ||
+    const bool enhancedRocket=hex::soviet::buratinoRocket(id,w) && a.has("HX_LC_BURA_02");
+    if((id=="MOTOR" && a.has("HX_LC_QUAD_01")) || enhancedRocket ||
        (flameWeapon(w) && a.has("HX_LC_PHOS_01"))) {
-        const int frames=id=="BURA" && a.has("HX_LC_BURA_02")?90:45;
+        const int frames=enhancedRocket?90:45;
         sovietZone(h,center,SovietZone::Fire,std::max(1,int(b->WH->CellSpread)),
             a.has("HX_LC_PHOS_01") && flameWeapon(w)?frames*3/2:frames,10,"VultureBombsWH",u->UniqueID);
+    }
+    if(id=="MOTOR" && a.has("HX_LC_QUAD_02") && mortarTarget(target) &&
+       hex::soviet::mortarHit(w,b->WH->ID,b->Health,pos.X-target->GetCenterCoords().X,
+           pos.Y-target->GetCenterCoords().Y,int(b->WH->CellSpread*256)) &&
+       MapClass::GetTotalDamage(b->Health,b->WH,target->GetTechnoType()->Armor,0)>0) {
+        mortarLandings.push_back({h,b->Health,u->UniqueID,b->WeaponType,
+            hex::soviet::MortarChain(target->UniqueID),target->GetCenterCoords()});
+    }
+    if(enhancedRocket) {
+        // NAMORT's native warhead attaches a debuff once, not a persistent area.
+        auto shot=smokeRockets.find(b->UniqueID);
+        if(shot!=smokeRockets.end() && shot->second->ready(h)) {
+            const auto salvo=shot->second;
+            auto* buraSW=WeaponTypeClass::Find("SmokeCannon");
+            if(buraSW && buraSW->Projectile && buraSW->Warhead) {
+                if(auto* sb=buraSW->Projectile->CreateBullet(cell,u,buraSW->Damage,buraSW->Warhead,buraSW->Speed,buraSW->Bright)) {
+                    salvo->spent=true;
+                    BuraSmokeGuard buraGuard(sb);
+                    sb->SetWeaponType(buraSW);
+                    sb->SetLocation(pos);
+                    for(auto snd:buraSW->Report)
+                        if(snd>=0 && snd<VocClass::Array.Count) {VocClass::PlayAt(snd,pos);break;}
+                    sb->Detonate(pos);
+                    sb->UnInit();
+                }
+            }
+        }
     }
     if(id=="ZEP" && a.has("HX_S_KIR_04") && w.starts_with("BlimpBomb"))
         sovietZone(h,center,SovietZone::SmallBomb,1,3,b->Health/2,b->WH->ID,u->UniqueID);
@@ -277,7 +311,10 @@ static void sovietLoss(TechnoClass* u,int h) {
     const std::string_view id=u->GetTechnoType()->ID;
     const auto pos=u->GetMapCoords();
     if(!inBounds(pos.X,pos.Y)) return;
-    if(id=="JTNK" && a.has("HX_LC_JAG_01")) pilotRescues.push_back({h,pos});
+    if(id=="JTNK") {
+        const auto* pilot=hex::soviet::jaguarPilot(a.has("HX_LC_JAG_01"),a.has("HX_LC_JAG_02"));
+        if(pilot && InfantryTypeClass::Find(pilot)) pilotRescues.push_back({h,pos,u,u->UniqueID,pilot});
+    }
     if(hex::soviet::magnetic(id) && a.has("HX_S_TES_08")) magneticPulse(h,pos,3,150);
     if(id=="TESLA" && a.has("HX_S_TES_07")) {
         cardFlash(pos,"PULSEFX2");

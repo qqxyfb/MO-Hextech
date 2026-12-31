@@ -146,13 +146,23 @@ struct AlliedHit {
     hex::Key id;
     int amount;
     bool purge;
+    bool thorArc=false;
 };
+static bool mortarTarget(TechnoClass* t) {
+    if(!usable(t)) return false;
+    auto* type=t->GetTechnoType();
+    const auto kind=t->WhatAmI();
+    return type->LegalTarget && hex::soviet::mortarGround(kind==AbstractType::Infantry,
+        kind==AbstractType::Unit,t->IsInAir(),type->Naval,
+        type->ConsideredAircraft || type->BalloonHover || type->JumpJet,t->Transporter!=nullptr);
+}
 struct SecondaryBatch {
     int seat;
     hex::Key source;
     hex::Id warhead;
     std::vector<AlliedHit> hits;
     bool dot=false;
+    CoordStruct arcFrom{};
 };
 static std::vector<SecondaryBatch> secondaryHits;
 static TechnoClass* findLiveLinear(hex::Key id) {
@@ -277,17 +287,16 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
     const bool support=b->Health<0 && ((id=="AMEDIC" && a.has("HX_A_INF_02")) ||
         (isIFV(id) && a.has("HX_A_IFV_12")));
     if(support) radius=512;
-    if(id=="ABRM" && weapon.find("145mm")==0 && (a.has("HX_US_ARM_20") || a.has("HX_US_ARM_21"))) radius=256;
     // TanyaC4WH plants an Ivan bomb. Only its eventual explosion deals splash.
     if(id=="BASS" && a.has("HX_US_ARM_23")) radius=512;
     if(id=="SUNB" && weapon=="SunburstBomb") {
-        if(a.has("HX_PA_ROB_20")) {radius=512;percent=75;}
+        if(a.has("HX_PA_ROB_20")) {radius=512;percent=50;}
         else if(a.has("HX_PA_ROB_10")) radius=256;
     }
     if(id=="THOR") {
         if(a.has("HX_EU_ARM_03")) radius=256;
-        if(a.has("HX_EU_ARM_23")) {chain=4;chainPercent=60;}
-        else if(a.has("HX_EU_ARM_12")) chain=2;
+        const auto links=hex::runtime::thorChain(a.has("HX_EU_ARM_12"),a.has("HX_EU_ARM_23"));
+        chain=links.targets;chainPercent=links.percent;
     }
     if(id=="ENFO" || (id=="ATESLA" && weapon.find("Support")==weapon.npos)) {
         if(a.has("HX_A_DEF_20")) {chain=3;chainPercent=80;}
@@ -334,9 +343,9 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
             else GameCreate<LaserDrawClass>(pos,victim->GetCenterCoords(),ColorStruct{123,123,163},
                 ColorStruct{155,255,255},ColorStruct{155,255,255},25);
         }
-        hits.push_back({key,std::max(1,b->Health*chainPercent/100),false});
+        hits.push_back({key,std::max(1,b->Health*chainPercent/100),false,id=="THOR"});
     }
-    if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits)});
+    if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits),false,pos});
 }
 static void resolveSecondaryHits() {
     auto queued=std::move(secondaryHits);
@@ -354,6 +363,11 @@ static void resolveSecondaryHits() {
             } else if(hit.amount<0) {
                 if(t->Owner==owner || owner->IsAlliedWith(t->Owner)) healBy(t,-hit.amount);
             } else if(hit.amount>0 && opponents(owner,t->Owner)) {
+                if(hit.thorArc) {
+                    const auto point=t->GetCenterCoords();
+                    if(auto* bolt=GameCreate<EBolt>()) bolt->Fire(batch.arcFrom,point,0);
+                    batch.arcFrom=point;
+                }
                 if(batch.dot) {MindPeriodicScope scope;t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);}
                 else t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
             }

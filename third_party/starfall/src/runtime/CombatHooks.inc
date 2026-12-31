@@ -278,6 +278,17 @@ DEFINE_HOOK(0x6F458D,HX_AuxiliaryRelease,6) {
     return 0;
 }
 
+// Ares GetCrewCount at 6F3950 returns here with ECX=this and EAX=count.
+// RET + four padding bytes. Only a registered dying Jaguar has a replacement.
+DEFINE_HOOK(0x6F3967,HX_JaguarCrew,5) {
+    if(R->EAX<int>()>0 && HexRuntime::replaceJaguarCrew(R->ECX<void*>())) R->EAX(0);
+    return 0;
+}
+// ParticleClass gas tick: EBP=particle, ESI=victim, before pushing damage args.
+// Resume at the next-object test, leaving Ares' normal gas path untouched.
+DEFINE_HOOK(0x62C2C2,HX_VultureCloud,6) {
+    return HexRuntime::ignoreVultureCloud(R->EBP<void*>(),R->ESI<void*>())?0x62C309:0;
+}
 // FireDeathWeapon(this, additionalDamage). Skip only the erased instance.
 DEFINE_HOOK(0x70D690,HX_ErasedDeathWeapon,5) {
     auto source=R->ECX<TechnoClass*>();
@@ -890,6 +901,7 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
             extra->DamageMultiplier=bullet->DamageMultiplier;
             extra->Range=bullet->Range;
             extra->InheritedColor=bullet->InheritedColor;
+            if(salvo) HexRuntime::inheritSmokeSalvo(bullet->UniqueID,extra->UniqueID);
             if(!extra->MoveTo(origin,launchVelocity(weapon,extra->Speed,origin,target,target->GetCenterCoords())))
                 extra->UnInit();
         };

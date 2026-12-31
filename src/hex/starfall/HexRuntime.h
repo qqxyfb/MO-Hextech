@@ -32,6 +32,8 @@ int mindControlCanCapture(void* captureManager,void* target,unsigned entryStack)
 void mindControlRestoreCapacity(unsigned entryStack);
 void mindControlResetCapacity();
 bool ammoActive();
+bool replaceJaguarCrew(const void* unit);
+bool ignoreVultureCloud(const void* particle,void* victim);
 int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner=nullptr);
 bool engineerCaptureBlocked(const void* actor,const void* building);
 bool spyInfiltrationBlocked(const void* actor,const void* building);
@@ -66,6 +68,7 @@ bool phaseEraseIntercept(void* victim,void* attacker,void* warhead,int damage,in
 bool airSlot(void* unit,void* target);
 bool warpNearby(void* unit,short x,short y,int radius);
 void prepareShot(void* unit,void* bullet,int slot);
+void inheritSmokeSalvo(unsigned original,unsigned extra);
 void notePassengerShot(void* unit,void* warhead);
 int gunnerSlot(void* unit);
 void foehnProjectile(void* projectile);

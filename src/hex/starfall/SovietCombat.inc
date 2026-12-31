@@ -24,6 +24,16 @@ struct TruckBomb {
     bool launched=false;
 };
 static std::vector<TruckBomb> truckBombs;
+struct MortarBounce {
+    int seat,base;
+    hex::Key source;
+    WeaponTypeClass* gun;
+    hex::soviet::MortarChain chain;
+    CoordStruct point;
+    int damage=0; // first impact already dealt native damage
+};
+static std::map<hex::Key,MortarBounce> mortarFlights;
+static std::vector<MortarBounce> mortarLandings;
 struct TruckBlast {
     unsigned frame;
     SecondaryBatch fringe;
@@ -43,7 +53,34 @@ struct SovietDrop {
     int left;
 };
 static std::vector<SovietDrop> sovietDrops;
-struct PilotRescue {int seat;CellStruct pos;};
+struct PilotRescue {int seat;CellStruct pos;const void* vehicle;hex::Key id;const char* pilot;};
+struct VultureImpact {unsigned frame;int seat,first;};
+static std::vector<VultureImpact> vultureImpacts;
+static std::map<hex::Key,int> vultureClouds;
+// The FoxBurnAPE warhead also emits VultureCloudSys. Track only systems added
+// during the original SCHP detonation, excluding nested bullet explosions.
+static void recordVultureSystems(const VultureImpact& impact) {
+    if(impact.seat<0) return;
+    for(int i=impact.first;i<ParticleSystemClass::Array.Count;++i) {
+        auto* sys=ParticleSystemClass::Array.Items[i];
+        if(sys && sys->Type && sys->OwnerHouse==gHouses[impact.seat] &&
+           std::string_view(sys->Type->ID)=="VultureCloudSys") vultureClouds[sys->UniqueID]=impact.seat;
+    }
+}
+static void startVultureImpact(BulletClass* b,unsigned frame) {
+    int seat=-1;
+    if(b->WH && b->Owner && b->Owner->Owner && b->Owner->GetTechnoType() &&
+       hex::soviet::vultureBomb(b->Owner->GetTechnoType()->ID,b->WH->ID) &&
+       alliedFor(b->Owner->Owner).has("HX_LC_HIJACK_02")) seat=seatOf(b->Owner->Owner);
+    if(!vultureImpacts.empty()) recordVultureSystems(vultureImpacts.back());
+    if(seat>=0 || !vultureImpacts.empty()) vultureImpacts.push_back({frame,seat,ParticleSystemClass::Array.Count});
+}
+static void finishVultureImpact(unsigned frame) {
+    if(vultureImpacts.empty() || vultureImpacts.back().frame!=frame) return;
+    recordVultureSystems(vultureImpacts.back());
+    vultureImpacts.pop_back();
+    if(!vultureImpacts.empty()) vultureImpacts.back().first=ParticleSystemClass::Array.Count;
+}
 static std::vector<PilotRescue> pilotRescues;
 static void sovietZone(int,CellStruct,SovietZone::Kind,int,int,int,const char*,hex::Key,int delay=0);
 struct YunBurst {int seat; CellStruct center; int radius,duration;};
@@ -103,6 +140,8 @@ static void syncNuwaRings() {
     nuwaRings.swap(live);
 }
 static void clearSoviet() {
+    mortarFlights.clear();
+    mortarLandings.clear();
     sovietRounds.clear();
     sovietBursts.clear();
     fallout.clear();
@@ -114,6 +153,7 @@ static void clearSoviet() {
     hammerFragments.clear();
     sovietDrops.clear();
     pilotRescues.clear();
+    vultureImpacts.clear(); vultureClouds.clear();
     yunBursts.clear();
 }
 static void sovietZone(int h,CellStruct pos,SovietZone::Kind kind,int radius,int frames,int damage,
@@ -312,6 +352,78 @@ static BulletVelocity fragmentArc(const CoordStruct& origin,const CoordStruct& p
     return {(double(point.X)-origin.X)/flight,(double(point.Y)-origin.Y)/flight,
             (double(point.Z)-origin.Z)/flight+0.5*gravity*flight};
 }
+// Only a real detonation advances the chain. Destruction without impact just
+// removes the flight in forgetProjectile. Never depend on a still-live firer.
+static bool landMortar(BulletClass* b,const CoordStruct& pos) {
+    if(mortarFlights.empty()) return false;
+    auto node=mortarFlights.extract(b->UniqueID);
+    if(node.empty()) return false;
+    auto& hop=node.mapped();
+    auto* t=findLive(hop.chain.ids[hop.chain.size-1]);
+    auto* wh=hop.gun->Warhead;
+    if(!wh || !mortarTarget(t) || !opponents(gHouses[hop.seat],t->Owner)) return true;
+    const auto point=t->GetCenterCoords();
+    if(!hex::soviet::mortarHit(hop.gun->ID,wh->ID,hop.base,pos.X-point.X,pos.Y-point.Y,int(wh->CellSpread*256))) return true;
+    hop.damage=hop.chain.land(t->UniqueID,hop.base);
+    if(hop.damage>0) {
+        hop.point=point;
+        mortarLandings.push_back(hop);
+    }
+    return true;
+}
+static void resolveMortarLandings() {
+    if(mortarLandings.empty()) return;
+    auto pending=std::move(mortarLandings);
+    mortarLandings.clear();
+    std::vector<TechnoClass*> pool;
+    for(auto& hop:pending) {
+        auto* owner=gHouses[hop.seat];
+        auto* gun=hop.gun;
+        auto* wh=gun->Warhead;
+        if(!owner || !wh) continue;
+        if(hop.damage>0) {
+            auto* t=findLive(hop.chain.ids[hop.chain.size-1]);
+            if(!mortarTarget(t) || !opponents(owner,t->Owner) ||
+               MapClass::GetTotalDamage(10000,wh,t->GetTechnoType()->Armor,0)<=0) continue;
+            auto* attacker=findLive(hop.source);
+            if(attacker && attacker->Owner!=owner) attacker=nullptr;
+            if(auto* fx=AnimTypeClass::Find("MORTEXP")) GameCreate<AnimClass>(fx,hop.point);
+            t->ReceiveDamage(&hop.damage,0,wh,attacker,false,false,owner);
+        }
+        if(hop.chain.size>=5 || !gun->Projectile) continue;
+        auto* dummy=WarheadTypeClass::Find("DummyWH");
+        if(!dummy) continue;
+        const auto center=CellClass::Coord2Cell(hop.point);
+        pool.clear();
+        for(auto* t:TechnoClass::Array) {
+            if(!t || !t->IsOnMap || t->InLimbo) continue;
+            const auto at=t->GetMapCoords();
+            if(hop.chain.candidate(t->UniqueID,at.X-center.X,at.Y-center.Y) && mortarTarget(t) &&
+               opponents(owner,t->Owner) && MapClass::GetTotalDamage(10000,wh,t->GetTechnoType()->Armor,0)>0)
+                pool.push_back(t);
+        }
+        if(pool.empty()) continue;
+        auto* pick=pool[ScenarioClass::Instance->Random.RandomRanged(0,int(pool.size())-1)];
+        if(!hop.chain.launch(pick->UniqueID)) continue;
+        // Native MortarProj/E supplies flight only. The real WH is applied once
+        // above, so the projectile cannot splash buildings or restart burning.
+        auto* shell=gun->Projectile->CreateBullet(pick,nullptr,0,dummy,gun->Speed,gun->Bright);
+        if(!shell) continue;
+        shell->SetWeaponType(gun);
+        shell->Range=gun->Range;
+        const auto dest=pick->GetCenterCoords();
+        auto origin=hop.point;
+        origin.Z+=64;
+        const double distance=std::hypot(double(dest.X)-origin.X,double(dest.Y)-origin.Y);
+        const double flight=std::max(6.0,2.0*std::sqrt(distance/std::max(1,RulesClass::Instance->Gravity)));
+        const auto id=shell->UniqueID;
+        mortarFlights.emplace(id,hop);
+        if(!shell->MoveTo(origin,fragmentArc(origin,dest,flight))) {
+            mortarFlights.erase(id);
+            shell->UnInit();
+        }
+    }
+}
 // Only the animation flies. The synchronized timer owns the hit even if the projectile is intercepted.
 static void resolveTruckBombs(hex::Frame now) {
     if(truckBombs.empty()) return;
@@ -402,6 +514,7 @@ static void resolveHammerWaves() {
     }
 }
 static void sovietTick(hex::Frame now) {
+    resolveMortarLandings();
     resolveHammerWaves();
     advanceSovietRounds();
     falloutTick(now);
@@ -429,25 +542,18 @@ static void sovietTick(hex::Frame now) {
         }
     }
     if(!pilotRescues.empty()) {
-        // Survivor.Side already rolls 75/85/100%. Match newly ejected pilots one-to-one.
         auto pending=std::move(pilotRescues);
         pilotRescues.clear();
-        std::set<hex::Key> claimed;
-        auto* type=InfantryTypeClass::Find("TERROR");
-        if(type) for(auto& p:pending) {
-            bool found=false;
-            auto* owner=gHouses[p.seat];
-            for(auto* rider:InfantryClass::Array) {
-                if(!rider || rider->Type!=type || rider->Owner!=owner || !rider->IsAlive ||
-                   gUnitMods.count(rider->UniqueID) || claimed.count(rider->UniqueID) ||
-                   !around(p.pos,rider->GetMapCoords(),3)) continue;
-                claimed.insert(rider->UniqueID);
-                found=true;
-                break;
-            }
-            if(!found) p.seat=-1-p.seat;
+        for(const auto& p:pending)
+            giftUnit(gHouses[p.seat],InfantryTypeClass::Find(p.pilot),p.pos,nullptr);
+    }
+    if(!vultureClouds.empty() && now%60==0) {
+        std::map<hex::Key,int> live;
+        for(auto* sys:ParticleSystemClass::Array) if(sys) {
+            auto it=vultureClouds.find(sys->UniqueID);
+            if(it!=vultureClouds.end()) live.insert(*it);
         }
-        if(type) for(auto& p:pending) if(p.seat<0) giftUnit(gHouses[-1-p.seat],type,p.pos,nullptr);
+        vultureClouds.swap(live);
     }
     for(auto& d:sovietDrops) if(d.end>now) sovietDeliver(d);
     std::erase_if(sovietDrops,[&](const auto& d){return d.end<=now || !d.left;});
@@ -508,9 +614,46 @@ static void sovietTick(hex::Frame now) {
         if(z.next<z.end) sovietZones.push_back(std::move(z));
     }
 }
-static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats,UnitMods& state,hex::Frame now) {
+static bool vultureOperational(TechnoClass* u) {
+    return hex::soviet::vultureCanAct(usable(u),u->Deactivated || u->IsUnderEMP() || u->IsParalyzed() ||
+        u->IsCrashing || u->IsSinking || u->WarpingOut || u->IsBeingWarpedOut() || frozen(u),u->Transporter!=nullptr);
+}
+static void releaseVultureBomb(hex::Key id,int seat) {
+    auto* u=findLive(id);
+    if(!u || u->Owner!=gHouses[seat] || std::string_view(u->GetTechnoType()->ID)!="SCHP" ||
+       !alliedSeats[seat].has("HX_LC_HIJACK_02") ||
+       !vultureOperational(u) || u->Ammo<=0) return;
+    auto* mount=u->GetWeapon(1);
+    auto* bw=mount?mount->WeaponType:nullptr;
+    if(!bw || !bw->Projectile || !bw->Warhead || !hex::soviet::vultureBomb("SCHP",bw->Warhead->ID)) return;
+    auto* cell=MapClass::Instance.TryGetCellAt(u->GetCoords());
+    if(!cell) return;
+    const auto pos=cell->GetCoordsWithBridge();
+    auto* sb=bw->Projectile->CreateBullet(cell,u,bw->Damage,bw->Warhead,bw->Speed,bw->Bright);
+    if(!sb) return;
+    sb->SetWeaponType(bw);
+    sb->SetLocation(pos);
+    const int reload=u->GetTechnoType()->Reload;
+    u->Ammo=0;
+    u->ReloadTimer.Start(std::max(1,alliedSeats[seat].has("HX_LC_HIJACK_01")?reload*7/10:reload));
+    for(auto snd:bw->Report)
+        if(snd>=0 && snd<VocClass::Array.Count) {VocClass::PlayAt(snd,pos);break;}
+    // Damage may destroy the firer. Never touch it after Detonate.
+    sb->Detonate(pos);
+    sb->UnInit();
+}
+static void sovietUnit(TechnoClass* u,int h,std::string_view id,hex::Stats& stats,UnitMods& state,hex::Frame now,
+                       std::vector<std::pair<hex::Key,int>>& bombs) {
     auto& m=state.soviet;
     const auto& a=alliedSeats[h];
+    if(id=="SCHP") {
+        if(!a.has("HX_LC_HIJACK_02") || !vultureOperational(u)) m.moveGate={};
+        else {
+            const auto pos=u->GetCoords();
+            const bool moving=hex::soviet::updateMoveGate(m.moveGate,pos.X,pos.Y,now);
+            if(moving && u->Ammo>0) bombs.emplace_back(u->UniqueID,h);
+        }
+    }
     if(m.gravityShield && !u->IsIronCurtained()) m.gravityShield=0;
     if(id=="VOLKOV") {
         if(a.has("HX_USR_VOLK_03"))

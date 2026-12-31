@@ -637,10 +637,10 @@ void infiltrationPreviewTests() {
 
 void catalogSuite() {
     infiltrationPreviewTests();
-    CHECK(catalog.all().size()==597);
+    CHECK(catalog.all().size()==600);
     int count[3]={0,0,0};
     for (const auto& e : catalog.all()) ++count[int(e.second.rarity)];
-    CHECK(count[0]==196 && count[1]==189 && count[2]==212);
+    CHECK(count[0]==196 && count[1]==189 && count[2]==215);
     { // 四张新解锁卡：已开放非暂缓，品质/池/关系/克隆型号与固定造价工时参数锁定
         CHECK(!catalog.at("HX_EU_ARM_24").deferred && catalog.at("HX_EU_ARM_24").rarity==Rarity::Prismatic &&
               catalog.at("HX_EU_ARM_24").pool=="SubFaction:EU" &&
@@ -3005,7 +3005,7 @@ void networkDraft() {
     for(const auto& [id,c]:defs.all()) if(!c.deferred) ++active;
     unsigned foehn=0;
     for(auto& [id,c]:defs.all()) if(!c.deferred && isFoehnPool(c)) ++foehn;
-    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==597 && foehn==114);
+    CHECK(!defs.at("HX_CN_CENT_03").deferred && active==600 && foehn==114);
     unsigned epCount=0,epDeferred=0;
     for(const auto& [id,c]:defs.all()) if(epsilon::card(id)) {
         ++epCount;
@@ -3945,7 +3945,7 @@ void universalRuntime() {
         CHECK(iconExists(face.icon));
         for(auto tag:{"%1","%2","%3"}) CHECK(face.summary.find(tag)==std::string::npos);
     }
-    CHECK(enabled==597);
+    CHECK(enabled==600);
     CHECK(!runtime::available(Effect::OrePrice,true,0,5));
     runtime::Cycle sw;
     CHECK(sw.observe(100,6000,false)==60 && sw.observe(59,6000,false)==59);
@@ -4329,6 +4329,184 @@ void sovietSuite() {
             CHECK(mismatch.session.choicesFor(0,id,&f)==std::vector<Id>{"HX_A_ECO_01"});
     }
     CHECK(Id(country(1,"UNKNOWN")).empty());
+    {
+        // HX_LC_BURA_02 烈焰强化：伤害 +25%、无血量加成、火焰翻倍与烟雾由运行时分支消费。
+        // HX_LC_BURA_03 弹链扩容：保留弹药效果，独立新增 BURA 血量 +15%。
+        Match m; m.sides={1}; m.factions={"Soviet"}; m.subfactions={"Latin"};
+        Game g2(m,subset({"HX_LC_BURA_02"}));
+        rarePick(g2,"HX_LC_BURA_02");
+        const auto& c2=catalog.at("HX_LC_BURA_02");
+        CHECK(c2.summary=="布拉提诺伤害 +25%，火焰持续时间翻倍；每轮齐射首次命中释放烟雾弹，使 2 格内受影响的敌军伤害 −50%，持续 8 秒。");
+        CHECK(ui::cardFace(c2).summary==c2.summary);
+        const auto b2=g2.session.query(0,Category::Vehicle,"BURA");
+        CHECK(b2.firepowerBP==12500 && b2.healthBP==10000);
+        CHECK(g2.session.query(0,Category::Vehicle,"HTNK").firepowerBP==10000);
+
+        Game g3(m,subset({"HX_LC_BURA_03"}));
+        prismaticPick(g3,"HX_LC_BURA_03");
+        const auto& c3=catalog.at("HX_LC_BURA_03");
+        CHECK(c3.summary=="布拉提诺弹药容量翻倍，单轮齐射打完扩容后的全部火箭；血量 +15%。");
+        CHECK(ui::cardFace(c3).summary==c3.summary);
+        const auto b3=g3.session.query(0,Category::Vehicle,"BURA");
+        CHECK(b3.healthBP==11500);
+        CHECK(g3.session.query(0,Category::Vehicle,"HTNK").healthBP==10000);
+
+        Game both(m,subset({"HX_LC_BURA_02","HX_LC_BURA_03"}));
+        rarePick(both,"HX_LC_BURA_02");
+        buyTier(both,3); both.open(); both.pick("HX_LC_BURA_03");
+        const auto bb=both.session.query(0,Category::Vehicle,"BURA");
+        CHECK(bb.firepowerBP==12500 && bb.healthBP==11500);
+        Game root(m,subset({"HX_LC_BURA_01"}));
+        initPick(root,"HX_LC_BURA_01");
+        for(auto model:{"BURA","BURA2"}) {
+            const auto cost=root.session.query(0,Category::Vehicle,model);
+            CHECK(cost.priceBP==8500 && cost.buildTimeBP==8000);
+            const auto stats=both.session.query(0,Category::Vehicle,model);
+            CHECK(stats.firepowerBP==12500 && stats.healthBP==11500);
+            for(auto weapon:{"BuratinoStrike","BuratinoStrikeE","BuratinoStrikeSpread","BuratinoStrikeSpreadE"})
+                CHECK(buratinoRocket(model,weapon));
+            CHECK(!buratinoRocket(model,"SmokeCannon"));
+        }
+        CHECK(!buratinoRocket("HTNK","BuratinoStrike"));
+        std::shared_ptr<SmokeSalvo> current,other;
+        std::array<std::shared_ptr<SmokeSalvo>,16> shots;
+        for(int i=0;i<8;++i) {
+            beginRocket(current,i,0);
+            shots[2*i]=shots[2*i+1]=current;
+        }
+        beginRocket(other,0,0);
+        beginRocket(current,0,0); // next salvo fired before delayed impacts
+        CHECK(!shots[15]->ready(1) && shots[15]->ready(0));
+        shots[15]->spent=true;
+        for(auto& shot:shots) CHECK(!shot->ready(0));
+        CHECK(current->ready(0) && other->ready(0));
+    }
+    {
+        // Pure helpers for the three new Latin prismatic follow-ups.
+        for(int i=0;i<4;++i) {
+            const int expected[4]={80,60,40,20};
+            CHECK(chainBouncePercent(i)==expected[i]);
+        }
+        CHECK(chainBouncePercent(-1)==0 && chainBouncePercent(4)==0);
+        CHECK(!jaguarPilot(false,false));
+        CHECK(Id(jaguarPilot(true,false))=="TERROR");
+        CHECK(Id(jaguarPilot(true,true))=="IVAN" && Id(jaguarPilot(false,true))=="IVAN");
+        CHECK(vultureBomb("SCHP","VultureBombsWH") && vultureBomb("SCHP","VultureBombsWHE"));
+        CHECK(!vultureBomb("SCHP","IvanFire") && !vultureBomb("MOTOR","VultureBombsWH"));
+        CHECK(vultureCloud(true,true,"NapalmCloudPart","IvanFire"));
+        CHECK(!vultureCloud(false,true,"NapalmCloudPart","IvanFire"));
+        CHECK(!vultureCloud(true,false,"NapalmCloudPart","IvanFire"));
+        CHECK(!vultureCloud(true,true,"Other","IvanFire"));
+        CHECK(vultureCanAct(true,false,false) && !vultureCanAct(true,true,false));
+        CHECK(!vultureCanAct(false,false,false) && !vultureCanAct(true,false,true));
+        CHECK(mortarGround(true,false,false,false,false,false));
+        CHECK(mortarGround(false,true,false,false,false,false));
+        CHECK(!mortarGround(false,false,false,false,false,false)); // building
+        CHECK(!mortarGround(false,true,false,true,false,false)); // ship
+        CHECK(!mortarGround(false,true,false,false,true,false)); // landed aircraft
+        CHECK(!mortarGround(true,false,true,false,false,false));
+        CHECK(!mortarGround(true,false,false,false,false,true));
+        for(auto weapon:{"QuadMortar","QuadMortarE","QuadMortar2","QuadMortar2E"}) {
+            CHECK(mortarHit(weapon,"QuadMortarWH",55,204,0,204));
+            CHECK(!mortarHit(weapon,"QuadMortarWH",55,205,0,204));
+            CHECK(!mortarHit(weapon,"QuadMortarWH",0,0,0,204));
+            CHECK(!mortarHit(weapon,"AP",60,0,0,204));
+        }
+        CHECK(!mortarHit("Other","QuadMortarWH",60,0,0,204));
+        for(int damage:{55,60}) {
+            MortarChain chain(10);
+            CHECK(!chain.candidate(10,0,0) && !chain.candidate(11,4,4));
+            CHECK(chain.candidate(11,-3,4) && !chain.land(11,damage));
+            for(int i=1;i<=4;++i) {
+                CHECK(chain.launch(10+i));
+                CHECK(!chain.candidate(20,1,1) && !chain.launch(20));
+                CHECK(chain.land(10+i,damage)==damage*(5-i)/5);
+                CHECK(!chain.land(10+i,damage) && !chain.launch(10+i));
+            }
+            CHECK(!chain.launch(15));
+            MortarChain missed(10);
+            CHECK(missed.launch(11) && !missed.land(12,damage) && !missed.land(11,damage));
+        }
+
+        // MoveGate: turning in place never latches; acceleration latches at >=32 leptons;
+        // stops shorter than 15 frames stay latched without jitter; 15 frames stops it.
+        {
+            MoveGate g;
+            CHECK(!updateMoveGate(g,0,0,0));
+            CHECK(!updateMoveGate(g,8,0,1));   // anchor stays 0 until 32 leptons cumulative
+            CHECK(!updateMoveGate(g,16,0,2));
+            CHECK(!updateMoveGate(g,24,0,3));
+            CHECK(updateMoveGate(g,32,0,4));   // anchor=32, lastMove=4
+            CHECK(updateMoveGate(g,64,0,5));   // anchor=64, lastMove=5
+            for(std::int64_t now=6;now<=19;++now)
+                CHECK(updateMoveGate(g,64,0,now)); // 1..14 frames without travel stay latched
+            CHECK(!updateMoveGate(g,64,0,20));     // 15 frames without travel -> unlatch
+            CHECK(!updateMoveGate(g,64,0,21));
+            for(int k=1;k<=3;++k) CHECK(!updateMoveGate(g,64+8*k,0,21+k));
+            CHECK(updateMoveGate(g,96,0,25));      // 32 leptons travel from anchor 64 -> moving again
+
+            MoveGate turn;
+            CHECK(!updateMoveGate(turn,1000,1000,0));
+            for(int now=1;now<=200;++now)
+                CHECK(!updateMoveGate(turn,1000+(now%2?6:-6),1000+(now%3)-1,now));
+        }
+
+        const struct { const char* id; const char* name; const char* prereq; } defs3[3]={
+            {"HX_LC_JAG_02","捷豹战斗坦克·伊万近卫","HX_LC_JAG_01"},
+            {"HX_LC_HIJACK_02","劫掠者·掠空火雨","HX_LC_HIJACK_01"},
+            {"HX_LC_QUAD_02","火炮机车·连环爆燃","HX_LC_QUAD_01"}
+        };
+        for(const auto& d:defs3) {
+            const auto& c=catalog.at(d.id);
+            CHECK(!c.deferred && c.rarity==Rarity::Prismatic && c.pool=="SubFaction:Latin" &&
+                  c.name==d.name && c.effect==Effect::Data);
+            CHECK(std::find(c.all.begin(),c.all.end(),Id(d.prereq))!=c.all.end());
+            CHECK(!c.summary.empty() && c.summary.find("前置")==std::string::npos);
+            CHECK(ui::cardFace(c).summary==c.summary && net::enabled(c.effect));
+            CHECK(catalog.at(d.prereq).name.find("·")!=std::string::npos);
+        }
+        CHECK(catalog.at("HX_LC_JAG_02").summary=="捷豹战斗坦克伤害 +15%，建造时间 −15%；死亡时改为弹出 1 名疯狂伊文。");
+        CHECK(catalog.at("HX_LC_HIJACK_02").summary=="劫掠者武装直升机血量 +20%；移动时自动释放部署武器，主武器仍可开火；部署武器不伤害己方与盟友单位。");
+        CHECK(catalog.at("HX_LC_QUAD_02").summary=="火炮机车迫击炮命中敌方地面步兵或载具后，向上一目标 5 格内的随机敌方地面步兵或载具弹射，最多 4 次且目标不重复，依次造成原伤害的 80%、60%、40%、20%。");
+
+        Match m; m.sides={1}; m.factions={"Soviet"}; m.subfactions={"Latin"};
+        // Standalone (no prerequisites) must work for every prismatic card.
+        {
+            Game g(m,subset({"HX_LC_JAG_02"}));
+            prismaticPick(g,"HX_LC_JAG_02");
+            const auto s=g.session.query(0,Category::Vehicle,"JTNK");
+            CHECK(s.firepowerBP==11500 && s.buildTimeBP==8500 && s.healthBP==10000 && s.priceBP==10000);
+            CHECK(g.session.query(0,Category::Vehicle,"HTNK").firepowerBP==10000);
+        }
+        {
+            Game g(m,subset({"HX_LC_HIJACK_02"}));
+            prismaticPick(g,"HX_LC_HIJACK_02");
+            CHECK(g.session.query(0,Category::Vehicle,"SCHP").healthBP==12000);
+            CHECK(g.session.query(0,Category::Vehicle,"JTNK").healthBP==10000);
+        }
+        {
+            Game g(m,subset({"HX_LC_QUAD_02"}));
+            prismaticPick(g,"HX_LC_QUAD_02");
+            CHECK(g.session.query(0,Category::Vehicle,"MOTOR").firepowerBP==10000);
+        }
+        // Real prerequisite chain: base -> prismatic stacks cleanly on base stats.
+        for(const auto& pair: {std::pair<const char*,const char*>{"HX_LC_JAG_01","HX_LC_JAG_02"},
+                              {"HX_LC_HIJACK_01","HX_LC_HIJACK_02"},{"HX_LC_QUAD_01","HX_LC_QUAD_02"}}) {
+            Game g(m,subset({pair.first,pair.second}));
+            if(catalog.at(pair.first).rarity==Rarity::Rare) rarePick(g,pair.first);
+            else initPick(g,pair.first);
+            buyTier(g,3); g.open(); g.pick(pair.second);
+            if(Id(pair.second)==Id("HX_LC_JAG_02")) {
+                const auto st=g.session.query(0,Category::Vehicle,"JTNK");
+                CHECK(st.healthBP==11000 && st.priceBP==9000 && st.firepowerBP==11500 && st.buildTimeBP==8500);
+            } else if(Id(pair.second)==Id("HX_LC_HIJACK_02")) {
+                CHECK(g.session.query(0,Category::Vehicle,"SCHP").healthBP==12000);
+            } else {
+                const auto st=g.session.query(0,Category::Vehicle,"MOTOR");
+                CHECK(st.healthBP==12000 && st.priceBP==8500);
+            }
+        }
+    }
     {
         // HX_S_RAVA_01 德拉库夫·移动兵营：独立稀有、纯规则谓词、按席位隔离与联机编码。
         CHECK(drakuvPrison("RAVA") && !drakuvPrison("HTK"));
@@ -4824,7 +5002,7 @@ void standaloneSuite() {
     int expectedChecked=0;
     for(const auto& [id,c]:catalog.all())
         if(!c.deferred && c.effect!=Effect::CardCopy && copyableEffect(c.effect)) ++expectedChecked;
-    CHECK(checked==expectedChecked && checked==582 && extra==114);
+    CHECK(checked==expectedChecked && checked==585 && extra==114);
 }
 void cryoSuite() {
     Match pacific; pacific.sides={0}; pacific.factions={"Allied"}; pacific.subfactions={"Pacific"};
@@ -4871,6 +5049,10 @@ void cryoSuite() {
     }
 }
 void alliedSuite() {
+    CHECK(runtime::thorChain(false,false).targets==0);
+    CHECK(runtime::thorChain(true,false).targets==2 && runtime::thorChain(true,false).percent==50);
+    CHECK(runtime::thorChain(false,true).targets==4 && runtime::thorChain(false,true).percent==60);
+    CHECK(runtime::thorChain(true,true).targets==4 && runtime::thorChain(true,true).percent==60);
     CHECK(runtime::ifvPassengerDamageBonus(false,false,false)==0);
     CHECK(runtime::ifvPassengerDamageBonus(true,false,false)==10);
     CHECK(runtime::ifvPassengerDamageBonus(false,true,false)==20);
@@ -5133,7 +5315,14 @@ void alliedSuite() {
         CHECK(g.session.queryPower(0,"HunterSeekerSpecial").countAdd==3);
         buyTier(g,3);g.open();g.pick("HX_PA_ROB_20");
         auto power=g.session.queryPower(0,"HunterSeekerSpecial");
-        CHECK(power.countAdd==6 && power.priceBP==8000 && power.cooldownBP==5600);
+        CHECK(power.countAdd==6 && power.priceBP==8000 && power.cooldownBP==6400);
+    }
+    {
+        Match p; p.factions={"Allied"}; p.subfactions={"Pacific"};
+        Game g(p,subset({"HX_PA_ROB_20"}));
+        prismaticPick(g,"HX_PA_ROB_20");
+        const auto power=g.session.queryPower(0,"HunterSeekerSpecial");
+        CHECK(power.countAdd==3 && power.cooldownBP==8000);
         CHECK(g.session.queryPower(0,"ZephyrBeaconSpecial").countAdd==0);
     }
     {
@@ -5749,11 +5938,16 @@ void capabilitiesSuite() {
         {
             Game g(allied,subset({"HX_US_ARM_01","HX_US_ARM_10"}));
             initPick(g,"HX_US_ARM_01");
+            const auto solo=g.session.query(0,Category::Vehicle,"ABRM");
+            CHECK(solo.priceBP==9000 && solo.buildTimeBP==9000 && solo.healthBP==10000);
+            CHECK(g.session.weapon(0,"ABRM").reloadBP==9000);
             reliefToken(g); g.open(); g.pick("HX_US_ARM_10");
             const auto tank=g.session.query(0,Category::Vehicle,"ABRM");
-            CHECK(tank.healthBP==14000 && tank.firepowerBP==11500);
+            CHECK(tank.priceBP==9000 && tank.buildTimeBP==9000);
+            CHECK(tank.healthBP==12000 && tank.firepowerBP==11000);
             CHECK(g.session.weapon(0,"ABRM").reloadBP==8100);
             CHECK(g.session.query(0,Category::Vehicle,"MTNK").healthBP==10000);
+            CHECK(g.session.query(0,Category::Vehicle,"MTNK").priceBP==10000);
         }
         Match eu; eu.factions={"Allied"}; eu.subfactions={"EU"};
         {
@@ -6438,6 +6632,8 @@ void matchParamsSuite() {
         Match m; m.houses=3; m.aiMask=4;
         net::Sync sync; sync.humans=3; sync.received=1;
         sync.expected=net::signature(m,12345,"A|B|AI",true);
+        auto previous=sync; previous.expected=net::signature(m,12345,"A|B|AI",true,6);
+        CHECK(!previous.accept(1,sync.greeting(),game.state()) && previous.mismatch);
         auto old=sync; old.expected=net::signature(m,12345,"A|B|AI");
         CHECK(!old.accept(1,sync.greeting(),game.state()) && old.mismatch);
         net::MatchPause pause; pause.enabled=true;
