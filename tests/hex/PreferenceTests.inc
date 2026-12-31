@@ -570,7 +570,7 @@ void network() {
     const auto defs=commonPool();
     const auto signature=net::signature(m,defs.fingerprint(),"USA USA USA");
     auto old=m; old.draftPreferences=false;
-    static_assert(net::protocol==11 && net::simulationRevision==11);
+    static_assert(net::protocol==11 && net::simulationRevision==12);
     CHECK(net::signature(old,defs.fingerprint(),"USA USA USA")!=signature);
     old.draftPreferences=old.legacyPreferenceWeights=true;
     CHECK(net::signature(old,defs.fingerprint(),"USA USA USA")!=signature);

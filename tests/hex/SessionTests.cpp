@@ -6836,7 +6836,7 @@ void matchParamsSuite() {
 
     // F. Network protocol 11, individual draft preferences and all 4 room params
     {
-        static_assert(net::protocol==11 && net::simulationRevision==11);
+        static_assert(net::protocol==11 && net::simulationRevision==12);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
         { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
