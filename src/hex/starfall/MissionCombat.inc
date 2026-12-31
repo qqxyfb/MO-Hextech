@@ -3,10 +3,8 @@
 static TechnoClass* missionArcher(TechnoClass* source, bool& garrison) {
     if (!missionControlled(source) || missionExcluded(source)) return nullptr;
     if (source->WhatAmI() == AbstractType::Building) {
-        auto* host = static_cast<BuildingClass*>(source);
-        if (!host->CanOccupyFire() || !operational(host)) return nullptr;
-        source = host->Occupants.GetItemOrDefault(host->FiringOccupantIndex);
-        if (!source || source->Owner != host->Owner) return nullptr;
+        source = mission->epsilon.garrisonShooter(source);
+        if (!source) return nullptr;
         garrison = true;
     }
     if (!UnitHealth::alive(source) || source->WhatAmI() != AbstractType::Infantry ||

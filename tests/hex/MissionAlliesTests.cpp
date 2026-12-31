@@ -22,6 +22,8 @@ struct HouseClass {
     int ArrayIndex;
     bool IsHumanPlayer=false, neutral=false, RecheckPower=false;
     HouseClass* ally=nullptr;
+    bool observer=false;
+    bool IsObserver() const {return observer;}
     bool IsNeutral() const {return neutral;}
     bool IsAlliedWith(HouseClass* h) const {return h==ally;}
 };
@@ -31,6 +33,7 @@ struct TypeDef {
     const char* ID;
     bool LegalTarget=true, Trainable=true;
     int PowerBonus=0;
+    int Ammo=0, EmptyReload=0;
 };
 struct Veteran {
     float Veterancy=0;
@@ -50,6 +53,13 @@ struct TechnoClass {
     bool Deactivated=false, IsAlive=true, InLimbo=false, MindControlledByAUnit=false;
     bool MindControlledByHouse=false, MindControlledBy=false, protectedObject=false;
     bool emp=false, airborne=false, visible=true;
+    int Ammo=0;
+    struct Timer {
+        int TimeLeft=0, elapsed=0;
+        bool running=true;
+        bool IsTicking() const {return running;}
+        int GetTimeLeft() const {return std::max(0,TimeLeft-elapsed);}
+    } ReloadTimer;
     AbstractType WhatAmI() const {return kind;}
     TypeDef* GetTechnoType() {return &model;}
     bool IsUnderEMP() const {return emp;}
@@ -204,6 +214,7 @@ void aviation() {
     CHECK(effects.extraShots(&gun,0)==0);
     effects.prepareShot(&gun,&shot,1);
     CHECK(effects.extraShots(&gun,1)==1 && effects.extraTarget(&gun,&second));
+    CHECK(!effects.extraTarget(&gun,&target)); // no double shot on the primary target
     second.Owner=&ally; CHECK(!effects.extraTarget(&gun,&second));
     second.Owner=&neutral; CHECK(!effects.extraTarget(&gun,&second));
     second.Owner=&enemy; second.protectedObject=true; CHECK(!effects.extraTarget(&gun,&second));
@@ -214,11 +225,90 @@ void aviation() {
     effects.prepareShot(&gun,&shot,1); CHECK(effects.extraShots(&gun,1)==1);
     CHECK(cold(effects).extraShots(&gun,1)==0);
     gDriver->choose("HX_A_AIR_01");
+    CHECK(!effects.extraShots(&gun,1));
     CHECK(effects.aircraft(&plane) && effects.damage(100,&plane,&target,&aa,&player)==115);
     target.airborne=false; CHECK(effects.damage(100,&plane,&target,&aa,&player)==100);
     plane.Owner=&ally; target.airborne=true;
     CHECK(!effects.aircraft(&plane) && effects.damage(100,&plane,&target,&aa,&ally)==100);
     std::puts("PASS allies: AERO forms, real second target guard, anti-air damage");
+}
+
+void magazines() {
+    TechnoClass tank{61,{"ABRM",true,true,0,1,75},AbstractType::Unit};
+    TechnoClass artillery{62,{"BASS",true,true,0,1,300},AbstractType::Unit};
+    TechnoClass target{63,{"HTNK"},AbstractType::Unit,&enemy};
+    TechnoClass ai{64,tank.model,AbstractType::Unit,&ally};
+    TechnoClass::Array={&tank,&artillery,&target,&ai};
+    WarheadTypeClass cannon{"AbramsCannonWH"}, laser{"AbramsLaserWH"}, strike{"AthenaStrikeWH"};
+    BulletTypeClass shell{false};
+    BulletClass shot{&target,&shell,&cannon};
+    MissionAllies effects;
+    gDriver->choose("HX_US_ARM_01");
+    gDriver->now=400;
+    tank.ReloadTimer.TimeLeft=ai.ReloadTimer.TimeLeft=75;
+    // No retroactive speedup on a pre-existing order, a teammate, or a fake shot.
+    effects.tick(400);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==75);
+    effects.prepareShot(&ai,&shot,0); effects.shotCommitted(&ai);
+    effects.prepareShot(&tank,&shot,1); effects.shotCommitted(&tank);
+    shot.WH=&laser;
+    effects.prepareShot(&tank,&shot,0); effects.shotCommitted(&tank);
+    CHECK(ai.ReloadTimer.GetTimeLeft()==75 && tank.ReloadTimer.GetTimeLeft()==75);
+    shot.WH=&cannon;
+    effects.prepareShot(&tank,&shot,0);
+    CHECK(effects.save().empty()); // incomplete native launch
+    effects.shotCommitted(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==68);
+    effects.shotCommitted(&tank); effects.tick(401);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==68);
+    shot.WH=&laser;
+    effects.prepareShot(&tank,&shot,1); effects.shotCommitted(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==68);
+    tank.ReloadTimer.elapsed=10;
+    const auto data=effects.save();
+    auto loaded=cold(effects);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==58);
+    tank.ReloadTimer.elapsed=11;
+    CHECK(!loaded.load(data)); // different native timer, no mutation
+    tank.Owner=&enemy;
+    loaded.revokeIfLost(&tank); loaded.revokeIfLost(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==64);
+    tank.Owner=&player;
+    loaded.tick(402);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==64); // no second application on return
+    tank.ReloadTimer.elapsed=0;
+    tank.ReloadTimer.TimeLeft=75;
+    shot.WH=&cannon;
+    loaded.prepareShot(&tank,&shot,0); loaded.shotCommitted(&tank);
+    CHECK(tank.ReloadTimer.TimeLeft==68);
+    tank.ReloadTimer.TimeLeft=33; // a script installed its own reload after our shot
+    tank.Owner=&enemy;
+    loaded.revokeIfLost(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==33);
+    tank.Owner=&player;
+    shot.WH=&cannon;
+    loaded.prepareShot(&tank,&shot,0); loaded.shotCommitted(&tank); loaded.tick(403);
+    CHECK(tank.ReloadTimer.GetTimeLeft()==33); // preserve script timers
+    // A delayed engine reload still gets exactly one reduction on the next frame.
+    gDriver->choose("HX_US_ARM_03");
+    artillery.Ammo=1; shot.WH=&strike;
+    loaded.prepareShot(&artillery,&shot,0); loaded.shotCommitted(&artillery);
+    artillery.Ammo=0; artillery.ReloadTimer.TimeLeft=300; artillery.ReloadTimer.elapsed=1;
+    loaded.tick(404);
+    CHECK(artillery.ReloadTimer.GetTimeLeft()==149);
+    loaded=cold(loaded); loaded.tick(405);
+    CHECK(artillery.ReloadTimer.GetTimeLeft()==149);
+    artillery.MindControlledByAUnit=true;
+    loaded.revokeIfLost(&artillery);
+    CHECK(artillery.ReloadTimer.GetTimeLeft()==299);
+    artillery.MindControlledByAUnit=false;
+    artillery.ReloadTimer.elapsed=0;
+    loaded.prepareShot(&artillery,&shot,0); loaded.shotCommitted(&artillery);
+    CHECK(artillery.ReloadTimer.GetTimeLeft()==150);
+    artillery.Ammo=1; artillery.ReloadTimer.TimeLeft=0;
+    loaded.tick(406);
+    CHECK(loaded.save()=="MAL1 0 0\n" && loaded.load("MAL1 0 0\n"));
+    std::puts("PASS allies: primary ammo timers, secondary isolation, late publication, cold loads and transfer");
 }
 
 void tracking() {
@@ -232,20 +322,42 @@ void tracking() {
     SuperClass sw{&ally,&swType};
     WarheadTypeClass wh{"AthenaStrikeWH"};
     effects.powerCast(&sw); CHECK(effects.damage(100,&bass,&target,&wh,&player)==100);
-    sw.Owner=&player; effects.powerCast(&sw);
+    sw.Owner=&player; sw.IsReady=false; effects.powerCast(&sw);
+    CHECK(effects.damage(100,&bass,&target,&wh,&player)==100);
+    sw.IsReady=true; sw.IsSuspended=true; effects.powerCast(&sw);
+    CHECK(effects.damage(100,&bass,&target,&wh,&player)==100);
+    sw.IsSuspended=false; sw.IsPresent=false; effects.powerCast(&sw);
+    CHECK(effects.damage(100,&bass,&target,&wh,&player)==100);
+    sw.IsPresent=true; player.observer=true; effects.powerCast(&sw);
+    player.observer=false;
+    CHECK(effects.damage(100,&bass,&target,&wh,&player)==100);
+    effects.powerCast(&sw);
     auto loaded=cold(effects);
     gDriver->now=699;
     CHECK(loaded.damage(100,&bass,&target,&wh,&player)==115);
+    WarheadTypeClass unrelated{"MercuryStrikeWH"};
+    CHECK(loaded.damage(100,&bass,&target,&unrelated,&player)==100);
+    bass.model.ID="BASS2";
+    CHECK(loaded.damage(100,&bass,&target,&wh,&player)==100);
+    bass.model.ID="BASS";
     gDriver->now=700;
     loaded.tick(700);
     CHECK(loaded.damage(100,&bass,&target,&wh,&player)==100);
     gDriver->choose("HX_PA_ART_02");
     loaded.tick(702);
     CHECK(slow.SpeedMultiplier==1 && loaded.iceImmune(&slow));
+    WarheadTypeClass beam{"Cryobeam6WH"}, freeze{"TimeFreezeWH"};
+    WarheadTypeClass emp{"EMPulseWH"}, shield{"TemporalShieldWH"}, friendly{"ChronoFreezeWH"};
+    CHECK(loaded.freezeWarhead(&slow,&beam) && loaded.freezeWarhead(&slow,&freeze));
+    CHECK(!loaded.freezeWarhead(&slow,&emp) && !loaded.freezeWarhead(&slow,&shield) &&
+          !loaded.freezeWarhead(&slow,&friendly) && !loaded.freezeWarhead(&target,&beam));
+    slow.protectedObject=true;
+    CHECK(!loaded.freezeWarhead(&slow,&beam));
+    slow.protectedObject=false;
     loaded=cold(loaded);
     slow.Owner=&ally;
     loaded.revokeIfLost(&slow);
-    CHECK(slow.SpeedMultiplier==.45 && !loaded.iceImmune(&slow));
+    CHECK(slow.SpeedMultiplier==.45 && !loaded.iceImmune(&slow) && !loaded.freezeWarhead(&slow,&beam));
     slow.Owner=&player; slow.emp=true;
     loaded.tick(703); CHECK(slow.SpeedMultiplier==.45);
     slow.emp=false; loaded.tick(704); CHECK(slow.SpeedMultiplier==1);
@@ -305,5 +417,5 @@ int main() {
     gCatalog=std::make_shared<hex::Catalog>(hex::Catalog::parse(ini));
     HouseClass::CurrentPlayer=&player;
     player.ally=&ally;
-    veterans(); turbines(); aviation(); tracking(); heroes();
+    veterans(); turbines(); aviation(); magazines(); tracking(); heroes();
 }

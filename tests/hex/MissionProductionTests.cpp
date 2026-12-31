@@ -130,7 +130,7 @@ void choose(const hex::Catalog& catalog, const std::vector<hex::Id>& cards, int 
     const char* countries[] = {"USA","USSR","PsiCorps","Guild3"};
     m.sides = {side};
     m.factions = {factions[side]};
-    m.subfactions = {countries[side]};
+    m.subfactions = {trial ? hex::campaign::subfaction(trial->row->country) : countries[side]};
     for (const auto& id : cards) m.campaignRounds.push_back({id});
     if (cards.empty()) m.campaignRounds = {{"HX_U_PRO_01"}};
     hex::CardSession session(catalog,m);
@@ -510,6 +510,172 @@ void controllerTransfer(const hex::Catalog& catalog) {
     std::puts("PASS production: construction started while suspended cannot receive an upgrade");
 }
 
+void completedWithoutOrder(const hex::Catalog& catalog) {
+    TechnoTypeClass e1{"E1",0}, power{"GAPOWR",-1}, hero{"TANY",0};
+    TechnoTypeClass::Array = {&e1,&power,&hero};
+    TechnoClass soldier{301,&human,&e1}, tanya{302,&human,&hero,1500};
+    BuildingClass freePower{{303,&human,&power}}, paidPower{{304,&human,&power,900}};
+    TechnoClass::Array = {&soldier,&tanya,&freePower,&paidPower};
+    FactoryClass barracks{90,&human}, yard{91,&human};
+    FactoryClass::Array = {&barracks,&yard};
+    const auto installComplete = [](FactoryClass& f, TechnoClass& u) {
+        f.start(u);
+        f.Balance = 0;
+        f.Production.Value = 54;
+        f.Production.Rate = 0;
+        f.IsSuspended = true;
+    };
+
+    choose(catalog,{"HX_A_INF_01","HX_A_BLD_01","HX_U_ECO_12"});
+    MissionProduction prod;
+    installComplete(barracks,soldier);
+    installComplete(yard,freePower);
+    prod.observe();
+    const auto installed = prod.save();
+    CHECK(installed.find("MPS1 17 17\n") == 0);
+    MissionProduction cold;
+    CHECK(cold.load(installed) && cold.save() == installed);
+    barracks.place();
+    yard.place();
+    CHECK(!cold.paidBuilding(&freePower));
+    cold.observe();
+    CHECK(!gRuns[0][0].completed && cold.save().find("MPR1\n") == 0);
+
+    // A real construction paused at the same stage has earlier payment
+    // evidence. Its placement must survive saving while waiting for a site.
+    yard.start(paidPower);
+    yard.lastStep();
+    cold.observe();
+    installComplete(yard,paidPower);
+    cold.observe();
+    const auto pending = cold.save();
+    CHECK(pending.find("MPR2\n") == 0 && cold.load(pending));
+    yard.place();
+    CHECK(cold.paidBuilding(&paidPower));
+    paidPower.Value++;
+    CHECK(!cold.paidBuilding(&paidPower));
+    cold.observe();
+    allowed = {"TANY"};
+    choose(catalog,{"HX_A_INF_11"},0);
+    installComplete(barracks,tanya);
+    cold.observe();
+    CHECK(cold.load(cold.save()));
+    barracks.place();
+    CHECK(!cold.paidHero(&tanya));
+    cold.observe();
+
+    // The last two native charges are upper-bounded even when the price
+    // is not divisible by 54. A progress edit by itself is not payment.
+    for (int cost : {75,100,250,637,900,1000,1500,3100}) {
+        hex::campaign::ProductionOrder order;
+        order.factory = 1;
+        order.object = 2;
+        order.model = "E1";
+        order.total = order.remaining = cost;
+        for (; order.stage < 54; ++order.stage) {
+            CHECK(order.nearCompletion() == (order.stage >= 52));
+            order.remaining -= order.remaining / (54 - order.stage);
+        }
+        CHECK(order.remaining == 0 && order.nearCompletion());
+        order.stage = 53;
+        order.remaining = cost - 1;
+        CHECK(!order.nearCompletion());
+    }
+    std::puts("PASS production: native SetObject vs paid stage 54, cold placement, refund and payment bounds");
+}
+
+void profileCombatOrders(const hex::Catalog& catalog) {
+    // rulesmo.ini [InfantryTypes]/[VehicleTypes] and Cost. Simulate an actual
+    // paid order for each authorized model, not entitlement to produce it.
+    const std::map<std::string,std::pair<int,int>> products{
+        {"ABRM",{1,1500}}, {"AKULA",{2,2800}}, {"APOC",{1,1600}}, {"ARMR",{0,1500}},
+        {"ASSN",{0,1500}}, {"CLEG",{0,1250}}, {"CMIN",{1,1400}}, {"CMON",{1,1400}},
+        {"COVE",{0,500}}, {"DEVO",{1,1550}}, {"DEVOD",{1,1550}}, {"E2",{0,60}},
+        {"GHOST",{0,600}}, {"HARV",{1,1400}}, {"HTK",{1,550}}, {"KNIGHT",{0,450}},
+        {"KTNK",{1,750}}, {"MARA",{1,1000}}, {"MARAW",{1,1000}}, {"PLAG",{1,750}},
+        {"RIOT",{0,950}}, {"SCAR",{1,600}}, {"SIEG",{0,1500}}, {"SREF",{1,1450}},
+        {"TANY",{0,1500}}, {"TELE",{1,1500}}, {"TTNK",{1,1500}}, {"YURI",{0,1000}},
+        {"YURIPR",{0,1200}}, {"ZEP",{1,2400}}
+    };
+    unsigned orders = 0, sides = 0;
+    for (const auto& row : hex::campaign::profiles()) for (const auto& choice : row.cards) {
+        const auto& card = catalog.at(choice.id);
+        if (card.priceBP == 10000 && card.buildTimeBP == 10000) continue;
+        for (unsigned diff = 0; diff < 3; ++diff) {
+            if (!(choice.difficultyMask & (1u << diff))) continue;
+            hex::campaign::Trial active;
+            hex::campaign::Policy policy;
+            CHECK(active.prepare(row,diff,policy) && active.admits(choice));
+            trial = &active;
+            for (const auto& id : hex::campaign::words(choice.models)) {
+                CHECK(products.count(id));
+                const auto [lane,base] = products.at(id);
+                TechnoTypeClass type{id.c_str(),lane,base};
+                TechnoTypeClass::Array = {&type};
+                TechnoClass prior{500,&human,&type,base}, next{501,&human,&type};
+                TechnoClass::Array = {&prior,&next};
+                FactoryClass local{550,&human};
+                FactoryClass::Array = {&local};
+                MissionProduction prod;
+                choose(catalog,{},row.side);
+                local.start(prior);
+                local.pay(base/3);
+                prod.observe();
+                choose(catalog,{choice.id},row.side);
+                const auto quote = prod.preview(&type);
+                CHECK(quote.priceBP == card.priceBP && quote.buildTimeBP == card.buildTimeBP);
+                CHECK(prod.buildBP(&local,quote.buildTimeBP) == 10000);
+                if (card.priceBP != 10000) CHECK(prod.lockedPrice(&type) - local.Balance == base/3);
+                CHECK(prod.load(prod.save()));
+                next.Value = int(quote.price(base));
+                local.start(next);
+                CHECK(!prod.lockedPrice(&type));
+                prod.observe();
+                local.pay(next.Value/3);
+                CHECK(prod.load(prod.save()) && prod.buildBP(&local,10000) == card.buildTimeBP);
+                if (card.priceBP != 10000) CHECK(prod.lockedPrice(&type) - local.Balance == next.Value/3);
+                ++orders;
+                sides |= 1u << row.side;
+            }
+            trial = nullptr;
+        }
+    }
+    CHECK(orders && sides == 15);
+    std::printf("PASS production: %u combat-card model/difficulty quotes, existing vs new orders and cold refund\n",orders);
+}
+
+void sectionBounds() {
+    using namespace hex::campaign;
+    static_assert(ProductionLedger::maxBytes == 1024);
+    // Four full mobile records, two building records without streaks,
+    // longest decimal values and a two-digit interrupted/inherited prefix.
+    for (unsigned width : {23u,31u}) {
+        ProductionLedger ledger, reload;
+        ProductionLedger::Orders native;
+        for (unsigned i=0; i<ProductionLedger::count; ++i) {
+            auto& line = ledger.lines[i];
+            const std::string id(width,char('A'+i));
+            if (i < ProductionLedger::mobile) {
+                line.run.model = id;
+                line.run.completed = 2;
+            }
+            line.order = {UINT32_MAX-i,UINT32_MAX-10-i,id,INT_MAX,INT_MAX-1,10,true,true,UINT32_MAX};
+            native[i] = line.order;
+        }
+        const auto body = ledger.save(native);
+        CHECK(reload.load(body,native,[](const auto& id) { return int(id.front()-'A'); }));
+        Snapshot slot;
+        slot.core = slot.health = slot.mining = slot.allies = slot.epsilon = slot.forces = "x";
+        slot.production = "MPS1 48 48\n" + body;
+        CHECK(slot.production.size() == (width == 23 ? 680u : 760u));
+        Snapshot read;
+        CHECK(read.decode(slot.encode()) && read.production == slot.production);
+        slot.production.resize(ProductionLedger::maxBytes+1,'x');
+        CHECK(slot.encode().empty());
+    }
+    std::puts("PASS production: worst MPS1 sizes 680 (YRpp) and 760 (codec) fit HXM3 1024");
+}
+
 int main() {
     std::ifstream file("config/HEXCore.ini");
     const auto catalog = hex::Catalog::parse(file);
@@ -660,4 +826,7 @@ int main() {
     profileOrderGates(catalog);
     commandTransfer(catalog);
     controllerTransfer(catalog);
+    completedWithoutOrder(catalog);
+    profileCombatOrders(catalog);
+    sectionBounds();
 }

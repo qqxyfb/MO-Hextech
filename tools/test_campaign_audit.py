@@ -205,8 +205,38 @@ TechLevel=11
         self.assertNotIn('01001026', profiles['ESING.MAP']['signals'].split())
         self.assertNotIn('01000026', profiles['SRED.MAP']['signals'].split())
 
+    def test_story_entry_checks_survive_loss_of_the_previous_team(self):
+        profiles = audit.review_data('map', 'review.csv')
+        for key, signal, absent, present in (
+                ('ELORD', '01000069', 'YENGINEER', 'ARTY'),
+                ('SFIRE', '01000217', 'APOC', 'SDRN'),
+                ('SRED', '01001029', 'AKULA', 'SCAR'),
+                ('ESHIP', '01000020', 'YURI', 'SUB')):
+            profile = profiles[key + '.MAP']
+            self.assertEqual(profile['trigger'], signal)
+            self.assertNotIn(absent, profile['entry'])
+            self.assertIn(present, profile['entry'])
+        self.assertEqual(profiles['FBEYOND.MAP']['trigger'], '01000097')
+        self.assertEqual(profiles['AHAMARTIA.MAP']['trigger'], '01000982')
+
+    def test_reviewed_combat_orders_are_separate_and_held_only_units_stay_excluded(self):
+        profiles = audit.review_data('map', 'review.csv')
+        combat = audit.review_data('map', 'combat_orders.csv')
+        self.assertNotIn(audit.PILOT, combat)
+        self.assertNotIn('ELORD.MAP', combat)  # The factory is acquired during the victory sequence.
+        for name, row in combat.items():
+            profile = profiles[name]
+            models = set(row['models'].split())
+            self.assertTrue(models and models <= set(profile['focus'].split()))
+            self.assertFalse(models.intersection(profile['orders'].split()))
+            self.assertFalse(models.intersection(profile['excluded'].split()))
+        self.assertNotIn('BASS', combat['AWITHER.MAP']['models'].split())
+        self.assertNotIn('AKULA', combat['SRED.MAP']['models'].split())
+        self.assertIn('CMIN', combat['APANIC.MAP']['models'].split())
+        self.assertIn('TELE', combat['EDIVER.MAP']['models'].split())
+
     def test_entry_requires_unlock_and_every_group_on_same_difficulty(self):
-        self.scene['Actions']['loss'] = '1,47,0,0,0,0,0,0,A'
+        self.scene['Actions']['loss'] = '3,47,0,0,0,0,0,0,A,53,2,tx,0,0,0,0,A,53,2,res,0,0,0,0,A'
         info = self.inspect()
         p = {'map': 'TEST', 'signals': 'tx res loss', 'focus': 'TANK BASE SCOUT',
              'entry': 'TANK+SCOUT', 'reason': 'test'}
@@ -227,7 +257,34 @@ TechLevel=11
         unconfirmed = audit.observations(self.scene, info, p)
         self.assertEqual(audit.entry_review(p, info, unconfirmed)['difficultyMask'], 0)
 
+    def test_unreachable_and_cross_difficulty_triggers_do_not_spawn_units(self):
+        p = {'map': 'TEST', 'signals': 'tx res', 'focus': 'SCOUT'}
+        levels = audit.observations(self.scene, self.inspect(), p)
+        self.assertNotIn('SCOUT', levels['hard']['reinforcements'])
+        self.assertNotIn('res', levels['hard']['signals'])
+        # The only enabler is easy/normal while the team is hard-only.
+        self.scene['Actions']['tx'] = '1,53,2,res,0,0,0,0,A'
+        levels = audit.observations(self.scene, self.inspect(), p)
+        self.assertTrue(all('SCOUT' not in e['reinforcements'] for e in levels.values()))
+        self.scene['Triggers']['tx'] = 'Main,<none>,Takeover,1,1,1,1,0'
+        levels = audit.observations(self.scene, self.inspect(), p)
+        self.assertEqual(levels['hard']['activationPaths']['res'], ['loss', 'tx', 'res'])
+        self.assertEqual(levels['hard']['reinforcements']['SCOUT'], ['res'])
+        self.scene['Actions']['loss'] = '1,47,0,0,0,0,0,0,A'
+        self.scene['Actions']['res'] = '1,53,2,tx,0,0,0,0,A'
+        self.assertNotIn('res', audit.script_paths(self.scene)['hard']['paths'])
+
+    def test_intro_lock_cannot_be_inferred_from_an_end_sequence(self):
+        self.scene['Actions']['tx'] = '1,46,0,0,0,0,0,0,A'
+        self.assertEqual(audit.script_paths(self.scene)['easy']['openingLocks'], [])
+        self.scene['Events']['loss'] = '1,8,0,0'
+        self.scene['Events']['tx'] = '1,13,0,0'
+        result = audit.script_paths(self.scene)
+        self.assertEqual(result['easy']['openingLocks'], ['tx'])
+        self.assertEqual(result['hard']['openingLocks'], [])
+
     def test_no_debug_or_assembly_as_arrival(self):
+        self.scene['Actions']['loss'] = '1,53,2,res,0,0,0,0,A'
         self.scene['Actions']['res'] = '1,4,1,reserve,0,0,0,0,A'
         p = {'map': 'TEST', 'signals': 'tx res', 'focus': 'SCOUT'}
         evidence = audit.observations(self.scene, self.inspect(), p)
@@ -407,6 +464,42 @@ TechLevel=11
             card = {'Pool': 'Universal', 'Rarity': 'Common', 'TargetModels': target}
             out = audit.candidate_review('CARD', card, spec, p, info, self.scene, rules, evidence)
             self.assertIn(reason, out['blocked'])
+
+    def test_combat_orders_require_matching_factory_and_tech_on_each_difficulty(self):
+        info = self.inspect()
+        rules = {'General': {}, 'InfantryTypes': {}, 'VehicleTypes': {'0': 'TANK'},
+                 'BuildingTypes': {'0': 'GAWEAP'}, 'GenericPrerequisites': {},
+                 'GAWEAP': {'Factory': 'UnitType', 'Prerequisite': 'GACNST', 'TechLevel': '3'},
+                 'AMCV': {'DeploysInto': 'GACNST'},
+                 'TANK': {'TechLevel': '2', 'Cost': '250', 'Owner': 'Main', 'Prerequisite': 'GAWEAP'}}
+        profile = {'map': 'TEST', 'focus': 'TANK', 'orders': ''}
+        review = {'entry': {'condition': 'owned'},
+                  'candidates': {'C': {'models': ['TANK'], 'partners': [], 'kind': 'unit', 'blocked': []}},
+                  'byDifficulty': {d: {'facilities': {'GAWEAP': ['placed']}, 'signals': []}
+                                   for d in audit.DIFFICULTIES}}
+        def check():
+            return audit.combat_order_evidence(self.scene, rules, profile, info, review, ['TANK'])
+        self.assertIn('TANK', check())
+        hard = review['byDifficulty']['hard']
+        hard['facilities'] = {'GAPILE': ['placed']}
+        with self.assertRaisesRegex(ValueError, 'no factory evidence.*hard'):
+            check()
+        hard['facilities'] = {'AMCV': ['tx']}
+        self.assertIn('TANK', check())
+        self.scene['TANK'] = {'Hero': 'yes'}
+        with self.assertRaisesRegex(ValueError, 'non-story'):
+            check()
+        self.scene['TANK'] = {'TechLevel': '11'}
+        info['triggers']['tx']['effects'].append(['setTech', 'TANK', '2'])
+        for d in ('easy', 'normal'):
+            review['byDifficulty'][d]['signals'] = ['tx']
+        with self.assertRaisesRegex(ValueError, 'restricted on hard'):
+            check()
+        hard['signals'] = ['tx']
+        self.assertIn('TANK', check())
+        profile['orders'] = 'TANK'
+        with self.assertRaisesRegex(ValueError, 'scope'):
+            check()
 
     def test_order_needs_paid_rule_and_real_factory_category(self):
         rules = {'General': {}, 'InfantryTypes': {}, 'VehicleTypes': {'0': 'TANK'},

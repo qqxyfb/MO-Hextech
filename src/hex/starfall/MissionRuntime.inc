@@ -1,12 +1,7 @@
 // Single-player scenarios share CardSession and the panel, never the regular
 // world bootstrap (clones, shared type mutations, AI, income and global powers).
 using MissionPolicy = hex::campaign::Policy;
-static bool missionControlled(TechnoClass* unit) {
-    return unit && unit->Owner && seatOf(unit->Owner)==0 &&
-           unit->Owner==HouseClass::CurrentPlayer && unit->Owner->IsHumanPlayer && !unit->Owner->IsObserver() &&
-           !unit->MindControlledBy &&
-           !unit->MindControlledByAUnit && !unit->MindControlledByHouse;
-}
+static bool missionControlled(TechnoClass*);
 static bool missionOwned(TechnoClass*);
 static bool missionCardApplies(const std::string&,TechnoClass*);
 static bool missionOrderAllowed(TechnoTypeClass*);
@@ -36,67 +31,14 @@ struct MissionState {
 static std::unique_ptr<MissionState> mission;
 static bool missionPowerAmount(const SuperWeaponTypeClass* type,HouseClass* owner,int& amount) {
     if(!mission) return false;
-    amount=mission->forces.powerAmount(type,owner,amount);
+    if(!mission->suspended) amount=mission->forces.powerAmount(type,owner,amount);
     return true;
 }
 static bool missionPaidBuilding(BuildingClass* b) {
     return mission && mission->production.paidBuilding(b);
 }
-static bool missionExcluded(TechnoClass* unit) {
-    if(!unit || !unit->GetTechnoType()) return true;
-    const auto id=unit->GetTechnoType()->ID;
-    if(mission && mission->trial.row) return mission->trial.excluded.count(id)!=0;
-    return hex::campaign::contains("CAWA2A CAWA2B CAWA2C CAWA2D",id);
-}
-static bool missionModel(TechnoClass* object) {
-    if(!missionControlled(object) || missionExcluded(object)) return false;
-    const auto id=object->GetTechnoType()->ID;
-    if(!mission || !mission->trial.row) return MissionPolicy::unit(id);
-    if(std::string_view(mission->trial.row->map)=="EREALITY.MAP") {
-        const auto kind=object->WhatAmI();
-        auto* type=object->GetTechnoType();
-        if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
-        return hex::campaign::Story::ordinary(id,type->Selectable,type->IsSelectableCombatant,
-            type->Insignificant,type->DeathWeapon ? type->DeathWeapon->ID : "");
-    }
-    return mission->trial.object(id);
-}
-static bool missionOwned(TechnoClass* unit) {
-    return missionModel(unit) && (!unit->Transporter || missionModel(unit->Transporter));
-}
-static bool missionCardApplies(const std::string& id,TechnoClass* unit) {
-    if(!missionOwned(unit)) return false;
-    const auto model=unit->GetTechnoType()->ID;
-    if(mission && mission->trial.row) {
-        if(id=="HX_E_GENE_01" && std::string_view(model)=="SAVG" && unit->InitialOwner!=unit->Owner)
-            return false;
-        if(std::string_view(mission->trial.row->map)=="EREALITY.MAP")
-            return id=="HX_U_UNI_01" || (id=="HX_U_UNI_06" && unit->WhatAmI()==AbstractType::Infantry);
-        return mission->trial.affects(id,model);
-    }
-    if(id=="HX_A_IFV_01" || id=="HX_A_IFV_02") return std::string_view(model)=="FV";
-    return true;
-}
-static bool missionCrew(TechnoClass* vehicle,TechnoClass* rider) {
-    if(!missionCardApplies("HX_A_IFV_02",vehicle) || !missionOwned(rider) || rider->Transporter!=vehicle)
-        return false;
-    const auto model=rider->GetTechnoType()->ID;
-    if(!mission->trial.row) return hex::campaign::contains("E1 GGI",model);
-    for(const auto& card:mission->trial.row->cards)
-        if(std::string_view(card.id)=="HX_A_IFV_02") return hex::campaign::contains(card.partners,model);
-    return false;
-}
-static bool missionOrderApplies(const std::string& id, TechnoTypeClass* type) {
-    return mission && type && (!mission->trial.row || mission->trial.affects(id,type->ID));
-}
-static bool missionOrderAllowed(TechnoTypeClass* type) {
-    if(!type || !mission || gHouses.empty() || gHouses.front()!=HouseClass::CurrentPlayer ||
-       !gHouses.front()->IsHumanPlayer) return false;
-    const auto id=type->ID;
-    if(!mission->trial.row) return hex::campaign::productionLine(id)>=0 ||
-        hex::campaign::contains("GAPOWR GAAIRC GAPILE GAWEAP GAPILL NASAM GAWALL GAGUN GAGATE_C GAGATE_D",id);
-    return mission->trial.object(id);
-}
+#include "MissionAccess.inc"
+#include "MissionEntry.inc"
 #include "MissionCombat.inc"
 static int missionQuoteBP(int seat,TechnoTypeClass* type) {
     if(!mission) return 0;
@@ -134,6 +76,30 @@ static bool missionFileMatches(const char* name,int length,unsigned checksum) {
     return file.ReadBytes(map.data(),length)==length &&
         hex::campaign::crc32(map)==checksum;
 }
+// Describe conditional benefits on both the current hand and the collection.
+// A combat or health grant never issues a factory order or unlocks a power.
+static void missionDescribe(hex::ui::Face& face) {
+    const auto& id=face.id;
+    if(!mission->trial.row && id=="HX_A_BLD_01")
+        face.summary="盟军发电厂、兵营、战车工厂、空指部价格 −10%、工时 −22%。新建发电厂获得等效涡轮供电，不占升级位，已有升级不叠加。";
+    else if(!mission->trial.row && id=="HX_US_ARM_01")
+        face.summary="艾布拉姆斯主炮装填时间 −10%。本关仅有增援，价格与工时优惠暂不生效。";
+    else if(id=="HX_A_INF_11")
+        face.summary="获准的盟军英雄血量 +20%、受伤 −10%。付费新训时价格与工时 −25%，阵亡返还实付价的 50%。剧情赠送不退款。";
+    else if(id=="HX_S_MAINT_01")
+        face.summary="维修无人机血量 +25%。取得维修无人机或双子维修机支援后，支援价格 −20%、冷却 −15%。";
+    else if(id=="HX_F_V1R_15")
+        face.summary="女猎手击杀敌方作战单位获得最大血量 50% 的护盾，上限 100%。同步后仍生效。已获得的吞并支援免费。";
+    else if(id=="HX_F_V1C_28")
+        face.summary="铁骑兵和长枪战士血量 +10%，新购价格 −20%。成功同步为皇家骑兵或轨道炮战士后伤害 +5%。";
+    else if(id=="HX_US_ARM_03")
+        face.summary="雅典娜炮攻击间隔 −50%。若已获得墨丘利激光打击，施放后 20 秒内雅典娜炮伤害 +15%。";
+    else if(mission->trial.row) {
+        const auto& card=gCatalog->at(id);
+        if(card.priceBP!=10000 || card.buildTimeBP!=10000)
+            face.summary+=" 生产优惠仅适用于本关允许的新订单。";
+    }
+}
 static void missionGrants() {
     const auto& session=gDriver->current();
     const auto& grants=session.view(0).grants;
@@ -145,6 +111,7 @@ static void missionGrants() {
     gAmmo[0]=session.query(0,hex::Category::Other);
     gCombatMods=!grants.empty();
     gPicked[0]=hex::ui::picked(session.view(0),*gCatalog,gTactics[0]);
+    for(auto& item:gPicked[0]) missionDescribe(item.face);
     mission->production.refreshPower();
 }
 static bool startMission(bool load) {
@@ -159,45 +126,14 @@ static bool startMission(bool load) {
     log("campaign request="+missionRequest+" scenario="+file+" diff="+std::to_string(scenario->Difficulty1)+
         " player="+house+" country="+player->Type->ID+" human="+std::to_string(player->IsHumanPlayer)+
         " index="+std::to_string(player->ArrayIndex)+" side="+std::to_string(player->Type->SideIndex));
-    const auto key=hex::campaign::normalized(file);
-    const auto* row=hex::campaign::lookup(key);
-    if(!row && key!=MissionPolicy::map) return false;
-    if(row) {
-        std::ifstream settings("HEXCore.ini",std::ios::binary);
-        if(!hex::campaign::allowsMap(settings,key)) return false;
-    }
-    const auto index=row?row->houseIndex:0;
-    const auto side=row?row->side:0;
-    const auto country=row?row->country:"UnitedStates";
-    const auto crc=row?row->crc:MissionPolicy::checksum;
-    if(index<0 || player->ArrayIndex!=index || index>=HouseClass::Array.Count ||
-       HouseClass::Array.GetItem(index)!=player ||
-       (!load && hex::campaign::normalized(missionRequest)!=key) ||
-       scenario->Difficulty1>2 || !player->IsHumanPlayer || player->IsObserver() ||
-       side<0 || side>3 || player->Type->SideIndex!=side || std::string_view(player->Type->ID)!=country ||
-       house!=(row?row->house:MissionPolicy::house) ||
-       !missionFileMatches(key.c_str(),row?row->bytes:MissionPolicy::bytes,crc) ||
-       !missionFileMatches("rulesmo.ini",2290353,0x70B6AECFu)) return false;
-    for(auto* other:HouseClass::Array)
-        if(other && other!=player && other->IsHumanPlayer) return false;
+    std::ifstream settings("HEXCore.ini",std::ios::binary);
+    auto state=std::make_unique<MissionState>();
+    hex::Match match;
+    if(!missionPlan(scenario,player,load,missionRequest,settings,unsigned(Game::Seed),
+                    missionFileMatches,*state,match)) return false;
+    const auto side=match.sides.front();
     auto config=loadConfig();
     if(!config.ok || !config.enabled) return false;
-    auto state=std::make_unique<MissionState>();
-    if(row) {
-        if(!state->trial.prepare(*row,scenario->Difficulty1,state->policy)) return false;
-    } else {
-        std::ifstream in("HEXCore.ini",std::ios::binary);
-        if(!MissionPolicy::parse(in,state->policy)) return false;
-    }
-    hex::Match match;
-    match.campaign=true;
-    match.campaignFixed=row!=nullptr;
-    match.seed=Game::Seed ? unsigned(Game::Seed) : crc;
-    constexpr const char* factions[]={"Allied","Soviet","Epsilon","Foehn"};
-    match.sides={side}; match.factions={factions[side]};
-    match.subfactions={hex::campaign::subfaction(country)};
-    match.campaignId=key+"/"+std::to_string(crc)+"/70B6AECF/"+std::to_string(index)+
-        "/"+std::to_string(scenario->Difficulty1)+"/"+std::to_string(state->policy.fingerprint);
     // Support prices are read by the existing Ares adapters, never written
     // to shared type data. Check this dependency only on affected missions.
     const auto power=[](const auto& rule){return rule.id=="HX_F_V1R_15" || rule.id=="HX_S_MAINT_01";};
@@ -231,15 +167,14 @@ static bool startMission(bool load) {
         const auto& saved=*missionLoad;
         const int current=Unsorted::CurrentFrame;
         auto frame=gDriver->current().frame();
-        const bool hasTrigger=row && std::string_view(row->entryGroups).find("__TRIGGER_")!=std::string_view::npos;
-        if(!hex::campaign::Story::valid(key,saved.observations,hasTrigger)) return false;
+        if(!missionHistory(mission->trial,saved,gDriver->current())) return false;
         mission->observations=saved.observations;
-        if(frame < -1 || frame>INT_MAX-1 || current<0 || !mission->health.load(saved.health) ||
+        if(!CampaignStorage::alignFrame(current,saved.engineFrame,frame,gFrames.zero) ||
+           !mission->health.load(saved.health) ||
            !mission->mining.load(saved.mining) || !mission->production.load(saved.production) ||
            !mission->allies.load(saved.allies) || !mission->epsilon.load(saved.epsilon) ||
            !mission->forces.load(saved.forces)) return false;
         gFrames.started=true;
-        gFrames.zero=frame<0 ? current : current-int(frame)-(current==saved.engineFrame?0:1);
         gFrames.last=current;
         mission->sawLock=saved.sawLock;
         log("campaign restored engine="+std::to_string(current)+" saved="+std::to_string(saved.engineFrame)+
@@ -260,8 +195,7 @@ static bool startMission(bool load) {
 #include "MissionWorld.inc"
 
 static void missionTick(hex::Frame frame) {
-    const bool controlled=HouseClass::CurrentPlayer==gHouses[0] && gHouses[0]->IsHumanPlayer &&
-                          !gHouses[0]->IsObserver();
+    const bool controlled=missionController(gHouses[0]);
     if(!controlled && !mission->suspended) {
         // Some mission actions change the controller without changing the
         // Owner of every unit. Object-gain callbacks alone cannot catch that.
@@ -323,10 +257,7 @@ static void missionTick(hex::Frame frame) {
         return;
     }
     gView=hex::ui::present(session,*gCatalog,0,facts.balance,&facts,&gFrameFacts);
-    for(auto& face:gView.cards) if(!mission->trial.row && face.id=="HX_A_BLD_01")
-        face.summary="盟军发电厂、兵营、战车工厂、空指部价格 −10%、工时 −22%。新建发电厂获得等效涡轮供电，不占升级位，已有升级不叠加。";
-    for(auto& face:gView.cards) if(!mission->trial.row && face.id=="HX_US_ARM_01")
-        face.summary="艾布拉姆斯主炮装填时间 −10%。本关仅有增援，价格与工时优惠暂不生效。";
+    for(auto& face:gView.cards) missionDescribe(face);
     gPanel.refresh(gView);
     if(!gView.version && token) gPanel.close();
     if(facts.campaignPlayable && gView.version && token!=gView.token) {

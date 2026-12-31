@@ -1,6 +1,7 @@
 #pragma once
 
 #include <objbase.h>
+#include <climits>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -16,6 +17,18 @@ inline constexpr wchar_t dataName[] = L"HEXCore.Campaign";
 inline constexpr wchar_t markerName[] = L"HEXCore.Campaign.Enabled";
 inline constexpr ULONG maxBytes = 4u * 1024u * 1024u;
 inline constexpr ULONG markerBytes = 12;
+
+// A native save can run just before SF_Frame. A01 then resumes at N+1
+// with the session still at N. A repeated callback at N must not pay twice.
+// The pristine restart slot precedes the first core step (frame -1).
+inline bool alignFrame(int nativeFrame, int committedFrame, std::int64_t coreFrame,
+                       int& zero) noexcept {
+    const auto delta = std::int64_t(nativeFrame) - committedFrame;
+    if (committedFrame < 0 || delta < 0 || delta > 1 || coreFrame < -1 ||
+        coreFrame >= INT_MAX || coreFrame > committedFrame) return false;
+    zero = coreFrame == -1 ? nativeFrame : committedFrame - static_cast<int>(coreFrame);
+    return true;
+}
 
 // HXC, container version 1, payload length and FNV-1a checksum (little endian).
 // The marker is a separate stream so removing either part is detectable.
@@ -50,10 +63,14 @@ inline bool removeStream(IStorage* storage, const wchar_t* name) {
     return hr == S_OK || hr == STG_E_FILENOTFOUND;
 }
 
-inline bool save(IStorage* storage) noexcept {
+// Reject a busy or inconsistent campaign before opening any extension stream
+// with STGM_CREATE. The outer native save still owns the storage transaction.
+template<class WriteExtensions>
+inline bool save(IStorage* storage, WriteExtensions writeExtensions) noexcept {
     try {
         std::string data;
         if (!storage || !captureCampaign(data) || data.size() > maxBytes) return false;
+        if (!writeExtensions()) return false;
         // A reused slot must not turn a later ordinary save into an enhanced one.
         if (data.empty()) return removeStream(storage, dataName) && removeStream(storage, markerName);
         // The engine owns the outer transaction and writes CONTENTS afterwards.
@@ -61,6 +78,10 @@ inline bool save(IStorage* storage) noexcept {
     } catch (...) {
         return false;
     }
+}
+
+inline bool save(IStorage* storage) noexcept {
+    return save(storage, [] { return true; });
 }
 
 inline bool readStream(IStorage* storage, const wchar_t* name, ULONG limit, std::string& data) {

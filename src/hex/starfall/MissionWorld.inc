@@ -35,6 +35,36 @@ static void missionWeapons(hex::campaign::World& world,TechnoTypeClass* type) {
         if(effective(armor,false)) world.vsArmor.insert(type->ID);
     }
 }
+// Crew cards require a usable combination, not just two names in the map.
+// FV and AMC replace the vehicle mount. JACKAL fires the passenger's weapon.
+static bool missionCrewReady(const hex::campaign::Rule& rule,const hex::campaign::World& world,
+                             const hex::campaign::Models& active) {
+    auto ready=[&](const std::string& id){return active.count(id) || world.orders.count(id);};
+    const bool ifv=rule.id=="HX_A_IFV_02";
+    if(rule.models.empty()) return false;
+    const auto& host=rule.models.front();
+    auto* vehicle=UnitTypeClass::Find(host.c_str());
+    if(!ready(host) || !vehicle || vehicle->Passengers!=1 || vehicle->SizeLimit<=0 ||
+       (ifv ? !vehicle->Gunner : !vehicle->OpenTopped)) return false;
+    const auto compatible=[&](const std::string& id) {
+        if(!ready(id)) return false;
+        // InfantryTypeClass::Size() is the object size. The INI passenger
+        // size is the TechnoTypeClass field hidden by that method.
+        TechnoTypeClass* rider=InfantryTypeClass::Find(id.c_str());
+        if(!rider || rider->Size>vehicle->SizeLimit || rider->Size>vehicle->Passengers) return false;
+        const int slot=ifv?rider->IFVMode:0;
+        if(ifv && (slot<=0 || slot>=vehicle->WeaponCount || slot>=TechnoTypeClass::MaxWeapons)) return false;
+        auto* gun=ifv ? vehicle->GetWeapon(size_t(slot),false).WeaponType
+                      : rider->GetWeapon(size_t(0),false).WeaponType;
+        if(!gun || gun->Damage<=0 || !gun->Projectile || !gun->Warhead ||
+           gun->Warhead->MindControl || gun->Warhead->Temporal) return false;
+        if(!ifv) return true;
+        auto* base=vehicle->GetWeapon(size_t(0),false).WeaponType;
+        return base && base->Warhead && base->Warhead!=gun->Warhead;
+    };
+    if(!mission->trial.row) return compatible("E1") || compatible("GGI");
+    return std::any_of(rule.partners.begin(),rule.partners.end(),compatible);
+}
 static BuildingClass* missionBuildingAt(int x,int y,const char* model) {
     auto* cell=MapClass::Instance.TryGetCellAt(CellStruct{short(x),short(y)});
     auto* b=cell?cell->GetBuilding():nullptr;
@@ -76,7 +106,7 @@ static hex::Facts missionFacts() {
     auto* player=gHouses.front();
     auto* scenario=ScenarioClass::Instance;
     hex::Facts facts;
-    if(!scenario || player!=HouseClass::CurrentPlayer || !player->IsHumanPlayer) {
+    if(!scenario || !missionController(player)) {
         facts.active=false;
         return facts;
     }
@@ -104,6 +134,9 @@ static hex::Facts missionFacts() {
         return facts;
     }
     hex::campaign::World world;
+    hex::campaign::Models activeCrew;
+    const bool checkCrew=std::any_of(mission->policy.cards.begin(),mission->policy.cards.end(),
+        [](const auto& rule){return rule.condition=="Crew";});
     const std::string_view map=trial.row?trial.row->map:hex::campaign::Policy::map;
     bool inTowerArea=false;
     for(auto* unit:TechnoClass::Array) {
@@ -117,8 +150,13 @@ static hex::Facts missionFacts() {
             }
             if(map=="EREALITY.MAP") world.safeInfantry|=unit->WhatAmI()==AbstractType::Infantry;
         }
-        if(usable(unit) || (unit->Transporter && usable(unit->Transporter)))
-            world.owned.insert(unit->GetTechnoType()->ID);
+        if(usable(unit) || (unit->Transporter && usable(unit->Transporter))) {
+            const auto* id=unit->GetTechnoType()->ID;
+            world.owned.insert(id);
+            if(checkCrew && !unit->Deactivated && !unit->IsUnderEMP() &&
+               (!unit->Transporter || (!unit->Transporter->Deactivated && !unit->Transporter->IsUnderEMP())))
+                activeCrew.insert(id);
+        }
     }
     world.mining=mission->mining.tick(facts);
     if(!trial.row) world.consumers=mission->production.hasConsumers();
@@ -127,6 +165,9 @@ static hex::Facts missionFacts() {
         if(producible && missionOrder(type,player)) world.orders.insert(type->ID);
         missionWeapons(world,type);
     };
+    auto eligible=[&](const auto& rule) {
+        return rule.applies(world) && (rule.condition!="Crew" || missionCrewReady(rule,world,activeCrew));
+    };
     if(trial.row) {
         // A list of team members is not authority to sell, produce or empower
         // them. Sample actual ownership separately from a legal native order.
@@ -134,7 +175,7 @@ static hex::Facts missionFacts() {
             if(trial.excluded.count(model)) continue;
             auto* type=TechnoTypeClass::Find(model.c_str());
             if(!type || model!=type->ID) continue;
-            candidate(type,trial.production.count(model)!=0);
+            candidate(type,trial.production.count(model)!=0 || trial.combatOrders.count(model)!=0);
         }
         for(const auto& model:trial.production) {
             if(trial.focus.count(model) || trial.excluded.count(model)) continue;
@@ -153,7 +194,7 @@ static hex::Facts missionFacts() {
         const bool ordinary=map!="EREALITY.MAP" || world.safeInfantry || world.safeShooter;
         if(facts.campaignPlayable && ordinary && trial.arrived(world)) facts.campaignReady=1;
         for(const auto& rule:mission->policy.cards)
-            if(rule.applies(world)) facts.campaignEligible.insert(rule.id);
+            if(eligible(rule)) facts.campaignEligible.insert(rule.id);
         if(gLogEnabled) {
             std::string line=std::string(trial.row->map)+" ready="+std::to_string(facts.campaignReady);
             for(const auto& rule:mission->policy.cards)
@@ -183,7 +224,7 @@ static hex::Facts missionFacts() {
     const bool counter=missionTrigger("01000243") || missionTrigger("01000644");
     if(rescued || counter) facts.campaignReady|=4;
     for(const auto& rule:mission->policy.cards)
-        if(rule.applies(world)) facts.campaignEligible.insert(rule.id);
+        if(eligible(rule)) facts.campaignEligible.insert(rule.id);
     if(gLogEnabled) {
         std::string line="locked="+std::to_string(locked)+" ready="+std::to_string(facts.campaignReady)+
             " mining="+std::to_string(world.mining)+" rescue="+std::to_string(rescued)+" counter="+std::to_string(counter)+" levels=";

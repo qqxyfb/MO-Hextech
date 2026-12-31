@@ -25,7 +25,8 @@ private:
 
     static bool ready() {
         return gDriver && gCatalog && gHouses.size() == 1 && gHouses[0] &&
-            gHouses[0] == HouseClass::CurrentPlayer && gHouses[0]->IsHumanPlayer;
+            gHouses[0] == HouseClass::CurrentPlayer && gHouses[0]->IsHumanPlayer &&
+            !gHouses[0]->IsObserver();
     }
     // During a cold restore the session is present before the UI card cache.
     static bool held(const char* card) {
@@ -117,13 +118,24 @@ private:
     // MakeInfantryOwner=victim creates a fresh ID. Only bind an unambiguous
     // same-cell replacement after the source actually died to the sync hit.
     void conversions(Frame now) {
+        if (pending.empty()) return;
+        // Infantry can share a cell. Check both directions before removing a
+        // claim: two dying hunters cannot donate a shield to a single DEVI.
+        using Slot = std::pair<std::string,std::pair<int,int>>;
+        std::map<Slot,unsigned> claims;
+        for (const auto& [id,s] : pending)
+            if (s.confirmed && now <= s.until) ++claims[{s.form,{s.x,s.y}}];
         for (auto it = pending.begin(); it != pending.end();) {
             auto& s = it->second;
-            if (!s.confirmed || now > s.until) { it = pending.erase(it); continue; }
+            if (!s.confirmed || now > s.until || claims.at({s.form,{s.x,s.y}}) != 1) {
+                it = pending.erase(it);
+                continue;
+            }
             TechnoClass* found = nullptr;
             bool ambiguous = false;
             for (auto* u : TechnoClass::Array) {
                 if (!usable(u) || u->UniqueID <= s.high || model(u) != s.form || units.count(u->UniqueID) ||
+                    u->InitialOwner != gHouses[0] ||
                     !missionCardApplies(s.form == "DEVI" ? "HX_F_V1R_15" : "HX_F_V1C_28", u)) continue;
                 const auto xy = u->GetMapCoords();
                 if (xy.X != s.x || xy.Y != s.y) continue;
@@ -174,13 +186,22 @@ public:
         return amount;
     }
     void revokeIfLost(TechnoClass* u) {
-        if (!u || units.empty() || missionOwned(u)) return;
+        if (!u || (pending.empty() && units.empty()) || missionOwned(u)) return;
+        // A handoff between a lethal hit and its death notification invalidates
+        // the claim. Do not cancel an already confirmed source as it is removed.
+        auto claim = pending.find(u->UniqueID);
+        if (claim != pending.end() && !claim->second.confirmed) pending.erase(claim);
         auto it = units.find(u->UniqueID);
         if (it == units.end()) return;
         release(u,it->second);
         if (it->second.model == "VOLKOV") {
             it->second.pulses = 0;
             it->second.repair = 0;
+        } else if (it->second.synced) {
+            // Provenance belongs to this instance. Bonuses and shields do
+            // not follow it to a different owner. On return it can earn new
+            // shields, but never restores the balance forfeited on transfer.
+            it->second.shield = 0;
         } else units.erase(it);
     }
     void suspend() {
@@ -217,7 +238,7 @@ public:
             const auto name = model(u);
             auto it = units.find(id);
             if (it != units.end() && (it->second.model != name || !missionOwned(u))) {
-                if (name == "VOLKOV" && it->second.model == name) {
+                if ((name == "VOLKOV" || it->second.synced) && it->second.model == name) {
                     revokeIfLost(u);
                     live.insert(id);
                 } else {
@@ -317,7 +338,12 @@ public:
     }
     void destroyed(TechnoClass* victim, TechnoClass* killer) {
         if (!victim || !ready()) return;
-        if (auto it = pending.find(victim->UniqueID); it != pending.end()) it->second.confirmed = true;
+        if (auto it = pending.find(victim->UniqueID); it != pending.end()) {
+            const char* form = foehnForm(model(victim),false);
+            if (form && it->second.form == form && missionOwned(victim))
+                it->second.confirmed = true;
+            else pending.erase(it);
+        }
         if (units.erase(victim->UniqueID)) project(victim->UniqueID,0);
         if (!killer || !enemy(victim->Owner,killer->Owner) || missionExcluded(victim) ||
             missionExcluded(killer) || !killer->GetTechnoType()) return;
@@ -330,7 +356,10 @@ public:
                 hide(u,s);
             }
         }
-        if (!UnitHealth::alive(killer) || !applies("HX_F_V1R_15",killer) || !foehnCombat(victim)) return;
+        // IsArmed only proves a primary weapon exists. FKILL's engineers
+        // carry DefuseKit and are explicitly noncombatants in rulesmo.ini.
+        if (!UnitHealth::alive(killer) || !applies("HX_F_V1R_15",killer) ||
+            !victim->GetTechnoType()->IsSelectableCombatant || !foehnCombat(victim)) return;
         const auto name = model(killer);
         if (name != "HUNTR" && name != "DEVI") return;
         if (name == "DEVI" && (!units.count(killer->UniqueID) || !units.at(killer->UniqueID).synced)) return;
@@ -363,7 +392,7 @@ private:
         if (id == "VOLKOV") {
             // An expended repair remains expended across a change of owner.
             if (!held("HX_USR_VOLK_01") || (s.pulses && !missionCardApplies("HX_USR_VOLK_01",u))) return false;
-        } else if (!missionOwned(u) || s.pulses) return false;
+        } else if ((!missionOwned(u) && !s.synced) || s.pulses) return false;
         if (id == "PROME") {
             if (!applies("HX_FL_V1C_05",u) || u->WhatAmI() != AbstractType::Unit ||
                 !std::isfinite(s.original) || !std::isfinite(s.projected)) return false;
@@ -382,8 +411,11 @@ private:
                 s.nativeDelay < 0 || s.nativeDelay > now + INT_MAX || (s.nativeDelay && !s.forced))
                 return false;
         }
-        if (s.synced && (!(id == "DEVI" || id == "KINGS" || id == "RAIL") ||
-            !applies(id == "DEVI" ? "HX_F_V1R_15" : "HX_F_V1C_28",u))) return false;
+        if (s.synced) {
+            if (u->InitialOwner != gHouses[0] || (id != "DEVI" && id != "KINGS" && id != "RAIL")) return false;
+            const char* card = id == "DEVI" ? "HX_F_V1R_15" : "HX_F_V1C_28";
+            if (!held(card) || (missionOwned(u) ? !missionCardApplies(card,u) : s.shield != 0)) return false;
+        }
         if (s.shield && (!(id == "HUNTR" || (s.synced && id == "DEVI")) ||
             !applies("HX_F_V1R_15",u))) return false;
         return id == "VOLKOV" || id == "PROME" || (id == "HUNTR" && applies("HX_F_V1R_15",u)) ||

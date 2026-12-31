@@ -1,5 +1,6 @@
 #pragma once
 #include "hex/core/CardSession.h"
+#include "hex/integration/CampaignRules.h"
 #include <array>
 #include <locale>
 #include <sstream>
@@ -38,7 +39,11 @@ struct ProductionOrder {
         // The native handoff clears stage 54. A01's shortest supported
         // budget is 60% (IFV + StreakTime), so the previous observation
         // can precede a single prepaid step and the final native payment.
-        return stage >= 52 && paid() > 0 && (stage != 54 || remaining == 0);
+        // GetCostPerStep divides the outstanding balance by (54 - stage).
+        // Merely advancing a scripted order to 53 after a token payment
+        // cannot prove a purchase.
+        const auto ceiling = (std::int64_t(total) + 53) / 54;
+        return valid() && stage >= 52 && paid() > 0 && remaining <= (54 - stage) * ceiling;
     }
 };
 
@@ -89,6 +94,8 @@ struct ProductionLedger {
     // own locked budgets but must never count toward mobile-unit streaks.
     static constexpr int mobile = 4;
     static constexpr int facilities = 4, defenses = 5, count = 6;
+    // The HXM3 production section includes any MPS1 controller prefix.
+    static constexpr std::size_t maxBytes = Snapshot::maxPart[3];
     std::array<ProductionLine,count> lines;
     using Orders = std::array<ProductionOrder,count>;
 
@@ -108,12 +115,12 @@ struct ProductionLedger {
             } else if (line.order.object) return {};
             if (extended || i < 2) out += line.encode();
         }
-        return out;
+        return out.size() <= maxBytes ? out : std::string{};
     }
 
     template<typename ResolveLane>
     bool load(const std::string& bytes, const Orders& native, ResolveLane resolve) {
-        if (bytes.empty() || bytes.size() > 1024) return false;
+        if (bytes.empty() || bytes.size() > maxBytes) return false;
         ProductionLedger tmp;
         std::istringstream in(bytes);
         in.imbue(std::locale::classic());

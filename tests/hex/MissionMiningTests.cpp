@@ -1,6 +1,7 @@
 // Substitute only the YRpp world. Compile the production sampling adapter
 // against the real A01 campaign session, snapshot codec and cash settlement.
 #include "hex/core/CardSession.h"
+#include "hex/integration/CampaignRoster.h"
 #include "hex/integration/AlliedRules.h"
 #include <cmath>
 #include <cstdio>
@@ -15,7 +16,7 @@ namespace {
 using DWORD = std::uint32_t;
 struct BuildingClass;
 struct HouseClass {
-    int ArrayIndex, HarvestedCredits = 0;
+    int ArrayIndex, HarvestedCredits = 0, PointTotal = 0;
     std::vector<BuildingClass*> Buildings;
 };
 struct TechnoClass {
@@ -38,6 +39,23 @@ struct BuildingClass : TechnoClass {
     bool BeingWarpedOut = false, online = true;
     bool IsPowerOnline() const { return online; }
 };
+struct CellStruct { short X,Y; };
+struct CellSpread {
+    static CellStruct GetNeighbourOffset(int index) { CHECK(index == 6); return {-1,0}; }
+};
+struct Cell {
+    BuildingClass* building = nullptr;
+    BuildingClass* GetBuilding() const { return building; }
+};
+struct MapClass {
+    static MapClass Instance;
+    Cell receiver;
+    Cell* TryGetCellAt(CellStruct pos) {
+        CHECK(pos.X == 16 && pos.Y == 51);
+        return &receiver;
+    }
+};
+MapClass MapClass::Instance;
 struct VehicleType {
     const char* ID = "CMIN";
     bool Harvester = true;
@@ -60,6 +78,8 @@ struct UnitClass : TechnoClass {
     TechnoClass* Transporter = nullptr;
     bool IsHarvesting = false, Unloading = false;
     Mission CurrentMission = Mission::Guard;
+    int MissionStatus = 0;
+    CellStruct GetMapCoords() const { return {17,51}; }
     struct {
         float Tiberium1 = 0, Tiberium2 = 0, Tiberium3 = 0, Tiberium4 = 0;
         float& item(int i) {
@@ -78,8 +98,18 @@ std::vector<HouseClass*> gHouses;
 bool operational(BuildingClass* b) { return b && b->active && b->Type; }
 bool usable(TechnoClass* u) { return u && u->active; }
 bool missionControlled(TechnoClass* u) { return u && !u->controlled && u->Owner == gHouses[0]; }
-bool missionOwned(TechnoClass* u) { return missionControlled(u); }
-bool missionCardApplies(const std::string&,TechnoClass* u) { return missionOwned(u); }
+const hex::campaign::Trial* trial = nullptr;
+bool missionOwned(TechnoClass* u) {
+    if (!missionControlled(u)) return false;
+    if (!trial) return true;
+    for (auto* miner : UnitClass::Array)
+        if (u == miner) return trial->object(miner->Type->ID);
+    return false;
+}
+bool missionCardApplies(const std::string& card,TechnoClass* u) {
+    if (!missionOwned(u)) return false;
+    return !trial || trial->affects(card,static_cast<UnitClass*>(u)->Type->ID);
+}
 struct MissionProduction {
     static bool plant(BuildingClass* b) { return missionControlled(b); }
 };
@@ -97,8 +127,9 @@ void choose(const hex::Catalog& catalog, const std::vector<hex::Id>& cards) {
     m.campaign = true;
     m.sides = {0};
     m.factions = {"Allied"};
-    m.subfactions = {"USA"};
-    m.campaignId = "AREDDAWN.MAP:mining";
+    m.subfactions = {trial ? hex::campaign::subfaction(trial->row->country) : "USA"};
+    m.campaignId = trial ? trial->row->map : "AREDDAWN.MAP:mining";
+    m.campaignFixed = trial != nullptr;
     for (const auto& card : cards) m.campaignRounds.push_back({card});
     if (cards.empty()) m.campaignRounds = {{"HX_A_ECO_01"}};
     hex::CardSession session(catalog, m);
@@ -130,6 +161,7 @@ struct World {
     World() {
         gHouses = {&player};
         player.Buildings = {&plant};
+        MapClass::Instance.receiver.building = &plant;
         UnitClass::Array = {&miner};
         miner.Tiberium.Tiberium1 = 10;
         miner.link = &plant;
@@ -176,7 +208,7 @@ int main() {
         choose(catalog, cards);
         World scene;
         CHECK(scene.tick());
-        scene.player.HarvestedCredits += 500;
+        scene.player.PointTotal += 50; // 10 native ore units x 5 points, not 500 credits
         scene.miner.Tiberium.Tiberium1 = 0;
         scene.tick(bonus, cards.empty() ? 0 : 1);
         scene.tick();
@@ -194,7 +226,7 @@ int main() {
     cold.cmin.ID = "CMON";
     cold.cmin.Storage = 0;
     cold.miner.Tiberium.Tiberium1 = 7;
-    cold.player.HarvestedCredits = 150;
+    cold.player.PointTotal = 15;
     CHECK(cold.mining.save().empty()); // native state advanced before core commit
     cold.tick(85, 1);
     const auto partial = cold.mining.save();
@@ -212,7 +244,7 @@ int main() {
     cold.miner.link = nullptr;
     cold.miner.CurrentMission = Mission::Harvest;
     cold.miner.Tiberium.Tiberium1 = 0;
-    cold.player.HarvestedCredits += 350;
+    cold.player.PointTotal += 35;
     cold.tick(198, 1);
     const auto empty = cold.mining.save();
     CHECK(!empty.empty() && cold.mining.load(empty));
@@ -233,10 +265,11 @@ int main() {
             scene.miner.Owner = &scene.player;
         }
         if (event == 6) scene.miner.Tiberium.Tiberium2 = 1; // unrelated cargo edit
-        if (event != 7) scene.player.HarvestedCredits += 500;
+        if (event != 7) scene.player.PointTotal += 50;
+        else scene.player.HarvestedCredits += 500; // legacy field is not a transfer receipt
         scene.miner.Tiberium.Tiberium1 = 0;
         scene.tick();
-        scene.player.HarvestedCredits += 500;
+        scene.player.PointTotal += 50;
         scene.tick(); // no delayed grant after missing credit evidence
     }
     World pair;
@@ -247,10 +280,86 @@ int main() {
     UnitClass::Array.push_back(&other);
     pair.tick();
     std::reverse(UnitClass::Array.begin(), UnitClass::Array.end());
-    pair.player.HarvestedCredits += 800;
+    pair.player.PointTotal += 70;
     pair.miner.Tiberium.Tiberium1 = other.Tiberium.Tiberium2 = 0;
     pair.tick(454, 2);
     std::puts("PASS mining isolation: script money, death, capture, mixed ore, missing evidence, multi-miner");
+
+    // Counter changes from unrelated events and refinery multipliers cannot
+    // change the ore price. A confirmed native dump may also round to 0 points.
+    World phase;
+    phase.miner.MissionStatus = 3;
+    phase.miner.link = nullptr;
+    CHECK(phase.tick());
+    phase.miner.Tiberium.Tiberium1 = 8;
+    phase.tick(56,1);
+    phase.player.PointTotal += 10000;
+    phase.tick();
+    phase.miner.MissionStatus = 0;
+    phase.miner.link = &phase.plant;
+    phase.tick();
+    phase.miner.Tiberium.Tiberium1 = 4;
+    phase.player.PointTotal += 200;
+    phase.tick(113,1);
+    const auto oldSlot = phase.mining.save();
+    CHECK(oldSlot.starts_with("MOR\1"));
+    phase.player.PointTotal += 150;
+    phase.mining = {};
+    CHECK(phase.mining.load(oldSlot) && phase.mining.save() == oldSlot);
+    phase.miner.Tiberium.Tiberium1 = 0;
+    phase.tick(); // the old score must not be replayed to validate a later cargo edit
+    World crossed;
+    BuildingClass foreign{{88,&crossed.ally},&crossed.refinery};
+    MapClass::Instance.receiver.building = &foreign;
+    crossed.miner.MissionStatus = 3;
+    crossed.tick();
+    crossed.miner.Tiberium.Tiberium1 = 0;
+    crossed.player.PointTotal += 500;
+    crossed.tick(); // an old friendly link cannot override an actual foreign receiver
+    std::puts("PASS mining receipts: native unloading phase, fractional/extra score, MOR1 resampling");
+
+    unsigned incomeCases = 0, storageCases = 0;
+    for (const auto& row : hex::campaign::profiles()) for (const auto& choice : row.cards) {
+        const std::string_view kind(choice.kind);
+        if (kind != "income" && kind != "miner") continue;
+        for (unsigned diff = 0; diff < 3; ++diff) {
+            if (!(choice.difficultyMask & (1u << diff))) continue;
+            hex::campaign::Trial active;
+            hex::campaign::Policy policy;
+            CHECK(active.prepare(row,diff,policy) && active.admits(choice));
+            trial = &active;
+            choose(catalog,{choice.id});
+            World scene;
+            scene.player.ArrayIndex = row.houseIndex;
+            CHECK(scene.tick());
+            if (kind == "income") {
+                scene.cmin.ID = "CMON";
+                scene.cmin.Storage = 0;
+                scene.miner.Tiberium.Tiberium1 = 0;
+                scene.player.PointTotal += 50;
+                scene.tick(60,1);
+                CHECK(!scene.mining.save().empty() && scene.mining.load(scene.mining.save()));
+                scene.tick();
+                ++incomeCases;
+            } else {
+                scene.miner.CurrentMission = Mission::Harvest;
+                scene.miner.link = nullptr;
+                scene.tick();
+                CHECK(scene.miner.Tiberium.GetTotalAmount() == 5);
+                scene.cmin.ID = "CMON";
+                scene.cmin.Storage = 0;
+                scene.miner.CurrentMission = Mission::Unload;
+                scene.miner.link = &scene.plant;
+                scene.tick();
+                CHECK(scene.miner.Tiberium.GetTotalAmount() == 10);
+                ++storageCases;
+            }
+            trial = nullptr;
+        }
+    }
+    CHECK(incomeCases == 6 && storageCases == 12);
+    std::printf("PASS mining profiles: %u income and %u expanded-hold map/difficulty cases\n",
+        incomeCases,storageCases);
 
     choose(catalog,{"HX_A_CHR_01","HX_A_ECO_01"});
     World plus;
@@ -291,17 +400,17 @@ int main() {
     plus.cmin.ID = "CMON";
     plus.cmin.Storage = 0;
     bins.Tiberium1 -= 3;
-    plus.player.HarvestedCredits += 150;
+    plus.player.PointTotal += 15;
     plus.tick(18,1);
     CHECK(bins.Tiberium1 == 9 && bins.Tiberium2 == 1);
     const auto mid = plus.mining.save();
     CHECK(mid.find("MCX1") == 0 && plus.mining.load(mid));
     bins.Tiberium1 -= 2;
-    plus.player.HarvestedCredits += 100;
+    plus.player.PointTotal += 10;
     plus.tick(12,1);
     CHECK(bins.Tiberium1 == 8 && bins.Tiberium2 == 2);
     bins = {};
-    plus.player.HarvestedCredits += 550;
+    plus.player.PointTotal += 55;
     CHECK(!plus.tick(66,1)); // empty CMON with stale harvesting flag
     CHECK(plus.mining.load(plus.mining.save()));
     plus.tick();
@@ -321,10 +430,10 @@ int main() {
     isolated.miner.link = &isolated.plant;
     CHECK(isolated.tick());
     isolated.miner.Tiberium.Tiberium1 = 5;
-    isolated.player.HarvestedCredits += 250;
+    isolated.player.PointTotal += 25;
     CHECK(isolated.tick() && isolated.miner.Tiberium.GetTotalAmount() == 10);
     isolated.miner.Tiberium.Tiberium1 = 0;
-    isolated.player.HarvestedCredits += 500;
+    isolated.player.PointTotal += 50;
     CHECK(!isolated.tick()); // only the 750 from the native 15 units
     CHECK(gDriver->current().query(0,hex::Category::Vehicle,"CMIN").healthBP == 12000);
     CHECK(gDriver->current().query(0,hex::Category::Vehicle,"CMON").healthBP == 12000);

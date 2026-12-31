@@ -6685,9 +6685,8 @@ void fixedCampaignTests() {
         Game y(fixed,catalog);
         y.facts = x.facts;
         CHECK(y.session.restore(bytes) && y.session.save()==bytes);
-        y.facts[0].campaignEligible.insert(list.begin(),list.end());
         y.step();
-        CHECK(y.state().offer.choices == expected); // no top-up after an unlock
+        CHECK(y.state().offer.choices == expected && y.state().offer.version == x.state().offer.version);
         if (!expected.empty()) {
             y.act(Operation::Reroll,0,Result::Invalid);
             y.act(Operation::Lock,0,Result::Invalid);
@@ -6698,12 +6697,73 @@ void fixedCampaignTests() {
                 y.pick(expected.front());
             }
         }
-        y.step();
+        y.facts[0].campaignEligible.insert(list.begin(),list.end());
+        y.step(); // an empty, declined or picked round must never reopen
         CHECK(y.state().queue.empty() && y.state().grants.size()==size_t(expected.size()>1));
         CHECK(y.session.campaignRound()==0 && x.session.restore(y.session.save()));
         sameSeed(x.session);
     }
 
+    // ESANDS: MARA and TELE arrive first, BASIL is a later reinforcement.
+    // The same token stays open while the middle choice becomes usable.
+    {
+        auto sands = fixed;
+        sands.campaignId = "ESANDS.MAP:test:PsiCorps";
+        sands.sides = {2};
+        sands.factions = {"Epsilon"};
+        sands.subfactions = {"PsiCorps"};
+        const std::vector<Id> roster{"HX_EP_RAID_01","HX_E_STL_10","HX_EP_MAG_01"};
+        sands.campaignRounds = {roster};
+        Game x(sands,catalog);
+        auto& f = x.facts[0];
+        f.campaignPlayable = true;
+        f.campaignReady = 1;
+        f.campaignEligible = {roster[0],roster[2]};
+        x.step();
+        const auto initial = x.state().offer;
+        CHECK(initial.choices == std::vector<Id>({roster[0],roster[2]}));
+        const auto token = x.state().queue.front().id;
+        f.campaignPlayable = false;
+        f.campaignReady = 0;
+        f.campaignEligible.insert(roster[1]);
+        x.step();
+        CHECK(x.state().offer.version == initial.version && x.state().offer.choices == initial.choices);
+        Game cold(sands,catalog);
+        cold.facts = x.facts;
+        CHECK(cold.session.restore(x.session.save()) && cold.state().offer.choices == initial.choices);
+        for (auto* game : {&x,&cold}) {
+            auto& facts = game->facts[0];
+            facts.campaignPlayable = true;
+            game->act(Operation::Pick,1,Result::Stale);
+            CHECK(game->state().queue.size() == 1 && game->state().queue.front().id == token);
+            CHECK(game->state().offer.choices == roster && game->state().offer.version == initial.version+1);
+            CHECK(game->state().offer.rarities[1] == Rarity::Rare && !game->state().lastSequence);
+            CHECK(!game->session.campaignCanReroll(facts) && !game->state().rerolls);
+            facts.campaignEligible.insert("HX_A_INF_01"); // out-of-pool change
+            game->step();
+            CHECK(game->state().offer.version == initial.version+1 && game->state().grants.empty());
+            sameSeed(game->session);
+            CHECK(game->session.restore(game->session.save()));
+            game->pick(roster[1]);
+            game->step();
+            CHECK(!game->session.campaignRound() && game->state().grants.size() == 1);
+        }
+        CHECK(x.session.save() == cold.session.save());
+    }
+    {
+        Game single(fixed,catalog);
+        auto& f = single.facts[0];
+        f.campaignReady = 1;
+        f.campaignPlayable = true;
+        f.campaignEligible = {list[2]};
+        single.step();
+        f.campaignEligible.insert(list[0]);
+        single.act(Operation::Decline,0,Result::Stale);
+        CHECK(single.state().offer.choices == std::vector<Id>({list[0],list[2]}));
+        CHECK(single.state().offer.version == 2 && single.state().lastSequence == 0);
+        sameSeed(single.session);
+        CHECK(single.session.restore(single.session.save()));
+    }
     Game g(fixed,catalog);
     auto& live = g.facts[0];
     live.campaignReady = 1;

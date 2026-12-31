@@ -1,8 +1,9 @@
-// Exercise the real card catalog, session, campaign grant and adapter.
-// Only the YRpp world, callbacks and map-specific authorizations are substituted.
+// Exercise the real catalog, session, mission profiles, grants and adapter.
+// Only YRpp world objects and native callbacks are substituted.
 #include "hex/integration/AlliedRules.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/FoehnRules.h"
+#include "hex/integration/CampaignRoster.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +19,8 @@ struct HouseClass {
     bool IsHumanPlayer = false;
     HouseClass* ally = nullptr;
     std::vector<SuperClass*> Supers;
+    bool observer = false;
+    bool IsObserver() const { return observer; }
     bool IsNeutral() const { return ArrayIndex < 0; }
     bool IsAlliedWith(HouseClass* other) const { return ally == other; }
 };
@@ -38,7 +41,7 @@ struct SuperClass {
 enum class CloakState { Cloaked, Uncloaked };
 enum class AbstractType { Infantry, Unit, Aircraft, Building };
 struct Cell { int X = 5, Y = 5; };
-struct TechnoTypeClass { const char* ID; int Speed = 8; };
+struct TechnoTypeClass { const char* ID; int Speed = 8; bool IsSelectableCombatant = true; };
 struct TechnoClass {
     inline static std::vector<TechnoClass*> Array;
     hex::Key UniqueID;
@@ -51,6 +54,7 @@ struct TechnoClass {
     TechnoClass* Transporter = nullptr;
     struct { int NumPassengers = 0; TechnoClass* FirstPassenger = nullptr; } Passengers;
     bool Cloakable = false, emp = false;
+    HouseClass* InitialOwner = Owner;
     ::CloakState CloakState = ::CloakState::Uncloaked;
     Timer CloakDelayTimer;
     Cell cell;
@@ -80,12 +84,23 @@ Health snapshot(TechnoClass* u) { return {u->hp,u->maximum}; }
 Health read(TechnoClass* u) { return snapshot(u); }
 }
 bool usable(TechnoClass* u) { return UnitHealth::alive(u) && !u->InLimbo; }
-bool missionControlled(TechnoClass* u) { return u && u->Owner==&player && !u->controlled; }
-bool missionExcluded(TechnoClass* u) { return !u || u->excluded; }
-bool missionOwned(TechnoClass* u) {
-    return missionControlled(u) && !missionExcluded(u) && (!u->Transporter || missionControlled(u->Transporter));
+hex::campaign::Trial profile;
+bool missionControlled(TechnoClass* u) {
+    return u && u->Owner==&player && u->Owner==HouseClass::CurrentPlayer && player.IsHumanPlayer &&
+        !player.IsObserver() && !u->controlled;
 }
-bool missionCardApplies(const std::string&,TechnoClass* u) { return missionOwned(u); }
+bool missionExcluded(TechnoClass* u) {
+    return !u || u->excluded || profile.excluded.count(u->type.ID);
+}
+bool missionModel(TechnoClass* u) {
+    return missionControlled(u) && !missionExcluded(u) && profile.object(u->type.ID);
+}
+bool missionOwned(TechnoClass* u) {
+    return missionModel(u) && (!u->Transporter || missionModel(u->Transporter));
+}
+bool missionCardApplies(const std::string& id,TechnoClass* u) {
+    return missionOwned(u) && profile.affects(id,u->type.ID);
+}
 bool foehnCombat(TechnoClass* u) { return u->armed && u->kind!=AbstractType::Building; }
 bool around(Cell a,Cell b,int r) { return std::abs(a.X-b.X)<=r && std::abs(a.Y-b.Y)<=r; }
 TechnoClass* findLive(unsigned id) {
@@ -94,22 +109,35 @@ TechnoClass* findLive(unsigned id) {
 }
 void healBy(TechnoClass* u,int hp) { u->hp = std::min(u->maximum,u->hp+hp); }
 const char* foehnForm(std::string_view name,bool) {
-    return name=="KNIGHT" ? "KINGS" : name=="COVE" ? "RAIL" : "DEVI";
+    return name=="KNIGHT" ? "KINGS" : name=="COVE" ? "RAIL" : name=="HUNTR" ? "DEVI" : nullptr;
 }
 #include "hex/starfall/MissionForces.inc"
 
-MissionForces choose(const char* card,int side=3,const char* country="Guild3") {
+MissionForces choose(const char* card,int side=3,const char* country="Guild3",const char* map=nullptr) {
     TechnoClass::Array.clear();
     gUnitMods.clear();
     player.Supers.clear();
     player.ally = &friendHouse;
+    player.observer = false;
+    player.IsHumanPlayer = true;
     HouseClass::CurrentPlayer = &player;
+    if (!map) {
+        const std::string_view id=card;
+        map = id=="HX_USR_AKU_01" ? "SRED.MAP" : id=="HX_USR_VOLK_01" ? "SRECH.MAP" :
+              id=="HX_S_MAINT_01" ? "SSIDE.MAP" : id=="HX_F_V1R_15" ? "FKILL.MAP" :
+              id=="HX_F_V1C_07" ? "FEMPIRE.MAP" : "FPOINT.MAP";
+    }
+    const auto* row=hex::campaign::lookup(map);
+    hex::campaign::Policy policy;
+    CHECK(row && row->side==side && std::string_view(row->country)==country && profile.prepare(*row,1,policy));
+    CHECK(std::find(policy.rounds[0].begin(),policy.rounds[0].end(),card)!=policy.rounds[0].end());
+    player.ArrayIndex=row->houseIndex;
     hex::Match m;
     m.campaign = m.campaignFixed = true;
     m.sides = {side};
     m.factions = {side==1 ? "Soviet" : "Foehn"};
     m.subfactions = {country};
-    m.campaignId = "MissionForces";
+    m.campaignId = map;
     m.campaignRounds = {{card}};
     hex::CardSession s(*gCatalog,m);
     CHECK(s.enabled());
@@ -142,13 +170,123 @@ void restore(MissionForces& f) {
     CHECK(!fresh.load("MFS1 1 999999 0 0\n") && fresh.save()==data);
     f = std::move(fresh);
 }
+void missionMatrix() {
+    int maps = 0, slots = 0;
+    for (const auto& row:hex::campaign::profiles()) {
+        if (row.side!=1 && row.side!=3) continue;
+        ++maps;
+        slots+=int(row.cards.size());
+        for (unsigned level=0;level<3;++level) {
+            hex::campaign::Trial trial;
+            hex::campaign::Policy policy;
+            CHECK(trial.prepare(row,level,policy));
+            for (const auto& card:row.cards) {
+                CHECK(gCatalog->all().count(card.id));
+                CHECK(trial.admits(card));
+                for (const auto& model:hex::campaign::words(card.models)) {
+                    CHECK(trial.object(model) && trial.affects(card.id,model));
+                }
+            }
+        }
+    }
+    CHECK(maps==30 && slots==89);
+    std::puts("PASS Soviet and Foehn roster: 30 maps, 89 candidates, three difficulties");
+}
+
+void syncOwnershipAndPairing() {
+    WarheadTypeClass hit{"Nanofiber1WH"}, gun{"KingsGunWH"};
+    TechnoClass a{3,{"KNIGHT"}}, b{4,{"KNIGHT"}}, fresh{101,{"KINGS"}};
+    auto f=choose("HX_F_V1C_28");
+    f.observeSync(&a,nullptr,&hit,&player,1000);
+    f.destroyed(&a,nullptr);
+    TechnoClass::Array={&fresh};
+    advance(f);
+    CHECK(f.bonus(&fresh,&gun)==500);
+    fresh.Owner=&friendHouse;
+    f.revokeIfLost(&fresh);
+    advance(f);
+    restore(f);
+    CHECK(!f.bonus(&fresh,&gun));
+    fresh.Owner=&player;
+    advance(f,3);
+    restore(f);
+    const int returned=f.bonus(&fresh,&gun);
+
+    f=choose("HX_F_V1C_28");
+    f.observeSync(&a,nullptr,&hit,&player,1000);
+    a.Owner=&friendHouse;
+    f.revokeIfLost(&a);
+    f.destroyed(&a,nullptr);
+    TechnoClass::Array={&fresh};
+    advance(f);
+    const int transferredSource=f.bonus(&fresh,&gun);
+
+    f=choose("HX_F_V1C_28");
+    a.Owner=&player;
+    f.observeSync(&a,nullptr,&hit,&player,1000);
+    f.destroyed(&a,nullptr);
+    fresh.InitialOwner=&friendHouse; // Another house's new infantry was just handed over.
+    TechnoClass::Array={&fresh};
+    advance(f);
+    CHECK(!f.bonus(&fresh,&gun));
+    fresh.InitialOwner=&player;
+
+    f=choose("HX_F_V1C_28");
+    for (auto* source:{&a,&b}) {
+        f.observeSync(source,nullptr,&hit,&player,1000);
+        f.destroyed(source,nullptr);
+    }
+    restore(f);
+    TechnoClass::Array={&fresh};
+    advance(f);
+    const int ambiguous=f.bonus(&fresh,&gun);
+
+    f=choose("HX_S_MAINT_01",1,"USSR");
+    SuperWeaponTypeClass type{"RepairDroneSpecial"};
+    SuperClass power{&type};
+    player.Supers={&power};
+    player.observer=true;
+    const int observerAmount=f.powerAmount(&type,&player,-900);
+    player.observer=false;
+    CHECK(returned==500);
+    CHECK(!transferredSource);
+    CHECK(!ambiguous);
+    CHECK(observerAmount==-900);
+    std::puts("PASS synchronized provenance, foreign and ambiguous replacements, observer pricing");
+}
+
+void jackalRoster() {
+    struct Mission { const char* map; const char* rider; const char* foreign; };
+    for (const Mission& row : {Mission{"FKILL.MAP","HUNTR","E1"},
+                               Mission{"FEMPIRE.MAP","GGI","SHK"},
+                               Mission{"FBEYOND.MAP","SHK","E2"}}) {
+        auto f=choose("HX_F_V1C_07",3,"Guild1",row.map);
+        TechnoClass car{1,{"JACKAL"},&player,AbstractType::Unit}, rider{2,{row.rider}};
+        WarheadTypeClass shot{"AP"};
+        rider.InLimbo=true;
+        rider.Transporter=&car;
+        car.Passengers={1,&rider};
+        TechnoClass::Array={&car,&rider};
+        advance(f);
+        restore(f);
+        CHECK(f.bonus(&rider,&shot)==2500);
+        rider.type.ID=row.foreign;
+        CHECK(!f.bonus(&rider,&shot));
+        rider.type.ID=row.rider;
+        rider.Owner=&friendHouse;
+        CHECK(!f.bonus(&rider,&shot));
+    }
+    std::puts("PASS F02/F03/F04 eligible and ineligible passengers from generated profiles");
+}
+
 void prome() {
     auto f = choose("HX_FL_V1C_05");
-    FootClass tank{{1,{"PROME"},&player,AbstractType::Unit},1.2};
+    // F05/F06 override Speed=4; native 1/256 speed 10 maps to four rules points.
+    FootClass tank{{1,{"PROME",10},&player,AbstractType::Unit},1.2};
     FootClass ai{{2,{"PROME"},&enemyHouse,AbstractType::Unit}};
     TechnoClass::Array = {&tank,&ai};
     advance(f,4);
-    const double speed = 1.2*1.3333;
+    const double speed = 1.2*1.25;
     CHECK(std::abs(tank.SpeedMultiplier-speed)<1e-8 && ai.SpeedMultiplier==1);
     restore(f);
     advance(f);
@@ -208,6 +346,11 @@ void hunter() {
     f.destroyed(&victim,&h);
     CHECK(f.defend(100,&h)==100);
     victim.armed=true;
+    // FKILL has Soviet engineers. DefuseKit occupies the primary slot,
+    // but the native type is explicitly excluded from combat selection.
+    TechnoClass engineer{9,{"SENGINEER",8,false},&enemyHouse};
+    f.destroyed(&engineer,&h);
+    CHECK(f.defend(120,&h)==120);
     for (unsigned i=0; i<3;++i) {
         victim.UniqueID=10+i;
         f.destroyed(&victim,&h);
@@ -232,6 +375,15 @@ void hunter() {
     fresh.Owner=&enemyHouse;
     f.revokeIfLost(&fresh);
     CHECK(!gUnitMods[101].foehn.shields.total());
+    advance(f,2);
+    restore(f);
+    fresh.Owner=&player;
+    advance(f);
+    CHECK(f.defend(50,&fresh)==50);
+    victim.UniqueID=51;
+    f.destroyed(&victim,&fresh);
+    CHECK(gUnitMods[101].foehn.shields.total()==240);
+    restore(f);
     std::puts("PASS HUNTR cap, transfer, confirmed sync to DEVI, shield projection and Devourer");
 }
 void lines() {
@@ -254,6 +406,35 @@ void lines() {
     f.revokeIfLost(&rail);
     CHECK(!f.bonus(&rail,&ray));
     std::puts("PASS KINGS/RAIL source, model, warhead, transfer");
+}
+void repairProfiles() {
+    struct Case { const char* map; int base; };
+    for (const Case& row : {Case{"SRECH.MAP",1350}, Case{"SOPEN.MAP",850}, Case{"SEARTH.MAP",1200}}) {
+        auto f=choose("HX_USR_VOLK_01",1,"USSR",row.map);
+        TechnoClass hero{6,{"VOLKOV"}}, dog{7,{"CHITZ"},&friendHouse};
+        hero.maximum=row.base*120/100;
+        hero.hp=hero.maximum/4;
+        TechnoClass::Array={&hero,&dog};
+        const int initial=--hero.hp;
+        advance(f,16);
+        CHECK(hero.hp==initial);
+        dog.Owner=&player;
+        ++hero.hp;
+        advance(f,16);
+        CHECK(hero.hp==initial+1);
+        --hero.hp;
+        advance(f,16);
+        CHECK(hero.hp==initial+hero.maximum/20);
+        hero.Owner=&friendHouse;
+        f.revokeIfLost(&hero);
+        advance(f);
+        restore(f);
+        hero.Owner=&player;
+        hero.hp=1;
+        advance(f,80);
+        CHECK(hero.hp==1);
+    }
+    std::puts("PASS S06/S10/S22 map bases, exact threshold and one-shot transfer guard");
 }
 void soviet() {
     auto f = choose("HX_USR_VOLK_01",1,"USSR");
@@ -385,5 +566,6 @@ void suspendController() {
 int main() {
     std::ifstream in("config/HEXCore.ini");
     gCatalog = std::make_shared<hex::Catalog>(hex::Catalog::parse(in));
-    prome(); jackal(); hunter(); lines(); soviet(); drones(); suspendController();
+    missionMatrix(); jackalRoster(); syncOwnershipAndPairing();
+    prome(); jackal(); repairProfiles(); hunter(); lines(); soviet(); drones(); suspendController();
 }

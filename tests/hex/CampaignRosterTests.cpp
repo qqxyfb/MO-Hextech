@@ -64,6 +64,8 @@ static void malformedProfile() {
     bad=row; bad.cards[0].models=row.excluded; refuse(bad);
     bad=row; bad.entryGroups="__TRIGGER_not_in_signals"; refuse(bad);
     bad=row; bad.entryGroups="__ORDER__"; refuse(bad);
+    bad=row; bad.combatOrders="UNKNOWN"; refuse(bad);
+    bad=row; bad.combatOrders=row.excluded; refuse(bad);
     bad=row; bad.entryGroups="__LOCAL_7__"; refuse(bad);
     bad=row; bad.entryGroups="__MISSING__"; refuse(bad);
     bad=row; bad.crc=0; refuse(bad);
@@ -119,6 +121,9 @@ int main(int argc, char** argv) try {
         {"ESCRAP.MAP","__TRIGGER_01000079"}, {"EDIVER.MAP","__TRIGGER_01000096"},
         {"EHEAD.MAP","__TRIGGER_01000044"}, {"EREALITY.MAP","__TRIGGER_01000469"},
         {"EMIGDAL.MAP","__TRIGGER_01000897"}, {"FEMPIRE.MAP","__TRIGGER_01000333"},
+        {"ELORD.MAP","__TRIGGER_01000069"}, {"SFIRE.MAP","__TRIGGER_01000217"},
+        {"SRED.MAP","__TRIGGER_01001029"}, {"AHAMARTIA.MAP","__TRIGGER_01000982"},
+        {"ESHIP.MAP","__TRIGGER_01000020"}, {"FBEYOND.MAP","__TRIGGER_01000097"},
     };
     const char* sides[]={"Allied","Soviet","Epsilon","Foehn"};
     for(const auto& row:profiles()) {
@@ -179,6 +184,28 @@ int main(int argc, char** argv) try {
             w.owned=trial.focus;
             REQUIRE(!trial.arrived(w)); // Riding a transport / only defined as a team is not arrival.
             for(const auto& excluded:trial.excluded) REQUIRE(!trial.object(excluded));
+            REQUIRE(trial.combatOrders==words(row.combatOrders));
+            if(!trial.combatOrders.empty()) {
+                auto prior=row;
+                prior.combatOrders="";
+                Policy original;
+                Trial old;
+                REQUIRE(old.prepare(prior,level,original) && original.fingerprint!=policy.fingerprint);
+            }
+            for(const auto& model:trial.combatOrders)
+                REQUIRE(trial.focus.count(model) && !trial.production.count(model) && !trial.excluded.count(model));
+            if(current=="ELORD.MAP" || current=="SFIRE.MAP" || current=="SRED.MAP" || current=="ESHIP.MAP") {
+                // The previous objective may have consumed its only engineer
+                // or cost us every member of the first combat group.
+                World later;
+                const auto* arrived=current=="ELORD.MAP" ? "ARTY" : current=="SFIRE.MAP" ? "SDRN" :
+                    current=="SRED.MAP" ? "SCAR" : "SUB";
+                later.owned.insert(arrived);
+                later.deployed=later.owned;
+                REQUIRE(!trial.arrived(later));
+                later.triggered.insert(requiredGates.at(current).substr(10));
+                REQUIRE(trial.arrived(later));
+            }
             w.deployed=trial.focus;
             for(const auto& group:trial.groups) for(const auto& gate:group)
                 if(gate.rfind("__TRIGGER_",0)==0) w.triggered.insert(gate.substr(10));
@@ -186,6 +213,11 @@ int main(int argc, char** argv) try {
             w.vsInfantry=w.vsArmor=trial.focus;
             w.mining=w.reactors=w.spire=w.recaptured=w.safeInfantry=w.safeShooter=true;
             REQUIRE(trial.arrived(w));
+            if(current=="SHBD.MAP" || current=="ASUNLIGHT.MAP" || current=="SJUGGER.MAP") {
+                World wrongLine=w;
+                wrongLine.orders=trial.combatOrders;
+                REQUIRE(!wrongLine.orders.empty() && !trial.arrived(wrongLine));
+            }
             for(const auto& group:trial.groups) {
                 World partial=w;
                 for(const auto& member:group) {

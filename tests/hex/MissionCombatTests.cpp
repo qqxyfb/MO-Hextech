@@ -22,7 +22,7 @@ struct HouseClass {
     bool IsAlliedWith(HouseClass* house) const { return house == ally; }
     int ArrayIndex = 0;
 };
-enum class AbstractType { Infantry, Unit, Aircraft, Building };
+enum class AbstractType { Infantry, Unit, Aircraft, Building, Cell };
 enum class LandType { Water, Beach, Clear };
 struct CellClass { ::LandType LandType = ::LandType::Clear; };
 struct MapClass {
@@ -46,7 +46,7 @@ struct TechnoTypeClass {
     bool Gunner = false;
     static constexpr int MaxWeapons = 18;
     std::array<Mount,MaxWeapons> weapons{};
-    int EmptyReload = 60;
+    int EmptyReload = 60, RateUp = 1, RateDown = 2;
     Mount& GetWeapon(size_t index, bool) { return weapons.at(index); }
 };
 struct TechnoClass {
@@ -69,14 +69,19 @@ struct TechnoClass {
     int LastFireBulletFrame = 0, CurrentBurstIndex = 0, Ammo = 4;
     int GattlingValue = 0, CurrentGattlingStage = 0;
     TechnoClass* Target = nullptr;
-    void GattlingRateUp(int value) { GattlingValue += value; }
-    void GattlingRateDown(int value) { GattlingValue -= value; }
+    void GattlingRateUp(int value) { GattlingValue += type.RateUp * value; }
+    void GattlingRateDown(int value) {
+        GattlingValue = value ? std::max(0,GattlingValue - type.RateDown * value) : 0;
+        if (CurrentGattlingStage > 0 && GattlingValue < CurrentGattlingStage * 100)
+            --CurrentGattlingStage;
+    }
     void MarkForRedraw() {}
     struct {
         int TimeLeft = 0;
         int GetTimeLeft() const { return TimeLeft; }
+        bool IsTicking() const { return TimeLeft > 0; }
         void Start(int n) { TimeLeft = n; }
-    } ReloadTimer;
+    } ReloadTimer, RearmTimer;
     TechnoTypeClass* GetTechnoType() { return &type; }
     AbstractType WhatAmI() const { return kind; }
     CellClass* GetMapCoords() const { return cell; }
@@ -93,8 +98,10 @@ struct BulletClass {
 struct BuildingClass : TechnoClass {
     struct Slots {
         InfantryClass* unit = nullptr;
-        InfantryClass* GetItemOrDefault(int i) const { return i == 0 ? unit : nullptr; }
-        int FindItemIndex(InfantryClass* u) const { return unit == u ? 0 : -1; }
+        InfantryClass* second = nullptr;
+        int Count = 2;
+        InfantryClass* GetItemOrDefault(int i) const { return i == 0 ? unit : i == 1 ? second : nullptr; }
+        int FindItemIndex(InfantryClass* u) const { return unit == u ? 0 : second == u ? 1 : -1; }
     } Occupants;
     int FiringOccupantIndex = 0;
     bool CanOccupyFire() const { return Occupants.unit != nullptr; }
@@ -218,6 +225,7 @@ void defense() {
     std::puts("PASS mission combat: temporal defense, no enemy seat, mismatched and scripted sources");
 }
 
+void resume();
 void garrison() {
     choose(2, "PsiCorps", {"HX_E_INF_01"});
     InfantryClass bow{{&player, {"HARP"}, AbstractType::Infantry}};
@@ -229,9 +237,50 @@ void garrison() {
     CHECK(hit(bow, target, "ARROWWH") == 100);
     bow.InLimbo = true;
     host.Occupants.unit = &bow;
-    CHECK(hit(host, target, "ARROWWH") == 130 && hit(bow, target, "ARROWWH") == 130);
+    InfantryClass guard{{&player, {"E2"}, AbstractType::Infantry}};
+    guard.UniqueID = 4;
+    guard.InLimbo = true;
+    host.UniqueID = 3;
+    target.UniqueID = 2;
+    host.Occupants.second = &guard;
+    WarheadTypeClass arrow{"ARROWWH"};
+    WeaponTypeClass uc{&arrow,54,true,"UCLongbow"};
+    BulletClass bullet{15,&host,&target,&uc,&arrow};
+    TechnoClass::Array = {&host,&guard,&bow,&target};
+    BulletClass::Array = {&bullet};
+    auto& e = mission->epsilon;
+    auto fire = [&] {
+        ++bullet.UniqueID;
+        e.prepareShot(&host,&bullet,0);
+        host.FiringOccupantIndex = 1-host.FiringOccupantIndex;
+    };
+    auto impact = [&] {
+        e.beginImpact(&bullet,10);
+        const auto result = hit(host,target,"ARROWWH");
+        e.endImpact(10);
+        return result;
+    };
+    CHECK(hit(host,target,"ARROWWH") == 100); // no proof of an actual garrison shot
+    fire();
+    resume();
+    CHECK(host.FiringOccupantIndex == 1 && impact() == 130 && hit(bow,target,"ARROWWH") == 130);
+    fire();
+    CHECK(host.FiringOccupantIndex == 0 && impact() == 100); // next shooter is a bow, last one was not
     target.kind = AbstractType::Unit;
-    CHECK(hit(host, target, "ARROWWH") == 130);
+    uc.ID = "UCLongbowE";
+    fire();
+    CHECK(impact() == 130);
+    host.FiringOccupantIndex = 0;
+    fire();
+    host.Occupants.unit = nullptr;
+    CHECK(impact() == 100);
+    host.Occupants.unit = &bow;
+    host.FiringOccupantIndex = 0;
+    fire();
+    bow.Owner = &friendAI;
+    e.revokeIfLost(&bow);
+    bow.Owner = &player;
+    CHECK(impact() == 100);
     target.airborne = true;
     CHECK(hit(bow, target, "ARROWWH") == 120);
     host.excluded = true;
@@ -486,6 +535,19 @@ void epsilonTimers() {
     cannon.Owner = &friendAI;
     e.revokeIfLost(&cannon);
     CHECK(cannon.GattlingValue == 2);
+    turret.Owner = &friendAI;
+    e.revokeIfLost(&turret);
+    CHECK(turret.GattlingValue == 1);
+    cannon.Owner = &player;
+    cannon.GattlingValue = 98;
+    tick(4);
+    cannon.GattlingValue = 99;
+    tick(5);
+    CHECK(cannon.GattlingValue == 100);
+    cannon.CurrentGattlingStage = 1;
+    cannon.Owner = &friendAI;
+    e.revokeIfLost(&cannon);
+    CHECK(cannon.GattlingValue == 99 && cannon.CurrentGattlingStage == 0);
     std::puts("PASS epsilon magazine and Gattling: empty only, no replay, both forms, reversible contribution");
 }
 
@@ -611,7 +673,42 @@ void epsilonProjectiles() {
     basil.CurrentBurstIndex = 0;
     fire();
     impact(100);
-    std::puts("PASS epsilon siege: same target second salvo, saved missile, timeout and retarget");
+    // Real BasiliskCannonE has Burst=6 and ROF=150. Retaining the same
+    // building throughout the mandatory reload must not count as 90 idle ticks.
+    weapon.ID = "BasiliskCannonE";
+    siege.ID = "BasiliskWHE";
+    for (int shot = 1; shot < 6; ++shot) {
+        tick(181+shot*3);
+        fire();
+        impact(100);
+    }
+    basil.CurrentBurstIndex = 0;
+    for (int age = 1; age <= 150; ++age) {
+        basil.RearmTimer.Start(150-age);
+        tick(196+age);
+        if (age==105) resume();
+    }
+    fire();
+    resume();
+    impact(135);
+    TechnoClass scatter{&neutral,{"CELL"},AbstractType::Cell};
+    scatter.UniqueID = 44;
+    BuildingClass nearby{{&enemy,{"GAWEAP"},AbstractType::Building}};
+    nearby.UniqueID = 45;
+    bullet.Target = &scatter;
+    fire();
+    resume();
+    e.beginImpact(&bullet,11);
+    CHECK(hit(basil,nearby,"BasiliskWHE") == 100);
+    CHECK(hit(basil,base,"BasiliskWHE") == 135);
+    e.endImpact(11);
+    ++bullet.UniqueID;
+    bullet.Target = &base;
+    basil.CurrentBurstIndex = 0;
+    tick(436);
+    fire();
+    impact(100);
+    std::puts("PASS epsilon siege: same target second salvo, native 150-frame reload, timeout and retarget");
 
     choose(2,"PsiCorps",{"HX_E_GENE_01"});
     InfantryClass brute{{&player,{"BRUTE"},AbstractType::Infantry}};
@@ -626,6 +723,11 @@ void epsilonProjectiles() {
     fire();
     resume();
     e.beginImpact(&bullet,1);
+    InfantryClass bystander{{&enemy,{"E2"},AbstractType::Infantry}};
+    bystander.UniqueID = 7;
+    CHECK(hit(brute,bystander,"Battering") == 100);
+    e.destroyed(&bystander,&brute);
+    CHECK(brute.Health == 50);
     CHECK(hit(brute,rival,"Battering") == 100);
     e.destroyed(&rival,&brute);
     e.destroyed(&rival,&brute);

@@ -21,6 +21,8 @@ struct CampaignProfile {
     const char* entryGroups;
     unsigned lockMask;
     std::vector<CampaignChoice> cards;
+    // Combat eligibility is separate from paid-card and story order gates.
+    const char* combatOrders="";
 };
 inline const auto& profiles() {
     static const CampaignProfile table[] = {
@@ -114,7 +116,7 @@ inline const char* subfaction(std::string_view country) {
 }
 struct Trial {
     const CampaignProfile* row=nullptr;
-    Models focus, excluded, production;
+    Models focus, excluded, production, combatOrders;
     std::vector<Models> groups;
     unsigned difficulty=0;
 
@@ -182,8 +184,9 @@ private:
         row=&profile;
         difficulty=1u<<level;
         focus=words(row->focus); excluded=words(row->excluded); production=words(row->orders);
+        combatOrders=words(row->combatOrders);
         for(const auto& name:excluded)
-            if(focus.count(name) || production.count(name)) return false;
+            if(focus.count(name) || production.count(name) || combatOrders.count(name)) return false;
         std::istringstream gates(row->entryGroups);
         for(std::string group;std::getline(gates,group,'|');) {
             auto models=words(group.c_str());
@@ -257,6 +260,17 @@ private:
             plan.cards.push_back(std::move(rule));
         }
         if(plan.cards.empty()) return false;
+        for(const auto& model:combatOrders) {
+            if(!focus.count(model)) return false;
+            const auto relevant=[&](const Rule& rule) {
+                const auto listed=[&](const auto& ids){return std::find(ids.begin(),ids.end(),model)!=ids.end();};
+                if(rule.condition=="Crew") return listed(rule.models) || listed(rule.partners);
+                return (rule.condition=="Combat" || rule.condition=="AmmoArmor" ||
+                        rule.condition=="AmmoInfantry") && listed(rule.models);
+            };
+            if(std::none_of(plan.cards.begin(),plan.cards.end(),relevant)) return false;
+        }
+        if(!combatOrders.empty()) text+="|combatOrders="+std::string(row->combatOrders);
         plan.fingerprint=crc32(text);
         policy=std::move(plan);
         return true;

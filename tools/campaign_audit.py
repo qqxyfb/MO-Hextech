@@ -6,7 +6,7 @@ Python 3.9+. The optional report contains map facts, not extracted game files.
 
 import argparse
 import csv
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 import json
 from pathlib import Path
 import re
@@ -321,6 +321,51 @@ def review_data(key, file):
     return indexed
 
 
+def script_paths(scene):
+    """Trace difficulty-specific trigger activation, not completion of events.
+
+    A disabled trigger needs an upstream enable (53) or a forced call (22).
+    Trigger labels and shared team definitions do not make it reachable. The
+    START 5 caption in ASTORM describes a possible editor change to debug mode;
+    in the shipped map this is a normal link in the opening camera sequence.
+    """
+    rows = {}
+    for key, raw in scene['Triggers'].items():
+        _, _, label, disabled, easy, normal, hard, _ = raw.split(',')
+        if 'debug' in label.lower() and not (key == '01000148' and label.startswith('[START]5/SKIP->DEBUG')):
+            continue
+        rows[key] = (disabled == '0', (easy, normal, hard), list(actions(scene['Actions'][key])))
+    result = {}
+    for column, level in enumerate(DIFFICULTIES):
+        allowed = {k for k, (_, flags, _) in rows.items() if flags[column] == '1'}
+        roots = [k for k, (initial, _, _) in rows.items() if initial and k in allowed]
+        paths = {k: [k] for k in roots}
+        pending = deque(roots)
+        while pending:
+            source = pending.popleft()
+            for code, target, _ in rows[source][2]:
+                if code in (22, 53) and target in allowed and target not in paths:
+                    paths[target] = paths[source] + [target]
+                    pending.append(target)
+        # An end-of-mission lock must never be mistaken for an intro lock.
+        # AWITHER, SRAVEN and SAWAKE start the lock through one extra action.
+        immediate = {'1,8,0,0', '1,13,0,0'}
+        starts = immediate | {'1,13,0,1', '1,13,0,2'}
+        locks = [k for k, path in paths.items()
+                 if len(path) <= 2 and scene['Events'][path[0]] in starts
+                 and (len(path) == 1 or scene['Events'][k] in immediate)
+                 and any(code == 46 for code, _, _ in rows[k][2])]
+        result[level] = {'paths': paths, 'openingLocks': sorted(locks)}
+    return result
+
+
+# Witnesses that a paid line could exist. Never grant a purchase from any
+# of these alone. A captured, powered, working producer still has to pass the
+# engine's own side, build limit, tech level, and prerequisite checks.
+FACILITIES = set('GAPILE GAWEAP GAYARD NAHAND NAWEAP NAYARD YABRCK YAWEAP YAYARD '
+                 'GACNST NACNST YACNST AMCV SMCV PCV'.split())
+
+
 def observations(scene, info, profile):
     """Partition authored signals and full player acquisition evidence by difficulty."""
     signals = profile['signals'].split()
@@ -340,12 +385,14 @@ def observations(scene, info, profile):
             owner, model = row.split(',')[:2]
             initial[owner][model] += 1
     result = {}
-    for diff, column in zip(DIFFICULTIES, (4, 5, 6)):
-        stage = [key for key in signals if scene['Triggers'][key].split(',')[column] == '1']
+    routes = script_paths(scene)
+    for diff in DIFFICULTIES:
+        paths = routes[diff]['paths']
+        stage = [key for key in signals if key in paths]
         evidence = defaultdict(lambda: defaultdict(list))
         bulk = {}
         for key, trigger in info['triggers'].items():
-            if diff not in trigger['difficulties'] or 'debug' in trigger['label'].lower():
+            if key not in paths:
                 continue
             for op, value, _ in trigger['effects']:
                 if op in TEAM_ACTIONS.values():
@@ -360,17 +407,31 @@ def observations(scene, info, profile):
                     if len(houses) != 1 or houses[0] == value:
                         continue
                     source = houses[0]
-                    counts = {m: n for m, n in initial[source].items() if m in focus}
+                    counts = {m: n for m, n in initial[source].items() if m in focus or m in FACILITIES}
                     if counts:
                         bulk[key] = {'from': source, 'initial': counts}
                     for model in counts:
                         evidence['transfers'][model].append(key)
                 elif op == 'spawnBuilding' and trigger['country'] == info['country']:
                     evidence['scriptedBuildings'][value].append(key)
-        # Keep the exact trigger IDs. A disabled trigger may never be enabled.
+        # Reachability is a necessary condition, not evidence that an event
+        # has fired or that passengers have disembarked on this playthrough.
         known = placed | set(evidence['reinforcements']) | set(evidence['transfers'])
+        locks = routes[diff]['openingLocks']
+        facilities = {model: ['placed'] for model in sorted(placed & FACILITIES)}
+        for kind in ('reinforcements', 'transfers', 'scriptedBuildings'):
+            for model, keys in evidence[kind].items():
+                if model in FACILITIES:
+                    # ELORD's only barracks is transferred after the player
+                    # completes the final objective. It cannot qualify a hand.
+                    usable = [k for k in keys if not re.match(
+                        r'(?i)^\[(?:win|lose|ending)\]', info['triggers'][k]['label'])]
+                    if usable:
+                        facilities.setdefault(model, []).extend(sorted(set(usable)))
         result[diff] = {
-            'signals': stage,
+            'facilities': facilities,
+            'signals': stage, 'openingLocks': locks,
+            'activationPaths': {key: paths[key] for key in dict.fromkeys(locks + stage)},
             'wholeHouseTransfers': bulk,
             'preplaced': sorted(focus & placed),
             'unconfirmed': sorted(focus - known),
@@ -442,6 +503,55 @@ def order_evidence(scene, rules, info, models):
                            for op, name, extra in item['effects'] if op == 'setTech' and name == model},
         }
     return result
+
+
+def combat_order_evidence(scene, rules, profile, info, review, models):
+    """Validate the extra paid-unit probes, separately from price/time cards."""
+    if not models:
+        return {}
+    name = profile['map']
+    eligible = {m for c in review['candidates'].values() if not c['blocked']
+                and c['kind'] in ('unit', 'miner', 'ammunition', 'infantry', 'vehicle', 'crew')
+                for m in c['models'] + c['partners']}
+    allowed = eligible.intersection(profile['focus'].split()) - set(profile['orders'].split())
+    check(len(set(models)) == len(models) and set(models) <= allowed,
+          f'{name}: invalid combat order scope {sorted(set(models) - allowed)}')
+    # Mission-specific reinforcements, protagonists and paired characters are
+    # never inferred from an apparent factory. A01 has its own audited policy.
+    held_only = {
+        'AWITHER.MAP': {'BASS', 'ABRM'}, 'AHAMARTIA.MAP': {'BASS', 'ABRM', 'AERO'},
+        'ASTONE.MAP': {'THOR', 'HBIRD'}, 'SRED.MAP': {'AKULA'}, 'SRECH.MAP': {'AMC'},
+        'FBEYOND.MAP': {'JACKAL'}, 'FEMPIRE.MAP': {'JACKAL'},
+    }
+    details = order_evidence(scene, rules, info, models)
+    check(set(details) == set(models), f'{name}: combat order definition missing')
+    for model, item in details.items():
+        unit = rules.get(model, {}) | scene.get(model, {})
+        check(model not in held_only.get(name, ()) and unit.get('Hero', '').lower() not in ('yes', '1', 'true')
+              and item['factoryType'] in ('InfantryType', 'UnitType') and item['factoryExamples'],
+              f'{name}: combat order requires a non-story unit and matching factory for {model}')
+        for level, evidence in review['byDifficulty'].items():
+            limits = set(item['initialRestrictions'])
+            if any(k in evidence['signals'] and 0 < int(value) <= int(info['techLevel'])
+                   for k, value in item['techEvents'].items()):
+                limits.discard('TechLevel')
+            check(not limits, f'{name}: combat order {model} restricted on {level}: {sorted(limits)}')
+            origins = set(evidence['facilities'])
+            if review['entry']['condition'] == 'recaptured' and 'yard' in review['nativeEvidence']:
+                origins.add('YACNST')
+            for mcv in ('AMCV', 'SMCV', 'PCV'):
+                if mcv in origins:
+                    origins.add((rules[mcv] | scene.get(mcv, {})).get('DeploysInto', ''))
+            def possible(plant):
+                if plant in origins:
+                    return True
+                factory = rules.get(plant, {}) | scene.get(plant, {})
+                yards = {'GACNST', 'NACNST', 'YACNST'}.intersection(origins)
+                return (0 < int(factory.get('TechLevel', '-1')) <= int(info['techLevel'])
+                        and bool(yards.intersection(factory.get('Prerequisite', '').split(','))))
+            check(any(possible(t) for t in item['factoryExamples']),
+                  f'{name}: no factory evidence for {model} on {level}')
+    return details
 
 
 def candidate_review(card_id, card, spec, profile, info, scene, rules, observations_by_level):
@@ -633,6 +743,34 @@ def form_links(scene, rules, profile):
     return links
 
 
+def pilot_paths(scene, info):
+    """Verify the exact A01 actions sampled by the runtime, on every route."""
+    result = {}
+    base = list(actions(scene['Actions']['01000229']))
+    check({model: value for op, model, value in base if op == 106} ==
+          {'GAPOWR': '1', 'GAPILE': '1', 'GAREFN': '2', 'GADEPO': '3'} and
+          (123, '1', 'A') in base and scene['Houses']['1'] == 'Europeans House',
+          'A01: base handover script mismatch')
+    for key, op, value in (('01000138', 47, '0'), ('01000236', 53, '01000243'),
+                           ('01000236', 53, '01000644'), ('01000179', 1, '0'), ('01000467', 2, '0')):
+        check((op, value, 'A') in actions(scene['Actions'][key]), f'A01: wrong action at {key}')
+    for level, route in script_paths(scene).items():
+        paths = route['paths']
+        rescue = '01000238' if level == 'hard' else '01000153'
+        required = ['01000543', '01000138', '01000229', '01000236', '01000243', '01000644',
+                    '01000179', '01000242', '01000467', rescue]
+        check('01000543' in route['openingLocks'] and set(required) <= paths.keys() and
+              paths.keys() & {'01000238', '01000153'} == {rescue},
+              f'A01: missing or cross-difficulty stage signal on {level}')
+        troops = Counter()
+        for op, team, _ in actions(scene['Actions'][rescue]):
+            if op in (7, 80, 107) and team in info['teamDefinitions']:
+                troops.update(info['teamDefinitions'][team])
+        check(troops == {'ABRM': 3, 'AERO': 2}, f'A01: unexpected rescue team on {level}')
+        result[level] = {'activationPaths': {k: paths[k] for k in required}, 'rescue': troops}
+    return result
+
+
 def native_evidence(name, scene, profile):
     """Cross-check the special native predicates used by the campaign hook."""
     def matches(section, model):
@@ -644,6 +782,18 @@ def native_evidence(name, scene, profile):
     def has_action(key, code, value):
         return any(op == code and target == value for op, target, _ in actions(scene['Actions'][key]))
 
+    if name == 'SHAND.MAP':
+        transitions = {}
+        for key, team, alternate, standard in (('01002408', '01002413', 'TTNK2', 'TTNK'),
+                                               ('01002415', '01002411', 'SCAR2', 'SCAR')):
+            group = scene[team]
+            check(has_action('01000187', 53, key) and has_action(key, 4, team)
+                  and group['House'] == 'USSR' and scene[group['TaskForce']]['0'] == '1,' + alternate
+                  and scene[group['Script']]['0'] == '9,0' and scene[alternate]['Convert.Deploy'] == standard
+                  and alternate in profile['excluded'].split() and standard in profile['focus'].split(),
+                  f'SHAND: invalid scripted conversion of {alternate}')
+            transitions[alternate] = {'team': team, 'trigger': key, 'result': standard}
+        return {'deployment': transitions}
     if name == 'AHYST.MAP':
         tower, = matches('Structures', 'CARADI')
         perimeter = {str(y * 1000 + x) for x in range(140, 146) for y in range(95, 101)
@@ -704,6 +854,7 @@ def mission_review(name, profile, info, scene, rules, cards, checks, doc):
     check(not set(profile['focus'].split()).intersection(profile['excluded'].split()),
           f'{name}: protected model in focus list')
     observed = observations(scene, info, profile)
+    check(all(e['openingLocks'] for e in observed.values()), f'{name}: missing opening lock')
     known = {model for group in info['placed'].values() for model in group}
     known.update(model for team in info['teamDefinitions'].values() for model in team)
     known.update(model for e in observed.values() for model in e['transfers'])
@@ -728,6 +879,9 @@ def audit(game):
     cards = parse_ini((ROOT / 'config/HEXCore.ini').read_bytes())
     profiles = review_data('map', 'review.csv')
     checks = review_data('id', 'card_checks.csv')
+    combat = review_data('map', 'combat_orders.csv')
+    check(combat.keys() <= profiles.keys() and all(v['models'].split() for v in combat.values()),
+          'combat_orders.csv: unknown mission or empty authorization')
     check(profiles.keys() == rows.keys() - {PILOT}, 'review.csv must match the non-pilot maps')
     check(checks.keys() == {card for name in profiles for card in rows[name]['candidates']},
           'card_checks.csv must match all non-pilot candidates')
@@ -744,9 +898,13 @@ def audit(game):
         check(info['archive'] == expected, f'{name}: expected {expected}, got {info["archive"]}')
         keep = set(profiles[name]['signals'].split()) if name in profiles else set()
         maps[name] = {'battle': i, **info, **inspect_map(name, scene, rows[name], cards, rules, keep)}
-        if name != PILOT:
-            maps[name]['review'] = mission_review(name, profiles[name], maps[name], scene,
-                                                  rules, cards, checks, rows[name])
+        if name == PILOT:
+            maps[name]['byDifficulty'] = pilot_paths(scene, maps[name])
+        else:
+            review = mission_review(name, profiles[name], maps[name], scene, rules, cards, checks, rows[name])
+            review['combatOrders'] = combat_order_evidence(
+                scene, rules, profiles[name], maps[name], review, combat.get(name, {}).get('models', '').split())
+            maps[name]['review'] = review
     check(len(rows) == len(maps), 'docs/32 has extra scenarios')
     check_config(maps, cards)
     names = {c: cards[c]['Name'] for m in maps.values() for c in m['candidateCeiling']}
@@ -809,6 +967,9 @@ def review_lines(info, names):
     elif entry['condition'] == 'mining':
         yield '- 另查运营　确认己方 CMIN 或 CMON 有矿或正在开采，并有本方可用卸矿点。'
     yield f"- 保护与排除　{'、'.join(review['excluded']) or '没有确定的型号，按任务对象核查'}"
+    if review['combatOrders']:
+        yield ('- 战斗卡可另查付费订单　' + '、'.join(review['combatOrders'])
+               + '。不替代剧情入场、增援持有、工时价格卡或采卸链。')
     if review['forms']:
         pairs = '、'.join(f"{k} → {v[0]}" for k, v in review['forms'].items())
         yield f"- 形态线索　{pairs}。只核对同一对象的变化，不据此发牌或推定可生产。"
@@ -821,15 +982,15 @@ def review_lines(info, names):
         units = '、'.join(f'{k} ×{v}' for k, v in transfer['initial'].items())
         yield f"- 整方移交　{key}，来源 {transfer['from']}，原始预置 {units}。另验移交时的存活数量。"
     yield ''
-    yield '| 难度 | 解锁线索 | 其他观测触发器 | 主控预置重点 | 增援动作 | 转交动作 | 其他待查来源 |'
-    yield '|---|---|---|---|---|---|---|'
+    yield '| 难度 | 开场锁控 | 解锁线索 | 其他观测触发器 | 主控预置重点 | 增援动作 | 转交动作 | 其他待查来源 |'
+    yield '|---|---|---|---|---|---|---|---|'
     focus = {model for card in review['candidates'].values()
              for model in card['models'] + card['partners'] if card['kind'] != 'order'}
     for level, label in zip(DIFFICULTIES, ('简单', '中等', '困难')):
         evidence = review['byDifficulty'][level]
         unlock = entry['byDifficulty'][level]['unlock']
         others = [signal for signal in evidence['signals'] if signal not in unlock]
-        columns = [label, '、'.join(unlock) or '未知', '、'.join(others) or '—',
+        columns = [label, '、'.join(evidence['openingLocks']), '、'.join(unlock) or '未知', '、'.join(others) or '—',
                    '、'.join(evidence['preplaced']) or '无']
         for key in ('reinforcements', 'transfers'):
             columns.append('、'.join(sorted(focus.intersection(evidence[key]))) or '无')
@@ -945,7 +1106,7 @@ def markdown(report):
 
 候选上限使用 34 号文档的盟 01 表和 32 号文档的其他关卡列表。其余关卡的核查顺序如下。
 
-1. 先核对场景指纹、真人主控实例、输入解锁及剧情节点。触发器编号只供观测，实际先后顺序未知。难度依据触发器标记，未推演所有上游条件。
+1. 先核对场景指纹、真人主控实例、输入解锁及剧情节点。触发器编号只供观测，实际先后顺序未知。分难度沿动作 53 和 22 检查启用路径，未推演触发事件是否实际满足。
 2. 预置数量来自原图。各难度表只列重点对象，增援和转交仅为动作定义。编队重组不证明到场。按现场存活、归属、心控和剧情身份再次排除，无法区分的对象禁用。
 3. 纯折扣与工时卡检查当前生产者、科技、电力和合法付费订单。静态前置只能缩小复测范围，已有同名单位、脚本赠送、队列忙碌和余额不足分别记录。
 4. 逐卡对照未选、持有、易主、返还和冷读状态。复合卡只对实际存在的技能、产线和目标兑现。没有明确依据的保留关闭，待胜负及事件回归后再审查。"""

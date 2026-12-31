@@ -6,9 +6,8 @@ private:
     using Ledger = hex::campaign::ProductionLedger;
     using Order = hex::campaign::ProductionOrder;
     Ledger ledger;
-    // interrupted: the active order spans a controller handoff. inherited:
-    // it also started while this seat was not human-controlled. Both break
-    // streaks, and only our own interrupted order can prove a paid placement.
+    // Interrupted orders cannot advance a streak. Inherited objects also
+    // lack proof of a player purchase (controller handoff or native SetObject).
     unsigned interrupted = 0, inherited = 0;
     bool paused = false;
 
@@ -237,7 +236,8 @@ public:
         const int i = lane(b->Type);
         if (paused || i < Ledger::mobile || (inherited & (1u << i))) return false;
         const auto& order = ledger.lines[i].order;
-        return order.object == b->UniqueID && order.model == b->Type->ID && order.nearCompletion();
+        return order.object == b->UniqueID && order.model == b->Type->ID &&
+               b->Value == order.total && order.nearCompletion();
     }
 
     // Observe before processing picks. A card acquired mid-order affects the
@@ -255,7 +255,15 @@ public:
                 inherited &= ~bit;
             }
             if (f.blocked[i]) line = {};
-            else {
+            else if (now.object && now.stage == 54 && !now.follows(line.order)) {
+                // FactoryClass::SetObject (0x4C9E10) directly installs a
+                // completed object with no debt or observed payment. A valid
+                // Value field alone cannot authorize an upgrade or refund.
+                line = {};
+                line.order = now;
+                interrupted |= bit;
+                inherited |= bit;
+            } else {
                 const bool delivered = !spanning && i < Ledger::mobile && !now.same(line.order) && placed(line.order);
                 line.observe(now, delivered, [&](const hex::ProductionRun& run) {
                     return stats(f.types[i],run).buildTimeBP;
@@ -299,13 +307,14 @@ public:
 
     std::string save() const {
         if (paused || !ready()) return {};
-        const auto data = ledger.save(sample().orders);
-        if (!interrupted || data.empty()) return data;
-        return "MPS1 " + std::to_string(interrupted) + " " + std::to_string(inherited) + "\n" + data;
+        auto data = ledger.save(sample().orders);
+        if (interrupted && !data.empty())
+            data = "MPS1 " + std::to_string(interrupted) + " " + std::to_string(inherited) + "\n" + data;
+        return data.size() <= Ledger::maxBytes ? data : std::string{};
     }
 
     bool load(const std::string& bytes) {
-        if (paused || !ready() || bytes.size() > 1056) return false;
+        if (paused || !ready() || bytes.size() > Ledger::maxBytes) return false;
         unsigned held = 0, foreign = 0;
         size_t offset = 0;
         if (bytes.compare(0,5,"MPS1 ") == 0) {

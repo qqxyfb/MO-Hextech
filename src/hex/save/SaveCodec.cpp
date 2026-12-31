@@ -321,33 +321,45 @@ bool CardSession::validCampaignState() const {
         !p.skillReady.empty() || p.intuitionGranted || p.crateNext != -1 || p.supplyNext != -1 ||
         p.airReady || !p.fullLoads.empty() || p.extensionBuilt || p.miteDeliveries ||
         p.miteGiftGranted || p.veinCount || !p.blasts.empty() || !p.debtExpiry.empty() ||
-        !p.killedTypes.empty() || p.savedOffer.version || p.altActive ||
+        // The mission adapter persists paid queues separately. Neither the
+        // regular streak/batch counters nor a hidden second hand can exist.
+        p.streak || !p.streakType.empty() || p.batchReady || !p.killedTypes.empty() ||
+        p.savedOffer.version || !p.savedOffer.choices.empty() || p.altActive ||
         std::any_of(p.since.begin(), p.since.end(), [](Frame f) { return f != -1; })) return false;
     HouseState prior;
     prior.side = p.side;
     prior.faction = p.faction;
     prior.subfaction = p.subfaction;
-    unsigned commands = 0, minVersions = unsigned(pending);
+    unsigned commands = 0, minVersions = unsigned(pending), rerolls = 0;
+    Frame earliest = 0;
     for (unsigned i = 1; i <= count; ++i) {
         const auto bit = 1u << (i - 1);
         if (c.rerolled & bit) {
-            if (!((resolved | c.skip) & bit) && (!pending || round != i)) return false;
+            if ((round && i > round) || match_.campaignRounds[i-1].size() < 2 ||
+                (!((resolved | c.skip) & bit) && (!pending || round != i))) return false;
             ++commands;
             ++minVersions;
+            ++rerolls;
+            if (c.skip & bit) ++minVersions; // the original hand existed before it expired
         }
         if (!(resolved & bit)) continue;
         ++commands;
         ++minVersions;
-        if (!(c.picked & bit)) continue;
+        if (!(c.picked & bit)) { ++earliest; continue; }
         if (prior.grants.size() >= p.grants.size()) return false;
         const auto& g = p.grants[prior.grants.size()];
-        if (g.id != prior.grants.size() + 1 ||
-            (!prior.grants.empty() && g.start <= prior.grants.back().start) ||
+        if (g.id != prior.grants.size() + 1 || g.start < earliest || g.start > frame_ ||
             !campaignCard(prior, i, g.card, nullptr)) return false;
+        earliest = g.start + 1;
         prior.grants.push_back(g);
     }
+    // advanceCampaign runs once before input. A successful pick/decline
+    // cannot issue the next hand until a later step. Only an accepted reroll
+    // can introduce a second version on the same simulation frame.
     if (p.lastSequence != commands || p.offerSerial < minVersions ||
-        p.offerSerial > 2 * (frame_ + 1) || prior.grants.size() != p.grants.size()) return false;
+        earliest + int(pending) > frame_ + 1 || p.offerSerial > frame_ + 1 + rerolls ||
+        (p.offerSerial && !pending && !resolved && !(c.ready & c.skip)) ||
+        prior.grants.size() != p.grants.size()) return false;
     if (!pending) return !p.offer.version && !p.rerolls;
     if (!round || p.queue.size() != 1 || p.queue.front().id != round ||
         p.queue.front().origin || p.queue.front().rarity != Rarity::Common ||

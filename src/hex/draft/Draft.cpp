@@ -365,9 +365,9 @@ bool CardSession::campaignCanReroll(const Facts& facts) const {
 void CardSession::campaignDeal(const Facts& facts, bool reroll) {
     auto& p = players_[0];
     auto& hand = p.offer.choices;
-    // A fixed hand is an ordered subsequence of its one whitelist. On a
-    // stale slot, filter the list again instead of swapping a later ID ahead
-    // of an earlier one. A still-valid hand is left alone by advanceCampaign.
+    // A fixed hand is the ordered intersection of its one whitelist and
+    // the live permissions. Rebuild once for removals and additions together
+    // so a middle insertion invalidates old clicks without advancing RNG.
     if (match_.campaignFixed) hand.clear();
     auto pool = campaignAlternatives(facts);
     const auto round = campaignRound();

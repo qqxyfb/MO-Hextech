@@ -2314,6 +2314,7 @@ bool captureCampaign(std::string& data) {
     // A01 creates its native restart slot before the first SF_Frame. Store the
     // pristine session (frame -1), never reclassify a pre-existing ordinary save.
     if(!mission && gPending && !gPendingLoad && SessionClass::Instance.GameMode==GameMode::Campaign &&
+       ScenarioClass::Instance && HouseClass::CurrentPlayer && HouseClass::CurrentPlayer->Type &&
        (!_stricmp(missionRequest.c_str(),MissionPolicy::map) ||
         hex::campaign::lookup(hex::campaign::normalized(missionRequest)))) {
         activateScenario();
@@ -2322,9 +2323,13 @@ bool captureCampaign(std::string& data) {
     if(!mission) return !missionLoad;
     if(gInFrame || gState!=State::Active || !gDriver || mission->suspended ||
        gDriver->current().frame()!=(gFrames.started?std::int64_t(gFrames.last)-gFrames.zero:-1) ||
-       HouseClass::CurrentPlayer!=gHouses.front() || !gHouses.front()->IsHumanPlayer) return false;
+       gHouses.size()!=1 || !missionController(gHouses.front())) return false;
     hex::campaign::Snapshot saved;
     saved.engineFrame=gFrames.started?gFrames.last:int(Unsorted::CurrentFrame);
+    int zero=0;
+    if(!CampaignStorage::alignFrame(int(Unsorted::CurrentFrame),saved.engineFrame,
+                                   gDriver->current().frame(),zero) ||
+       (gFrames.started && zero!=gFrames.zero)) return false;
     saved.sawLock=mission->sawLock;
     saved.core=gDriver->current().save();
     saved.health=mission->health.save();
@@ -2341,11 +2346,12 @@ bool captureCampaign(std::string& data) {
 }
 
 bool stageCampaign(const std::string& data) {
-    missionLoad.reset();
-    if(data.empty()) return true;
+    // The native loader may have issued a nested StartScenario. Storage
+    // is authoritative even when both campaign streams were absent.
     hex::campaign::Snapshot saved;
-    if(!saved.decode(data)) return false;
-    missionLoad=std::move(saved);
+    if(!data.empty() && !saved.decode(data)) return false;
+    missionLoad.reset();
+    if(!data.empty()) missionLoad=std::move(saved);
     gPending=gPendingLoad=true;
     return true;
 }
@@ -2622,7 +2628,7 @@ void onFrame() {
         ++gFrames.ticks;
         if (current == gFrames.last) {
             ++gFrames.duplicates;
-        } else if (current > gFrames.last + 1) {
+        } else if (std::int64_t(current) > std::int64_t(gFrames.last) + 1) {
             gFrames.gaps += static_cast<unsigned long long>(current - gFrames.last - 1);
         } else if (current < gFrames.last) {
             log("frames reset last=" + std::to_string(gFrames.last) + " current=" + std::to_string(current));
@@ -2986,6 +2992,9 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
     const int seat=seatOf(unit->Owner);
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return frames;
+    // ABRM reloads a one-round magazine. Alter the actual main gun timer
+    // in MissionAllies, never the interval of the empty-magazine laser.
+    if(mission && std::string_view(type->ID)=="ABRM") return frames;
     const auto w=gDriver->current().weapon(hex::House(seat),type->ID,
         typeTraitsFor(seat,type).traits);
     const auto& a=alliedSeats[seat];
@@ -4217,7 +4226,11 @@ void shotCommitted(void* ptr) {
     if(gState!=State::Active || !gDriver || !ptr) return;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u->GetTechnoType()) return;
-    if(mission) { mission->epsilon.shotCommitted(u); return; }
+    if(mission) {
+        mission->allies.shotCommitted(u);
+        mission->epsilon.shotCommitted(u);
+        return;
+    }
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID;
@@ -4590,8 +4603,11 @@ void onMindPaybackInput(void* unit,unsigned long key,void* warhead,void* attacke
 void onMindPaybackResult(unsigned long key) {
     finishMindPaybackInput(key);
 }
-bool epsilonWarheadImmune(void* ptr,void* warhead) {
-    if(gState!=State::Active || !ptr || !warhead || !epsilonWorld.active) return false;
+bool epsilonWarheadImmune(void* ptr,void* warhead,const int* amount) {
+    if(gState!=State::Active || !ptr || !warhead) return false;
+    if(mission) return amount && !*amount && mission->allies.freezeWarhead(
+        static_cast<TechnoClass*>(ptr),static_cast<WarheadTypeClass*>(warhead));
+    if(!epsilonWorld.active) return false;
     const std::string_view id=static_cast<WarheadTypeClass*>(warhead)->ID;
     if(id=="LibraLightWH") return epStormImmune(static_cast<TechnoClass*>(ptr));
     return hex::epsilon::isMagneticControlWarhead(id) &&
@@ -4839,8 +4855,7 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         mission->allies.destroyed(v,k);
         mission->epsilon.destroyed(v,k);
         mission->forces.destroyed(v,k);
-        if(missionCardApplies("HX_A_IFV_01",v) && isIFV(v->GetTechnoType()->ID) &&
-           alliedSeats[0].has("HX_A_IFV_01") && missionOwned(v->Passengers.FirstPassenger)) {
+        if(alliedSeats[0].has("HX_A_IFV_01") && missionRescue(v)) {
             alliedLoss(v,0);
         }
         return;

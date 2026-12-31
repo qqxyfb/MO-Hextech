@@ -22,16 +22,9 @@ def quoted(value):
 
 def input_masks(info):
     """For a mission with a scripted lock, an observed unlock is mandatory."""
-    locked = unlocked = 0
-    for event in info['triggers'].values():
-        if 'debug' in event['label'].lower():
-            continue
-        mask = sum(LEVELS[d] for d in event['difficulties'])
-        for op, _, _ in event['effects']:
-            if op == 'lock':
-                locked |= mask
-            elif op == 'unlock':
-                unlocked |= mask
+    review = info['review']
+    locked = sum(LEVELS[d] for d, item in review['byDifficulty'].items() if item['openingLocks'])
+    unlocked = sum(LEVELS[d] for d, item in review['entry']['byDifficulty'].items() if item['unlock'])
     return locked, unlocked
 
 
@@ -143,6 +136,8 @@ def profile(name, info, source):
         quoted('|'.join(gates)), str(locked),
         '{' + ','.join(choices) + '}',
     ]
+    if review['combatOrders']:
+        fields.append(quoted(' '.join(review['combatOrders'])))
     return '{' + ','.join(fields) + '},', available
 
 

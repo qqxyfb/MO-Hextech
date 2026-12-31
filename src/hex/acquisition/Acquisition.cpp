@@ -99,7 +99,11 @@ void CardSession::advanceCampaign(const Facts& facts) {
         p.queue.push_back({nextToken_++, Source::Campaign, Rarity::Common, 0});
         p.rerolls = match_.campaignFixed ? 0 : 1;
     } else if (std::all_of(p.offer.choices.begin(), p.offer.choices.end(),
-        [&](const Id& id) { return campaignCard(p, round, id, &facts); })) {
+        [&](const Id& id) { return campaignCard(p, round, id, &facts); }) &&
+        (!match_.campaignFixed || campaignAlternatives(facts).empty())) {
+        // A fixed mission displays every currently legal entry in document
+        // order. A newly arrived unit can add a slot to this same open hand.
+        // The pilot's sampled offers retain their existing free-reroll rules.
         return;
     }
     // Repair before input validation. Even a click on an unaffected slot must

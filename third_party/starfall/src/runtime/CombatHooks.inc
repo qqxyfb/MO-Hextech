@@ -1052,7 +1052,7 @@ DEFINE_HOOK(0x701CC2,SF_DamageWarheadOwner,6) {
 // Preserve the original sign before Phobos and native damage adjustments.
 // The entry stack address distinguishes nested damage calls.
 DEFINE_HOOK(0x701900,SF_DamageInput,6) {
-    if(HexRuntime::epsilonWarheadImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC)))
+    if(HexRuntime::epsilonWarheadImmune(R->ECX<TechnoClass*>(),R->Stack<WarheadTypeClass*>(0xC),R->Stack<int*>(4)))
         if(auto* dummy=WarheadTypeClass::Find("DummyWH")) R->Stack<WarheadTypeClass*>(0xC,dummy);
     if(anyBeforeDealDamage || anyBeforeTakeDamage || HexRuntime::damagePipelineActive(R->Stack<WarheadTypeClass*>(0xC))) {
         auto amount=R->Stack<int*>(4);

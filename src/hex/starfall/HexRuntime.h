@@ -101,7 +101,7 @@ void onDetonation(unsigned id,const void* coords);
 bool sovietDeploy(void* unit,bool execute);
 bool garrison(void* host,const char* id);
 int epsilonArea(void* owner,const void* point,void* warhead,void* bomb,int& damage,void*& replacement);
-bool epsilonWarheadImmune(void* victim,void* warhead);
+bool epsilonWarheadImmune(void* victim,void* warhead,const int* amount);
 bool blockDominance(void* victim);
 void epsilonHealing(void* target,void* warhead,int amount);
 void ivanBombBlastBegin(void* bomb,const void* coords,void* warhead);

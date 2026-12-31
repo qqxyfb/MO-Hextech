@@ -175,7 +175,6 @@ bool loadFlightState(IStorage* storage) {
 bool saveState(IStream* stream) {
     if(!stream) return false;
     auto fractional=[](const auto& entry){return std::trunc(entry.second)!=entry.second;};
-    flushResearchUnits();
     const bool saveResearchPassives=!unitResearchPassives.empty() || !Research::unlocked.empty();
     const bool savePlayerVariables=!PlayerVariables::variables.empty();
     const bool saveGlobals=savePlayerVariables || !GlobalVariables::values.empty();
@@ -1803,15 +1802,20 @@ bool loadState(IStream* stream) {
 // gamemd 1.001: EAX is the open IStorage immediately before CreateStream("CONTENTS").
 DEFINE_HOOK(0x67D074, SF_SaveStorage, 6) {
     auto storage=R->EAX<IStorage*>();
-    IStream* stream=nullptr;
-    if(FAILED(storage->CreateStream(stateStreamName,STGM_CREATE|STGM_WRITE|STGM_SHARE_EXCLUSIVE,0,0,&stream)))
-        return 0x67D08F;
-    const bool ok=saveState(stream) && SUCCEEDED(stream->Commit(STGC_DEFAULT));
-    stream->Release();
-    if (!ok || !saveLogistics(storage) || !saveUnitOrders(storage) || !saveFlightState(storage)
-        || !saveDecoys(storage) || !ActSp::save(storage)) return 0x67D08F;
-    if (!HexRuntime::CampaignStorage::save(storage)) {
-        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: campaign save rejected\n";
+    if (!storage) return 0x67D08F;
+    flushResearchUnits();
+    const auto writeExtensions = [storage] {
+        IStream* raw=nullptr;
+        if (storage->CreateStream(stateStreamName,STGM_CREATE|STGM_WRITE|STGM_SHARE_EXCLUSIVE,0,0,&raw)
+            != S_OK || !raw) return false;
+        HexRuntime::CampaignStorage::Stream stream(raw);
+        if (!saveState(stream.get()) || stream->Commit(STGC_DEFAULT)!=S_OK) return false;
+        stream.reset();
+        return saveLogistics(storage) && saveUnitOrders(storage) && saveFlightState(storage)
+            && saveDecoys(storage) && ActSp::save(storage);
+    };
+    if (!HexRuntime::CampaignStorage::save(storage,writeExtensions)) {
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: campaign or Starfall save rejected\n";
         return 0x67D08F;
     }
     return 0;
@@ -1823,7 +1827,7 @@ DEFINE_HOOK(0x67E67B, SF_LoadStorage, 5) {
     IStream* stream=nullptr;
     const HRESULT opened=storage?storage->OpenStream(stateStreamName,nullptr,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&stream):E_POINTER;
     bool valid=true;
-    if(SUCCEEDED(opened)) {
+    if(opened==S_OK && stream) {
         valid=loadState(stream);
         stream->Release();
         // Per-building multipliers are derived from the restored passives and timers.

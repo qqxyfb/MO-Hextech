@@ -3,9 +3,9 @@
 struct MissionEpsilon {
 private:
     using Frame = hex::Frame;
-    enum Kind { None, Repair, Trike, Siege, Grenade, Clip, Gattling, Punch };
+    enum Kind { None, Repair, Trike, Siege, Grenade, Clip, Gattling, Punch, Garrison };
     static constexpr const char* cards[] = {"", "HX_EH_MIRAGE_01", "HX_ES_TRIKE_01",
-        "HX_E_STL_10", "HX_E_TOX_07", "HX_EP_TNK_01", "HX_E_DEF_01", "HX_E_GENE_01"};
+        "HX_E_STL_10", "HX_E_TOX_07", "HX_EP_TNK_01", "HX_E_DEF_01", "HX_E_GENE_01", "HX_E_INF_01"};
     struct State {
         std::string model;
         Frame lastDamage = -1, repair = 0;
@@ -15,7 +15,7 @@ private:
         int charge = 0, extra = 0, shortened = 0;
     };
     struct Shot {
-        DWORD shooter = 0, target = 0;
+        DWORD shooter = 0, target = 0; // For UCLongbow, target identifies the firing occupant.
         Kind kind = None;
         std::string weapon, warhead;
     };
@@ -64,8 +64,22 @@ private:
     static void withdraw(TechnoClass* u, const State& s) {
         if (!UnitHealth::alive(u) || !u->GetTechnoType()) return;
         const auto k = kind(u->GetTechnoType()->ID);
-        if (k == Gattling && s.extra > 0 && u->GattlingValue > 0)
-            u->GattlingRateDown(std::min(s.extra,u->GattlingValue));
+        if (k == Gattling && s.extra > 0 && u->GattlingValue > 0) {
+            // Native GattlingRateDown multiplies its argument by RateDown
+            // (2 for YTNK/YAGGUN), then changes at most one weapon stage.
+            // Reconcile the exact charge, including an odd contribution,
+            // without modifying shared rates or consuming native charge.
+            const int rate = u->GetTechnoType()->RateDown;
+            const int base = u->GattlingValue - std::min(s.extra,u->GattlingValue);
+            if (rate > 0 && base <= INT_MAX - rate) {
+                for (int step = 0; step < 6; ++step) {
+                    const int stage = u->CurrentGattlingStage;
+                    u->GattlingValue = base + rate;
+                    u->GattlingRateDown(1);
+                    if (u->CurrentGattlingStage >= stage || u->CurrentGattlingStage <= 0) break;
+                }
+            } else u->GattlingValue = base;
+        }
         if (k == Clip && s.shortened > 0 && u->Ammo == 0) {
             int left = u->ReloadTimer.GetTimeLeft();
             if (left > 0 && left <= u->GetTechnoType()->EmptyReload - s.shortened)
@@ -77,7 +91,9 @@ private:
         std::erase_if(shots,[id](const auto& item) {
             return item.second.shooter == id || item.second.target == id;
         });
-        for (auto& hit : impacts) if (hit.shot.shooter == id) hit.shot = {};
+        for (auto& hit : impacts)
+            if (hit.shot.shooter == id || (hit.shot.kind == Garrison && hit.shot.target == id))
+                hit.shot = {};
     }
     State& track(TechnoClass* u, Kind k, Frame now) {
         auto& s = units[u->UniqueID];
@@ -102,11 +118,39 @@ private:
         }
         return s;
     }
+    static TechnoClass* archer(TechnoClass* source, DWORD id = 0) {
+        if (!source || source->WhatAmI() != AbstractType::Building ||
+            !missionControlled(source) || missionExcluded(source) || !held(cards[Garrison])) return nullptr;
+        auto* host = static_cast<BuildingClass*>(source);
+        if (!host->CanOccupyFire() || !operational(host)) return nullptr;
+        auto* rider = host->Occupants.GetItemOrDefault(host->FiringOccupantIndex);
+        if (id) {
+            rider = nullptr;
+            for (int n = 0; n < host->Occupants.Count; ++n) {
+                auto* occupant = host->Occupants.GetItemOrDefault(n);
+                if (occupant && occupant->UniqueID == id) { rider = occupant; break; }
+            }
+        }
+        if (!UnitHealth::alive(rider) || rider->Transporter || rider->Owner != source->Owner ||
+            !rider->GetTechnoType() || std::string_view(rider->GetTechnoType()->ID) != "HARP" ||
+            !missionCardApplies(cards[Garrison],rider)) return nullptr;
+        return rider;
+    }
     static bool matches(const Shot& shot, BulletClass* b) {
-        return b && b->Owner && b->Owner->UniqueID == shot.shooter &&
-            b->WeaponType && b->WeaponType->ID == shot.weapon && b->WH &&
-            b->WH->ID == shot.warhead && eligible(b->Owner) == shot.kind &&
-            (!shot.target || (b->Target && b->Target->UniqueID == shot.target));
+        if (!b || !b->Owner || b->Owner->UniqueID != shot.shooter || !b->WeaponType ||
+            b->WeaponType->ID != shot.weapon || !b->WH || b->WH->ID != shot.warhead) return false;
+        if (shot.kind == Garrison)
+            return shot.target && (shot.weapon == "UCLongbow" || shot.weapon == "UCLongbowE") &&
+                   shot.warhead == "ARROWWH" && archer(b->Owner,shot.target);
+        if (eligible(b->Owner) != shot.kind) return false;
+        if (shot.kind == Siege) {
+            // BasiliskCannonball(E) is arcing and inaccurate. Scatter can
+            // replace the projectile's target with a cell. Retain only the
+            // original building ID, never transfer the bonus to splash victims.
+            return shot.target && (!b->Target || b->Target->WhatAmI() == AbstractType::Cell ||
+                (b->Target->WhatAmI() == AbstractType::Building && b->Target->UniqueID == shot.target));
+        }
+        return !shot.target || (b->Target && b->Target->UniqueID == shot.target);
     }
     static bool hostile(TechnoClass* target) {
         if (!target || !target->Owner || target->Owner->IsNeutral() || missionExcluded(target)) return false;
@@ -115,7 +159,22 @@ private:
             !target->Owner->IsAlliedWith(owner);
     }
 public:
+    TechnoClass* garrisonShooter(TechnoClass* host) const {
+        if (!host || impacts.empty()) return nullptr;
+        const auto& shot = impacts.back().shot;
+        return shot.kind == Garrison && shot.shooter == host->UniqueID && shot.target ?
+               archer(host,shot.target) : nullptr;
+    }
     void tick(Frame now) {
+        // A projectile can lose its shooter, target or passenger between
+        // launch and impact. Never retain a stale record that prevents saving.
+        if (!shots.empty()) {
+            for (auto* b : BulletClass::Array) {
+                if (!b) continue;
+                auto it = shots.find(b->UniqueID);
+                if (it != shots.end() && !matches(it->second,b)) shots.erase(it);
+            }
+        }
         bool active = false;
         for (Kind k : {Repair, Trike, Siege, Grenade, Clip, Gattling})
             if (held(cards[k])) { active = true; break; }
@@ -141,16 +200,25 @@ public:
                 }
             } else if (k == Gattling) {
                 const int native = u->GattlingValue;
-                if (u->Target && usable(u) && native > s.charge)
-                    u->GattlingRateUp(native - s.charge);
+                const int up = u->GetTechnoType()->RateUp;
+                if (up > 0 && u->Target && usable(u) && native > s.charge &&
+                    native - s.charge >= up)
+                    u->GattlingRateUp((native - s.charge) / up);
                 s.extra = std::clamp(s.extra + (u->GattlingValue - native),0,std::max(0,u->GattlingValue));
                 s.charge = u->GattlingValue;
             } else if (k == Clip && (u->Ammo > 0 || u->ReloadTimer.GetTimeLeft() <= 0)) {
                 s.shortened = 0;
-            } else if (k == Siege && s.target && (!u->Target || u->Target->UniqueID != s.target ||
-                       now - s.lastFire >= params(k).v2)) {
-                s.target = 0;
-                s.burst = false;
+            } else if (k == Siege && s.target) {
+                // BasiliskCannon(E) fires six rounds then rearms for 150
+                // frames. A forced reload at the same target is not a
+                // ceasefire. Begin the 90-frame idle window once ready.
+                const bool same = u->Target && u->Target->UniqueID == s.target;
+                if (same && usable(u) && u->RearmTimer.IsTicking() && u->RearmTimer.GetTimeLeft()>0)
+                    s.lastFire = now;
+                if (!same || now - s.lastFire >= params(k).v2) {
+                    s.target = 0;
+                    s.burst = false;
+                }
             }
         }
         // Native removal, selling and scripted replacement do not always run
@@ -158,7 +226,7 @@ public:
         std::erase_if(units,[](const auto& entry) { return !entry.second.seen; });
         std::erase_if(shots,[&](const auto& entry) {
             const auto& shot = entry.second;
-            return shot.kind != Punch && !units.count(shot.shooter);
+            return shot.kind != Punch && shot.kind != Garrison && !units.count(shot.shooter);
         });
     }
 
@@ -172,35 +240,54 @@ public:
         if (!u || (units.empty() && shots.empty() && impacts.empty())) return;
         const auto it = units.find(u->UniqueID);
         if (it == units.end() && (shots.empty() && impacts.empty())) return;
-        if (it == units.end() && (!u->GetTechnoType() || kind(u->GetTechnoType()->ID) != Punch)) return;
+        if (it == units.end() && (!u->GetTechnoType() || kind(u->GetTechnoType()->ID) != Punch)) {
+            if (!missionControlled(u) && held(cards[Garrison])) drop(u->UniqueID);
+            return;
+        }
         if (eligible(u) != None) return;
         if (it != units.end()) withdraw(u,it->second);
         drop(u->UniqueID);
     }
     void prepareShot(TechnoClass* u, BulletClass* b, int) {
-        if (!b || b->Owner != u || !b->WeaponType || !b->WH) return;
+        if (!u || !b || b->Owner != u || !b->WeaponType || !b->WH) return;
+        const std::string_view weapon(b->WeaponType->ID);
+        // SF_MultiShotLaunch runs before the engine rotates the firing
+        // occupant. The cursor may point to someone else by impact time.
+        if ((weapon == "UCLongbow" || weapon == "UCLongbowE") &&
+            std::string_view(b->WH->ID) == "ARROWWH") {
+            if (auto* rider = archer(u))
+                shots[b->UniqueID] = {u->UniqueID,rider->UniqueID,Garrison,std::string(weapon),b->WH->ID};
+            return;
+        }
         const auto k = eligible(u);
         if (k != Trike && k != Siege && k != Grenade && k != Punch) return;
         const auto now = frame();
-        const std::string_view weapon(b->WeaponType->ID);
         bool charged = false;
         DWORD target = 0;
         if (k == Punch) {
-            charged = weapon == "Punch" && std::string_view(b->WH->ID) == "Battering";
+            if (weapon == "Punch" && std::string_view(b->WH->ID) == "Battering" &&
+                b->Target && b->Target->WhatAmI() == AbstractType::Infantry &&
+                hostile(static_cast<TechnoClass*>(b->Target))) {
+                target = b->Target->UniqueID;
+                charged = target != 0;
+            }
         } else {
             auto& s = track(u,k,now);
             if (k == Grenade) {
                 charged = (weapon == "HoverGrenade" || weapon == "HoverGrenadeE") &&
                     now - s.lastFire >= params(k).v2;
-            } else if (k == Trike && weapon.starts_with("SpeederStrike")) {
+            } else if (k == Trike && (weapon == "SpeederStrike" || weapon == "SpeederStrikeE" ||
+                       weapon == "SpeederStrikeB" || weapon == "SpeederStrikeBE")) {
                 if (!u->CurrentBurstIndex) {
                     s.burst = s.rocket > now;
                     s.rocket = 0;
                 }
                 charged = s.burst;
-            } else if (k == Siege && weapon.starts_with("BasiliskCannon")) {
-                if (b->Target && b->Target->WhatAmI() == AbstractType::Building &&
-                    hostile(static_cast<BuildingClass*>(b->Target))) target = b->Target->UniqueID;
+            } else if (k == Siege && (weapon == "BasiliskCannon" || weapon == "BasiliskCannonE")) {
+                auto* aim = b->Target;
+                if (!aim || aim->WhatAmI() == AbstractType::Cell) aim = u->Target;
+                if (aim && aim->WhatAmI() == AbstractType::Building &&
+                    hostile(static_cast<BuildingClass*>(aim))) target = aim->UniqueID;
                 if (!u->CurrentBurstIndex) {
                     s.burst = target && target == s.target && now - s.lastFire < params(k).v2;
                     s.target = target;
@@ -259,7 +346,7 @@ public:
         if (!hit.shot.shooter || hit.shot.kind != k || hit.shot.shooter != from->UniqueID ||
             name != hit.shot.warhead) return 0;
         const bool infantry = to->WhatAmI() == AbstractType::Infantry;
-        if (k == Punch && infantry) hit.punched = to->UniqueID;
+        if (k == Punch && infantry && hit.shot.target == to->UniqueID) hit.punched = to->UniqueID;
         if (k == Grenade && infantry && name == "RazgarWH") return 100 * params(k).v3;
         if (k == Trike && name == "SpeederHE") return 100 * params(k).v1;
         if (k == Siege && building && hit.shot.target == to->UniqueID) return 100 * params(k).v1;
@@ -330,12 +417,13 @@ public:
         if (bullets.size() != shots.size()) return {};
         for (const auto& [id,s] : shots) {
             if (!id || !s.shooter || !matches(s,bullets.at(id)) ||
-                (s.kind != Punch && !units.count(s.shooter)) ||
-                (s.kind == Siege) != (s.target != 0)) return {};
+                (s.kind != Punch && s.kind != Garrison && !units.count(s.shooter)) ||
+                (s.kind == Siege || s.kind == Punch || s.kind == Garrison) != (s.target != 0)) return {};
             out << id << ' ' << s.shooter << ' ' << s.target << ' ' << int(s.kind) << ' '
                 << s.weapon << ' ' << s.warhead << '\n';
         }
-        return out.str();
+        const auto bytes = out.str();
+        return bytes.size() <= 1024 * 1024 ? bytes : std::string{};
     }
 
     bool load(const std::string& data) {
@@ -362,7 +450,7 @@ public:
             Shot s;
             int k;
             if (!(in >> id >> s.shooter >> s.target >> k >> s.weapon >> s.warhead) ||
-                (k != Grenade && k != Punch && k != Siege && k != Trike)) return false;
+                (k != Grenade && k != Punch && k != Siege && k != Trike && k != Garrison)) return false;
             s.kind = static_cast<Kind>(k);
             if (!restored.shots.emplace(id,s).second) return false;
         }

@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
+#include <tuple>
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); std::exit(1); } } while (0)
 
@@ -63,15 +65,21 @@ void roundTrip(ILockBytes* bytes, IStorage*& storage) {
 
     captureOk = false;
     snapshot = "uncommitted frame";
-    CHECK(!save(storage));
+    CHECK(writeStream(storage,L"Starfall.Passives","old health"));
+    const auto overwrite = [&] { return writeStream(storage,L"Starfall.Passives","new health"); };
+    CHECK(!save(storage,overwrite));
+    std::string witness;
+    CHECK(readStream(storage,L"Starfall.Passives",16,witness) && witness=="old health");
     captureOk = true;
+    CHECK(!save(storage,[] { return false; })); // Starfall rejected, no new campaign stream
     CHECK(load(storage, true) && staged != snapshot);
     stageOk = false;
     CHECK(!load(storage, true));
     stageOk = true;
 
     snapshot = "x";
-    CHECK(save(storage));
+    CHECK(save(storage,overwrite));
+    CHECK(readStream(storage,L"Starfall.Passives",16,witness) && witness=="new health");
     CHECK(load(storage, true) && staged == snapshot);
     snapshot.clear();
     CHECK(save(storage));
@@ -180,6 +188,91 @@ struct Restored {
         return true;
     }
 };
+
+using Edits = std::vector<std::tuple<int,int,std::string>>;
+// Re-encode the checksum so these examples reach the semantic validation.
+std::string mutate(const std::string& core, const Edits& changes) {
+    std::istringstream in(core.substr(0,core.rfind('#')));
+    std::string body;
+    int row = 0;
+    size_t edited = 0;
+    for (std::string line; std::getline(in,line); ++row) {
+        std::istringstream fields(line);
+        int col = 0;
+        for (std::string value; fields>>value; ++col) {
+            for (const auto& [r,c,next] : changes) if (row == r && col == c) {
+                value = next;
+                ++edited;
+            }
+            if (col) body += ' ';
+            body += value;
+        }
+        body += '\n';
+    }
+    CHECK(edited == changes.size());
+    hex::Key sum = 2166136261u;
+    for (unsigned char c : body) sum = (sum ^ c) * 16777619u;
+    return body + "#" + std::to_string(sum);
+}
+
+void frameChecks() {
+    int zero = -1;
+    CHECK(alignFrame(0,0,-1,zero) && zero==0);
+    CHECK(alignFrame(1,0,-1,zero) && zero==1);
+    for (int last : {1742,1845,15012}) {
+        CHECK(alignFrame(last+1,last,last,zero) && zero==0);
+        CHECK(alignFrame(last,last,last,zero) && zero==0);
+        CHECK(alignFrame(last+1,last,last-100,zero) && zero==100);
+        CHECK(!alignFrame(last-1,last,last,zero) && zero==100);
+        CHECK(!alignFrame(last+2,last,last,zero) && zero==100);
+        CHECK(!alignFrame(last,last,last+1,zero) && zero==100);
+    }
+    CHECK(!alignFrame(INT_MIN,INT_MAX,0,zero));
+    CHECK(!alignFrame(INT_MAX,INT_MIN,-1,zero));
+    CHECK(!alignFrame(0,-1,-1,zero));
+    CHECK(!alignFrame(1,1,-2,zero));
+    CHECK(!alignFrame(INT_MAX,INT_MAX,INT_MAX,zero));
+    CHECK(alignFrame(INT_MAX,INT_MAX-1,INT_MAX-1,zero) && !zero);
+    std::puts("PASS campaign frames: pristine restart, repeat, next, offset, gap and overflow");
+}
+
+void semanticChecks() {
+    std::ifstream ini("config/HEXCore.ini");
+    const auto catalog = hex::Catalog::parse(ini);
+    const auto pilot = scenario("AREDDAWN.MAP");
+    hex::CardSession live(catalog,pilot);
+    hex::Facts facts;
+    unsigned failures=0;
+    const auto check = [&](const char* name, const Edits& changes) {
+        const auto original = live.save();
+        CHECK(mutate(original,{}) == original);
+        auto loaded=live;
+        if (loaded.restore(mutate(original,changes)) || loaded.save()!=original) {
+            std::fprintf(stderr,"unexpected restore: %s\n",name);
+            ++failures;
+        }
+    };
+    live.step({facts});
+    check("version before first event",{{2,23,"1"}});
+    facts.campaignReady = 1;
+    facts.campaignPlayable = true;
+    facts.campaignEligible.insert("HX_A_INF_01");
+    hex::CardSession start(catalog,pilot);
+    start.step({facts});
+    CHECK(live.restore(start.save()));
+    check("hidden hand",{{6,1,"1 0 0 HX_A_INF_01"}});
+    check("foreign streak",{{2,19,"3"},{2,21,"FV"}});
+    check("foreign batch",{{2,20,"1"}});
+    check("impossible second version",{{2,23,"2"},{5,0,"2"}});
+    facts.campaignReady = 3;
+    live.step({facts},{{0,1,hex::Operation::Pick,1,1,0}});
+    facts.campaignEligible = {"HX_U_ECO_03"};
+    live.step({facts});
+    CHECK(live.view(0).grants.size()==1 && live.view(0).offer.version==2);
+    check("grant and next hand on same frame",{{8,2,std::to_string(live.frame())}});
+    CHECK(!failures);
+    std::puts("PASS HX5 campaign: impossible versions, orders, hidden hand and grant chronology");
+}
 
 void campaignIntegration(ILockBytes* bytes, IStorage*& storage) {
     using hex::campaign::Story;
@@ -341,6 +434,8 @@ int main() {
     roundTrip(bytes, storage);
     corruption(storage);
     campaignIntegration(bytes, storage);
+    semanticChecks();
+    frameChecks();
     limits(bytes, storage);
     storage->Release();
     bytes->Release();

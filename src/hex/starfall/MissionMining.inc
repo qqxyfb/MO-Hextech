@@ -4,13 +4,13 @@
 struct MissionMining {
 private:
     struct Cargo {
-        DWORD dock = 0;
+        DWORD dock = 0, receiver = 0;
         int value = 0;
-        bool cmon = false, unloading = false;
+        bool cmon = false, unloading = false, invalidReceiver = false;
         std::array<float,4> bins{};
     };
     struct Sample {
-        int owner = -1, harvested = 0;
+        int owner = -1, harvested = 0, points = 0;
         std::set<DWORD> docks;
         std::map<DWORD, Cargo> miners;
         bool working = false;
@@ -25,6 +25,8 @@ private:
                     data.push_back(static_cast<char>((n >> shift) & 0xff));
             };
             word(owner);
+            // Retain MOR1's original layout. The engine restores PointTotal
+            // and MissionStatus. Re-sample those witnesses after cold load.
             word(harvested);
             word(static_cast<std::uint32_t>(docks.size()));
             for (auto id : docks) word(id);
@@ -69,6 +71,18 @@ private:
     static bool unloading(UnitClass* miner) {
         return std::string_view(miner->Type->ID) == "CMON" || miner->Unloading ||
             miner->CurrentMission == Mission::Unload || miner->CurrentMission == Mission::Enter;
+    }
+    static BuildingClass* receivingPlant(UnitClass* miner) {
+        // UnitClass::Mission_Unload, 0x73E0A2 -> 0x73E2BF: phase 3 looks
+        // up the receiver at GetMapCoords()+AdjacentCell[6]. A radio link
+        // can be released before the last handoff is observed.
+        if (miner->CurrentMission != Mission::Unload || miner->MissionStatus != 3) return nullptr;
+        auto pos = miner->GetMapCoords();
+        const auto& offset = CellSpread::GetNeighbourOffset(6);
+        pos.X += offset.X;
+        pos.Y += offset.Y;
+        auto* cell = MapClass::Instance.TryGetCellAt(pos);
+        return cell ? cell->GetBuilding() : nullptr;
     }
     static bool allowed(UnitClass* miner) {
         return miner && miner->IsAlive && miner->Health > 0 && missionOwned(miner) &&
@@ -118,7 +132,8 @@ private:
         if (gHouses.size() != 1 || !gHouses[0]) return s;
         auto* owner = gHouses[0];
         s.owner = owner->ArrayIndex;
-        s.harvested = owner->HarvestedCredits;
+        s.harvested = owner->HarvestedCredits; // MOR1 compatibility only
+        s.points = owner->PointTotal;
         std::vector<BuildingClass*> plants;
         for (auto* b : owner->Buildings) {
             if (!operational(b) || !MissionProduction::plant(b) || b->BeingWarpedOut || b->Deactivated ||
@@ -144,13 +159,13 @@ private:
             const bool running = usable(miner) && !miner->Transporter &&
                                  !miner->Deactivated && !miner->IsUnderEMP();
             bool compatible = false;
+            auto* receiver = running ? receivingPlant(miner) : nullptr;
             if (running) for (auto* b : plants) {
                 if (miner->Type->Dock.FindItemIndex(b->Type) < 0) continue;
                 compatible = true;
-                if (b->ContainsLink(miner) || miner->ContainsLink(b)) {
+                if (receiver == b) cargo.receiver = b->UniqueID;
+                if (!cargo.dock && (b->ContainsLink(miner) || miner->ContainsLink(b)))
                     cargo.dock = b->UniqueID;
-                    break;
-                }
             }
             if (!compatible && it == cargoHolds.end()) continue;
             cargo.bins = {bin.Tiberium1, bin.Tiberium2, bin.Tiberium3, bin.Tiberium4};
@@ -159,6 +174,8 @@ private:
             cargo.value = bin.GetTotalValue();
             if (cargo.value < 0) continue;
             cargo.unloading = unloading(miner);
+            // A stale link must never attribute another house's deposit to us.
+            cargo.invalidReceiver = receiver && !cargo.receiver;
             // CMON's harvest flag can linger through the last empty frame.
             s.working |= compatible && (cargo.value > 0 || (!cargo.cmon && miner->IsHarvesting));
             if (!s.miners.emplace(miner->UniqueID, cargo).second) return {};
@@ -172,12 +189,20 @@ private:
         if (it == before.miners.end()) return 0;
         const auto& old = it->second;
         // The last chunk can clear the radio link and switch back to CMIN.
-        const DWORD dock = now.dock ? now.dock : old.dock;
+        if (old.invalidReceiver || now.invalidReceiver ||
+            (old.receiver && now.receiver && old.receiver != now.receiver)) return 0;
+        const DWORD receiver = now.receiver ? now.receiver : old.receiver;
+        const DWORD dock = receiver ? receiver : now.dock ? now.dock : old.dock;
         if (!dock || !before.docks.count(dock) || !after.docks.count(dock) ||
-            (old.dock && old.dock != dock) || (!old.unloading && !now.unloading) ||
+            (!receiver && old.dock && old.dock != dock) || (!old.unloading && !now.unloading) ||
             now.value >= old.value || now.bins == old.bins) return 0;
         for (size_t i = 0; i < old.bins.size(); ++i)
             if (now.bins[i] > old.bins[i]) return 0;
+        // HouseClass::GiveTiberium (0x4F9610) updates Balance and PointTotal,
+        // not HarvestedCredits. A link can disappear on the final transfer.
+        // Points can include refinery bonuses and kills, so use only the sign
+        // to corroborate a transition. Never price cargo by score or cash.
+        if (!receiver && after.points <= before.points) return 0;
         return old.value - now.value;
     }
 
@@ -188,22 +213,14 @@ public:
         if (expanded()) rebalance();
         auto next = sample(holds);
         if (income() && previous.owner == next.owner) {
-            const auto earned = std::int64_t(next.harvested) - previous.harvested;
-            std::int64_t total = 0;
-            std::vector<hex::Unload> drops;
             for (const auto& [id, cargo] : next.miners) {
                 const int value = delivery(previous, next, id, cargo);
                 if (!value) continue;
-                drops.push_back({value, false, id});
-                total += value;
+                facts.unloads.push_back({value, false, id});
+                if (traceEnabled)
+                    log("campaign ore miner=" + std::to_string(id) + " base=" + std::to_string(value) +
+                        " scoreDelta=" + std::to_string(std::int64_t(next.points) - previous.points));
             }
-            // Require independent native credit evidence. A mismatch consumes
-            // the observation without creating a debt for a later script grant.
-            if (total && earned >= total)
-                facts.unloads.insert(facts.unloads.end(), drops.begin(), drops.end());
-            if (total && traceEnabled)
-                log("campaign ore observed=" + std::to_string(total) +
-                    " harvested=" + std::to_string(earned) + " accepted=" + std::to_string(earned >= total));
         }
         previous = std::move(next);
         return previous.working;

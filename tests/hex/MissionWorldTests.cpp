@@ -18,7 +18,7 @@ namespace {
 using Ids=std::vector<hex::Id>;
 enum class AbstractType {Infantry, Unit, Building, InfantryType, UnitType, BuildingType};
 enum class CanBuildResult {TemporarilyUnbuildable=-1, Unbuildable=0, Buildable=1};
-struct Name {const char* ID;};
+struct Name {const char* ID; int SideIndex=0;};
 struct TriggerClass {
     inline static std::vector<TriggerClass*> Array;
     Name* Type;
@@ -26,6 +26,8 @@ struct TriggerClass {
 };
 struct ScenarioClass {
     inline static ScenarioClass* Instance=nullptr;
+    char FileName[260]{};
+    unsigned Difficulty1=0;
     bool UserInputLocked=false;
     struct Variable {int Value=0;};
     Variable LocalVariables[100]{};
@@ -52,9 +54,13 @@ struct TechnoTypeClass : Name {
     Name* DeathWeapon=nullptr;
     BuildingClass* factory=nullptr;
     CanBuildResult permit=CanBuildResult::Unbuildable;
-    Slot slots[2]{};
+    static constexpr int MaxWeapons=18;
+    int Passengers=1, IFVMode=2, WeaponCount=56;
+    double Size=1,SizeLimit=1;
+    bool Gunner=true,OpenTopped=true;
+    Slot slots[MaxWeapons]{};
     AbstractType WhatAmI() const {return kind;}
-    Slot& GetWeapon(size_t i,bool) {CHECK(i<2);return slots[i];}
+    Slot& GetWeapon(size_t i,bool) {CHECK(i<MaxWeapons);return slots[i];}
     BuildingClass* FindFactory(bool allowOccupied,bool requirePower,bool check,HouseClass* owner) {
         CHECK(allowOccupied && requirePower && !check && owner);
         return factory;
@@ -63,11 +69,20 @@ struct TechnoTypeClass : Name {
 using InfantryTypeClass=TechnoTypeClass;
 using UnitTypeClass=TechnoTypeClass;
 using BuildingTypeClass=TechnoTypeClass;
+WarheadTypeClass nativeWH,gunnerWH;
+ProjectileType nativeProjectile;
+Weapon missile{25,&nativeWH,&nativeProjectile}, mountedGun{30,&gunnerWH,&nativeProjectile};
 TechnoTypeClass& model(const char* id,AbstractType kind=AbstractType::UnitType) {
     auto [it,added]=TechnoTypeClass::types.try_emplace(id);
     if (added) {
         it->second.ID=it->first.c_str(); // Stable even if a generated gate name was temporary.
         it->second.kind=kind;
+        if(!strcmp(id,"GGI")) it->second.IFVMode=16;
+        if(!strcmp(id,"ENFO")) it->second.IFVMode=12;
+        if(!strcmp(id,"FV") || !strcmp(id,"AMC")) {
+            it->second.slots[0].WeaponType=&missile;
+            for(int slot:{2,12,16}) it->second.slots[slot].WeaponType=&mountedGun;
+        }
         it->second.Armor=kind==AbstractType::InfantryType?1:2;
     }
     return it->second;
@@ -76,13 +91,16 @@ struct HouseClass {
     inline static HouseClass* CurrentPlayer=nullptr;
     struct Houses {
         int Count;
-        HouseClass* european;
-        HouseClass* GetItem(int i) const {return i==1?european:nullptr;}
+        HouseClass* list[32];
+        HouseClass* GetItem(int i) const {return i>=0 && i<Count?list[i]:nullptr;}
+        HouseClass** begin() {return list;}
+        HouseClass** end() {return list+Count;}
     };
     inline static Houses Array{};
     Name* Type=nullptr;
     bool IsHumanPlayer=false, IsWinner=false, IsLoser=false, Defeated=false, RecheckPower=false;
     int ArrayIndex=0, money=5000;
+    char PlainName[21]{};
     std::vector<BuildingClass*> Buildings;
     bool observing=false;
     bool IsObserver() const {return observing;}
@@ -93,7 +111,7 @@ struct HouseClass {
     }
 };
 HouseClass human, friendAI, enemy;
-Name europe{"Europeans"};
+Name europe{"Europeans"}, playerType{};
 struct CellStruct {short X=0,Y=0;};
 struct TechnoClass {
     inline static std::vector<TechnoClass*> Array;
@@ -102,11 +120,15 @@ struct TechnoClass {
         Array.push_back(this);
     }
     HouseClass* Owner;
+    HouseClass* InitialOwner=Owner;
+    struct {int NumPassengers=0; TechnoClass* FirstPassenger=nullptr;} Passengers;
     TechnoTypeClass* Type;
     TechnoClass* Transporter=nullptr;
     hex::Key UniqueID;
     int Value=100,Health=100;
     bool IsAlive=true, IsOnMap=true, InLimbo=false, MindControlledBy=false, MindControlledByAUnit=false;
+    bool Deactivated=false,emp=false;
+    bool IsUnderEMP() const {return emp;}
     HouseClass* MindControlledByHouse=nullptr;
     TechnoTypeClass* GetTechnoType() const {return Type;}
     AbstractType WhatAmI() const {
@@ -122,8 +144,7 @@ struct BuildingClass:TechnoClass {
     struct Tag {Name* Type;};
     Tag* AttachedTag=nullptr;
     HouseClass* OriginallyOwnedByHouse=nullptr;
-    bool BeingWarpedOut=false, Deactivated=false, emp=false, complete=true;
-    bool IsUnderEMP() const {return emp;}
+    bool BeingWarpedOut=false, complete=true;
 };
 struct MapClass {
     struct Cell {BuildingClass* building=nullptr; BuildingClass* GetBuilding() const {return building;}};
@@ -158,18 +179,16 @@ struct FactoryClass {
 };
 bool usable(TechnoClass* u) {return u && u->IsAlive && u->Health>0 && !u->InLimbo && u->IsOnMap;}
 bool operational(BuildingClass* b) {return usable(b) && b->complete;}
-bool missionControlled(TechnoClass* u) {
-    return u && u->Owner==&human && u->Owner==HouseClass::CurrentPlayer && human.IsHumanPlayer && !human.IsObserver() &&
-           !u->MindControlledBy && !u->MindControlledByAUnit && !u->MindControlledByHouse;
-}
+using MissionPolicy=hex::campaign::Policy;
+static bool missionControlled(TechnoClass*);
 std::shared_ptr<hex::Catalog> gCatalog;
 std::unique_ptr<hex::FrameDriver> gDriver;
 std::vector<HouseClass*> gHouses{&human};
 std::array<std::array<hex::ProductionRun,4>,8> gRuns{};
 std::array<int,8> gDrainBP{10000},gSuperDrain{10000};
 const int gLocal=0;
-bool missionOrderAllowed(TechnoTypeClass*);
-bool missionOrderApplies(const std::string&,TechnoTypeClass*);
+static bool missionOrderAllowed(TechnoTypeClass*);
+static bool missionOrderApplies(const std::string&,TechnoTypeClass*);
 int lineOf(TechnoTypeClass* t) {
     return t->kind==AbstractType::InfantryType ? 0 : t->kind==AbstractType::UnitType ? 1 : -1;
 }
@@ -192,28 +211,9 @@ struct MissionState {
     std::string lastSample;
 };
 std::unique_ptr<MissionState> mission;
-bool missionOrderAllowed(TechnoTypeClass* t) {
-    return mission->trial.row ? mission->trial.object(t->ID) : hex::campaign::productionLine(t->ID)>=0;
-}
-bool missionOrderApplies(const std::string& id,TechnoTypeClass* t) {
-    return !mission->trial.row || mission->trial.affects(id,t->ID);
-}
-bool missionOwned(TechnoClass* u) {
-    auto granted=[](TechnoClass* obj) {
-        if(!missionControlled(obj)) return false;
-        auto* type=obj->GetTechnoType();
-        const auto id=type->ID;
-        const auto& trial=mission->trial;
-        if(!trial.row) return hex::campaign::Policy::unit(id);
-        if(trial.excluded.count(id)) return false;
-        if(std::string_view(trial.row->map)=="EREALITY.MAP")
-            return obj->WhatAmI()!=AbstractType::Building && hex::campaign::Story::ordinary(
-                id,type->Selectable,type->IsSelectableCombatant,type->Insignificant,
-                type->DeathWeapon ? type->DeathWeapon->ID : "");
-        return trial.object(id);
-    };
-    return granted(u) && (!u->Transporter || granted(u->Transporter));
-}
+int seatOf(const HouseClass* owner) {return owner && owner==gHouses.front()?0:-1;}
+#include "hex/starfall/MissionAccess.inc"
+#include "hex/starfall/MissionEntry.inc"
 struct Seat {
     bool has(const char* id) const {
         for(const auto& g:gDriver->current().view(0).grants) if(g.card==id) return true;
@@ -235,6 +235,20 @@ struct Port : hex::WorldPort {
     }
 } port;
 
+std::string pilotSettings;
+bool plan(MissionState& target,hex::Match& match,const std::string& request,
+          bool load=false,const char* selection="All",const char* wrongFile="") {
+    std::istringstream settings(std::string(scene.FileName)==MissionPolicy::map?pilotSettings:
+        std::string("[HX.Campaign]\nTrialMap=")+selection+"\n");
+    const auto matches=[&](const char* name,int bytes,unsigned crc) {
+        if(!strcmp(name,wrongFile)) return false;
+        if(!strcmp(name,"rulesmo.ini")) return bytes==2290353 && crc==0x70B6AECFu;
+        if(!strcmp(name,MissionPolicy::map)) return bytes==427052 && crc==0x71EC8835u;
+        const auto* row=hex::campaign::lookup(name);
+        return row && bytes==row->bytes && crc==row->crc;
+    };
+    return missionPlan(&scene,&human,load,request,settings,9783,matches,target,match);
+}
 void enter(const char* key="AREDDAWN.MAP",unsigned difficulty=0) {
     TechnoClass::Array.clear();
     TechnoTypeClass::types.clear();
@@ -242,28 +256,25 @@ void enter(const char* key="AREDDAWN.MAP",unsigned difficulty=0) {
     MapClass::Instance.cells.clear();
     human={}; friendAI={}; enemy={}; human.IsHumanPlayer=true;
     friendAI.ArrayIndex=1; friendAI.Type=&europe;
-    HouseClass::Array={2,&friendAI};
+    HouseClass::Array={};
+    HouseClass::Array.Count=32;
     HouseClass::CurrentPlayer=&human;
     ScenarioClass::Instance=&scene;
     scene={}; Unsorted::TacticalActive=true; Unsorted::UserInputLocked=false; Unsorted::CurrentFrame=0;
     mission=std::make_unique<MissionState>();
     hex::Match match;
-    match.campaign=true;
-    match.seed=9783;
-    if (std::string_view(key)==hex::campaign::Policy::map) {
-        std::ifstream ini("config/HEXCore.ini");
-        CHECK(hex::campaign::Policy::parse(ini,mission->policy));
-        match.sides={0}; match.factions={"Allied"}; match.subfactions={"USA"};
-    } else {
-        auto* row=hex::campaign::lookup(key);
-        CHECK(row && mission->trial.prepare(*row,difficulty,mission->policy));
-        match.campaignFixed=true;
-        human.ArrayIndex=row->houseIndex;
-        const char* factions[]={"Allied","Soviet","Epsilon","Foehn"};
-        match.sides={row->side}; match.factions={factions[row->side]};
-        match.subfactions={hex::campaign::subfaction(row->country)};
-    }
-    match.campaignId=std::string(key)+"/world/"+std::to_string(difficulty);
+    const auto* row=hex::campaign::lookup(key);
+    playerType={row ? row->country : "UnitedStates",row ? row->side : 0};
+    human.Type=&playerType;
+    human.ArrayIndex=row ? row->houseIndex : 0;
+    CHECK(human.ArrayIndex>=0 && human.ArrayIndex<HouseClass::Array.Count);
+    friendAI.ArrayIndex=human.ArrayIndex==1?0:1;
+    HouseClass::Array.list[friendAI.ArrayIndex]=&friendAI;
+    HouseClass::Array.list[human.ArrayIndex]=&human;
+    CHECK(!strcpy_s(human.PlainName,row ? row->house : MissionPolicy::house));
+    CHECK(!strcpy_s(scene.FileName,key));
+    scene.Difficulty1=difficulty;
+    CHECK(plan(*mission,match,key));
     match.campaignRounds=mission->policy.rounds;
     gDriver=std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog,match));
     CHECK(gDriver->current().enabled());
@@ -277,10 +288,10 @@ void step(std::vector<hex::Intent> commands={}) {
     CHECK(gDriver->advance(frame,port,std::move(commands))==hex::Advance::Applied);
     ++Unsorted::CurrentFrame;
 }
-void pick(hex::Result expected=hex::Result::Ok) {
+void pick(hex::Result expected=hex::Result::Ok,unsigned slot=0) {
     const auto& p=state();
     CHECK(!p.queue.empty());
-    step({{0,p.lastSequence+1,hex::Operation::Pick,p.queue.front().id,p.offer.version,0}});
+    step({{0,p.lastSequence+1,hex::Operation::Pick,p.queue.front().id,p.offer.version,slot}});
     CHECK(port.result.results.size()==1 && port.result.results.front().second==expected);
 }
 void release() {
@@ -302,8 +313,24 @@ void coldSession() {
     mission->sawLock=false; mission->observations=0;
     hex::campaign::Snapshot read;
     CHECK(read.decode(saved.encode()));
-    hex::CardSession next(*gCatalog,session.matchConfig());
+    MissionState restored;
+    hex::Match match;
+    CHECK(plan(restored,match,"",true));
+    match.campaignRounds=restored.policy.rounds;
+    hex::CardSession next(*gCatalog,match);
     CHECK(next.restore(read.core) && next.save()==session.save());
+    CHECK(missionHistory(restored.trial,read,next));
+    if(next.view(0).offerSerial) {
+        auto lost=read;
+        lost.sawLock=false;
+        if(!restored.trial.row || (restored.trial.difficulty & restored.trial.row->lockMask))
+            CHECK(!missionHistory(restored.trial,lost,next));
+        if(read.observations) {
+            lost=read;
+            lost.observations=0;
+            CHECK(!missionHistory(restored.trial,lost,next));
+        }
+    }
     mission->observations=read.observations; mission->sawLock=read.sawLock;
     gDriver=std::make_unique<hex::FrameDriver>(std::move(next));
 }
@@ -789,15 +816,144 @@ struct SimulatedMap {
         expect(state().offer.choices==expected && state().queue.size()==1 && !state().rerolls,"first hand");
         coldSession();
         expect(state().offer.choices==expected,"pending hand changed after restore");
-        pick();
-        coldSession();
-        step(); step();
-        expect(state().grants.size()==1 && state().grants[0].card==expected.front() &&
-               state().queue.empty() && !gDriver->current().campaignRound(),"duplicate grant after restore");
+        const auto beforePick=gDriver->current().save();
+        const auto match=gDriver->current().matchConfig();
+        for(unsigned index=0;index<expected.size();++index) {
+            hex::CardSession choice(*gCatalog,match);
+            expect(choice.restore(beforePick),"cannot restore pending offer");
+            gDriver=std::make_unique<hex::FrameDriver>(std::move(choice));
+            pick(hex::Result::Ok,index);
+            coldSession();
+            step(); step();
+            expect(state().grants.size()==1 && state().grants[0].card==expected[index] &&
+                   state().queue.empty() && !gDriver->current().campaignRound(),"grant after restore",expected[index].c_str());
+            bool target=false;
+            for(auto* u:TechnoClass::Array) {
+                if(!missionCardApplies(expected[index],u)) continue;
+                expect(u->Owner==&human,"AI target",u->Type->ID);
+                target=true;
+            }
+            expect(target,"no permitted recipient",expected[index].c_str());
+        }
         return unsigned(expected.size());
     }
 };
 
+void identities() {
+    unsigned cases=0;
+    const auto check=[](const char* key,unsigned level) {
+        enter(key,level);
+        MissionState probe;
+        hex::Match fresh;
+        CHECK(plan(probe,fresh,key) && fresh.campaignId==gDriver->current().matchConfig().campaignId);
+        CHECK(!plan(probe,fresh,"UNRELATED.MAP"));
+        CHECK(!plan(probe,fresh,"",true,"All",key));
+        CHECK(!plan(probe,fresh,key,false,"All","rulesmo.ini"));
+        CHECK(plan(probe,fresh,key,false,"Off")==!mission->trial.row);
+        CHECK(plan(probe,fresh,"",true) && fresh.campaignId==gDriver->current().matchConfig().campaignId);
+        CHECK(fresh.sides.size()==1 && fresh.campaign && fresh.campaignFixed==bool(mission->trial.row));
+        friendAI.IsHumanPlayer=true;
+        CHECK(!plan(probe,fresh,key));
+        friendAI.IsHumanPlayer=false; human.IsHumanPlayer=false;
+        CHECK(!plan(probe,fresh,key));
+        human.IsHumanPlayer=true; human.observing=true;
+        CHECK(!plan(probe,fresh,key) && !missionFacts().active);
+        human.observing=false;
+        auto& slot=HouseClass::Array.list[human.ArrayIndex];
+        slot=&friendAI; CHECK(!plan(probe,fresh,key)); slot=&human;
+        ++human.ArrayIndex; CHECK(!plan(probe,fresh,key)); --human.ArrayIndex;
+        ++playerType.SideIndex; CHECK(!plan(probe,fresh,key)); --playerType.SideIndex;
+        const auto name=playerType.ID; playerType.ID="Foreign";
+        CHECK(!plan(probe,fresh,key)); playerType.ID=name;
+        human.PlainName[0]='?'; CHECK(!plan(probe,fresh,key,true));
+        human.PlainName[0]=(mission->trial.row?mission->trial.row->house:MissionPolicy::house)[0];
+        scene.Difficulty1=3; CHECK(!plan(probe,fresh,key));
+        scene.Difficulty1=(level+1)%3;
+        CHECK(plan(probe,fresh,key) && fresh.campaignId!=gDriver->current().matchConfig().campaignId);
+    };
+    for(unsigned level=0;level<3;++level) {
+        check(MissionPolicy::map,level); ++cases;
+        for(const auto& row:hex::campaign::profiles()) { check(row.map,level); ++cases; }
+    }
+    CHECK(cases==78*3);
+    std::printf("PASS native entry policy: %u scenario/difficulty pairs, selection, files, controller and cold identity\n",cases);
+}
+void passengers() {
+    enter();
+    TechnoClass engineer(model("ENGINEER",AbstractType::InfantryType));
+    CHECK(missionCardApplies("HX_U_UNI_06",&engineer));
+    CHECK(!missionCardApplies("HX_U_UNI_01",&engineer) && !missionCardApplies("HX_A_IFV_02",&engineer));
+    CHECK(missionCardApplies("HX_U_STR_24",&engineer)==mission->policy.prismatic);
+    enter("AROADTRIP.MAP");
+    TechnoClass vehicle(model("FV")), soldier(model("E1",AbstractType::InfantryType));
+    vehicle.Passengers={1,&soldier}; soldier.Transporter=&vehicle;
+    CHECK(!missionOwned(&soldier) && missionRescue(&vehicle) && !missionCrew(&vehicle,&soldier));
+    soldier.Owner=&friendAI; CHECK(!missionRescue(&vehicle));
+    soldier.Owner=&human; soldier.MindControlledBy=true; CHECK(!missionRescue(&vehicle));
+    soldier.MindControlledBy=false; vehicle.Passengers.NumPassengers=2; CHECK(!missionRescue(&vehicle));
+    vehicle.Passengers.NumPassengers=1; soldier.Transporter=nullptr; CHECK(!missionRescue(&vehicle));
+    enter("AZEROSIGNAL.MAP");
+    TechnoClass amc(model("AMC")), enforcer(model("ENFO",AbstractType::InfantryType));
+    amc.Passengers={1,&enforcer}; enforcer.Transporter=&amc;
+    CHECK(missionRescue(&amc) && missionCrew(&amc,&enforcer));
+    CHECK(missionFacts().campaignEligible.count("HX_A_IFV_02"));
+    enforcer.Type->Size=2;
+    CHECK(!missionFacts().campaignEligible.count("HX_A_IFV_02"));
+    enforcer.Type->Size=1; amc.Type->slots[12].WeaponType=&missile;
+    CHECK(!missionFacts().campaignEligible.count("HX_A_IFV_02"));
+    amc.Type->slots[12].WeaponType=&mountedGun;
+    amc.Owner=&enemy;
+    CHECK(!missionRescue(&amc) && !missionCrew(&amc,&enforcer));
+    enter("FEMPIRE.MAP");
+    TechnoClass jackal(model("JACKAL")), gi(model("GGI",AbstractType::InfantryType));
+    CHECK(!missionFacts().campaignEligible.count("HX_F_V1C_07"));
+    gi.Type->slots[0].WeaponType=&missile;
+    CHECK(missionFacts().campaignEligible.count("HX_F_V1C_07"));
+    jackal.Deactivated=true; CHECK(!missionFacts().campaignEligible.count("HX_F_V1C_07"));
+    jackal.Deactivated=false; jackal.emp=true; CHECK(!missionFacts().campaignEligible.count("HX_F_V1C_07"));
+    jackal.emp=false; jackal.Type->OpenTopped=false;
+    CHECK(!missionFacts().campaignEligible.count("HX_F_V1C_07"));
+    std::puts("PASS IFV crew and rescue, JACKAL real weapons, powered carrier and shared owner");
+}
+void combatOrders() {
+    unsigned samples=0;
+    for(const auto& row:hex::campaign::profiles()) for(unsigned level=0;level<3;++level) {
+        for(const auto& id:hex::campaign::words(row.combatOrders)) {
+            enter(row.map,level);
+            SimulatedMap sample{row,level};
+            model("E2",AbstractType::InfantryType); model("HTNK");
+            auto& t=model(id.c_str(),SimulatedMap::kind(id));
+            if(id!="AMC") t.slots[0].WeaponType=&sample.weapon;
+            BuildingClass plant("TEST_FACTORY");
+            t.factory=&plant;
+            // Supply just the other half of the IFV pair. No unit of the
+            // newly authorized type has been delivered or manufactured.
+            if(mission->trial.focus.count("AMC") && mission->trial.affects("HX_A_IFV_02","AMC")) {
+                if(id=="AMC") sample.deploy("E1",human);
+                else if(hex::campaign::contains("E1 GGI ENFO",id)) sample.deploy("AMC",human);
+            }
+            scene.UserInputLocked=true; step();
+            scene.UserInputLocked=false;
+            const auto without=missionFacts();
+            t.permit=CanBuildResult::TemporarilyUnbuildable;
+            const auto with=missionFacts();
+            sample.expect(with.campaignReady==without.campaignReady,"combat order advanced story",id.c_str());
+            sample.expect(with.campaignEligible.size()>without.campaignEligible.size(),"legal factory ignored",id.c_str());
+            for(const auto& card:with.campaignEligible) if(!without.campaignEligible.count(card)) {
+                const auto kind=hex::campaign::checkedKind(card);
+                sample.expect(kind!="order" && kind!="income" && kind!="pair","wrong authority",card.c_str());
+            }
+            auto unchanged=[&] {return missionFacts().campaignEligible==without.campaignEligible;};
+            plant.Owner=&friendAI; sample.expect(unchanged(),"AI factory",id.c_str());
+            plant.Owner=&human; plant.emp=true; sample.expect(unchanged(),"EMP factory",id.c_str());
+            plant.emp=false; t.Cost=0; sample.expect(unchanged(),"free order",id.c_str());
+            t.Cost=120; plant.complete=false; sample.expect(unchanged(),"unfinished factory",id.c_str());
+            ++samples;
+        }
+    }
+    CHECK(samples>0);
+    std::printf("PASS live production for combat cards: %u map/model/difficulty pairs and negative controls\n",samples);
+}
 void allWorlds() {
     unsigned cases=0, pairs=0, gates=0;
     for(const auto& row:hex::campaign::profiles()) for(unsigned level=0;level<3;++level) {
@@ -807,7 +963,7 @@ void allWorlds() {
         ++cases;
     }
     CHECK(cases==77*3);
-    std::printf("PASS simulated worlds: %u profiles x 3 levels, %u first hands and cold picks, %u gates, %u eligibility pairs\n",
+    std::printf("PASS simulated worlds: %u profiles x 3 levels, %u first hands, %u gates, %u eligibility pairs and cold picks\n",
                 cases/3,cases,gates,pairs);
 }
 }
@@ -815,8 +971,11 @@ void allWorlds() {
 int main() {
     std::ifstream ini("config/HEXCore.ini",std::ios::binary);
     gCatalog=std::make_shared<hex::Catalog>(hex::Catalog::parse(ini));
+    ini.clear(); ini.seekg(0);
+    pilotSettings.assign(std::istreambuf_iterator<char>(ini),{});
     for(unsigned level=0;level<3;++level) pilot(level);
+    identities(); passengers();
     weaponsAndEnd(); deployedAndPair(); ordersMiningAndSignals();
     reactorsAndTransition(); spireAndYard();
-    allWorlds();
+    combatOrders(); allWorlds();
 }
