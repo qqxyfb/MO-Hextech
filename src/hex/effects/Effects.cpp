@@ -103,9 +103,20 @@ Stats CardSession::query(House h, Category category,const Id& model,const Produc
     return value;
 }
 
+Stats CardSession::campaignQuote(Category category,const Id& model,const ProductionRun& run,
+                                 const ProductTags& tags,unsigned grantMask) const {
+    if (!match_.campaign || players_.size()!=1 || !grantMask || model.empty()) return {};
+    const auto count=players_[0].grants.size();
+    if (count>=32 || grantMask >> count) return {};
+    if (grantMask==(1u<<count)-1) return query(0,category,model,&run,tags);
+    // Per-card campaign permissions and the grant prefix at order start are
+    // not part of the ordinary memo key. Never memoize a filtered projection.
+    return queryUncached(0,category,model,&run,tags,productTraits(category,tags),cacheFor(0),grantMask);
+}
+
 Stats CardSession::queryUncached(House h, Category category,const Id& model,const ProductionRun* run,
                                  const ProductTags& tags,const std::vector<Id>& queryTraits,
-                                 const GrantCache& gc) const {
+                                 const GrantCache& gc,unsigned grantMask) const {
     Stats s;
     const auto& p = players_[h];
     int64_t priceBP = 10000, timeBP = 10000, powerBP = 10000, cdBP = 10000, superCdBP = 10000, incomeBP = 10000;
@@ -118,6 +129,7 @@ Stats CardSession::queryUncached(House h, Category category,const Id& model,cons
     const bool batch=matches && (run ? run->batch==3 : p.batchReady);
     const auto& gs = p.grants;
     for (size_t i = 0; i < gs.size(); ++i) {
+        if (grantMask!=~0u && !(grantMask & (1u<<i))) continue;
         if (gc.superseded[i]) continue;
         const auto& c = *gc.cards[i];
         if(model=="YAPLN" && c.id.rfind("HX_EP_HELI_",0)==0) {
@@ -522,13 +534,6 @@ WeaponStats CardSession::weaponUncached(House h, const Id& model, const std::vec
         out.simultaneousFire = out.simultaneousFire || c.simultaneousFire;
     }
     return out;
-}
-
-static int tacticValue(const Id& code,int tier) {
-    if(code=="B01" || code=="B03") return 5*(tier+1);   // 5/10/15
-    if(code=="B02") return 4*(tier+1);                  // 4/8/12
-    if(code=="B04" || code=="B05") return 10*(tier+1);  // 10/20/30
-    return 0;
 }
 
 void CardSession::activateTactic(House h, const Id& id) {

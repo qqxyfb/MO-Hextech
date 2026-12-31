@@ -72,11 +72,17 @@ private:
             }
         }
     }
+    static int promeSpeed(TechnoClass* u) {
+        // One projection per vehicle. Combine the native +1 speed and the
+        // Heavy penalty before clamping, even after a cold restore.
+        const int heavy = applies("HX_U_ARM_11",u) ? gCatalog->at("HX_U_ARM_11").base.v2 : 0;
+        return hex::runtime::speedBP(10000 + heavy, gCatalog->at("HX_FL_V1C_05").speedFlat,
+                                     0, u->GetTechnoType()->Speed);
+    }
     static void speed(TechnoClass* u, Unit& state) {
         auto* foot = static_cast<FootClass*>(u);
         if (foot->SpeedMultiplier != state.projected) state.original = foot->SpeedMultiplier;
-        const auto bp = hex::runtime::speedBP(10000, gCatalog->at("HX_FL_V1C_05").speedFlat,
-                                              0, u->GetTechnoType()->Speed);
+        const auto bp = promeSpeed(u);
         state.projected = state.original * (bp / 10000.0);
         foot->SpeedMultiplier = state.projected;
     }
@@ -396,8 +402,7 @@ private:
         if (id == "PROME") {
             if (!applies("HX_FL_V1C_05",u) || u->WhatAmI() != AbstractType::Unit ||
                 !std::isfinite(s.original) || !std::isfinite(s.projected)) return false;
-            const int bp = hex::runtime::speedBP(10000,gCatalog->at("HX_FL_V1C_05").speedFlat,
-                                                 0,u->GetTechnoType()->Speed);
+            const int bp = promeSpeed(u);
             if (s.projected != s.original*(bp/10000.0) ||
                 static_cast<FootClass*>(u)->SpeedMultiplier != s.projected) return false;
         } else if (bits(s.original) || bits(s.projected)) return false;

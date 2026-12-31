@@ -26,7 +26,7 @@ static TechnoClass* missionArcher(TechnoClass* source, bool& garrison) {
 
 // Zero is an empty vehicle firing its native weapon. A negative result means
 // the hit cannot be assigned to the current crew, even for generic ammo.
-static int missionIFVSlot(TechnoClass* vehicle, WarheadTypeClass* wh) {
+static int missionIFVSlot(TechnoClass* vehicle, WarheadTypeClass* wh, bool dual) {
     auto* type = vehicle->GetTechnoType();
     if (vehicle->WhatAmI() != AbstractType::Unit || !type || !type->Gunner ||
         vehicle->Transporter || !vehicle->IsOnMap || vehicle->InLimbo) return -1;
@@ -44,12 +44,17 @@ static int missionIFVSlot(TechnoClass* vehicle, WarheadTypeClass* wh) {
     // Check both the active mount and the impact, including elite weapons.
     auto* mount = vehicle->GetWeapon(slot);
     auto* weapon = mount ? mount->WeaponType : nullptr;
-    if (!weapon || weapon->Damage <= 0 || !weapon->Projectile || weapon->Warhead != wh ||
-        wh->Temporal) return -1;
+    if (!weapon || weapon->Damage <= 0 || !weapon->Projectile || !weapon->Warhead ||
+        weapon->Warhead->Temporal || wh->Temporal) return -1;
     if (slot > 0) {
         auto* base = type->GetWeapon(size_t(0), vehicle->Veterancy.IsElite()).WeaponType;
-        if (!base || !base->Warhead || base->Warhead == wh) return -1;
+        if (!base || !base->Warhead || base->Warhead == weapon->Warhead) return -1;
+        // A paired chassis missile is fired without changing the current
+        // passenger slot. It can use AA/ammo, never the passenger multiplier.
+        if (base->Warhead == wh)
+            return dual && base->Damage > 0 && base->Projectile ? 0 : -1;
     }
+    if (weapon->Warhead != wh) return -1;
     return slot;
 }
 
@@ -98,10 +103,13 @@ static int missionDamage(int amount, TechnoClass* from, TechnoClass* to,
     add += mission->forces.bonus(from,wh);
     int crewBonus = 0;
     if (id == "FV" || id == "AMC") {
-        const int slot = missionIFVSlot(from, wh);
+        const bool dual = applies("HX_A_IFV_20",from);
+        const int slot = missionIFVSlot(from, wh, dual);
         if (slot < 0) return amount;
-        if (slot > 0 && applies("HX_A_IFV_02", from)) {
-            crewBonus = hex::runtime::ifvPassengerDamageBonus(true, false, false);
+        if (to->IsInAir() && applies("HX_A_IFV_11",from)) add += 2000;
+        if (slot > 0) {
+            crewBonus = hex::runtime::ifvPassengerDamageBonus(applies("HX_A_IFV_02",from),
+                applies("HX_A_IFV_11",from),dual);
             add += 100LL * crewBonus;
         }
     } else if (id == "DEVOD" && warhead == "ColossusAAWH" && to->IsInAir() && applies("HX_EH_COLOSSUS_01", from)) {

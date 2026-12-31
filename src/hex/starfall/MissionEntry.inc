@@ -52,7 +52,7 @@ static bool missionHistory(const hex::campaign::Trial& trial,const hex::campaign
     const bool trigger=row && std::string_view(row->entryGroups).find("__TRIGGER_")!=std::string_view::npos;
     if(!Story::valid(key,saved.observations,trigger)) return false;
     if(session.frame()<0) return !saved.sawLock && !saved.observations && !session.view(0).offerSerial;
-    if(!session.view(0).offerSerial) return true;
+    if(!session.view(0).offerSerial && !(session.campaignReadyMask() & 1u)) return true;
     if((!row || (row->lockMask & trial.difficulty)) && !saved.sawLock) return false;
     unsigned required=trigger ? Story::stagedTrigger : 0;
     if(key=="EDILEMMA.MAP") required|=Story::reactorsSeen|Story::nextObjective;

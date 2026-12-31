@@ -2,6 +2,8 @@
 // world bootstrap (clones, shared type mutations, AI, income and global powers).
 using MissionPolicy = hex::campaign::Policy;
 static bool missionControlled(TechnoClass*);
+static bool missionTacticalTarget(TechnoClass*);
+static bool missionCrew(TechnoClass*,TechnoClass*);
 static bool missionOwned(TechnoClass*);
 static bool missionCardApplies(const std::string&,TechnoClass*);
 static bool missionOrderAllowed(TechnoTypeClass*);
@@ -9,6 +11,8 @@ static bool missionOrderApplies(const std::string&,TechnoTypeClass*);
 static bool missionExcluded(TechnoClass*);
 static bool missionPaidBuilding(BuildingClass*);
 #include "MissionHealth.inc"
+#include "MissionTactics.inc"
+#include "MissionUniversal.inc"
 #include "MissionProduction.inc"
 #include "MissionMining.inc"
 #include "MissionAllies.inc"
@@ -19,6 +23,8 @@ struct MissionState {
     MissionPolicy policy;
     hex::campaign::Trial trial;
     MissionHealth health;
+    MissionUniversal universal;
+    MissionTactics tactics;
     MissionMining mining;
     MissionProduction production;
     MissionAllies allies;
@@ -80,7 +86,10 @@ static bool missionFileMatches(const char* name,int length,unsigned checksum) {
 // A combat or health grant never issues a factory order or unlocks a power.
 static void missionDescribe(hex::ui::Face& face) {
     const auto& id=face.id;
-    if(!mission->trial.row && id=="HX_A_BLD_01")
+    if(!gCatalog->all().count(id)) return; // B01-C ... B04-P use the built-in tactic faces.
+    if(mission->trial.row && id=="HX_U_STR_24")
+        face.summary="本关己方可被碾压的常规作战步兵与载具免疫碾压，英雄、后勤和剧情目标除外。";
+    else if(!mission->trial.row && id=="HX_A_BLD_01")
         face.summary="盟军发电厂、兵营、战车工厂、空指部价格 −10%、工时 −22%。新建发电厂获得等效涡轮供电，不占升级位，已有升级不叠加。";
     else if(!mission->trial.row && id=="HX_US_ARM_01")
         face.summary="艾布拉姆斯主炮装填时间 −10%。本关仅有增援，价格与工时优惠暂不生效。";
@@ -106,13 +115,19 @@ static void missionGrants() {
     auto& seat=alliedSeats[0];
     seat.cards.clear();
     for(const auto& grant:grants) seat.cards.insert(grant.card);
+    gameCards.batchActive=seat.has("HX_U_STR_08");
     seat.hasMountRules=hasMountRules(seat.cards);
     rebuildAlliedCardHash(0,seat.cards);
     gAmmo[0]=session.query(0,hex::Category::Other);
-    gCombatMods=!grants.empty();
+    const auto& reserves=session.view(0).campaignTactics;
+    gCombatMods=!grants.empty() || !reserves.empty();
+    gTactics[0].clear();
+    for(const auto& pick:reserves)
+        gTactics[0].push_back({hex::ui::tacticFace(pick.card,hex::tacticRarity(pick.card)),pick.start});
     gPicked[0]=hex::ui::picked(session.view(0),*gCatalog,gTactics[0]);
     for(auto& item:gPicked[0]) missionDescribe(item.face);
     mission->production.refreshPower();
+    mission->universal.refresh();
 }
 static bool startMission(bool load) {
     auto* scenario=ScenarioClass::Instance;
@@ -146,11 +161,10 @@ static bool startMission(bool load) {
         for(auto& round:state->policy.rounds)
             std::erase_if(round,[](const auto& id){return id=="HX_F_V1R_15" || id=="HX_S_MAINT_01";});
     }
-    if(state->policy.cards.empty()) return false;
-    match.campaignRounds=state->policy.rounds;
-    for(const auto& rule:state->policy.cards) {
-        if(!config.catalog->all().count(rule.id) ||
-           !hex::runtime::available(config.catalog->at(rule.id).effect,false,side)) return false;
+    match.campaignRounds=hex::campaign::sixRounds(state->trial,state->policy);
+    for(const auto& round:match.campaignRounds) for(const auto& id:round) {
+        if(!config.catalog->all().count(id) || !hex::runtime::available(config.catalog->at(id).effect,false,side) ||
+           config.catalog->at(id).rarity!=hex::campaign::tierOf(id)) return false;
     }
     hex::CardSession session(*config.catalog,match);
     if(!session.enabled() || (load && !session.restore(missionLoad->core))) return false;
@@ -173,7 +187,8 @@ static bool startMission(bool load) {
            !mission->health.load(saved.health) ||
            !mission->mining.load(saved.mining) || !mission->production.load(saved.production) ||
            !mission->allies.load(saved.allies) || !mission->epsilon.load(saved.epsilon) ||
-           !mission->forces.load(saved.forces)) return false;
+           !mission->forces.load(saved.forces) || !mission->tactics.load(saved.tactics) ||
+           !mission->universal.load(saved.universal)) return false;
         gFrames.started=true;
         gFrames.last=current;
         mission->sawLock=saved.sawLock;
@@ -188,7 +203,8 @@ static bool startMission(bool load) {
     const auto display=hxdisplay::displayModule();
     gMoee=display!=nullptr;
     gDisplayV1=display && GetProcAddress(display,"MOEE_HexDisplayV1");
-    log("campaign active id="+match.campaignId+" seats=1 ai=0 cards="+std::to_string(mission->policy.cards.size()));
+    log("campaign active id="+match.campaignId+" seats=1 ai=0 rounds="+
+        std::to_string(match.campaignRounds.size())+" roots="+std::to_string(mission->policy.cards.size()));
     return true;
 }
 
@@ -201,12 +217,13 @@ static void missionTick(hex::Frame frame) {
         // Owner of every unit. Object-gain callbacks alone cannot catch that.
         mission->suspended=true;
         for(auto* unit:TechnoClass::Array) if(unit) revokeMissionHealth(unit);
+        mission->universal.suspend();
         mission->forces.suspend();
         mission->production.suspend();
         gHouses[0]->RecheckPower=true;
         gDrainBP[0]=gSuperDrain[0]=10000;
         alliedSeats[0]={}; gAlliedCardHash[0].ready=false;
-        gAmmo[0]={}; gCombatMods=false;
+        gAmmo[0]={}; gCombatMods=false; gameCards.batchActive=false;
         log("campaign controller suspended");
     }
     if(controlled) {
@@ -225,6 +242,7 @@ static void missionTick(hex::Frame frame) {
     const auto& before=gDriver->current().view(0);
     const auto previous=before.offer.version;
     const auto grants=before.grants.size();
+    const auto reserves=before.campaignTactics.size();
     const auto token=gView.token;
     const auto round=gDriver->current().campaignRound();
     std::vector<hex::Intent> input;
@@ -240,14 +258,17 @@ static void missionTick(hex::Frame frame) {
     }
     const auto& session=gDriver->current();
     const auto& player=session.view(0);
-    if(player.grants.size()!=grants) {
+    if(player.grants.size()!=grants || player.campaignTactics.size()!=reserves) {
         missionGrants();
-        log("campaign picked "+player.grants.back().card+" round="+std::to_string(round));
+        const auto& pick=player.grants.size()!=grants ? player.grants.back() : player.campaignTactics.back();
+        log("campaign picked "+pick.card+" round="+std::to_string(round));
     }
     if(!player.grants.empty()) {
         mission->health.apply();
         if(!facts.campaignEnded) applyBuildTime();
     }
+    mission->universal.tick(frame);
+    mission->tactics.tick(frame);
     mission->allies.tick(frame);
     mission->epsilon.tick(frame);
     mission->forces.tick(frame);
@@ -262,13 +283,13 @@ static void missionTick(hex::Frame frame) {
     if(!gView.version && token) gPanel.close();
     if(facts.campaignPlayable && gView.version && token!=gView.token) {
         gPanel.show(gView);
-        playArrival(!grants);
+        playArrival(!grants && !reserves);
     }
     if(gLogEnabled && (round!=gView.round || previous!=gView.version || token!=gView.token)) {
         std::string msg="campaign round="+std::to_string(round)+" next="+std::to_string(gView.round)+
             " offer="+std::to_string(gView.version)+" free="+std::to_string(gView.rerolls);
         for(const auto& face:gView.cards) msg+=" "+face.id;
-        if(!previous && !gView.version && round!=gView.round) msg+=" skipped=empty-or-ended";
+        if(!previous && !gView.version && round!=gView.round) msg+=" ended";
         log(msg);
     }
 }

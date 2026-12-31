@@ -102,6 +102,69 @@ static void missionStory(hex::campaign::World& world,ScenarioClass* scenario,boo
         if(seen&Story::stagedTrigger) world.triggered.insert(gate.substr(10));
     }
 }
+// Recheck actual units and legal mobile orders each frame. An operational
+// barracks can qualify its paid infantry, never a free scripted reinforcement.
+static void missionSixFacts(hex::Facts& facts,const hex::campaign::World& world,
+                            const hex::campaign::Models& tactical) {
+    using namespace hex::campaign;
+    auto& eligible=facts.campaignEligible;
+    auto addReserve=[&](const char* code) {
+        for(const char tier:std::string_view("CRP")) eligible.insert(std::string(code)+"-"+tier);
+    };
+    if(!tactical.empty()) addReserve("B02");
+    for(const auto& name:tactical) {
+        auto* type=TechnoTypeClass::Find(name.c_str());
+        if(!type) continue;
+        const auto cat=categoryOf(type);
+        if(cat==hex::Category::Infantry) {
+            addReserve("B04");
+            if(world.vsInfantry.count(name)) addReserve("B03");
+        }
+        if(cat==hex::Category::Vehicle && world.vsArmor.count(name)) addReserve("B01");
+    }
+    // No arbitrary unit from the global catalogue is queried. The native
+    // order probe already required a live, powered same-controller producer.
+    auto combat=[&](const std::string& name) {
+        auto* t=TechnoTypeClass::Find(name.c_str());
+        if(!t) return;
+        const auto cat=categoryOf(t);
+        if(mission->trial.row && mission->trial.row->side==3 && missionCrushable(t))
+            eligible.insert("HX_U_STR_24");
+        if(cat==hex::Category::Infantry) {
+            eligible.insert("HX_U_UNI_06"); eligible.insert("HX_U_UNI_10");
+        } else if(cat==hex::Category::Vehicle) {
+            eligible.insert("HX_U_UNI_08"); eligible.insert("HX_U_UNI_12"); eligible.insert("HX_U_ARM_11");
+            if(missionLogistics(t)) eligible.insert("HX_U_UNI_05");
+        } else if(cat==hex::Category::Aircraft) eligible.insert("HX_U_UNI_07");
+        else return;
+        if(world.vsInfantry.count(name)) eligible.insert("HX_U_UNI_01");
+        if(world.vsArmor.count(name)) eligible.insert("HX_U_UNI_02");
+    };
+    for(const auto& name:world.owned) combat(name);
+    for(const auto& name:world.orders) {
+        combat(name);
+        auto* t=TechnoTypeClass::Find(name.c_str());
+        if(!t) continue;
+        if(lineOf(t)>=0) addReserve("B02");
+        if(categoryOf(t)==hex::Category::Infantry) addReserve("B04");
+        for(const auto* id:{"HX_U_ECO_03","HX_U_ECO_04","HX_U_ECO_12","HX_U_PRO_01",
+                            "HX_U_INF_10","HX_U_STR_02","HX_U_STR_03","HX_U_STR_08"}) {
+            if(std::string_view(id)=="HX_U_STR_02" && categoryOf(t)!=hex::Category::Infantry) continue;
+            if(missionOrderApplies(id,t)) eligible.insert(id);
+        }
+    }
+    if(world.mining) eligible.insert("HX_U_ECO_01");
+    for(const auto& round:gDriver->current().matchConfig().campaignRounds)
+        for(const auto& id:round) if(auto* root=lineage(id)) {
+            if(eligible.count(root) || (id=="HX_A_IFV_20" && eligible.count("HX_A_IFV_02")))
+                eligible.insert(id);
+        }
+    // In the pilot, preserve all three story gates. Other maps bank the six
+    // choices at their audited entry, even when this is the only safe window.
+    auto stage=facts.campaignReady;
+    if(mission->trial.row) facts.campaignReady=stage ? 63u : 0u;
+    else facts.campaignReady=(stage&1u?3u:0u)|(stage&2u?4u:0u)|(stage&4u?56u:0u);
+}
 static hex::Facts missionFacts() {
     auto* player=gHouses.front();
     auto* scenario=ScenarioClass::Instance;
@@ -134,13 +197,19 @@ static hex::Facts missionFacts() {
         return facts;
     }
     hex::campaign::World world;
-    hex::campaign::Models activeCrew;
+    hex::campaign::Models activeCrew,tactical;
+    const bool six=missionSix();
     const bool checkCrew=std::any_of(mission->policy.cards.begin(),mission->policy.cards.end(),
         [](const auto& rule){return rule.condition=="Crew";});
     const std::string_view map=trial.row?trial.row->map:hex::campaign::Policy::map;
     bool inTowerArea=false;
     for(auto* unit:TechnoClass::Array) {
-        if(!unit || unit->Owner!=player || !unit->IsAlive || unit->Health<=0 || !missionOwned(unit)) continue;
+        if(!unit || unit->Owner!=player || !unit->IsAlive || unit->Health<=0) continue;
+        if(six && usable(unit) && !unit->Transporter && !unit->Deactivated && !unit->IsUnderEMP() &&
+           missionTacticalTarget(unit)) tactical.insert(unit->GetTechnoType()->ID);
+        if(!missionOwned(unit)) continue;
+        if(six && (unit->Deactivated || unit->IsUnderEMP() ||
+           (unit->Transporter && (unit->Transporter->Deactivated || unit->Transporter->IsUnderEMP())))) continue;
         if(trial.row && usable(unit) && !unit->Transporter &&
            (unit->WhatAmI()!=AbstractType::Building || operational(static_cast<BuildingClass*>(unit)))) {
             world.deployed.insert(unit->GetTechnoType()->ID);
@@ -182,19 +251,25 @@ static hex::Facts missionFacts() {
             auto* type=TechnoTypeClass::Find(model.c_str());
             if(type && model==type->ID) candidate(type);
         }
+        if(six) {
+            for(const auto& id:world.owned) if(!trial.focus.count(id) && !trial.production.count(id))
+                missionWeapons(world,TechnoTypeClass::Find(id.c_str()));
+        }
         if(map=="EREALITY.MAP") {
             for(const auto& id:world.deployed) {
-                missionWeapons(world,TechnoTypeClass::Find(id.c_str()));
-                if(world.vsInfantry.count(id)) { world.safeShooter=true; break; }
+                if(!six) missionWeapons(world,TechnoTypeClass::Find(id.c_str()));
+                if(world.vsInfantry.count(id)) world.safeShooter=true;
             }
         }
         missionStory(world,scenario,inTowerArea);
-        // In E23 the unlock also precedes player-controlled story stand-ins.
-        // Do not consume the only round before a real tactical unit arrives.
-        const bool ordinary=map!="EREALITY.MAP" || world.safeInfantry || world.safeShooter;
+        // E23 can start on its playable protagonist alone. Keep the ordinary
+        // card pool separate from the personal reserve recipient list.
+        const bool ordinary=map!="EREALITY.MAP" || world.safeInfantry || world.safeShooter ||
+            (six && !tactical.empty());
         if(facts.campaignPlayable && ordinary && trial.arrived(world)) facts.campaignReady=1;
         for(const auto& rule:mission->policy.cards)
             if(eligible(rule)) facts.campaignEligible.insert(rule.id);
+        if(six) missionSixFacts(facts,world,tactical);
         if(gLogEnabled) {
             std::string line=std::string(trial.row->map)+" ready="+std::to_string(facts.campaignReady);
             for(const auto& rule:mission->policy.cards)
@@ -225,6 +300,7 @@ static hex::Facts missionFacts() {
     if(rescued || counter) facts.campaignReady|=4;
     for(const auto& rule:mission->policy.cards)
         if(eligible(rule)) facts.campaignEligible.insert(rule.id);
+    if(six) missionSixFacts(facts,world,tactical);
     if(gLogEnabled) {
         std::string line="locked="+std::to_string(locked)+" ready="+std::to_string(facts.campaignReady)+
             " mining="+std::to_string(world.mining)+" rescue="+std::to_string(rescued)+" counter="+std::to_string(counter)+" levels=";

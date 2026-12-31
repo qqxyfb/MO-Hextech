@@ -35,7 +35,7 @@ void firstFrame(hex::WorldPort& world) {
 
 正式接入时会话随场景存活。示例只演示前两帧。帧号从零起算，按 15 帧每秒推进。每个席位的输入序号从 1 递增。以下规则由调用方负责。
 
-1. 传入初始玩家数、非零同步种子和模式。适配层将有效席位稳定映射到连续索引，跳过观察者。战役或关闭 HX 的场景不读取世界和提交效果。
+1. 传入初始玩家数、非零同步种子和模式。适配层将有效席位稳定映射到连续索引，跳过观察者。已核准的单人战役通过 `MissionWorld.inc` 只读取真人主控的战役资格，按[六次选取规则](../../docs/34_单人战役海克斯开发需求.md)结算。关闭 HX 或无法匹配身份时不提交强化。
 2. `WorldPort::read` 按席位返回当前资金、队伍及 N1–N3 是否仍有有效实例。初始基地失守只在满足敌方击毁条件的当帧上报。`Loss` 仅输入去重且符合卡面条件的建筑损失或载具死亡（含 `aircraft/fighter/epic/t3/type` 供制空霸权、逆向工程判定）；`kills` 为敌方被摧毁对象（战利品、逆向工程）；`unloads` 为矿车卸载事件（双倍矿脉）；`streak/batchReady` 为连续生产与批次生产上下文；`mirrorable/t4Options` 为镜像协议与 T4 试产可选目标。每次重试该帧都必须能读取相同事实。
 3. 同一模拟帧提交完整命令批次。Buy 的 argument 为 1–3，Gift 使用接收席位，Pick 使用从 0 开始的格号，Lock 使用从 0 开始的锁定格号，Reroll 固定为 0（整手重抽但只刷未锁定格：`rerolls>0` 扣 1 次免费次数，`rerolls==0` 按 `[HX.DRAFT]` 的 `PaidRerollBase`/`PaidRerollStep` 扣金币，第 `paidRerolls+1` 次付费价格为 `PaidRerollBase + PaidRerollStep*paidRerolls`，资金不足返回 `NoFunds` 且无副作用，`paidRerolls` 每席位整局累计）；Open、Gift、Return 引用令牌编号，Pick、Reroll、Lock、Return 还须带当前展示版本。`Intent::targets` 供命运重铸（1–2 张）、卡牌精炼（1 张）、命运升格、镜像协议、孤注一掷（各 1 张）指定目标卡；重铸、升格、弃换必须指定合法目标，精炼仅在只能预留时可省略目标。T4 试产的核心命令需指定本家型号。镜像和 T4 尚未放入运行时卡池。`Return` 用于天选之子从新页返回原页。UI 只查看己方数据，引用不能跨帧保留。关闭面板不传命令。
 4. `WorldPort::tryCommit` 原子应用资金差额、区域维修、侦察请求与事件队列，拒绝时必须没有任何副作用。`Report::events` 为需引擎执行的请求：`Crate`/`UnitCrate`（补给箱）、`MCV`（缴获基地车）、`CooldownScale`（超武加速）、`Explode`（死亡行军延时自爆）、`RespawnFighter`（制空霸权）、`GrantT4`（T4 试产）、`ReverseEngineer`（逆向工程）。FrameDriver 只在外部接受后替换会话。重复帧和跳帧均不推进，拒绝的帧可用原输入重试。

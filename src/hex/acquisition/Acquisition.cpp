@@ -83,7 +83,7 @@ void CardSession::advanceCampaign(const Facts& facts) {
     auto& p = players_[0];
     const unsigned mask = (1u << match_.campaignRounds.size()) - 1;
     campaign_.ready |= facts.campaignReady & mask;
-    campaign_.skip |= (facts.campaignEnded ? mask : facts.campaignSkip & mask)
+    campaign_.skip |= (facts.campaignEnded ? mask : match_.campaignSix() ? 0u : facts.campaignSkip & mask)
                        & ~(campaign_.picked | campaign_.declined);
     const unsigned round = campaignRound();
     if (!p.queue.empty() && p.queue.front().id != round) {
@@ -95,6 +95,10 @@ void CardSession::advanceCampaign(const Facts& facts) {
                  round + unsigned(!p.queue.empty());
     if (!round || !facts.active || !facts.campaignPlayable ||
         !(campaign_.ready & (1u << (round - 1)))) return;
+    if (match_.campaignSix()) {
+        dealSix(facts,false);
+        return;
+    }
     if (p.queue.empty()) {
         p.queue.push_back({nextToken_++, Source::Campaign, Rarity::Common, 0});
         p.rerolls = match_.campaignFixed ? 0 : 1;

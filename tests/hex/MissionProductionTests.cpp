@@ -97,8 +97,10 @@ std::array<std::array<hex::ProductionRun,4>,8> gRuns{};
 std::unique_ptr<hex::FrameDriver> gDriver;
 bool missionControlled(TechnoClass* u) { return u && u->Owner == &human && !u->controlled; }
 std::set<hex::Id> allowed;
+std::set<std::pair<hex::Id,hex::Id>> denied;
 const hex::campaign::Trial* trial = nullptr;
 bool missionOrderApplies(const std::string& card, TechnoTypeClass* type) {
+    if (denied.count({card,type->ID})) return false;
     if (trial) return trial->affects(card,type->ID);
     return !(card == "HX_U_ECO_04" && std::string_view(type->ID) == "SMCV");
 }
@@ -117,10 +119,17 @@ hex::Category categoryOf(TechnoTypeClass* type) {
     if (type->line == 5) return hex::Category::Defense;
     return hex::Category::Building;
 }
-hex::ProductTags productTags(int,TechnoTypeClass*) { return {}; }
+hex::ProductTags productTags(int,TechnoTypeClass* type) {
+    hex::ProductTags tags;
+    const std::string_view id=type->ID;
+    tags.ace=hex::runtime::hero(id);
+    tags.logistics=hex::runtime::logistics(id,id=="HARV" || id=="CMIN");
+    tags.nonCombat=id=="SENGINEER";
+    return tags;
+}
 #include "hex/starfall/MissionProduction.inc"
 
-void choose(const hex::Catalog& catalog, const std::vector<hex::Id>& cards, int profile = -1) {
+void choose(const hex::Catalog& catalog, const std::vector<hex::Id>& cards, int profile = -1, bool six=false) {
     hex::Match m;
     m.campaign = true;
     m.campaignFixed = profile >= 0;
@@ -131,8 +140,15 @@ void choose(const hex::Catalog& catalog, const std::vector<hex::Id>& cards, int 
     m.sides = {side};
     m.factions = {factions[side]};
     m.subfactions = {trial ? hex::campaign::subfaction(trial->row->country) : countries[side]};
-    for (const auto& id : cards) m.campaignRounds.push_back({id});
-    if (cards.empty()) m.campaignRounds = {{"HX_U_PRO_01"}};
+    if (six) {
+        CHECK(cards.size()<=6);
+        m.campaignRounds.resize(6);
+        for(unsigned i=0;i<cards.size();++i)
+            if(!hex::campaignReserve(cards[i],i+1)) m.campaignRounds[i]={cards[i]};
+    } else {
+        for (const auto& id : cards) m.campaignRounds.push_back({id});
+        if (cards.empty()) m.campaignRounds = {{"HX_U_PRO_01"}};
+    }
     hex::CardSession session(catalog,m);
     CHECK(session.enabled());
     hex::Facts facts;
@@ -644,6 +660,121 @@ void profileCombatOrders(const hex::Catalog& catalog) {
     std::printf("PASS production: %u combat-card model/difficulty quotes, existing vs new orders and cold refund\n",orders);
 }
 
+void sixOrders(const hex::Catalog& catalog) {
+    TechnoTypeClass e2{"E2",0,60}, shk{"SHK",0}, engineer{"SENGINEER",0}, volk{"VOLKOV",0};
+    TechnoTypeClass htk{"HTK",1}, harv{"HARV",1}, tanker{"TTNK",1};
+    TechnoTypeClass::Array={&e2,&shk,&engineer,&volk,&htk,&harv,&tanker};
+    FactoryClass barracks{300,&human}, war{301,&human};
+    FactoryClass::Array={&barracks,&war};
+    allowed={"E2","SHK","SENGINEER","VOLKOV","HTK","HARV","TTNK"};
+    denied={{"HX_U_INF_10","SHK"},{"HX_U_STR_02","SHK"}};
+    TechnoClass old{600,&human,&e2,48}, first{601,&human,&e2,48}, midway{602,&human,&e2,48}, next{603,&human,&e2,48};
+    TechnoClass::Array={&old,&first,&midway,&next};
+    MissionProduction prod;
+    choose(catalog,{"HX_U_ECO_03"},1,true);
+    barracks.start(old);
+    barracks.lastStep();
+    prod.observe();
+    choose(catalog,{"HX_U_ECO_03","HX_U_INF_10"},1,true);
+    CHECK(prod.preview(&e2).buildTimeBP==7000 && prod.buildBP(&barracks,7000)==10000);
+    CHECK(prod.preview(&shk).priceBP==8000 && prod.preview(&shk).buildTimeBP==10000);
+    CHECK(!prod.preview(&shk).veteranInfantry && prod.preview(&e2).veteranInfantry);
+    CHECK(prod.load(prod.save()));
+    barracks.place();
+    CHECK(!prod.veteranRecruit(&old)); // card acquired after start
+    prod.observe();
+    barracks.start(first);
+    barracks.lastStep();
+    prod.observe();
+    barracks.place();
+    CHECK(prod.veteranRecruit(&first));
+    first.Owner=&ai; CHECK(!prod.veteranRecruit(&first)); first.Owner=&human;
+    prod.observe(); CHECK(!prod.veteranRecruit(&first));
+
+    barracks.start(midway);
+    barracks.pay(6);
+    barracks.OnHold=true;
+    prod.observe();
+    CHECK(prod.buildBP(&barracks,10000)==7000);
+    choose(catalog,{"HX_U_ECO_03","HX_U_INF_10","B02-P","HX_U_PRO_01","B03-R","B02-P"},1,true);
+    const auto& player=gDriver->current().view(0);
+    CHECK(player.grants.size()==3 && player.campaignTactics.size()==3);
+    CHECK(prod.preview(&e2).buildTimeBP==5600);
+    const auto bytes=prod.save();
+    CHECK(bytes.find("MPR3\n")==0);
+    MissionProduction restored;
+    CHECK(restored.load(bytes) && restored.save()==bytes);
+    CHECK(restored.buildBP(&barracks,10000)==7000 && restored.lockedPrice(&e2)-barracks.Balance==6);
+    auto bad=bytes;
+    auto at=bad.find("E2 2 7000 ");
+    CHECK(at!=bad.npos);
+    bad.replace(at,10,"E2 2 5600 ");
+    CHECK(!restored.load(bad) && restored.save()==bytes);
+    bad=bytes;
+    at=bad.find(" 2 0\n");
+    CHECK(at!=bad.npos);
+    bad[at+1]='3'; // claimed the later grant without the matching quote
+    CHECK(!restored.load(bad));
+    bad[at+1]='4'; // past the three formal grants
+    CHECK(!restored.load(bad));
+    barracks.lastStep(); restored.observe(); barracks.place();
+    CHECK(restored.veteranRecruit(&midway));
+    barracks.start(next); restored.observe();
+    CHECK(restored.buildBP(&barracks,10000)==5600 && restored.load(restored.save()));
+    restored.suspend(); restored.resume();
+    barracks.lastStep(); restored.observe(); barracks.place();
+    CHECK(!restored.veteranRecruit(&next));
+    std::puts("PASS six orders: per-model authorization, paid veteran, intermediate lock and three reserve picks");
+
+    choose(catalog,{"HX_U_ECO_03","B02-R","HX_U_STR_02","HX_S_INF_01","B04-R","B02-P"},1,true);
+    MissionProduction mobilized;
+    CHECK(mobilized.preview(&e2).priceBP==4000 && mobilized.preview(&e2).buildTimeBP==4000);
+    CHECK(mobilized.preview(&shk).priceBP==8000 && mobilized.preview(&shk).buildTimeBP==10000);
+    CHECK(mobilized.preview(&engineer).priceBP==8000 && mobilized.preview(&volk).priceBP==8000);
+    CHECK(mobilized.preview(&htk).priceBP==11500 && mobilized.preview(&harv).priceBP==10000);
+    // The masked and ordinary caches must never reuse each other's results.
+    CHECK(gDriver->current().query(0,hex::Category::Infantry,"SHK").priceBP==4000);
+    CHECK(mobilized.preview(&shk).priceBP==8000);
+    CHECK(gDriver->current().campaignQuote(hex::Category::Infantry,"E2",{}, {},8).priceBP==10000);
+    std::puts("PASS six orders: mobilization cap, logistics, hero and noncombat exclusions, filtered query isolation");
+
+    choose(catalog,{"HX_U_ECO_12","B02-R"},1,true);
+    MissionProduction batch;
+    TechnoClass before{700,&human,&htk}, one{701,&human,&htk}, two{702,&human,&htk},
+                three{703,&human,&htk,750}, four{704,&human,&htk,400}, cancelled{705,&human,&htk};
+    TechnoClass::Array={&before,&one,&two,&three,&four,&cancelled};
+    war.start(before); war.lastStep(); batch.observe();
+    choose(catalog,{"HX_U_ECO_12","B02-R","HX_U_STR_08"},1,true);
+    war.place(); batch.observe();
+    CHECK(gRuns[0][1].completed==1 && gRuns[0][1].batch==0);
+    for(auto* tank:{&one,&two,&three}) {
+        war.start(*tank); war.lastStep(); batch.observe(); war.place();
+        if(tank==&three) CHECK(batch.preview(&htk).buildTimeBP==5000);
+        batch.observe();
+        CHECK(batch.load(batch.save()));
+    }
+    CHECK(gRuns[0][1].batch==3 && batch.preview(&htk).buildTimeBP==5000);
+    CHECK(batch.preview(&tanker).buildTimeBP==10000);
+    choose(catalog,{"HX_U_ECO_12","B02-R","HX_U_STR_08","HX_U_ECO_04","HX_U_ARM_11","HX_U_STR_03"},1,true);
+    CHECK(batch.preview(&htk).priceBP==4000 && batch.preview(&htk).buildTimeBP==2500);
+    war.start(four); batch.observe();
+    auto locked=batch.save();
+    CHECK(batch.load(locked) && batch.buildBP(&war,10000)==2500);
+    at=locked.find(" 5 3\n");
+    CHECK(at!=locked.npos);
+    locked[at+3]='4'; CHECK(!batch.load(locked));
+    locked[at+3]='2'; CHECK(!batch.load(locked)); // batch no longer ready
+    war.Production.Value=51; war.Balance=24;
+    CHECK(hex::runtime::prepaidEnd(1,51,2500)==53);
+    batch.observe();
+    war.place(); batch.observe();
+    CHECK(gRuns[0][1].completed==2 && gRuns[0][1].batch==0 && batch.preview(&htk).buildTimeBP==5000);
+    war.start(cancelled); war.lastStep(); batch.observe(); war.Object=nullptr; batch.observe();
+    CHECK(!gRuns[0][1].completed && !gRuns[0][1].batch);
+    denied.clear();
+    std::puts("PASS six orders: paid vehicle batches, fourth-unit discount, combined prepayment, cold counter and cancellation");
+}
+
 void sectionBounds() {
     using namespace hex::campaign;
     static_assert(ProductionLedger::maxBytes == 1024);
@@ -670,10 +801,21 @@ void sectionBounds() {
         CHECK(slot.production.size() == (width == 23 ? 680u : 760u));
         Snapshot read;
         CHECK(read.decode(slot.encode()) && read.production == slot.production);
+        for (unsigned i=0; i<ProductionLedger::mobile; ++i) {
+            ledger.lines[i].opened=6;
+            if (i==1 || i==2) ledger.lines[i].run.batch=3;
+        }
+        const auto six=ledger.save(native);
+        CHECK(six.find("MPR3\n")==0 && six.size()==body.size()+24);
+        CHECK(reload.load(six,native,[](const auto& id) {return int(id.front()-'A');}));
+        CHECK(reload.lines[0].opened==6 && reload.lines[1].run.batch==3);
+        slot.tactics=slot.universal="x";
+        slot.production="MPS1 48 48\n"+six;
+        CHECK(read.decode(slot.encode()) && read.production==slot.production);
         slot.production.resize(ProductionLedger::maxBytes+1,'x');
         CHECK(slot.encode().empty());
     }
-    std::puts("PASS production: worst MPS1 sizes 680 (YRpp) and 760 (codec) fit HXM3 1024");
+    std::puts("PASS production: worst MPS1 sizes, 760 bytes legacy and 784 with MPR3, fit HXM3/HXM4");
 }
 
 int main() {
@@ -829,4 +971,5 @@ int main() {
     completedWithoutOrder(catalog);
     profileCombatOrders(catalog);
     sectionBounds();
+    sixOrders(catalog);
 }

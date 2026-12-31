@@ -99,6 +99,7 @@ bool missionOwned(TechnoClass* u) {
     return missionModel(u) && (!u->Transporter || missionModel(u->Transporter));
 }
 bool missionCardApplies(const std::string& id,TechnoClass* u) {
+    if (id=="HX_U_ARM_11") return missionOwned(u) && u->WhatAmI()==AbstractType::Unit;
     return missionOwned(u) && profile.affects(id,u->type.ID);
 }
 bool foehnCombat(TechnoClass* u) { return u->armed && u->kind!=AbstractType::Building; }
@@ -299,6 +300,34 @@ void prome() {
     f.revokeIfLost(&tank);
     CHECK(tank.SpeedMultiplier==.5);
     std::puts("PASS PROME map speed, cold restore, changed native base and transfer");
+
+    // Synthetic extra factory authority, not part of the F05/F06 mission data.
+    // The speed writer must combine its flat bonus with Heavy exactly once.
+    auto m=gDriver->current().matchConfig();
+    m.campaignId="synthetic-prome";
+    m.campaignRounds={{"HX_U_ECO_04"},{"HX_U_ARM_11"},{"HX_U_STR_03"},{"HX_FL_V1C_05"},{},{}};
+    hex::CardSession session(*gCatalog,m);
+    CHECK(session.enabled());
+    for (unsigned round=1;round<=4;++round) {
+        hex::Facts facts;
+        facts.campaignPlayable=true;
+        facts.campaignReady=63;
+        facts.campaignEligible={m.campaignRounds[round-1].front()};
+        session.step({facts});
+        const auto& p=session.view(0);
+        CHECK(p.offer.choices.size()==1 && p.offer.choices.front()==m.campaignRounds[round-1].front());
+        const auto r=session.step({facts},{{0,round,hex::Operation::Pick,round,p.offer.version,0}});
+        CHECK(r.results.size()==1 && r.results[0].second==hex::Result::Ok);
+    }
+    gDriver=std::make_unique<Driver>(Driver{std::move(session)});
+    f={}; tank.controlled=false; tank.SpeedMultiplier=1.2;
+    advance(f,10);
+    CHECK(std::abs(tank.SpeedMultiplier-1.2*1.15)<1e-8 && ai.SpeedMultiplier==1);
+    restore(f); advance(f);
+    CHECK(std::abs(tank.SpeedMultiplier-1.2*1.15)<1e-8);
+    tank.Owner=&enemyHouse; f.revokeIfLost(&tank);
+    CHECK(tank.SpeedMultiplier==1.2);
+    std::puts("PASS PROME synthetic combined Heavy penalty, additive speed, restore and handoff");
 }
 void jackal() {
     auto f = choose("HX_F_V1C_07",3,"Guild1");

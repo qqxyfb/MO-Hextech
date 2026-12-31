@@ -25,7 +25,8 @@ private:
             for (const auto& grant : gDriver->current().view(gLocal).grants) {
                 const auto& card = gCatalog->at(grant.card);
                 if (card.effect == hex::Effect::InfantryHealth ||
-                    card.effect == hex::Effect::VehicleHealth ||
+                    card.effect == hex::Effect::VehicleHealth || card.effect == hex::Effect::Heavy ||
+                    card.effect == hex::Effect::AircraftHealth ||
                     (card.effect == hex::Effect::Data && card.healthBP > 10000 && !card.target.models.empty()))
                     held.push_back(&card);
             }
@@ -41,7 +42,9 @@ private:
                 if (!card->target.matches(type->ID, traits)) continue;
                 int add = card->healthBP - 10000;
                 if ((card->effect == hex::Effect::InfantryHealth && category == hex::Category::Infantry) ||
-                    (card->effect == hex::Effect::VehicleHealth && category == hex::Category::Vehicle))
+                    (card->effect == hex::Effect::AircraftHealth && category == hex::Category::Aircraft) ||
+                    ((card->effect == hex::Effect::Heavy || card->effect == hex::Effect::VehicleHealth) &&
+                     category == hex::Category::Vehicle))
                     add += card->base.v1;
                 if (add > 0) profile.modifiers.emplace_back(card, add);
             }
