@@ -84,6 +84,7 @@ struct HouseState {
     std::array<Frame,3> since{{-1,-1,-1}};
     bool sent = false, received = false;
     unsigned rerolls = 2;
+    unsigned paidRerolls = 0;         // 本席位整局累计的已付费重抽次数（Pick 选卡不清零）
     std::deque<Token> queue;
     Offer offer;
     Key offerSerial = 0;              // 展示版本单调递增，避免旧页版本复用

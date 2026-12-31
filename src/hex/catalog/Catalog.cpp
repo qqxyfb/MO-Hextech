@@ -129,7 +129,7 @@ Catalog Catalog::parse(std::istream& ini) {
     for (auto& entry : sections) {
         auto& f = entry.second;
         if (entry.first == "HX.DRAFT") {
-            static const std::array<const char*,3> keys{"CommonWeights","RareWeights","PrismaticWeights"};
+            static const std::array<const char*,5> keys{"CommonWeights","RareWeights","PrismaticWeights","PaidRerollBase","PaidRerollStep"};
             for (const auto& kv : f) {
                 bool knownKey = false;
                 for (const char* k : keys) if (kv.first == k) knownKey = true;
@@ -147,6 +147,16 @@ Catalog Catalog::parse(std::istream& ini) {
                     sum += unsigned(v);
                 }
                 if (!sum) throw std::invalid_argument("HX.DRAFT weight sum must be positive");
+            }
+            if (f.count("PaidRerollBase")) {
+                const int v = number("PaidRerollBase", f.at("PaidRerollBase"));
+                if (v < 1 || v > 1000000) throw std::invalid_argument("HX.DRAFT PaidRerollBase out of range");
+                out.paidRerollBase_ = v;
+            }
+            if (f.count("PaidRerollStep")) {
+                const int v = number("PaidRerollStep", f.at("PaidRerollStep"));
+                if (v < 0 || v > 1000000) throw std::invalid_argument("HX.DRAFT PaidRerollStep out of range");
+                out.paidRerollStep_ = v;
             }
             continue;
         }
@@ -412,6 +422,8 @@ Catalog Catalog::parse(std::istream& ini) {
     for (const auto& pair : out.all()) visit(pair.first);
     for (const auto& tierWeights : out.rarityWeights_)
         for (unsigned w : tierWeights) hash(std::to_string(w));
+    hash(std::to_string(out.paidRerollBase_));
+    hash(std::to_string(out.paidRerollStep_));
     return out;
 }
 } // namespace hex

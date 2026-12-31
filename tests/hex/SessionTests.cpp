@@ -110,7 +110,7 @@ struct Game {
         return std::find(cards.begin(),cards.end(),id) != cards.end();
     }
 };
-const std::string kFixedDraftIni = "[HX.DRAFT]\nCommonWeights=100,0,0\nRareWeights=0,100,0\nPrismaticWeights=0,0,100\n";
+const std::string kFixedDraftIni = "[HX.DRAFT]\nCommonWeights=100,0,0\nRareWeights=0,100,0\nPrismaticWeights=0,0,100\nPaidRerollBase=3000\nPaidRerollStep=1000\n";
 Catalog parseRaw(const std::string& txt) {
     std::istringstream ini(txt);
     return Catalog::parse(ini);
@@ -1174,7 +1174,10 @@ void draft() {
         CHECK(std::all_of(g.state().offer.locked.begin(),g.state().offer.locked.end(),[](bool l){return !l;}));
     }
     while (g.state().rerolls) g.act(Operation::Reroll);
-    g.act(Operation::Reroll,0,Result::Used);
+    g.facts[0].balance=2999;
+    g.act(Operation::Reroll,0,Result::NoFunds);
+    CHECK(g.facts[0].balance==2999 && g.state().paidRerolls==0);
+    g.facts[0].balance=100000;
     auto outdated=g.step({{0,g.state().lastSequence+1,Operation::Pick,g.state().queue.front().id,g.state().offer.version-1,0}});
     CHECK(outdated.results[0].second==Result::Stale);
     const Id tacticPicked=g.state().offer.choices[0];
@@ -1419,7 +1422,14 @@ void draft() {
         CHECK(wA.slotRarityWeights(Rarity::Common,1)[0]==80 && wB.slotRarityWeights(Rarity::Common,1)[1]==80);
         Match sm; sm.houses=1;
         CHECK(net::signature(sm,wA.fingerprint(),"S|") != net::signature(sm,wB.fingerprint(),"S|"));
-        for(const std::string& bad : {"CommonWeights=0,0,0", "CommonWeights=101,0,0", "CommonWeights=50,50", "BadKey=1,2,3"}) {
+        CHECK(wA.paidRerollBase()==3000 && wA.paidRerollStep()==1000 && wA.paidRerollCost(2)==5000); // 缺省默认
+        auto pA = parseRaw(baseCard + "\n[HX.DRAFT]\nPaidRerollBase=5000\nPaidRerollStep=1500\n");
+        auto pB = parseRaw(baseCard + "\n[HX.DRAFT]\nPaidRerollBase=5000\nPaidRerollStep=2000\n");
+        CHECK(pA.paidRerollBase()==5000 && pA.paidRerollStep()==1500 && pA.paidRerollCost(3)==9500);
+        CHECK(pA.fingerprint()!=pB.fingerprint() && net::signature(sm,pA.fingerprint(),"S|")!=net::signature(sm,pB.fingerprint(),"S|"));
+        for(const std::string& bad : {"CommonWeights=0,0,0", "CommonWeights=101,0,0", "CommonWeights=50,50", "BadKey=1,2,3",
+                                     "PaidRerollBase=0", "PaidRerollBase=-5", "PaidRerollBase=1000001",
+                                     "PaidRerollStep=-1", "PaidRerollStep=1000001", "PaidRerollStep=abc"}) {
             bool threw=false;
             try { auto t=parseRaw(baseCard+"\n[HX.DRAFT]\n"+bad+"\n"); (void)t; } catch(const std::exception&) { threw=true; }
             CHECK(threw);
@@ -1560,7 +1570,10 @@ void draft() {
         CHECK(!lockedPanel.submit(ui::present(lockGame.session,catalog,0,100000,&lockGame.facts[0]),Operation::Reroll));
         lockGame.act(Operation::Lock,1);
         while (lockGame.state().rerolls) lockGame.act(Operation::Reroll);
-        lockGame.act(Operation::Reroll,0,Result::Used);
+        lockGame.facts[0].balance=0;
+        lockGame.act(Operation::Reroll,0,Result::NoFunds);
+        CHECK(lockGame.state().paidRerolls==0);
+        lockGame.facts[0].balance=100000;
         CHECK(lockGame.state().offer.locked[0] && lockGame.state().offer.locked[2]);
         lockGame.act(Operation::Lock,0);
         CHECK(!lockGame.state().offer.locked[0]);
@@ -1645,6 +1658,127 @@ void draft() {
             sa.step({pcmd});
         }
         CHECK(sa.session.view(0).offer.locked.empty() && sa.session.view(1).offer.locked.empty());
+    }
+    { // 免费次数耗尽后的金币付费重抽：INI 价格、整局累计、锁定保留、边界与联机一致
+        const std::string customDraft = "[HX.DRAFT]\nCommonWeights=100,0,0\nRareWeights=0,100,0\nPrismaticWeights=0,0,100\nPaidRerollBase=2000\nPaidRerollStep=500\n";
+        auto customCat = subset({"HX_U_ECO_01","HX_U_ECO_02","HX_U_ECO_05"}, customDraft);
+        Match cm; cm.initialRerolls=0; cm.houses=2;
+        Game gc(cm, customCat);
+        gc.step(); gc.open();
+        const auto r1 = gc.act(Operation::Reroll); // 0 免费开局即可付费，第 1 次扣 2000
+        CHECK(r1.cashDelta[0]==-2000 && gc.facts[0].balance==98000 && gc.state().paidRerolls==1 && gc.state().rerolls==0);
+        const auto r2 = gc.act(Operation::Reroll); // 第 2 次扣 2500
+        CHECK(r2.cashDelta[0]==-2500 && gc.facts[0].balance==95500 && gc.state().paidRerolls==2);
+        gc.act(Operation::Lock,0);
+        const Id lockedPaidId=gc.state().offer.choices[0];
+        const Key lockedPaidVer=gc.state().offer.version;
+        auto pv = ui::present(gc.session, customCat, 0, gc.facts[0].balance, &gc.facts[0]);
+        CHECK(pv.rerollCost==3000 && pv.rerolls==0); // 2000 + 500*2
+        ui::Controller pc;
+        CHECK(pc.submit(pv, Operation::Reroll) && pc.pending && pc.pending->op==Operation::Reroll && pc.pending->argument==0);
+        pc.pending.reset();
+        auto poorView = ui::present(gc.session, customCat, 0, 2999, &gc.facts[0]);
+        ui::Controller poorCtrl;
+        CHECK(!poorCtrl.submit(poorView, Operation::Reroll));
+        const auto r3 = gc.act(Operation::Reroll); // 锁定 0 号格后付费重抽仍保留锁卡并扣 3000
+        CHECK(r3.cashDelta[0]==-3000 && gc.facts[0].balance==92500 && gc.state().paidRerolls==3 &&
+              gc.state().offer.choices[0]==lockedPaidId && gc.state().offer.locked[0] && gc.state().offer.version!=lockedPaidVer);
+        for(size_t i=1;i<gc.state().offer.locked.size();++i) gc.act(Operation::Lock,unsigned(i));
+        const auto allLockBal=gc.facts[0].balance;
+        const auto allLockChoices=gc.state().offer.choices;
+        const Key allLockVer=gc.state().offer.version;
+        gc.act(Operation::Reroll,0,Result::Invalid); // 全锁时即使有钱也拒绝
+        CHECK(gc.facts[0].balance==allLockBal && gc.state().paidRerolls==3 &&
+              gc.state().offer.choices==allLockChoices && gc.state().offer.version==allLockVer);
+        ui::Controller lockCtrl;
+        CHECK(!lockCtrl.submit(ui::present(gc.session,customCat,0,gc.facts[0].balance,&gc.facts[0]),Operation::Reroll));
+
+        // 默认 INI 价格 3000/4000/5000、免费优先、Pick 不清零与快照往返
+        Match m; m.initialRerolls=1; m.seed=777; Game pgMain(m,catalog);
+        pgMain.step(); pgMain.open();
+        const auto startBal=pgMain.facts[0].balance;
+        pgMain.act(Operation::Reroll); // 先用免费次数
+        CHECK(pgMain.state().rerolls==0 && pgMain.state().paidRerolls==0 && pgMain.facts[0].balance==startBal);
+        pgMain.act(Operation::Lock,0);
+        const Id keep=pgMain.state().offer.choices[0];
+        pgMain.act(Operation::Reroll);
+        CHECK(pgMain.facts[0].balance==startBal-3000 && pgMain.state().paidRerolls==1 && pgMain.state().offer.choices[0]==keep);
+        pgMain.act(Operation::Reroll);
+        CHECK(pgMain.facts[0].balance==startBal-7000 && pgMain.state().paidRerolls==2 && pgMain.state().offer.choices[0]==keep);
+        pgMain.act(Operation::Reroll);
+        CHECK(pgMain.facts[0].balance==startBal-12000 && pgMain.state().paidRerolls==3 && pgMain.state().offer.choices[0]==keep);
+        const auto snapPaid=pgMain.session.save();
+        CHECK(snapPaid.rfind("HX5 ",0)==0);
+        Game gRestore(m,catalog);
+        CHECK(gRestore.session.restore(snapPaid) && gRestore.session.save()==snapPaid && gRestore.state().paidRerolls==3);
+        // 旧版本提交 Stale 且不重复扣费
+        Intent stalePaid{0,pgMain.state().lastSequence+1,Operation::Reroll,pgMain.state().queue.front().id,pgMain.state().offer.version-1,0};
+        CHECK(pgMain.step({stalePaid}).results[0].second==Result::Stale && pgMain.state().paidRerolls==3);
+        // Pick 成功后付费计数不清零：独立无目标卡池下一手继续累加（第 2 次付费扣 4000）
+        auto simpleCat=subset({"HX_U_ECO_01","HX_U_ECO_02","HX_U_ECO_05"});
+        Match pm; pm.initialRerolls=0; pm.seed=123; Game gp(pm,simpleCat);
+        gp.step(); gp.open();
+        gp.act(Operation::Reroll); // 第 1 次付费 3000
+        gp.act(Operation::Pick,0);
+        CHECK(gp.state().paidRerolls==1 && gp.state().offer.version==0 && gp.facts[0].balance==97000);
+        gp.facts[0].nodes[0]=true;
+        gp.act(Operation::Buy,1);
+        gp.open();
+        const auto beforeNextPaid=gp.facts[0].balance;
+        gp.act(Operation::Reroll); // 跨手第 2 次付费扣 4000
+        CHECK(gp.state().paidRerolls==2 && gp.facts[0].balance==beforeNextPaid-4000);
+
+        // 资金恰好足够 vs 差钱 NoFunds：不扣钱、不改牌面版本、不推进随机
+        Match bm; bm.initialRerolls=0; bm.seed=4242;
+        Game b1(bm,catalog), b2(bm,catalog);
+        b1.step(); b1.open(); b2.step(); b2.open();
+        b1.facts[0].balance=3000; b2.facts[0].balance=3000;
+        b1.act(Operation::Reroll); b2.act(Operation::Reroll);
+        CHECK(b1.facts[0].balance==0 && b1.state().paidRerolls==1);
+        const Key vBefore=b1.state().offer.version;
+        const auto choicesBefore=b1.state().offer.choices;
+        b1.act(Operation::Reroll,0,Result::NoFunds);
+        CHECK(b1.facts[0].balance==0 && b1.state().paidRerolls==1 &&
+              b1.state().offer.version==vBefore && b1.state().offer.choices==choicesBefore);
+        b1.facts[0].balance=4000; b2.facts[0].balance=4000;
+        b1.act(Operation::Reroll); b2.act(Operation::Reroll);
+        CHECK(b1.state().offer.choices==b2.state().offer.choices && b1.state().offer.version==b2.state().offer.version &&
+              b1.facts[0].balance==0 && b2.facts[0].balance==0 && b1.state().paidRerolls==2);
+
+        // 付费中途再获免费次数（测试赠送）：先免费用完，再按已累计档位继续付费
+        Match tm; tm.initialRerolls=0; tm.testMode=true; tm.seed=55; Game gt(tm,catalog);
+        gt.step(); gt.open();
+        gt.act(Operation::Reroll);
+        CHECK(gt.state().paidRerolls==1 && gt.facts[0].balance==97000);
+        gt.act(Operation::Test);
+        const auto tb=gt.facts[0].balance;
+        gt.act(Operation::Reroll);
+        CHECK(gt.state().rerolls==59 && gt.state().paidRerolls==1 && gt.facts[0].balance==tb);
+        while(gt.state().rerolls) gt.act(Operation::Reroll);
+        gt.act(Operation::Reroll);
+        CHECK(gt.state().paidRerolls==2 && gt.facts[0].balance==tb-4000);
+
+        // 联机同帧不同席位各自计费、双实例状态一致，Reroll arg 仍只允许 0
+        Match nm; nm.houses=2; nm.initialRerolls=0; nm.seed=88;
+        Game na(nm,catalog), nb(nm,catalog);
+        na.step(); nb.step();
+        for(House seat:{0u,1u}) {
+            for(Game* inst : {&na,&nb}) {
+                const auto& sv=inst->session.view(seat);
+                auto ro=inst->step({{seat,sv.lastSequence+1,Operation::Open,sv.queue.front().id,0,0}});
+                CHECK(ro.results[0].second==Result::Ok);
+            }
+        }
+        CHECK(net::encode({0,1,Operation::Reroll,na.session.view(0).queue.front().id,na.session.view(0).offer.version,0}).has_value());
+        CHECK(!net::encode({0,1,Operation::Reroll,na.session.view(0).queue.front().id,na.session.view(0).offer.version,1}).has_value());
+        std::vector<Intent> netCmds{
+            {0,na.session.view(0).lastSequence+1,Operation::Reroll,na.session.view(0).queue.front().id,na.session.view(0).offer.version,0},
+            {1,na.session.view(1).lastSequence+1,Operation::Reroll,na.session.view(1).queue.front().id,na.session.view(1).offer.version,0}
+        };
+        auto ra=na.step(netCmds), rb=nb.step(netCmds);
+        CHECK(ra.cashDelta==rb.cashDelta && ra.cashDelta[0]==-3000 && ra.cashDelta[1]==-3000 && ra.results.size()==2);
+        for(size_t i=0;i<2;++i) CHECK(ra.results[i].second==Result::Ok && ra.results[i].second==rb.results[i].second);
+        CHECK(na.session.view(0).paidRerolls==1 && na.session.view(1).paidRerolls==1);
     }
 }
 std::string qcStripPrereq(const std::string& s) {
@@ -6534,8 +6668,9 @@ void matchParamsSuite() {
         Match m; m.initialRerolls=0; Game g(m);
         g.step(); g.open();
         const auto before=g.state().offer.choices;
-        g.act(Operation::Reroll,0,Result::Used);
-        CHECK(g.state().offer.choices==before && g.state().rerolls==0);
+        g.facts[0].balance=2999;
+        g.act(Operation::Reroll,0,Result::NoFunds); // 0 免费且资金不足 3000 时不可重抽
+        CHECK(g.state().offer.choices==before && g.state().rerolls==0 && g.facts[0].balance==2999);
         g.act(Operation::Lock,0);
         CHECK(g.state().offer.locked[0] && g.state().rerolls==0); // 0 重抽仍可锁定
 
@@ -6543,8 +6678,9 @@ void matchParamsSuite() {
         g10.step(); g10.open();
         CHECK(g10.state().rerolls==10);
         for(int i=0;i<10;++i) g10.act(Operation::Reroll);
-        CHECK(g10.state().rerolls==0);
-        g10.act(Operation::Reroll,0,Result::Used);
+        CHECK(g10.state().rerolls==0 && g10.facts[0].balance==100000); // 前 10 次全部走免费不扣钱
+        g10.facts[0].balance=0;
+        g10.act(Operation::Reroll,0,Result::NoFunds);
 
         Match mi; mi.initialRerolls=0;
         Game gint(mi,subset({"HX_U_DRF_01","HX_U_ECO_04","HX_U_UNI_06"}));
@@ -6726,7 +6862,7 @@ void matchParamsSuite() {
         }
         CHECK(peers[0].state.generation==201 && peers[1].world==210);
     }
-    // G. SaveCodec HX4 params & counters round-trip, restore independence from caller Match, invariant guard
+    // G. SaveCodec HX5 params & counters round-trip, restore independence from caller Match, invariant guard
     {
         Match m; m.extraTimeCards=4; m.buyRounds=3; m.initialRerolls=6; m.testMode=true;
         Game g(m); g.facts[0].nodes={true,true,true};
@@ -6734,7 +6870,7 @@ void matchParamsSuite() {
         const auto& p=g.state();
         g.step({{0,p.lastSequence+1,Operation::Buy,0,0,1}}); // 1 BuyRepeat queued -> buyTotalIssued=1, progress=1
         const auto snap=g.session.save();
-        CHECK(snap.find("HX4 ")==0);
+        CHECK(snap.find("HX5 ")==0);
         Match other=m; other.extraTimeCards=1; other.buyRounds=4; other.initialRerolls=1; other.testMode=false;
         Game r(other);
         CHECK(r.session.restore(snap) && r.session.save()==snap);
@@ -6742,7 +6878,7 @@ void matchParamsSuite() {
               r.session.matchConfig().initialRerolls==6 && r.session.matchConfig().testMode);
         CHECK(r.state().buyTotalIssued==1 && r.state().extraTimeIssued==2);
 
-        // Tamper buyTotalIssued (token index 10 in player line) and recompute checksum -> restore must reject
+        // Tamper buyTotalIssued (token index 10 in player line, after paidRerolls) and recompute checksum -> restore must reject
         std::string body = snap.substr(0, snap.rfind('#'));
         std::istringstream in(body);
         std::string header, line;
@@ -6751,8 +6887,8 @@ void matchParamsSuite() {
         std::istringstream pl(line);
         std::vector<std::string> tok; std::string t;
         while (pl >> t) tok.push_back(t);
-        CHECK(tok.size() > 10);
-        tok[9] = "9"; // breaks buyTotalIssued == 3*buyCompletedRounds + buyRoundProgress
+        CHECK(tok.size() > 11);
+        tok[10] = "9"; // breaks buyTotalIssued == 3*buyCompletedRounds + buyRoundProgress
         std::ostringstream clean;
         clean << header << '\n';
         for (size_t i = 0; i < tok.size(); ++i) { if (i) clean << ' '; clean << tok[i]; }

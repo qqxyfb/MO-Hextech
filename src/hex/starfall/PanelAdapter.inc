@@ -701,7 +701,13 @@ void drawPanel() {
         }
         bool allCardsLocked=!gView.cards.empty();
         for(size_t i=0;i<gView.cards.size();++i) if(i>=gView.locked.size() || !gView.locked[i]) allCardsLocked=false;
-        button(l.action,gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选",gView.version && gView.rerolls>0 && !allCardsLocked,cyan);
+        std::string rerollLabel=gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选";
+        bool canReroll=gView.version && gView.rerolls>0 && !allCardsLocked;
+        if(gView.version && !gView.rerolls) {
+            rerollLabel="重抽 $"+thousands(gView.rerollCost);
+            canReroll=!allCardsLocked && gView.balance>=gView.rerollCost;
+        }
+        button(l.action,rerollLabel,canReroll,cyan);
         if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
         if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
             "选择目标":"确认选择",gPanel.selected>=0,gold);

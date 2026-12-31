@@ -392,13 +392,18 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
         return Result::Ok;
     }
     if (c.op == Operation::Reroll) {
-        if (!p.rerolls) return Result::Used;
         if (c.argument != 0 || p.offer.locked.size() != p.offer.choices.size() ||
             p.offer.rarities.size() != p.offer.choices.size() ||
             !c.targets.empty() || c.targetX != -1 || c.targetY != -1) return Result::Invalid;
         bool anyUnlocked = false;
         for (bool l : p.offer.locked) if (!l) anyUnlocked = true;
-        if (!anyUnlocked) return Result::Invalid; // 全部锁定时拒绝且不扣重抽
+        if (!anyUnlocked) return Result::Invalid; // 全部锁定时拒绝且不扣次数/金钱
+        const bool paid = (p.rerolls == 0);
+        std::int64_t cost = 0;
+        if (paid) {
+            cost = rules_->paidRerollCost(p.paidRerolls);
+            if (facts.balance + out.cashDelta[c.house] < cost) return Result::NoFunds;
+        }
         std::set<Id> extraExcluded;
         for (size_t i = 0; i < p.offer.choices.size(); ++i) {
             if (p.offer.locked[i]) continue;
@@ -406,7 +411,12 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
             p.offer.choices[i].clear();
         }
         fill(p, false, &facts, extraExcluded, &world);
-        --p.rerolls;
+        if (paid) {
+            out.cashDelta[c.house] -= cost;
+            ++p.paidRerolls;
+        } else {
+            --p.rerolls;
+        }
         return Result::Ok;
     }
     if (c.op != Operation::Pick || c.argument >= p.offer.choices.size()) return Result::Invalid;

@@ -1906,6 +1906,14 @@ struct EngineWorldPort final : hex::WorldPort {
             }
             if (intent.house == gLocal) {
                 gPanelStatus = result==hex::Result::Ok ? "操作成功" : "操作失败，请重新选择";
+                if(intent.op==hex::Operation::Reroll) {
+                    if(result==hex::Result::NoFunds) gPanelStatus="资金不足，无法付费重抽";
+                    else if(result==hex::Result::Ok) {
+                        const auto& pre=gDriver->current().view(intent.house);
+                        if(!pre.rerolls)
+                            gPanelStatus="已付费刷新  -$"+std::to_string(gCatalog->paidRerollCost(pre.paidRerolls));
+                    }
+                }
                 if(intent.op==hex::Operation::Pick) {
                     const auto& hand=gDriver->current().view(gLocal).offer.choices;
                     if(intent.argument<hand.size()) {

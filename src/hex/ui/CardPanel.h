@@ -231,6 +231,7 @@ struct View {
     bool alt=false;
     int cooldown=0;
     std::int64_t balance=0;
+    std::int64_t rerollCost=0; // 下一次付费重抽价格（免费次数为 0 时使用）
     std::array<std::string,3> disabled;
     std::string buyReadyHint;
     std::vector<Face> cards, previews;
@@ -240,7 +241,7 @@ struct View {
 inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr,const std::vector<Facts>* world=nullptr) {
     const auto& p=game.view(h);
     View v;
-    v.house=h; v.balance=cash; v.sequence=p.lastSequence+1;
+    v.house=h; v.balance=cash; v.rerollCost=catalog.paidRerollCost(p.paidRerolls); v.sequence=p.lastSequence+1;
     v.version=p.offer.version; v.alt=p.altActive;
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
     v.cooldown=int(std::max<Frame>(0,p.buyAfter-game.frame())+14)/15;
@@ -413,7 +414,7 @@ struct Controller {
         } else if(op==Operation::Lock) {
             if(!v.version || arg>=v.cards.size() || arg>=4) return false;
         } else if(op==Operation::Reroll) {
-            if(!v.version || !v.rerolls) return false;
+            if(!v.version || (!v.rerolls && v.balance<v.rerollCost)) return false;
             bool anyUnlocked=false;
             for(bool l:v.locked) if(!l) anyUnlocked=true;
             if(!v.locked.empty() && !anyUnlocked) return false;

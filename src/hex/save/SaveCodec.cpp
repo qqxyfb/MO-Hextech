@@ -41,13 +41,13 @@ std::string CardSession::save() const {
     if (players_.empty()) return {};
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << "HX4 " << rules_->fingerprint() << ' ' << players_.size() << ' '
+    s << "HX5 " << rules_->fingerprint() << ' ' << players_.size() << ' '
       << match_.noBases << ' ' << match_.infantryOnly << ' '
       << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
       << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
-          << p.sent << ' ' << p.received << ' ' << p.rerolls << ' '
+          << p.sent << ' ' << p.received << ' ' << p.rerolls << ' ' << p.paidRerolls << ' '
           << p.extraTimeIssued << ' ' << p.buyCompletedRounds << ' ' << p.buyRoundProgress << ' ' << p.buyTotalIssued << ' '
           << (p.previousTactic.empty() ? "-" : p.previousTactic) << ' '
           << p.chosenUsed << ' ' << p.cardCopyUsed << ' '
@@ -101,7 +101,7 @@ bool CardSession::restore(const std::string& bytes) {
     if (!(s >> version >> hash >> houses >> noBases >> infantryOnly
             >> extraCards >> buyRounds >> initRerolls >> testFlag >> tmp.frame_
             >> tmp.nextToken_ >> tmp.nextGrant_ >> tmp.rng_) ||
-        version != "HX4" || hash != rules_->fingerprint() || houses != players_.size() ||
+        version != "HX5" || hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
         extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;
     tmp.match_.extraTimeCards = extraCards;
@@ -110,7 +110,7 @@ bool CardSession::restore(const std::string& bytes) {
     tmp.match_.testMode = testFlag != 0;
     for (auto& p : tmp.players_) {
         if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.sent
-              >> p.received >> p.rerolls >> p.extraTimeIssued >> p.buyCompletedRounds
+              >> p.received >> p.rerolls >> p.paidRerolls >> p.extraTimeIssued >> p.buyCompletedRounds
               >> p.buyRoundProgress >> p.buyTotalIssued >> p.previousTactic
               >> p.chosenUsed >> p.cardCopyUsed >> p.intuitionGranted
               >> p.crateNext >> p.supplyNext >> p.airReady >> p.veinCount >> p.streak
@@ -187,7 +187,7 @@ bool CardSession::validState() const {
     unsigned sent = 0, received = 0, extraIssuedSum = 0, buyIssuedSum = 0, extraInQueue = 0, buyRepeatInQueue = 0;
     const unsigned dueBeats = frame_ > TimeBeatFrames[5] ? static_cast<unsigned>((frame_ - TimeBeatFrames[5]) / ExtraTimeIntervalFrames) : 0u;
     for (const auto& p : players_) {
-        if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 256 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 256 || p.paidRerolls > 1000000 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
         extraIssuedSum += p.extraTimeIssued;
         buyIssuedSum += p.buyTotalIssued;
