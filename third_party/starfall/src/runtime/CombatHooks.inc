@@ -1,6 +1,19 @@
 #include "hex/integration/UnitHealthRules.h"
 #include "hex/integration/AlliedRules.h"
 
+// GetDockCoords: 0x65AD90 matched the docker against this building's RadioLinks.
+// EAX is its index, ECX the shared type. Skip the NumberOfDocks comparison
+// only for valid overflow links, then use the native coordinate calculation.
+DEFINE_HOOK(0x447D61,HX_ExpandedRunwayDock,6) {
+    const int slot=R->EAX<int>();
+    if(slot<4 || slot>=8) return 0;
+    auto* building=R->ESI<BuildingClass*>();
+    auto* type=R->ECX<BuildingTypeClass*>();
+    if(!building || !type || building->Type!=type || !type->DockingOffsets.Items) return 0;
+    return hex::runtime::expandedRunwaySlot(type->ID,type->NumberOfDocks,
+        building->RadioLinks.Capacity,type->DockingOffsets.Capacity,slot) ? 0x447D69 : 0;
+}
+
 // Select the body's conversion table after the native or Phobos status tint.
 DEFINE_HOOK(0x7063E4,SF_PassiveTintShape,7) {
     R->EBX(bodyPalette(R->ESI<TechnoClass*>(),R->EBX<ConvertClass*>(),R->Stack<int>(0x80)));

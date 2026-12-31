@@ -191,6 +191,10 @@ inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy)
     if(native!=4 || (current!=4 && current!=8)) return current;
     return granted || overflowBusy ? 8 : 4;
 }
+// Keep occupied overflow slots usable after a change of owner until the links shrink.
+inline bool expandedRunwaySlot(std::string_view id,int native,int links,int offsets,int slot) {
+    return native==4 && links==8 && slot>=4 && slot<links && offsets>=links && alliedAirfield(id);
+}
 inline int eraseBoost(bool trained,bool dual) {
     return (trained?25:0)+(dual?40:0);
 }

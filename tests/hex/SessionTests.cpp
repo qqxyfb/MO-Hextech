@@ -5237,6 +5237,18 @@ void alliedSuite() {
     CHECK(runwayCapacity(4,4,true,false)==8 && runwayCapacity(4,8,true,true)==8);
     CHECK(runwayCapacity(4,4,false,false)==4 && runwayCapacity(4,8,false,true)==8);
     CHECK(runwayCapacity(4,8,false,false)==4 && runwayCapacity(6,6,true,false)==6);
+    for(int slot=-1;slot<=8;++slot) {
+        const bool overflow=slot>=4 && slot<8;
+        CHECK(expandedRunwaySlot("GAAIRC",4,8,8,slot)==overflow);
+        CHECK(expandedRunwaySlot("GAHPAD",4,8,8,slot)==overflow);
+        // Another house can share the larger type table while retaining four links.
+        CHECK(!expandedRunwaySlot("GAAIRC",4,4,8,slot));
+        CHECK(!expandedRunwaySlot("GAAIRC",4,8,4,slot));
+        CHECK(!expandedRunwaySlot("GAAIRC",8,8,8,slot));
+        CHECK(!expandedRunwaySlot("OTHER",4,8,8,slot));
+    }
+    CHECK(expandedRunwaySlot("GAAIRC",4,runwayCapacity(4,8,false,true),8,7));
+    CHECK(!expandedRunwaySlot("GAAIRC",4,runwayCapacity(4,8,false,false),8,7));
     CHECK(freezeAmbient(0)==95 && freezeAmbient(5)==92 && freezeAmbient(45)==75 && freezeAmbient(75)==75);
     for(bool trained:{false,true}) {
         int credit=0,steps=0;
