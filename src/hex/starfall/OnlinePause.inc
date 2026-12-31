@@ -28,6 +28,18 @@ bool dispatchPauseNetwork() {
     return true;
 }
 
+// 637550 drains the native route queue and calls 652230 to timestamp
+// each next leg. A world timestamp would already be late in the DoList.
+bool dispatchPausePlans() {
+    using Flush=hex::net::PauseClock::PlanFlush;
+    const auto mode=gPauseClock.planFlush();
+    if(mode==Flush::Native) return false;
+    if(mode==Flush::Hold) return true;
+    ScopedFrame clock(gPauseClock.networkFrame(Unsorted::CurrentFrame));
+    reinterpret_cast<void(__cdecl*)()>(0x637550)();
+    return true;
+}
+
 // Execute synchronized commands on world time (e.g. starting a production
 // timer). Do not expose the scheduler's frame offset to weapons or scripts.
 bool dispatchPauseEvent(void* event) {
@@ -77,11 +89,44 @@ static void receivePause(hex::House seat,hex::net::Packet packet) {
         " wire="+std::to_string(gPauseClock.networkFrame(Unsorted::CurrentFrame)));
 }
 
+// Run after synchronized skill events, before object logic. The native queue
+// already delivered each event, so never resend it to the other peers.
+static void resumePlans() {
+    if(gHeldPlans.empty()) return;
+    hex::net::resumePlans(gHeldPlans,[](EventClass& e) {
+        return e.Type==EventType::MegaMission && e.MegaMission.PlanningState==PlanningOrderState::Executing &&
+            timeStopActive() && timeStopped(e.MegaMission.Whom.As_Techno());
+    },[](EventClass& e) {
+        reinterpret_cast<void(__thiscall*)(EventClass*)>(0x4C6CB0)(&e);
+    });
+}
+
 // Block gameplay before Starfall's order handlers. Do not filter transport,
 // chat, surrender, departure, or the control packet needed to resume.
-bool blockPausedOrder(void* ptr) {
-    if(!gPauseClock.frozen || !ptr) return false;
-    const auto& e=*static_cast<EventClass*>(ptr);
+bool blockGameplayOrder(void* ptr) {
+    if(!ptr || (!gPauseClock.frozen && !timeStopActive())) return false;
+    auto& e=*static_cast<EventClass*>(ptr);
+    const bool route=e.Type==EventType::MegaMission && e.MegaMission.PlanningState!=PlanningOrderState::None;
+    if(gPauseClock.frozen && (route || e.Type==EventType::PlanConnect ||
+       e.Type==EventType::PlanCommit || e.Type==EventType::PlanNodeDelete)) {
+        gHeldPlans.emplace_back(e);
+        return true;
+    }
+    if(!gPauseClock.frozen) {
+        // Same payload layout as Taunt::blocksOrder. Only inspect the
+        // actor, never the target. Keep a leg already issued by a route.
+        switch(e.Type) {
+        case EventType::MegaMission: case EventType::MegaMissionF: case EventType::Idle:
+        case EventType::Scatter: case EventType::Deploy: case EventType::Detonate:
+        case EventType::Sell: case EventType::Archive: case EventType::PowerOn: case EventType::PowerOff:
+        case EventType::PlanConnect: case EventType::PlanNodeDelete:
+            if(!timeStopped(e.MegaMission.Whom.As_Techno())) return false;
+            if(route && e.MegaMission.PlanningState==PlanningOrderState::Executing)
+                gHeldPlans.emplace_back(e);
+            return true;
+        default: return false;
+        }
+    }
     switch(e.Type) {
     case EventType::Place:
         // Draft commands already in flight are settled by the next world tick.
@@ -92,7 +137,6 @@ bool blockPausedOrder(void* ptr) {
     case EventType::Produce: case EventType::Suspend: case EventType::Abandon:
     case EventType::Primary: case EventType::SpecialPlace: case EventType::Repair:
     case EventType::Sell: case EventType::SellCell: case EventType::Special:
-    case EventType::PlanConnect: case EventType::PlanCommit: case EventType::PlanNodeDelete:
     case EventType::AbandonAll: case EventType::AllCheer: return true;
     default: return false;
     }
