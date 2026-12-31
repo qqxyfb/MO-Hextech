@@ -13,7 +13,7 @@ using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
 // 时间节拍：开局 + 8:00 / 14:00 / 20:00 / 25:00 / 30:00。
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat, FateGift };
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat, FateGift, Campaign };
 inline constexpr Frame TimeBeatFrames[] = {0, 8 * 60 * TicksPerSecond, 14 * 60 * TicksPerSecond,
     20 * 60 * TicksPerSecond, 25 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
 inline constexpr Source TimeBeatSources[] = {Source::Initial, Source::Time1, Source::Time2,
@@ -37,7 +37,7 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant, Decline };
 inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
 inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));
@@ -188,6 +188,10 @@ struct Facts {
     std::vector<Id> copyable;      // 万象摹本：任意其他玩家已持有的卡（核心再排除已持有与不可复制）
     std::set<Id> fielded,buildable;
     std::vector<Id> t4Options;     // T4 试产可选型号
+    // 战役节点按位锁存（R1=1、R2=2、R3=4）。资格只在当前帧有效，剧情事件不能充当生产许可。
+    unsigned campaignReady = 0, campaignSkip = 0;
+    bool campaignPlayable = false, campaignEnded = false;
+    std::set<Id> campaignEligible;
 };
 struct Match {
     std::uint32_t seed = 1;
@@ -203,6 +207,9 @@ struct Match {
     unsigned buyRounds = 1;         // 购买卡轮次 0..4（默认 1；0 = 不可购买）
     unsigned initialRerolls = 2;    // 开局初始重抽次数 0..10（卡效果/测试赠送另叠加）
     bool testMode = false;          // 测试模式开关（默认关闭；开启后单机与联机一致开放）
+    Id campaignId;                  // 运行时核验的任务、版本、难度、主控与策略标识
+    std::vector<std::vector<Id>> campaignRounds; // 每轮独立的静态上限，顺序固定
+    bool campaignFixed = false; // 32 号单轮关卡按白名单顺序过滤，不消耗随机数，不重抽
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {
@@ -357,6 +364,8 @@ public:
     std::vector<Id> infiltrationPreviews(House h, const Facts* facts) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::vector<CrossChoice> crossChoicesFor(House h, const Id& card, const std::vector<Facts>* world=nullptr) const;
+    unsigned campaignRound() const; // 当前轮次 1..3；非战役或全部处理完返回 0
+    bool campaignCanReroll(const Facts&) const;
     std::string save() const;
     bool restore(const std::string& bytes);
 private:
@@ -396,6 +405,18 @@ private:
     std::vector<Id> commonGrantPool(const HouseState&, const Facts*, const Id& exclude = {}) const;
     void tick(House, const Facts&, Report&);
     bool validState() const;
+
+    struct CampaignProgress {
+        unsigned ready = 0, skip = 0; // 已观察节点、显式跳过或空池
+        unsigned picked = 0, declined = 0, rerolled = 0;
+    } campaign_;
+    void advanceCampaign(const Facts&);
+    void finishCampaign(unsigned& outcome);
+    bool campaignCard(const HouseState&, unsigned round, const Id&, const Facts*) const;
+    std::vector<Id> campaignAlternatives(const Facts&) const;
+    void campaignDeal(const Facts&, bool reroll);
+    Result executeCampaign(const Intent&, const Facts&, Report&);
+    bool validCampaignState() const;
 
     // Read-only memoization of pure card queries. Grant lists are immutable per
     // grant id; any push/erase on players_[*].grants and restore bumps

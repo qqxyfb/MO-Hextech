@@ -62,7 +62,7 @@ int Stats::ammoBP(bool vsInfantry,int originalBP) const {
 }
 
 Stats CardSession::query(House h, Category category,const Id& model,const ProductionRun* run,const ProductTags& tags) const {
-    if (players_.empty()) return Stats{};
+    if (players_.empty() || (match_.campaign && h >= players_.size())) return Stats{};
     const auto& p = players_.at(h);
     auto& gc = cacheFor(h);
     const bool hasRun = run != nullptr;
@@ -778,7 +778,7 @@ void CardSession::tick(House h, const Facts& facts, Report& out) {
             out.cashDelta[h]+=reward;
             if(reward>0 && k.x>=0 && k.y>=0) out.cues.push_back({h,Effect::Loot,k.x,k.y,reward});
         }
-        if (!k.building && k.t3 && !k.epic && !k.type.empty() &&
+        if (!match_.campaign && !k.building && k.t3 && !k.epic && !k.type.empty() &&
             std::find(p.killedTypes.begin(), p.killedTypes.end(), k.type) == p.killedTypes.end()) {
             p.killedTypes.push_back(k.type); // 逆向工程：本局敌方 T3+ 非史诗单位型号去重记录
         }

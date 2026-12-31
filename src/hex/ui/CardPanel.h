@@ -229,6 +229,8 @@ struct View {
     Key token=0,version=0,sequence=0;
     unsigned rerolls=0,queued=0;
     bool alt=false;
+    bool campaign=false, fixedDraft=false, canRefresh=false;
+    unsigned round=0;
     int cooldown=0;
     std::int64_t balance=0;
     std::int64_t rerollCost=0; // 下一次付费重抽价格（免费次数为 0 时使用）
@@ -243,6 +245,13 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     View v;
     v.house=h; v.balance=cash; v.rerollCost=catalog.paidRerollCost(p.paidRerolls); v.sequence=p.lastSequence+1;
     v.version=p.offer.version; v.alt=p.altActive;
+    v.campaign=game.matchConfig().campaign;
+    if(v.campaign) {
+        v.round=game.campaignRound();
+        v.fixedDraft=game.matchConfig().campaignFixed;
+        v.canRefresh=facts && facts->campaignPlayable && game.campaignCanReroll(*facts);
+        v.rerollCost=0;
+    }
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
     v.cooldown=int(std::max<Frame>(0,p.buyAfter-game.frame())+14)/15;
     const unsigned buyRounds=game.matchConfig().buyRounds;
@@ -267,7 +276,7 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     }
     if(p.queue.empty()) return v;
     v.token=p.queue.front().id;
-    for(const auto& id:game.infiltrationPreviews(h,facts))
+    if(!v.campaign) for(const auto& id:game.infiltrationPreviews(h,facts))
         v.previews.push_back(cardFace(catalog.at(id)));
     size_t cardSlot=0;
     for(const auto& id:p.offer.choices) {
@@ -400,7 +409,10 @@ struct Controller {
         if(collection.visible || previewing || pending) return false;
         refresh(v);
         if(targeting && op!=Operation::Pick) return false;
-        if(op==Operation::Buy) {
+        if(v.campaign && op!=Operation::Pick && op!=Operation::Reroll && op!=Operation::Decline) return false;
+        if(op==Operation::Decline) {
+            if(!v.campaign || !v.version || v.cards.size()!=1 || arg) return false;
+        } else if(op==Operation::Buy) {
             if(arg<1 || arg>3 || !v.disabled[arg-1].empty()) return false;
         } else if(op==Operation::Open) {
             if(!v.token || v.version) return false;
@@ -414,6 +426,7 @@ struct Controller {
         } else if(op==Operation::Lock) {
             if(!v.version || arg>=v.cards.size() || arg>=4) return false;
         } else if(op==Operation::Reroll) {
+            if(v.campaign && (!v.rerolls || !v.canRefresh)) return false;
             if(!v.version || (!v.rerolls && v.balance<v.rerollCost)) return false;
             bool anyUnlocked=false;
             for(bool l:v.locked) if(!l) anyUnlocked=true;
@@ -487,13 +500,15 @@ struct Controller {
             return;
         }
         for(int i=0;i<int(v.cards.size()) && i<4;++i)
-            if(l.locks[i].contains(x,y)) {submit(v,Operation::Lock,unsigned(i)); return;}
+            if(!v.campaign && l.locks[i].contains(x,y)) {submit(v,Operation::Lock,unsigned(i)); return;}
         for(unsigned i=0;i<3;++i)
-            if(l.buy[i].contains(x,y)) {submit(v,Operation::Buy,i+1); return;}
-        if(l.action.contains(x,y)) submit(v,v.version?Operation::Reroll:Operation::Open);
+            if(!v.campaign && l.buy[i].contains(x,y)) {submit(v,Operation::Buy,i+1); return;}
+        if(!v.fixedDraft && l.action.contains(x,y)) submit(v,v.version?Operation::Reroll:Operation::Open);
         else if(l.confirm.contains(x,y)) submit(v,Operation::Pick);
         else if(l.back.contains(x,y)) {
-            if(selected>=0) clear(); else submit(v,Operation::Return);
+            if(selected>=0) clear();
+            else if(v.campaign) submit(v,Operation::Decline);
+            else submit(v,Operation::Return);
         } else for(int i=0;i<int(v.cards.size());++i) if(l.cards[i].contains(x,y)) select(v,i);
     }
 };

@@ -1065,6 +1065,8 @@ DEFINE_HOOK(0x701900,SF_DamageInput,6) {
 // real hit points. Publish the native-scale Health only at the two write sites.
 DEFINE_HOOK(0x5F53E5,SF_DamageMaxHealth,6) {
     auto obj=R->ESI<ObjectClass*>();
+    if (!UnitHealth::pools.empty() && (obj->AbstractFlags & AbstractFlags::Techno) != AbstractFlags::None)
+        HexRuntime::revokeMissionHealth(static_cast<TechnoClass*>(obj));
     if(auto p=UnitHealth::find(obj->UniqueID)) {
         auto* damagePtr=R->EDI<int*>();
         auto* wh=R->Stack<WarheadTypeClass*>(0x30);

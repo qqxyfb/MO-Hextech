@@ -14,6 +14,7 @@ static size_t longestRow() {
 }
 static bool panelReady() {
     return gState==State::Active && gDriver && gView.sequence && DSurface::Composite &&
+        (!gView.campaign || (!gFrameFacts.empty() && gFrameFacts[0].campaignPlayable)) &&
         DSurface::ViewBounds.Width>=480 && DSurface::ViewBounds.Height>=400 &&
         Unsorted::TacticalActive && Unsorted::ScenarioStarted && Game::IsActive;
 }
@@ -434,7 +435,7 @@ void drawPanel() {
             y+=27;
         }
         const auto beat=hex::ui::nextBeat(now);
-        if(!beat.empty()) {
+        if(!gView.campaign && !beat.empty()) {
             hex::ui::Rect timer{l.tab.x,y,l.tab.w,23};
             box(timer,color(10,26,39),color(48,91,113));
             center(timer,"定时  "+beat,14,cyan);
@@ -442,7 +443,7 @@ void drawPanel() {
         }
         const auto& state=session.view(gLocal);
         const int node=hex::ui::nextTech(state);
-        if(session.techEnabled() && node>=0) {
+        if(!gView.campaign && session.techEnabled() && node>=0) {
             auto* country=gHouses[gLocal]->Type;
             const auto id=hex::runtime::nodeTypesFor(country?country->ID:nullptr)[node];
             auto* type=id.empty()?nullptr:BuildingTypeClass::Find(id.c_str());
@@ -657,7 +658,7 @@ void drawPanel() {
     } else {
         if(!gView.previews.empty()) button(l.preview,"渗透预览 "+std::to_string(gView.previews.size()),true,gold);
         // Three compact info capsules (queue / money / rerolls) instead of one crowded line.
-        const std::string capTexts[3]={"海克斯 ×"+std::to_string(gView.queued),"$"+thousands(gView.balance),"重抽 "+std::to_string(gView.rerolls)};
+        const std::string capTexts[3]={"海克斯 ×"+std::to_string(gView.queued),"$"+thousands(gView.balance),gView.fixedDraft?"本关一次":"重抽 "+std::to_string(gView.rerolls)};
         int capW[3];
         int total=0;
         for(int i=0;i<3;++i){capW[i]=ResearchText::maskFor(ConfigText::displayText(capTexts[i]).c_str(),14).w+20;total+=capW[i];}
@@ -674,10 +675,10 @@ void drawPanel() {
                 center({cx,p.y+10,capW[i],26},capTexts[i],14,inks[i]);
                 cx+=capW[i]+6;
             }
-        } else textFit(p.x+14,p.y+13,std::max(60,avail),compact?13:15,ink,"海克斯 ×"+std::to_string(gView.queued)+"   $"+thousands(gView.balance)+"   重抽 "+std::to_string(gView.rerolls));
+        } else textFit(p.x+14,p.y+13,std::max(60,avail),compact?13:15,ink,"海克斯 ×"+std::to_string(gView.queued)+"   $"+thousands(gView.balance)+"   "+capTexts[2]);
     }
     if(gView.cards.empty()) {
-        center({p.x+12,p.y+52,p.w-24,38},gView.queued?"选择一项战场强化":"等待下一次强化",20,ink);
+        center({p.x+12,p.y+52,p.w-24,38},gView.queued?"选择一项战场强化":gView.campaign && !gView.round?"本关强化已结束":"等待下一次强化",20,ink);
         center({p.x+12,p.y+90,p.w-24,30},mine.empty()?"获得卡片后可在右上角查看":("最近选择   "+mine.front().face.title),14,cyan);
     }
     const auto& displayed=gPanel.displayed(gView);
@@ -691,7 +692,7 @@ void drawPanel() {
                   int(c.rarity),int(c.theme),!gPanel.previewing && i==gPanel.selected,hover);
     }
     if(!gPanel.previewing) {
-        for(int i=0;i<int(gView.cards.size()) && i<4;++i) {
+        if(!gView.campaign) for(int i=0;i<int(gView.cards.size()) && i<4;++i) {
             const bool isLocked=i<int(gView.locked.size()) && gView.locked[i];
             const auto& lr=l.locks[i];
             const bool lhov=lr.contains(pointer.X,pointer.Y);
@@ -703,15 +704,25 @@ void drawPanel() {
         for(size_t i=0;i<gView.cards.size();++i) if(i>=gView.locked.size() || !gView.locked[i]) allCardsLocked=false;
         std::string rerollLabel=gView.version?"重抽候选":gView.queued?"发牌中":"暂无待选";
         bool canReroll=gView.version && gView.rerolls>0 && !allCardsLocked;
-        if(gView.version && !gView.rerolls) {
+        if(gView.campaign) {
+            canReroll=gView.canRefresh;
+            if(gView.version) rerollLabel=!gView.rerolls?"重抽已用完":canReroll?"免费重抽":"暂无替代卡";
+        } else if(gView.version && !gView.rerolls) {
             rerollLabel="重抽 $"+thousands(gView.rerollCost);
             canReroll=!allCardsLocked && gView.balance>=gView.rerollCost;
         }
-        button(l.action,rerollLabel,canReroll,cyan);
+        if(!gView.fixedDraft) button(l.action,rerollLabel,canReroll,cyan);
         if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
+        else if(gView.campaign && gView.cards.size()==1) button(l.back,"放弃本轮");
         if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
             "选择目标":"确认选择",gPanel.selected>=0,gold);
-        for(int i=0;i<3;++i) {
+        if(gView.campaign) {
+            const auto& row=l.buy[0];
+            center({row.x,row.y,l.buy[2].x+l.buy[2].w-row.x,row.h},
+                gView.fixedDraft?"战役强化  ·  本关限选一次":
+                gView.version?"战役强化  ·  第 "+std::to_string(gView.round)+" 轮    每轮可免费重抽一次":
+                gView.round==2?"接管基地并恢复生产后发牌":gView.round==3?"援军抵达或开始反攻后发牌":"本关内保留已选强化",14,cyan);
+        } else for(int i=0;i<3;++i) {
             const auto& why=gView.disabled[i];
             const auto r=l.buy[i];
             const bool live=why.empty(),hover=live && r.contains(pointer.X,pointer.Y);
@@ -734,6 +745,8 @@ void drawPanel() {
         if(arrival && gView.queued)
             bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
         textFit(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
+            gView.campaign?(gPanel.selected>=0?"已选中  "+gView.cards[gPanel.selected].title+"    请确认选择":
+                gView.cards.empty()?"Ctrl + Alt + H  切换面板":"选择一项本关强化    按住 ~ 查看已选卡片"):
             gPanel.selected>=0?"已选中  "+gView.cards[gPanel.selected].title+"    确认选择或重抽未锁卡":
             gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    点卡片右上角锁定后重抽只刷未锁卡    按住 ~ 速览":gPanelStatus);
     }

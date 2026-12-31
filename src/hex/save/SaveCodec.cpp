@@ -10,6 +10,18 @@ Key checksum(const std::string& s) {
     for (unsigned char c : s) value = (value ^ c) * 16777619u;
     return value;
 }
+Key campaignPolicy(const Match& match) {
+    std::ostringstream policy;
+    policy.imbue(std::locale::classic());
+    if (match.campaignFixed) policy << "fixed\n"; // Preserve existing dynamic C1 bytes.
+    policy << match.sides[0] << ' ' << match.factions[0] << ' ';
+    if (!match.subfactions.empty()) policy << match.subfactions[0];
+    for (const auto& round : match.campaignRounds) {
+        policy << '\n' << round.size();
+        for (const auto& id : round) policy << ' ' << id;
+    }
+    return checksum(policy.str());
+}
 bool tactic(const Id& code) {
     return code.size()==3 && code[0]=='B' && code[1]=='0' && code[2]>='1' && code[2]<='5';
 }
@@ -45,6 +57,11 @@ std::string CardSession::save() const {
       << match_.noBases << ' ' << match_.infantryOnly << ' '
       << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
       << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
+    if (match_.campaign) {
+        s << "C1 " << match_.campaignId << ' ' << campaignPolicy(match_) << ' '
+          << campaign_.ready << ' ' << campaign_.skip << ' ' << campaign_.picked << ' '
+          << campaign_.declined << ' ' << campaign_.rerolled << '\n';
+    }
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
           << p.sent << ' ' << p.received << ' ' << p.rerolls << ' ' << p.paidRerolls << ' '
@@ -104,6 +121,15 @@ bool CardSession::restore(const std::string& bytes) {
         version != "HX5" || hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
         extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;
+    if (match_.campaign) {
+        Id marker, campaignId;
+        Key policy = 0;
+        auto& progress = tmp.campaign_;
+        if (extraCards || buyRounds || initRerolls || testFlag ||
+            !(s >> marker >> campaignId >> policy >> progress.ready >> progress.skip
+                >> progress.picked >> progress.declined >> progress.rerolled) ||
+            marker != "C1" || campaignId != match_.campaignId || policy != campaignPolicy(match_)) return false;
+    }
     tmp.match_.extraTimeCards = extraCards;
     tmp.match_.buyRounds = buyRounds;
     tmp.match_.initialRerolls = initRerolls;
@@ -131,7 +157,8 @@ bool CardSession::restore(const std::string& bytes) {
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
             if (!(s >> id >> slot >> tier >> origin) || tier > 2 || origin >= houses) return false;
-            if (slot > unsigned(Source::FateGift)) return false;
+            if (match_.campaign ? slot != unsigned(Source::Campaign) : slot > unsigned(Source::FateGift))
+                return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
         if (!readOffer(s, p.offer) || !readOffer(s, p.savedOffer)) return false;
@@ -182,6 +209,7 @@ bool CardSession::restore(const std::string& bytes) {
 
 bool CardSession::validState() const {
     if (frame_ < -1 || frame_ > 0xffffffffLL || !rng_ || !nextToken_ || !nextGrant_) return false;
+    if (match_.campaign && !validCampaignState()) return false;
     std::set<Key> tokens, grants;
     std::set<std::pair<House,Source>> slots;
     unsigned sent = 0, received = 0, extraIssuedSum = 0, buyIssuedSum = 0, extraInQueue = 0, buyRepeatInQueue = 0;
@@ -204,7 +232,9 @@ bool CardSession::validState() const {
         unsigned testCount=0;
         for (const auto& t : p.queue) {
             if (!t.id || t.id >= nextToken_ || !tokens.insert(t.id).second) return false;
-            if(t.source==Source::Test) {
+            if (t.source == Source::Campaign) {
+                if (!match_.campaign) return false;
+            } else if(t.source==Source::Test) {
                 if(!(p.used&TestUsed) || ++testCount>30 || &players_[t.origin]!=&p) return false;
             } else if (t.source == Source::Supply) {
                 if (t.rarity != Rarity::Common) return false;
@@ -254,8 +284,79 @@ bool CardSession::validState() const {
         }
         if (p.savedOffer.version && !checkOffer(p.savedOffer, true)) return false;
         if (p.offer.version && p.queue.empty()) return false;
-        if (p.offer.version && p.offer.choices.size() != (owns(p,Effect::Intuition) ? 4u : 3u)) return false;
+        if (!match_.campaign && p.offer.version &&
+            p.offer.choices.size() != (owns(p,Effect::Intuition) ? 4u : 3u)) return false;
     }
     return sent == received && extraInQueue <= extraIssuedSum && buyRepeatInQueue <= buyIssuedSum;
+}
+
+// Verify a chronological prefix of the scenario, independently of the current
+// battlefield. A dead reinforcement must not invalidate an earlier legal pick.
+bool CardSession::validCampaignState() const {
+    const auto& p = players_[0];
+    const auto& c = campaign_;
+    const unsigned count = unsigned(match_.campaignRounds.size());
+    const unsigned mask = (1u << count) - 1;
+    const unsigned resolved = c.picked | c.declined;
+    const unsigned round = campaignRound();
+    const bool pending = !p.queue.empty();
+    if (match_.campaignFixed) {
+        if (p.rerolls || c.rerolled) return false;
+        const auto& allowed = match_.campaignRounds.front();
+        auto next = allowed.begin();
+        for (const auto& id : p.offer.choices) {
+            next = std::find(next, allowed.end(), id);
+            if (next == allowed.end()) return false;
+            ++next;
+        }
+    }
+    if ((c.ready | c.skip | resolved | c.rerolled) & ~mask ||
+        (c.picked & c.declined) || (resolved & c.skip) || (resolved & ~c.ready) ||
+        (c.rerolled & ~c.ready) || (round && (resolved >> (round - 1))) ||
+        (frame_ < 0 && (c.ready || c.skip)) ||
+        nextToken_ != (round ? round + unsigned(pending) : count + 1) ||
+        nextGrant_ != 1 + p.grants.size()) return false;
+    if (p.used || p.buyAfter || p.sent || p.received || p.paidRerolls ||
+        !p.previousTactic.empty() || !p.tactics.empty() || p.chosenUsed || p.cardCopyUsed ||
+        !p.skillReady.empty() || p.intuitionGranted || p.crateNext != -1 || p.supplyNext != -1 ||
+        p.airReady || !p.fullLoads.empty() || p.extensionBuilt || p.miteDeliveries ||
+        p.miteGiftGranted || p.veinCount || !p.blasts.empty() || !p.debtExpiry.empty() ||
+        !p.killedTypes.empty() || p.savedOffer.version || p.altActive ||
+        std::any_of(p.since.begin(), p.since.end(), [](Frame f) { return f != -1; })) return false;
+    HouseState prior;
+    prior.side = p.side;
+    prior.faction = p.faction;
+    prior.subfaction = p.subfaction;
+    unsigned commands = 0, minVersions = unsigned(pending);
+    for (unsigned i = 1; i <= count; ++i) {
+        const auto bit = 1u << (i - 1);
+        if (c.rerolled & bit) {
+            if (!((resolved | c.skip) & bit) && (!pending || round != i)) return false;
+            ++commands;
+            ++minVersions;
+        }
+        if (!(resolved & bit)) continue;
+        ++commands;
+        ++minVersions;
+        if (!(c.picked & bit)) continue;
+        if (prior.grants.size() >= p.grants.size()) return false;
+        const auto& g = p.grants[prior.grants.size()];
+        if (g.id != prior.grants.size() + 1 ||
+            (!prior.grants.empty() && g.start <= prior.grants.back().start) ||
+            !campaignCard(prior, i, g.card, nullptr)) return false;
+        prior.grants.push_back(g);
+    }
+    if (p.lastSequence != commands || p.offerSerial < minVersions ||
+        p.offerSerial > 2 * (frame_ + 1) || prior.grants.size() != p.grants.size()) return false;
+    if (!pending) return !p.offer.version && !p.rerolls;
+    if (!round || p.queue.size() != 1 || p.queue.front().id != round ||
+        p.queue.front().origin || p.queue.front().rarity != Rarity::Common ||
+        !p.offer.version || p.offer.version != p.offerSerial || p.offer.choices.size() > 3 ||
+        !(c.ready & (1u << (round - 1))) ||
+        (!match_.campaignFixed && p.rerolls != 1u - ((c.rerolled >> (round - 1)) & 1u)))
+        return false;
+    for (size_t i = 0; i < p.offer.choices.size(); ++i)
+        if (p.offer.locked[i] || !campaignCard(p, round, p.offer.choices[i], nullptr)) return false;
+    return true;
 }
 } // namespace hex

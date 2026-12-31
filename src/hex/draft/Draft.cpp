@@ -297,4 +297,121 @@ void CardSession::repairHand(HouseState& p, const Facts* facts, const std::vecto
     }
     if (changed) fill(p,false,facts,{},world);
 }
+
+// The scenario adapter supplies current ownership and paid production facts.
+// A snapshot rechecks the static rule chain only; the next playable frame
+// repairs stale dynamic choices without rerolling a valid saved hand.
+bool CardSession::campaignCard(const HouseState& p, unsigned round, const Id& id, const Facts* facts) const {
+    if (!round || round > match_.campaignRounds.size() ||
+        (facts && !facts->campaignEligible.count(id))) return false;
+    const auto& allowed = match_.campaignRounds[round - 1];
+    if (std::find(allowed.begin(), allowed.end(), id) == allowed.end()) return false;
+    const auto& c = rules_->at(id);
+    const bool allowRare = match_.campaignFixed || round == 3;
+    if (c.rarity != Rarity::Common && !(allowRare && c.rarity == Rarity::Rare)) return false;
+    // Only passive effects with supported campaign state. An edited list
+    // cannot opt back into a second award, unlocks, status effects or targeting.
+    switch (c.effect) {
+    case Effect::Data: case Effect::OrePrice: case Effect::StreakTime:
+    case Effect::StreakCost: case Effect::InfantryDiscount: case Effect::Discount:
+    case Effect::ProductionTime: case Effect::DefenseTime: case Effect::PowerSaving:
+    case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo:
+    case Effect::InfantryHealth: case Effect::VehicleHealth:
+        break;
+    default: return false;
+    }
+    if (!c.activeSkill.empty() || !c.unlockCards.empty() || !c.unlockModels.empty() ||
+        !c.requiresBuildable.empty() || c.auraRadius || c.cryo.active() ||
+        !c.onHitFieldKind.empty() || !c.onHitStatus.empty() || !c.completeFieldKind.empty() ||
+        !c.completePassengers.empty() || c.completeVeteran || c.veteranUnits ||
+        !c.completeUpgrade.empty() || c.radarFull || c.radarImmune) return false;
+    return poolAllows(p, c) && legal(p, c, facts);
+}
+
+std::vector<Id> CardSession::campaignAlternatives(const Facts& facts) const {
+    std::vector<Id> result;
+    const auto round = campaignRound();
+    if (!round) return result;
+    const auto& p = players_[0];
+    const auto& hand = p.offer.choices;
+    for (const auto& id : match_.campaignRounds[round - 1]) {
+        if (std::find(hand.begin(), hand.end(), id) == hand.end() &&
+            campaignCard(p, round, id, &facts)) result.push_back(id);
+    }
+    return result;
+}
+
+bool CardSession::campaignCanReroll(const Facts& facts) const {
+    if (match_.campaignFixed) return false;
+    const auto round = campaignRound();
+    if (!round || !facts.active || !facts.campaignPlayable || facts.campaignEnded ||
+        (facts.campaignSkip & (1u << (round - 1)))) return false;
+    const auto& p = players_[0];
+    return !p.queue.empty() && p.rerolls &&
+        std::all_of(p.offer.choices.begin(), p.offer.choices.end(),
+            [&](const Id& id) { return campaignCard(p, round, id, &facts); }) &&
+        !campaignAlternatives(facts).empty();
+}
+
+void CardSession::campaignDeal(const Facts& facts, bool reroll) {
+    auto& p = players_[0];
+    auto& hand = p.offer.choices;
+    // A fixed hand is an ordered subsequence of its one whitelist. On a
+    // stale slot, filter the list again instead of swapping a later ID ahead
+    // of an earlier one. A still-valid hand is left alone by advanceCampaign.
+    if (match_.campaignFixed) hand.clear();
+    auto pool = campaignAlternatives(facts);
+    const auto round = campaignRound();
+    const bool repair = !reroll && !hand.empty();
+    if (reroll) {
+        // Availability can grow after a one/two-card deal. Keep enough of the old
+        // choices to reach the maximum legal width after the new draws.
+        const size_t newCount = std::min<size_t>(3, pool.size());
+        if (hand.size() < 3) hand.insert(hand.begin(), newCount, Id{});
+    }
+    if (!repair) hand.resize(3);
+    for (auto& id : hand) {
+        if (repair && campaignCard(p, round, id, &facts)) continue;
+        if (pool.empty()) {
+            if (!reroll) id.clear();
+            continue;
+        }
+        // A repair is deterministic, even on a frame containing a stale click.
+        const auto index = match_.campaignFixed || repair || pool.size() == 1 ? 0u : draw(unsigned(pool.size()));
+        id = pool[index];
+        pool.erase(pool.begin() + index);
+    }
+    hand.erase(std::remove(hand.begin(), hand.end(), Id{}), hand.end());
+    if (hand.empty()) return;
+    p.offer.rarities.clear();
+    for (const auto& id : hand) p.offer.rarities.push_back(rules_->at(id).rarity);
+    p.offer.locked.assign(hand.size(), false);
+    p.offer.version = ++p.offerSerial;
+}
+
+Result CardSession::executeCampaign(const Intent& cmd, const Facts& facts, Report& out) {
+    if (!facts.campaignPlayable || facts.campaignEnded) return Result::NotActive;
+    if ((cmd.op != Operation::Pick && cmd.op != Operation::Reroll && cmd.op != Operation::Decline) ||
+        !cmd.targets.empty() || cmd.targetX != -1 || cmd.targetY != -1 || cmd.targetHouse != -1 ||
+        (cmd.op != Operation::Pick && cmd.argument)) return Result::Invalid;
+    auto& p = players_[0];
+    if (p.queue.empty() || p.queue.front().id != cmd.token || p.offer.version != cmd.version)
+        return Result::Stale;
+    if (cmd.op == Operation::Reroll) {
+        if (!campaignCanReroll(facts)) return Result::Invalid;
+        campaignDeal(facts, true);
+        campaign_.rerolled |= 1u << (campaignRound() - 1);
+        --p.rerolls;
+    } else if (cmd.op == Operation::Decline) {
+        if (p.offer.choices.size() != 1) return Result::Invalid;
+        finishCampaign(campaign_.declined);
+    } else {
+        if (cmd.argument >= p.offer.choices.size()) return Result::Invalid;
+        const auto& id = p.offer.choices[cmd.argument];
+        if (!campaignCard(p, campaignRound(), id, &facts)) return Result::Stale;
+        grantCard(0, id, cmd, facts, out);
+        finishCampaign(campaign_.picked);
+    }
+    return Result::Ok;
+}
 } // namespace hex

@@ -1933,6 +1933,7 @@ DEFINE_HOOK(0x6F3259,SF_NearbyUnitCreated,7) {
 // Native placement and ownership registration also cover in-place type conversions.
 DEFINE_HOOK(0x502A95,SF_TipsLabelRegisterGain,6) {
     auto unit=R->ESI<TechnoClass*>();
+    HexRuntime::revokeMissionHealth(unit);
     if(!Research::unlocked.empty()) pendingResearchUnits.insert(unit->UniqueID);
     queueGainCheck(unit->UniqueID);
     ArtSp::TipsLabel::refresh(unit);
@@ -1943,6 +1944,7 @@ DEFINE_HOOK(0x502A95,SF_TipsLabelRegisterGain,6) {
 DEFINE_HOOK(0x70173B,SF_OffMapOwnerGain,5) {
     auto unit=R->ESI<TechnoClass*>();
     if(unit->InLimbo) {
+        HexRuntime::revokeMissionHealth(unit);
         if(!Research::unlocked.empty()) pendingResearchUnits.insert(unit->UniqueID);
         queueGainCheck(unit->UniqueID);
     }

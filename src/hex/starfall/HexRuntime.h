@@ -7,6 +7,7 @@ namespace HexRuntime {
 void onStartScenarioRequest(const char* fileName, bool briefing, int campaignIndex);
 void onLoadGameRequest(const char* fileName);
 void onSaveGameRequest(const char* fileName);
+void revokeMissionHealth(void* unit);
 void onPause();
 void onResume();
 bool beginPauseTick();

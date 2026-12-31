@@ -1,5 +1,6 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/CampaignRules.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
 #include "hex/integration/InfiltrationRules.h"
@@ -6429,7 +6430,499 @@ void worldFacts() {
     }
     if (!replayPath.empty()) replayRecording();
 }
+std::string withSaveChecksum(const std::string& body);
+
+void campaignRulesTests() {
+    using namespace hex::campaign;
+    Policy policy;
+    const auto load = [&](const std::string& config, Policy& out) {
+        std::istringstream ini(config);
+        return Policy::parse(ini,out);
+    };
+    CHECK(load(rawConfig,policy));
+    CHECK(policy.cards.size() == 16 && policy.rounds.size() == 3 && policy.rounds[0].size() == 7 &&
+          policy.rounds[1].size() == 15 && policy.rounds[2].size() == 16);
+    CHECK(crc32("123456789") == 0xCBF43926u);
+    CHECK(std::string(Policy::map) == "AREDDAWN.MAP" && std::string(Policy::house) == "UnitedStates House" &&
+          Policy::bytes == 427052 && Policy::checksum == 0x71EC8835u);
+    CHECK(Policy::unit("ETNK") && Policy::unit("ETNK2") && !Policy::unit("CAWA2A") && !Policy::unit("CARRIER"));
+
+    const auto start = rawConfig.find("[HX.Campaign.A01]");
+    const auto end = rawConfig.find("\n[",start+1);
+    CHECK(start != std::string::npos && end != std::string::npos);
+    const auto metadata = rawConfig.substr(start,end-start);
+    auto without = rawConfig;
+    without.erase(start,end-start);
+    Policy other;
+    CHECK(!load(without,other));
+    auto ordinary = parseRaw(without);
+    CHECK(ordinary.fingerprint() == catalog.fingerprint() && ordinary.all().size() == catalog.all().size());
+    CHECK(CardSession(ordinary,{}).save() == CardSession(catalog,{}).save());
+    CHECK(net::signature({},ordinary.fingerprint(),"USA") == net::signature({},catalog.fingerprint(),"USA"));
+
+    const auto changed = [&](const std::string& key, const std::string& value) {
+        auto text = metadata;
+        const auto pos = text.find("\n"+key+"=");
+        CHECK(pos != text.npos);
+        const auto newline = text.find('\n',pos+1);
+        text.replace(pos+1,newline-(pos+1),value.empty() ? "" : key+"="+value);
+        return text;
+    };
+    const auto fp = policy.fingerprint;
+    for (const auto& bad : {metadata+"\n"+metadata, metadata+"\nHX_A_INF_01=1,Combat,E1,GGI",
+             changed("Map","AEAGLESFLY.MAP"), changed("MapVersion","427052,71EC8834"),
+             changed("Controller","EuropeanAlliance House"), changed("Difficulty","0,1"),
+             changed("Excluded",""), changed("R1","InputUnlocked,Common,2"),
+             changed("R2","InputUnlocked,Common,1"), changed("HX_A_IFV_03","1,Combat,FV"),
+             changed("HX_US_ARM_01","3,Order,ABRM"), metadata+"\nHX_U_STR_15=1,Combat,E1"}) {
+        CHECK(!load(bad,policy) && policy.fingerprint == fp && policy.cards.size() == 16);
+    }
+    CHECK(load(changed("HX_A_IFV_02",""),other) && other.fingerprint != fp && other.cards.size() == 15);
+    CHECK(load("; local comment\n"+metadata,other) && other.fingerprint == fp);
+
+    auto eligible = [&](const World& w) {
+        Models cards;
+        for (const auto& rule : policy.cards) if (rule.applies(w)) cards.insert(rule.id);
+        return cards;
+    };
+    World w;
+    CHECK(eligible(w).empty());
+    w.mining = true;
+    CHECK(eligible(w)==Models({"HX_U_ECO_01","HX_A_ECO_01"}));
+    w.mining = false;
+    w.owned = {"FV"};
+    CHECK(eligible(w) == Models({"HX_U_UNI_08","HX_A_IFV_01"}));
+    w.owned.insert("ENGINEER");
+    CHECK(!eligible(w).count("HX_A_IFV_02") && !eligible(w).count("HX_U_ECO_03"));
+    w.orders = {"E1","FV"};
+    w.vsInfantry = {"E1"};
+    w.vsArmor = {"ETNK"};
+    CHECK(eligible(w) == Models({"HX_A_INF_01","HX_U_UNI_06","HX_U_UNI_08","HX_U_UNI_01",
+                               "HX_A_IFV_01","HX_A_IFV_02","HX_U_ECO_03","HX_U_ECO_04","HX_A_IFV_03","HX_U_PRO_01"}));
+    w.orders.clear();
+    w.owned = {"ETNK2"};
+    CHECK(eligible(w) == Models({"HX_U_UNI_08"})); // ETNK's weapon evidence cannot authorize ETNK2.
+    w.vsArmor.insert("ETNK2");
+    CHECK(eligible(w).count("HX_U_UNI_02"));
+    w.owned.clear();
+    w.orders = {"ABRM","GAWEAP","GAWALL"};
+    CHECK(!eligible(w).count("HX_US_ARM_01") && eligible(w).count("HX_U_PRO_02") && eligible(w).count("HX_U_PRO_03"));
+    for (auto model : {"GAGUN","GAGATE_C","GAGATE_D"}) {
+        w.orders={model};
+        CHECK(eligible(w)==Models({"HX_U_PRO_02"}));
+    }
+    w.owned.insert("ABRM");
+    CHECK(eligible(w).count("HX_US_ARM_01"));
+    w.orders.clear();
+    w.owned = {"CAWA2A","CAWA2B","CAWA2C","CAWA2D","CARRIER"};
+    CHECK(eligible(w).empty());
+
+    // A real policy + live facts must round-trip together with binary native state.
+    Match scenario;
+    scenario.campaign = true;
+    scenario.sides = {0};
+    scenario.factions = {"Allied"};
+    scenario.subfactions = {"USA"};
+    scenario.campaignId = std::string(Policy::map)+":"+std::to_string(policy.fingerprint);
+    scenario.campaignRounds = policy.rounds;
+    Game game(scenario,catalog);
+    w.owned = {"E1","FV"};
+    game.facts[0].campaignEligible = eligible(w);
+    game.facts[0].campaignPlayable = true;
+    game.facts[0].campaignReady = 1;
+    game.step();
+    CHECK(game.state().offer.choices.size() == 3 && !game.has("HX_A_IFV_03"));
+    Snapshot data;
+    data.engineFrame = 3700;
+    data.sawLock = true;
+    data.core = game.session.save();
+    data.health = std::string("HP\0\n",4);
+    data.mining = "MOR0";
+    data.production = "queue";
+    const auto blob = data.encode();
+    Snapshot read;
+    CHECK(read.decode(blob) && read.engineFrame == 3700 && read.sawLock && read.health == data.health &&
+          read.production == data.production && read.mining == data.mining);
+    CardSession restored(catalog,scenario);
+    CHECK(restored.restore(read.core) && restored.save() == game.session.save());
+    for (const std::string& bad : std::vector<std::string>{
+             blob.substr(0,blob.size()-1), blob+"x", "HXM2 0 0 1 1\nab",
+             "HXM2 0 1 1 1 0 2\nabcd", "HXM2 0 1 1 1 2 0\nabcd", "HXM2 0 1 1 1 4294967295 3\nabcd",
+             "HXM2 0 1 65537 1 1 1\n"+std::string(65540,'a'), "HXM1 -1 0 1 1\nab",
+             "HXM1 0001 0 1 1\nab", "HXM1 1 2 1 1\nab", "HXM1 1 1 0 1\na",
+             "HXM1 1 1 1 0\na", "HXM1 1 0 65537 1\n"+std::string(65538,'a'),
+             "HXM1 1 0 1 4194304\n"+std::string(4194305,'a')}) {
+        CHECK(!read.decode(bad) && read.encode() == blob);
+    }
+}
+
+// Use the Soviet 19 candidate order from docs/32 to exercise mixed rarities.
+// Synthetic facts probe the core; the live adapter still gates each ability.
+void fixedCampaignTests() {
+    Match fixed;
+    fixed.campaign = fixed.campaignFixed = true;
+    fixed.campaignId = "SRED.MAP:test:USSR";
+    fixed.sides = {1};
+    fixed.factions = {"Soviet"};
+    fixed.subfactions = {"USSR"};
+    fixed.seed = 1234567;
+    const std::vector<Id> list{"HX_USR_AKU_01","HX_USR_TNK_01","HX_S_APC_01"};
+    fixed.campaignRounds = {list};
+    for (int i=0; i<4; ++i) {
+        auto bad = fixed;
+        if (i==0) bad.campaign = false;
+        if (i==1) bad.campaignRounds.emplace_back(list);
+        if (i==2) bad.campaignRounds[0].push_back("HX_U_UNI_08");
+        if (i==3) bad.campaignRounds[0].clear();
+        CHECK(!CardSession(catalog,bad).enabled());
+    }
+    auto sameSeed = [&](const CardSession& session) {
+        const auto bytes = session.save();
+        const auto end = bytes.find('\n');
+        const auto start = bytes.rfind(' ',end)+1;
+        CHECK(bytes.substr(start,end-start) == std::to_string(fixed.seed));
+    };
+    // All ordered subsets, including a missing middle slot and a completely
+    // empty hand, must survive save/load without new draws or cooldowns.
+    for (unsigned mask=0; mask<8; ++mask) {
+        Game x(fixed,catalog);
+        auto& live = x.facts[0];
+        live.campaignReady = 1;
+        std::vector<Id> expected;
+        for (unsigned i=0; i<list.size(); ++i) if (mask & (1u<<i)) {
+            expected.push_back(list[i]);
+            live.campaignEligible.insert(list[i]);
+        }
+        x.step();
+        CHECK(x.state().queue.empty()); // still in briefing
+        live.campaignPlayable = true;
+        x.step();
+        CHECK(x.state().offer.choices == expected && !x.state().rerolls && !x.session.campaignCanReroll(live));
+        sameSeed(x.session);
+        const auto bytes = x.session.save();
+        Game y(fixed,catalog);
+        y.facts = x.facts;
+        CHECK(y.session.restore(bytes) && y.session.save()==bytes);
+        y.facts[0].campaignEligible.insert(list.begin(),list.end());
+        y.step();
+        CHECK(y.state().offer.choices == expected); // no top-up after an unlock
+        if (!expected.empty()) {
+            y.act(Operation::Reroll,0,Result::Invalid);
+            y.act(Operation::Lock,0,Result::Invalid);
+            CHECK(y.state().offer.choices==expected && !y.state().lastSequence && y.facts[0].balance==100000);
+            if (expected.size()==1) y.act(Operation::Decline);
+            else {
+                y.act(Operation::Decline,0,Result::Invalid);
+                y.pick(expected.front());
+            }
+        }
+        y.step();
+        CHECK(y.state().queue.empty() && y.state().grants.size()==size_t(expected.size()>1));
+        CHECK(y.session.campaignRound()==0 && x.session.restore(y.session.save()));
+        sameSeed(x.session);
+    }
+
+    Game g(fixed,catalog);
+    auto& live = g.facts[0];
+    live.campaignReady = 1;
+    live.campaignPlayable = true;
+    live.campaignEligible = {list[0],list[1]};
+    g.step();
+    CHECK(g.state().offer.rarities == std::vector<Rarity>({Rarity::Rare,Rarity::Common}));
+    const auto original = g.session.save();
+    auto dynamic = fixed;
+    dynamic.campaignFixed = false;
+    CHECK(!CardSession(catalog,dynamic).restore(original));
+    CHECK(!g.session.restore(CardSession(catalog,dynamic).save()));
+    auto reject = [&](const std::string& key, const std::string& value) {
+        auto body = original.substr(0,original.rfind('#'));
+        const auto offset = body.find(key);
+        CHECK(offset!=body.npos);
+        body.replace(offset,key.size(),value);
+        CHECK(!g.session.restore(withSaveChecksum(body)) && g.session.save()==original);
+    };
+    reject("1 0 HX_USR_AKU_01 0 0 HX_USR_TNK_01","0 0 HX_USR_TNK_01 1 0 HX_USR_AKU_01");
+    reject("\n0 0 0 0 0 0 0 ","\n0 0 0 0 0 1 0 ");
+    const auto version = g.state().offer.version;
+    live.campaignEligible = {list[1],list[2]};
+    g.act(Operation::Pick,0,Result::Stale);
+    CHECK(g.state().offer.version>version && g.state().offer.choices==std::vector<Id>({list[1],list[2]}));
+    CHECK(!g.state().lastSequence && g.state().grants.empty());
+    sameSeed(g.session);
+    CHECK(g.session.restore(g.session.save()));
+}
+
+void campaignSuite() {
+    campaignRulesTests();
+    fixedCampaignTests();
+    Match m;
+    m.campaign = true;
+    m.sides = {0};
+    m.factions = {"Allied"};
+    m.subfactions = {"USA"};
+    m.campaignId = "AREDDAWN.MAP:version:1:UnitedStates";
+    m.testMode = true;
+    m.extraTimeCards = 9;
+    m.buyRounds = 4;
+    m.initialRerolls = 10;
+    m.campaignRounds = {
+        {"HX_A_INF_01","HX_A_IFV_01","HX_A_IFV_02","HX_U_UNI_01","HX_U_UNI_02","HX_U_UNI_06","HX_U_UNI_08"},
+        {"HX_A_IFV_03","HX_U_ECO_03","HX_U_ECO_04"},
+        {"HX_US_ARM_01","HX_US_ARM_02","HX_A_IFV_10"}
+    };
+    auto cold = [](const Game& g) {
+        const auto bytes = g.session.save();
+        Game loaded(g.session.matchConfig(), catalog);
+        loaded.facts = g.facts;
+        CHECK(!bytes.empty() && loaded.session.restore(bytes) && loaded.session.save() == bytes);
+        return loaded;
+    };
+    for (int i = 0; i < 6; ++i) {
+        auto bad = m;
+        if (i == 0) bad.aiMask = 1;
+        if (i == 1) bad.houses = 2;
+        if (i == 2) bad.campaignId.clear();
+        if (i == 3) bad.campaignRounds.clear();
+        if (i == 4) bad.campaignRounds[0].push_back("HX_A_INF_01");
+        if (i == 5) bad.sides.clear();
+        CHECK(!CardSession(catalog,bad).enabled());
+    }
+    Game g(m,catalog);
+    auto& f = g.facts[0];
+    CHECK(g.session.enabled() && g.session.campaignRound() == 1 && !g.session.testMode());
+    CHECK(g.session.validateBuy(0,1,f,100000) == Result::Invalid);
+    f.nodes = {true,true,true};
+    f.initialBaseKilled = true;
+    f.campaignReady = 5; // Rescue happened before the handover, while input was locked.
+    f.campaignEligible = {"HX_A_INF_01","HX_A_IFV_01","HX_U_UNI_01","HX_A_IFV_03","HX_US_ARM_01"};
+    g.step();
+    CHECK(g.state().queue.empty() && !g.state().rerolls);
+    auto resumed = cold(g);
+    for (auto game : {&g,&resumed}) {
+        auto& live = game->facts[0];
+        live.campaignReady = 0;
+        live.campaignPlayable = true;
+        game->step();
+        const auto& p = game->state();
+        CHECK(p.queue.size() == 1 && p.queue.front().source == Source::Campaign && p.queue.front().id == 1);
+        CHECK(p.offer.choices.size() == 3 && p.rerolls == 1 && !game->session.campaignCanReroll(live));
+        CHECK(!game->has("HX_A_IFV_03") && !game->has("HX_US_ARM_01"));
+    }
+    CHECK(g.session.save() == resumed.session.save());
+    std::vector<Intent> ai;
+    g.session.appendAiCommands(g.facts, ai);
+    CHECK(ai.empty() && !net::encode({0,1,Operation::Decline,1,1}));
+    CHECK(g.step({{1,1,Operation::Pick,1,1}}).results[0].second == Result::NotActive);
+    resumed.step();
+    for (auto op : {Operation::Open,Operation::Buy,Operation::Gift,Operation::Return,
+                    Operation::Activate,Operation::Test,Operation::Lock,Operation::BenchGrant,
+                    Operation::Decline,Operation::Reroll}) {
+        g.act(op,0,Result::Invalid);
+        resumed.step();
+    }
+    g.command(Operation::Pick,0,{"HX_U_STR_15"},Result::Invalid);
+    resumed.step();
+    g.act(Operation::Pick,3,Result::Invalid);
+    resumed.step();
+    CHECK(g.session.save() == resumed.session.save() && g.facts[0].balance == 100000);
+    const auto old = g.state().offer;
+    f.campaignEligible.erase(old.choices[1]);
+    f.campaignEligible.insert("HX_U_UNI_08");
+    g.act(Operation::Pick,0,Result::Stale);
+    CHECK(g.state().offer.version > old.version && g.state().rerolls == 1);
+    CHECK(g.state().offer.choices[0] == old.choices[0] && g.state().offer.choices[1] == "HX_U_UNI_08" &&
+          g.state().offer.choices[2] == old.choices[2]);
+    f.campaignEligible.insert("HX_U_UNI_02");
+    CHECK(g.session.campaignCanReroll(f));
+    auto twin = cold(g);
+    for (auto game : {&g,&twin}) {
+        game->act(Operation::Reroll);
+        CHECK(game->has("HX_U_UNI_02") && game->state().offer.choices.size() == 3);
+        CHECK(!game->state().rerolls && !game->state().paidRerolls);
+        game->facts[0].campaignEligible.insert("HX_U_UNI_06");
+        game->act(Operation::Reroll,0,Result::Invalid);
+        CHECK(game->facts[0].balance == 100000);
+    }
+    CHECK(g.session.save() == twin.session.save());
+    auto round2 = cold(g);
+    for (auto game : {&g,&round2}) {
+        auto& live = game->facts[0];
+        live.campaignReady = 2;
+        const auto version = game->state().offer.version;
+        game->pick("HX_U_UNI_02");
+        CHECK(game->state().grants.size() == 1 && game->state().queue.empty());
+        CHECK(game->session.query(0,Category::Vehicle).antiArmor != 0);
+        CHECK(game->session.query(House(-1),Category::Vehicle).antiArmor == 0);
+        live.campaignEligible = {"HX_A_IFV_03","HX_U_ECO_03"};
+        CHECK(game->step({{0,2,Operation::Pick,1,version}}).results[0].second == Result::Duplicate);
+        CHECK(game->session.campaignRound() == 2 && game->state().rerolls == 1 &&
+              game->state().queue.front().id == 2 && game->state().offer.choices.size() == 2);
+        live.campaignEligible.erase("HX_A_IFV_03"); // Paid factory destroyed.
+        game->act(Operation::Pick,0,Result::Stale);
+        CHECK(game->has("HX_U_ECO_03") && game->state().offer.choices.size() == 1);
+        game->act(Operation::Decline);
+        live.campaignReady = 0;
+        live.campaignEligible = {"HX_US_ARM_01","HX_A_IFV_10"}; // No AERO; no prerequisite IFV card.
+        game->step();
+        CHECK(game->state().queue.front().id == 3 && game->state().offer.choices.size() == 1);
+        game->pick("HX_US_ARM_01");
+        CHECK(game->session.weapon(0,"ABRM").reloadBP == 9000 && game->session.weapon(1,"ABRM").reloadBP == 10000);
+        live.campaignReady = 7;
+        game->step();
+        CHECK(!game->session.campaignRound() && game->state().queue.empty() && game->state().grants.size() == 2);
+    }
+    CHECK(g.session.save() == round2.session.save());
+    cold(g);
+
+    // Only actual slots accept clicks. The UI must never fall back to the paid
+    // reroll, testing or lock paths, even with ample money in the current frame.
+    {
+        Game uiGame(m,catalog);
+        auto& live = uiGame.facts[0];
+        live.campaignPlayable = true;
+        live.campaignReady = 7;
+        live.campaignEligible = {"HX_A_IFV_01","HX_U_UNI_02","HX_A_IFV_10"};
+        uiGame.step();
+        const auto present = [&] { return ui::present(uiGame.session,catalog,0,live.balance,&live); };
+        auto v = present();
+        ui::Controller panel;
+        panel.show(v);
+        CHECK(v.campaign && v.round == 1 && !v.canRefresh && !v.rerollCost && v.previews.empty());
+        CHECK(!panel.pending && !panel.submit(v,Operation::Decline) && !panel.submit(v,Operation::Reroll));
+        CHECK(!panel.submit(v,Operation::Buy,1) && !panel.submit(v,Operation::Lock,0));
+        panel.select(v,2);
+        CHECK(!panel.submit(v,Operation::Pick));
+        live.campaignEligible.insert("HX_A_INF_01");
+        v = present();
+        CHECK(v.canRefresh && panel.submit(v,Operation::Reroll));
+        CHECK(uiGame.step({*panel.pending}).results[0].second == Result::Ok);
+        panel.pending.reset();
+        v = present();
+        CHECK(v.cards.size() == 3 && !v.canRefresh && !panel.submit(v,Operation::Reroll));
+        uiGame.pick("HX_A_IFV_01");
+        live.campaignEligible = {"HX_U_ECO_03","HX_A_IFV_10"};
+        uiGame.step();
+        v = present();
+        CHECK(v.round == 2 && v.cards.size() == 1);
+        const auto layout = ui::layout({0,0,1280,720},1);
+        panel.click(v,layout,layout.back.x+5,layout.back.y+5);
+        CHECK(panel.pending && panel.pending->op == Operation::Decline);
+        CHECK(uiGame.step({*panel.pending}).results[0].second == Result::Ok);
+        panel.pending.reset();
+        uiGame.step();
+        v = present();
+        CHECK(v.round == 3 && v.cards.size() == 1 && v.cards[0].rarity == Rarity::Rare);
+        panel.select(v,0);
+        CHECK(panel.submit(v,Operation::Pick));
+        CHECK(uiGame.step({*panel.pending}).results[0].second == Result::Ok);
+        CHECK(cold(uiGame).state().grants.back().card == "HX_A_IFV_10");
+    }
+
+    // Width, decline, explicit skip and a zero-candidate node survive cold restore.
+    for (size_t width = 0; width <= 3; ++width) {
+        Game x(m,catalog);
+        auto& facts = x.facts[0];
+        facts.campaignPlayable = true;
+        facts.campaignReady = 5;
+        facts.campaignSkip = 2;
+        for (size_t i = 0; i < width; ++i) facts.campaignEligible.insert(m.campaignRounds[0][i]);
+        x.step();
+        CHECK(x.state().offer.choices.size() == width);
+        auto y = cold(x);
+        if (width) {
+            if (width == 1) {
+                y.facts[0].campaignEligible.insert("HX_A_IFV_02");
+                y.act(Operation::Reroll);
+                CHECK(y.state().offer.choices.size() == 2 && y.has("HX_A_IFV_02") && y.has("HX_A_INF_01"));
+            }
+            y.act(Operation::Pick);
+        }
+        CHECK(y.session.campaignRound() == 3);
+        y.facts[0].campaignEligible = {"HX_US_ARM_02"};
+        y.step();
+        CHECK(y.has("HX_US_ARM_02"));
+        y.facts[0].campaignEnded = true;
+        y.step();
+        CHECK(!y.session.campaignRound() && y.state().queue.empty() && !y.state().offer.version);
+        cold(y);
+    }
+
+    // These are core capabilities only. The scenario adapter must still verify
+    // each real target, engine effect, ownership and persistence before enabling it.
+    auto limits = m;
+    limits.campaignRounds[1] = {"HX_U_ECO_03","HX_U_PRO_01","HX_U_ECO_12","HX_U_ECO_01",
+        "HX_A_ECO_01","HX_A_CHR_01","HX_U_ECO_04","HX_A_IFV_03","HX_U_PRO_03","HX_U_PRO_02","HX_U_UNI_09"};
+    limits.campaignRounds[2] = {"HX_US_ARM_01","HX_US_ARM_02"};
+    for (unsigned r = 0; r < 3; ++r) for (const auto& id : limits.campaignRounds[r]) {
+        Game x(limits,catalog);
+        auto& facts = x.facts[0];
+        facts.campaignReady = 1u << r;
+        facts.campaignSkip = (1u << r) - 1;
+        facts.campaignPlayable = true;
+        x.step();
+        CHECK(x.state().queue.empty());
+        facts.campaignEligible.insert(id);
+        x.step();
+        CHECK(x.state().queue.empty()); // Empty round consumed once.
+        Game y(limits,catalog);
+        y.facts = x.facts;
+        y.step();
+        CHECK(y.has(id) && y.state().offer.choices.size() == 1);
+        y.pick(id);
+        y.facts[0].campaignEligible.clear();
+        y.step();
+        CHECK(cold(y).state().grants.front().card == id);
+    }
+    auto blocked = m;
+    blocked.campaignRounds = {{"HX_A_INF_03","HX_A_BLD_01","HX_U_STR_24","HX_U_DRF_01","HX_U_STR_15",
+                               "HX_U_ECO_02","HX_A_IFV_10","HX_US_ARM_01"}};
+    blocked.subfactions = {"EU"};
+    Game locked(blocked,catalog);
+    locked.facts[0].campaignPlayable = true;
+    locked.facts[0].campaignReady = 1;
+    for (const auto& id : blocked.campaignRounds[0]) locked.facts[0].campaignEligible.insert(id);
+    locked.step();
+    CHECK(locked.state().queue.empty() && !locked.session.campaignRound());
+
+    // Corrupt copies with a fresh checksum: semantic rejection must be atomic.
+    auto snapshot = m;
+    snapshot.campaignRounds = {{"HX_A_INF_01"}};
+    Game s(snapshot,catalog);
+    s.facts[0].campaignReady = 1;
+    s.facts[0].campaignEligible = {"HX_A_INF_01"};
+    s.facts[0].campaignPlayable = true;
+    s.step();
+    const auto good = s.session.save();
+    CHECK(!CardSession(catalog,{}).restore(good));
+    CHECK(!s.session.restore(CardSession(catalog,{}).save()));
+    for (int change = 0; change < 3; ++change) {
+        auto other = snapshot;
+        if (change == 0) other.campaignId += ":other";
+        if (change == 1) other.subfactions = {"EU"};
+        if (change == 2) other.campaignRounds[0].push_back("HX_A_IFV_01");
+        CHECK(!CardSession(catalog,other).restore(good));
+    }
+    auto reject = [&](const std::string& original, const std::string& needle, const std::string& replacement) {
+        auto body = original.substr(0,original.rfind('#'));
+        const auto start = body.find(needle);
+        CHECK(start != std::string::npos);
+        body.replace(start,needle.size(),replacement);
+        CHECK(!s.session.restore(withSaveChecksum(body)) && s.session.save() == original);
+    };
+    reject(good,"HX_A_INF_01","B01-C");
+    reject(good,"HX_A_INF_01","HX_U_UNI_01");
+    reject(good,"1 1 0 0 HX_A_INF_01","1 1 0 1 HX_A_INF_01");
+    reject(good,"1 1 0 0 HX_A_INF_01","1 2 0 0 HX_A_INF_01 0 0 HX_A_INF_01");
+    reject(good,"\n0 0 0 0 0 1 0 ","\n0 0 0 0 0 1 1 ");
+    const auto token = "1 " + std::to_string(unsigned(Source::Campaign)) + " 0 0\n";
+    reject(good,token,"1 0 0 0\n");
+    reject(good,"-1 -1 -1 1\n" + token,"-1 -1 -1 2\n" + token + token);
+    s.pick("HX_A_INF_01");
+    reject(s.session.save(),"HX_A_INF_01","HX_A_IFV_01");
+}
+
 void saveSuite() {
+    campaignSuite();
     auto cat=subset({"HX_U_ECO_04","HX_U_STR_01"});
     Game a({},cat),b({},cat);
     initPick(a,"HX_U_ECO_04");

@@ -58,4 +58,53 @@ void CardSession::acquire(House h, const Facts& facts) {
     }
     if (facts.initialBaseKilled) issue(h,Source::Relief);
 }
+
+// A token is tied to the narrative round, not the number of popups. In particular,
+// skipping R2 cannot turn an old R2 click into a valid R3 command.
+unsigned CardSession::campaignRound() const {
+    if (!match_.campaign || players_.empty()) return 0;
+    const unsigned done = campaign_.skip | campaign_.picked | campaign_.declined;
+    for (unsigned i = 0; i < match_.campaignRounds.size(); ++i)
+        if (!(done & (1u << i))) return i + 1;
+    return 0;
+}
+
+void CardSession::finishCampaign(unsigned& outcome) {
+    auto& p = players_[0];
+    outcome |= 1u << (campaignRound() - 1);
+    p.queue.clear();
+    p.offer = {};
+    p.rerolls = 0;
+    const auto next = campaignRound();
+    nextToken_ = next ? next : unsigned(match_.campaignRounds.size()) + 1;
+}
+
+void CardSession::advanceCampaign(const Facts& facts) {
+    auto& p = players_[0];
+    const unsigned mask = (1u << match_.campaignRounds.size()) - 1;
+    campaign_.ready |= facts.campaignReady & mask;
+    campaign_.skip |= (facts.campaignEnded ? mask : facts.campaignSkip & mask)
+                       & ~(campaign_.picked | campaign_.declined);
+    const unsigned round = campaignRound();
+    if (!p.queue.empty() && p.queue.front().id != round) {
+        p.queue.clear();
+        p.offer = {};
+        p.rerolls = 0;
+    }
+    nextToken_ = !round ? unsigned(match_.campaignRounds.size()) + 1 :
+                 round + unsigned(!p.queue.empty());
+    if (!round || !facts.active || !facts.campaignPlayable ||
+        !(campaign_.ready & (1u << (round - 1)))) return;
+    if (p.queue.empty()) {
+        p.queue.push_back({nextToken_++, Source::Campaign, Rarity::Common, 0});
+        p.rerolls = match_.campaignFixed ? 0 : 1;
+    } else if (std::all_of(p.offer.choices.begin(), p.offer.choices.end(),
+        [&](const Id& id) { return campaignCard(p, round, id, &facts); })) {
+        return;
+    }
+    // Repair before input validation. Even a click on an unaffected slot must
+    // name the revised hand. A lost target never spends a free reroll.
+    campaignDeal(facts, false);
+    if (p.offer.choices.empty()) finishCampaign(campaign_.skip);
+}
 } // namespace hex

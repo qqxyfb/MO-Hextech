@@ -11,7 +11,26 @@ CardSession::CardSession(Catalog rules, Match match)
     match_.extraTimeCards = std::clamp(match_.extraTimeCards, 0u, 9u);
     match_.buyRounds = std::clamp(match_.buyRounds, 0u, 4u);
     match_.initialRerolls = std::clamp(match_.initialRerolls, 0u, 10u);
-    if (!match.campaign && !match.disabled) {
+    if (match.campaignFixed && (!match.campaign || match.campaignRounds.size()!=1 ||
+        match.campaignRounds.front().empty() || match.campaignRounds.front().size()>3)) return;
+    if (match.campaign) {
+        // An unrecognised scenario, an AI seat or an ambiguous controller must never
+        // fall through to the normal draft (including its time/tech/test channels).
+        if (match.houses != 1 || match.aiMask || match.campaignId.empty() ||
+            match.campaignId.size() > 512 || match.campaignId.find_first_of(" #\t\r\n") != Id::npos ||
+            match.campaignRounds.empty() || match.campaignRounds.size() > 3 ||
+            match.sides.size() != 1 || match.sides[0] < 0 || match.sides[0] > 3 ||
+            match.factions.size() != 1 || match.factions[0].empty() ||
+            match.subfactions.size() > 1) return;
+        for (const auto& round : match.campaignRounds) {
+            std::set<Id> unique;
+            for (const auto& id : round)
+                if (!rules_->all().count(id) || !unique.insert(id).second) return;
+        }
+        match_.extraTimeCards = match_.buyRounds = match_.initialRerolls = 0;
+        match_.testMode = match_.legacyPurchases = false;
+    }
+    if (!match.disabled) {
         players_.resize(match.houses);
         for (House h = 0; h < players_.size(); ++h) {
             players_[h].rerolls = match_.initialRerolls;
@@ -94,6 +113,10 @@ Report CardSession::step(const std::vector<Facts>& world, std::vector<Intent> co
     ++frame_;
     for (House h = 0; h < players_.size(); ++h) {
         tick(h, world[h], out);
+        if (match_.campaign) {
+            advanceCampaign(world[h]);
+            continue;
+        }
         if (!world[h].active) continue;
         acquire(h, world[h]);
     }
@@ -293,6 +316,12 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     if (c.house >= players_.size() || !world[c.house].active) return Result::NotActive;
     auto& p = players_[c.house];
     if (c.sequence <= p.lastSequence) return Result::Duplicate;
+    if (match_.campaign) {
+        if (c.sequence != p.lastSequence + 1) return Result::Sequence;
+        const auto result = executeCampaign(c, world[c.house], out);
+        if (result == Result::Ok) p.lastSequence = c.sequence;
+        return result;
+    }
     p.lastSequence = c.sequence;
     const Facts& facts = world[c.house];
     if (c.op != Operation::Pick && c.targetHouse != -1) return Result::Invalid;

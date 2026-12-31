@@ -98,6 +98,7 @@ Catalog Catalog::parse(std::istream& ini) {
     using Fields = std::map<std::string,std::string>;
     std::map<Id,Fields> sections;
     std::string line, id;
+    bool missionSection=false;
     int lineNo = 0;
     while (std::getline(ini, line)) {
         if (++lineNo == 1 && line.compare(0,3,"\xef\xbb\xbf") == 0) line.erase(0,3);
@@ -105,6 +106,10 @@ Catalog Catalog::parse(std::istream& ini) {
         if (line.empty()) continue;
         if (line.front() == '[' && line.back() == ']') {
             id = line.substr(1,line.size()-2);
+            // A malformed campaign setting must not invalidate skirmish or
+            // multiplayer. Mission readers validate these sections separately.
+            missionSection = id=="HX.Campaign" || id=="HX.Campaign.A01";
+            if (missionSection) continue;
             const bool globalDraft = (id == "HX.DRAFT");
             if ((!globalDraft && (id.rfind("HX_",0) != 0 ||
                  id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != id.npos)) ||
@@ -112,6 +117,7 @@ Catalog Catalog::parse(std::istream& ini) {
                 throw std::invalid_argument("Invalid or duplicate section " + id);
             continue;
         }
+        if (missionSection) continue;
         auto pos = line.find('=');
         if (id.empty() || pos == line.npos || trim(line.substr(pos+1)).empty() ||
             !sections.at(id).emplace(trim(line.substr(0,pos)), trim(line.substr(pos+1))).second)

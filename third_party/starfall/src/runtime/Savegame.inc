@@ -1,3 +1,5 @@
+#include "hex/starfall/CampaignStorage.h"
+
 // Private stream in the save container, independent of the game compression stream.
 // No process address or unordered-container iteration order is persisted.
 namespace {
@@ -1806,7 +1808,13 @@ DEFINE_HOOK(0x67D074, SF_SaveStorage, 6) {
         return 0x67D08F;
     const bool ok=saveState(stream) && SUCCEEDED(stream->Commit(STGC_DEFAULT));
     stream->Release();
-    return ok && saveLogistics(storage) && saveUnitOrders(storage) && saveFlightState(storage) && saveDecoys(storage) && ActSp::save(storage) ? 0 : 0x67D08F;
+    if (!ok || !saveLogistics(storage) || !saveUnitOrders(storage) || !saveFlightState(storage)
+        || !saveDecoys(storage) || !ActSp::save(storage)) return 0x67D08F;
+    if (!HexRuntime::CampaignStorage::save(storage)) {
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: campaign save rejected\n";
+        return 0x67D08F;
+    }
+    return 0;
 }
 
 // Object load and scenario resets have finished; the source IStorage is still open.
@@ -1834,6 +1842,12 @@ DEFINE_HOOK(0x67E67B, SF_LoadStorage, 5) {
         // old scenario here would leave engine and extension state inconsistent.
         MessageBoxW(nullptr,L"流火或特殊行为子模块的存档数据损坏或版本不受支持，无法继续载入。\n游戏将关闭；请使用匹配的版本或其他存档。",
             L"Starfall：读档失败",MB_OK|MB_ICONERROR);
+        ExitProcess(EXIT_FAILURE);
+    }
+    if (!HexRuntime::CampaignStorage::load(storage, opened == S_OK)) {
+        std::ofstream("HEXCore.log",std::ios::app)<<"HEXCore: campaign load rejected\n";
+        MessageBoxW(nullptr,L"战役海克斯存档不完整、数据损坏或版本不匹配，无法继续载入。\n游戏将关闭，请使用匹配版本或其他存档。",
+            L"HEXCore：读档失败",MB_OK|MB_ICONERROR);
         ExitProcess(EXIT_FAILURE);
     }
     return 0;

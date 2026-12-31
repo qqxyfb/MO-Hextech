@@ -3,6 +3,13 @@
 #include "FramePerf.h"
 #include "GpuBlit.h"
 #include "hex/starfall/HexRuntime.h"
+#include "hex/starfall/CampaignStorage.h"
+#include "hex/integration/CampaignRules.h"
+#include "hex/integration/CampaignRoster.h"
+#include "hex/integration/MissionProduction.h"
+#include <CCFileClass.h>
+#include <TriggerTypeClass.h>
+#include <TriggerClass.h>
 #ifdef HEX_TEST_INPUT
 #include "hex/starfall/BenchSupport.h"
 #endif
@@ -487,6 +494,7 @@ std::string lower(std::string s) {
 const char* opName(hex::Operation op) {
     switch (op) {
     case hex::Operation::Open: return "Open";
+    case hex::Operation::Decline: return "Decline";
     case hex::Operation::Reroll: return "Reroll";
     case hex::Operation::Pick: return "Pick";
     case hex::Operation::Buy: return "Buy";
@@ -626,7 +634,9 @@ void logFrameSummary(const char* tag) {
 #include "hex/starfall/Diagnostics.inc"
 
 #include "CampaignEconomy.inc"
+static void clearMission();
 void closeSession() {
+    clearMission();
     VisualScale::endGpuBlit();
 #if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
     checkMountCards=true;
@@ -1126,7 +1136,9 @@ static int cardFixedFrames(int seat,TechnoTypeClass* type) {
     const int base=unlockFixedFrames(type);
     return base>0 ? hex::runtime::scaledFixedBudget(base,aceMultiFactoryBP(seat,type)) : 0;
 }
+static int missionQuoteBP(int,TechnoTypeClass*);
 static int timeFactor(int seat,TechnoTypeClass* type,int,int) {
+    if(const int quote=missionQuoteBP(seat,type)) return quote;
     if(unlockFixedFrames(type)>0) return 10000;
     if(lineOf(type)>=0) return orderStats(seat,type).buildTimeBP;
     if(type->WhatAmI()!=AbstractType::BuildingType) return 10000;
@@ -1142,6 +1154,7 @@ static int timeFactor(TechnoTypeClass* type,int defense,int facility) {
 // Accelerate a fresh step only. The native factory retains completion,
 // queue advancement, suspension, cancellation and the final payment.
 // 联机时每个客户端对全部席位执行同一套规则，保持锁步一致。
+static int missionBuildBP(FactoryClass*,int);
 static void applyBuildTime() {
     const auto& session=gDriver->current();
     for(auto* factory:FactoryClass::Array) {
@@ -1163,6 +1176,7 @@ static void applyBuildTime() {
             }
         }
         int bp=lineOf(type)>=0 ? order.buildTimeBP : timeFactor(seat,type,0,0);
+        bp=missionBuildBP(factory,bp);
         const int heroBase=heroBaseFrames(seat,type);
         const int heroFrames=heroBase>0?std::max(1,int((std::int64_t(heroBase)*bp+5000)/10000)):0;
         const int fixed=heroFrames?heroFrames:cardFixedFrames(seat,type);
@@ -2014,16 +2028,23 @@ hex::WorldSnapshot sampleWorld(std::array<std::vector<UnitClass*>,8>& miners) {
     return snap;
 }
 
+#include "MissionRuntime.inc"
+
 void activateScenario() {
     gFrames = FrameStats{};
     gPaused = false;
     const bool load = gPendingLoad;
     gPendingLoad = false;
-    if(load) {disable("save-unsupported"); return;}
-
     const GameMode mode = SessionClass::Instance.GameMode;
-    if (mode == GameMode::Campaign) {
-        disable("campaign");
+    if(load && !missionLoad) {disable("save-unsupported"); return;}
+    if(mode==GameMode::Campaign || missionLoad) {
+        try {
+            if(mode==GameMode::Campaign && startMission(load)) return;
+        } catch(const std::exception& ex) {
+            logError(std::string("campaign activation: ")+ex.what());
+        }
+        if(load) missionFailure("identity, stage or world");
+        disable("campaign-unverified");
         return;
     }
     gOnline=mode==GameMode::LAN || mode==GameMode::Internet;
@@ -2271,7 +2292,53 @@ void activateScenario() {
 
 } // namespace
 
+void revokeMissionHealth(void* unit) {
+    if(!mission || !unit) return;
+    auto* object=static_cast<TechnoClass*>(unit);
+    mission->health.revokeIfLost(object);
+    mission->mining.revokeIfLost(object);
+}
+
+bool captureCampaign(std::string& data) {
+    data.clear();
+    // A01 creates its native restart slot before the first SF_Frame. Store the
+    // pristine session (frame -1), never reclassify a pre-existing ordinary save.
+    if(!mission && gPending && !gPendingLoad && SessionClass::Instance.GameMode==GameMode::Campaign &&
+       (!_stricmp(missionRequest.c_str(),MissionPolicy::map) ||
+        hex::campaign::lookup(hex::campaign::normalized(missionRequest)))) {
+        activateScenario();
+        gPending=false;
+    }
+    if(!mission) return !missionLoad;
+    if(gInFrame || gState!=State::Active || !gDriver ||
+       gDriver->current().frame()!=(gFrames.started?std::int64_t(gFrames.last)-gFrames.zero:-1) ||
+       HouseClass::CurrentPlayer!=gHouses.front() || !gHouses.front()->IsHumanPlayer) return false;
+    hex::campaign::Snapshot saved;
+    saved.engineFrame=gFrames.started?gFrames.last:int(Unsorted::CurrentFrame);
+    saved.sawLock=mission->sawLock;
+    saved.core=gDriver->current().save();
+    saved.health=mission->health.save();
+    saved.mining=mission->mining.save();
+    saved.production=mission->production.save();
+    log("campaign save engine="+std::to_string(Unsorted::CurrentFrame)+" last="+std::to_string(saved.engineFrame)+
+        " core="+std::to_string(gDriver->current().frame())+" health="+std::to_string(saved.health.size()));
+    if(saved.core.empty() || saved.health.empty() || saved.mining.empty() || saved.production.empty()) return false;
+    data=saved.encode();
+    return true;
+}
+
+bool stageCampaign(const std::string& data) {
+    missionLoad.reset();
+    if(data.empty()) return true;
+    hex::campaign::Snapshot saved;
+    if(!saved.decode(data)) return false;
+    missionLoad=std::move(saved);
+    gPending=gPendingLoad=true;
+    return true;
+}
+
 int onCollectCrate(void* cellPtr,void* collectorPtr) {
+    if(mission) return 0;
     if(gState!=State::Active || !gDriver || !cellPtr) return 0;
     auto* cell=static_cast<CellClass*>(cellPtr);
     auto* collector=static_cast<FootClass*>(collectorPtr);
@@ -2290,6 +2357,8 @@ int onCollectCrate(void* cellPtr,void* collectorPtr) {
 void onStartScenarioRequest(const char* fileName, bool briefing, int campaignIndex) {
     gPauseClock={};
     if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
+    clearMission();
+    missionRequest=safeText(fileName);
     gPending = true;
     gPendingLoad = false;
     log("request startScenario file=" + safeText(fileName) +
@@ -2299,6 +2368,7 @@ void onStartScenarioRequest(const char* fileName, bool briefing, int campaignInd
 void onLoadGameRequest(const char* fileName) {
     gPauseClock={};
     if (gState == State::Active || gState == State::Handshaking) teardown("scenario restart");
+    clearMission();
     gPending = true;
     gPendingLoad = true;
     log("request loadGame file=" + safeText(fileName));
@@ -2369,6 +2439,7 @@ bool guidedBeacon(void* unit,void* target) {
         alliedFor(u->Owner).has("HX_FC_V1P_11") && guideTarget(u,static_cast<ObjectClass*>(target));
 }
 bool receiveDraft(void* ptr) {
+    if(mission) return false;
     const auto* event=static_cast<EventClass*>(ptr);
     if(event && gState==State::Active && gDriver &&
         (event->Type==EventType::MegaMission || event->Type==EventType::MegaMissionF)) {
@@ -2547,6 +2618,12 @@ void onFrame() {
     }
     const std::int64_t driverFrame = static_cast<std::int64_t>(current) - gFrames.zero;
     try {
+        if(mission) {
+            if(driverFrame<=gDriver->current().frame()) return;
+            if(driverFrame!=gDriver->current().frame()+1) missionFailure("frame gap");
+            missionTick(driverFrame);
+            return;
+        }
         if (!gDriver || !gTracker || driverFrame<=gDriver->current().frame()) return;
         if(driverFrame!=gDriver->current().frame()+1) {disable("frame-gap"); return;}
         VisualScale::tickGpuBlit(gOnline);
@@ -2728,6 +2805,7 @@ void onFrame() {
             }
         }
     } catch (const std::exception& e) {
+        if(mission) missionFailure(e.what());
         logError(std::string("adapter error: ") + e.what());
         teardown("scenario error");
         return;
@@ -2891,7 +2969,7 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
     HexHookPerfScope hookPerf(false);
     if(!unitPtr || frames<=0 || !gDriver || !gCatalog || gState!=State::Active) return frames;
     auto* unit=static_cast<const TechnoClass*>(unitPtr);
-    if(!unit->Owner) return frames;
+    if(!unit->Owner || (mission && !missionOwned(const_cast<TechnoClass*>(unit)))) return frames;
     const int seat=seatOf(unit->Owner);
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return frames;
@@ -3259,6 +3337,8 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
     if(amount<=0 || !target || !damagePipelineActive(warhead)) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
+    if(mission) return missionDamage(amount,static_cast<TechnoClass*>(source),to,
+        static_cast<WarheadTypeClass*>(warhead),static_cast<HouseClass*>(owner));
     auto* bomber=static_cast<TechnoClass*>(source);
     if(bomber && bomber->Owner && warhead && bomber->GetTechnoType() &&
        hex::soviet::vultureBomb(bomber->GetTechnoType()->ID,static_cast<WarheadTypeClass*>(warhead)->ID) &&
@@ -3665,7 +3745,7 @@ bool airSlot(void* unit,void* target) {
 void notePassengerShot(void* unit,void* warhead) {
     if(gState!=State::Active || !gDriver || !unit || !warhead) return;
     auto* u=static_cast<TechnoClass*>(unit);
-    passengerShotUntil[{u->UniqueID,static_cast<WarheadTypeClass*>(warhead)}]=gDriver->current().frame()+600;
+    if(!mission) passengerShotUntil[{u->UniqueID,static_cast<WarheadTypeClass*>(warhead)}]=gDriver->current().frame()+600;
 }
 void inheritSmokeSalvo(unsigned original,unsigned extra) {
     if(auto it=smokeRockets.find(original);it!=smokeRockets.end()) smokeRockets[extra]=it->second;
@@ -3675,6 +3755,7 @@ void prepareShot(void* unit,void* projectile,int slot) {
     auto* u=static_cast<TechnoClass*>(unit);
     auto* b=static_cast<BulletClass*>(projectile);
     if(!u->GetTechnoType() || !b->WeaponType) return;
+    if(mission) return; // Mission damage is combined once per verified victim at impact.
     onLaunch(b->UniqueID,u);
     infiltrationPrepareShot(u,b,slot);
     const auto& a=alliedFor(u->Owner);
@@ -3802,6 +3883,7 @@ void prepareShot(void* unit,void* projectile,int slot) {
 void* alliedMount(void* ptr,int slot) {
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || slot<0 || slot>=12 || !gDriver) return nullptr;
+    if(mission && !missionCardApplies("HX_A_INF_01",u)) return nullptr;
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty() || !a.hasMountRules) return nullptr;
     auto* type=u->GetTechnoType();
@@ -4666,6 +4748,7 @@ void forgetProjectile(unsigned id) {
 }
 
 void onCombat(void* victim,void* attacker) {
+    if(mission) return;
     if(gState!=State::Active || !gDriver) return;
     for(void* ptr:{victim,attacker}) {
         auto* unit=static_cast<TechnoClass*>(ptr);
@@ -4706,6 +4789,14 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     auto* v=static_cast<TechnoClass*>(victimPtr);
     auto* k=static_cast<TechnoClass*>(killerPtr);
     if(!v || !v->Owner || gDeaths.count(v->UniqueID)) return;
+    if(mission) {
+        if(missionCardApplies("HX_A_IFV_01",v) && isIFV(v->GetTechnoType()->ID) &&
+           alliedSeats[0].has("HX_A_IFV_01") && missionOwned(v->Passengers.FirstPassenger)) {
+            gDeaths.insert(v->UniqueID);
+            alliedLoss(v,0);
+        }
+        return;
+    }
     if(!beaconDecay.empty()) beaconDecay.erase(v->UniqueID);
     const auto local=gHouses[gLocal];
     const auto victim=std::find(gHouses.begin(),gHouses.end(),v->Owner);
@@ -4836,13 +4927,17 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     for (size_t i = 0; i < gHouses.size(); ++i) {
         if (gHouses[i] == house) { mapped = int(i); break; }
     }
-    if (mapped < 0) return price;
+    if (mapped < 0 || (mission && !missionOrderAllowed(type))) return price;
     const auto seat=hex::House(mapped);
     // The next queued order can be priced before this frame's post-update
     // scan sees the preceding delivery. Preview it without mutating the run.
-    auto stats=orderStats(mapped,type);
+    if(mission) {
+        const int locked=mission->production.lockedPrice(type);
+        if(locked>0) return locked;
+    }
+    auto stats=mission?mission->production.preview(type):orderStats(mapped,type);
     const int line=lineOf(type);
-    if(line>=0 && !gOrders.empty() && !gInFrame &&
+    if(!mission && line>=0 && !gOrders.empty() && !gInFrame &&
        std::any_of(gDriver->current().view(seat).grants.begin(),gDriver->current().view(seat).grants.end(),
            [](const hex::Grant& g){return gCatalog->at(g.card).effect==hex::Effect::StreakCost;})) {
         auto preview=gRuns[mapped][line];
