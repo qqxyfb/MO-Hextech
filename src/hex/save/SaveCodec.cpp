@@ -13,6 +13,12 @@ Key checksum(const std::string& s) {
 Key campaignPolicy(const Match& match) {
     std::ostringstream policy;
     policy.imbue(std::locale::classic());
+    if (match.campaignSix()) {
+        policy << "C2";
+        for (unsigned i=1; i<=match.campaignRounds.size(); ++i)
+            policy << ' ' << unsigned(campaignTier(i)) << '/' << match.campaignRerolls(i);
+        policy << '\n';
+    }
     if (match.campaignFixed) policy << "fixed\n"; // Preserve existing dynamic C1 bytes.
     policy << match.sides[0] << ' ' << match.factions[0] << ' ';
     if (!match.subfactions.empty()) policy << match.subfactions[0];
@@ -58,9 +64,17 @@ std::string CardSession::save() const {
       << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
       << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
     if (match_.campaign) {
-        s << "C1 " << match_.campaignId << ' ' << campaignPolicy(match_) << ' '
+        s << (match_.campaignSix() ? "C2 " : "C1 ") << match_.campaignId << ' ' << campaignPolicy(match_) << ' '
           << campaign_.ready << ' ' << campaign_.skip << ' ' << campaign_.picked << ' '
           << campaign_.declined << ' ' << campaign_.rerolled << '\n';
+        if (match_.campaignSix()) {
+            // Formal grants retain their consecutive IDs. Repeatable tactics
+            // use their narrative round as identity and keep the exact tier.
+            const auto& picked = players_[0].campaignTactics;
+            s << picked.size();
+            for (const auto& g : picked) s << ' ' << g.id << ' ' << g.card << ' ' << g.start;
+            s << '\n';
+        }
     }
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
@@ -128,7 +142,16 @@ bool CardSession::restore(const std::string& bytes) {
         if (extraCards || buyRounds || initRerolls || testFlag ||
             !(s >> marker >> campaignId >> policy >> progress.ready >> progress.skip
                 >> progress.picked >> progress.declined >> progress.rerolled) ||
-            marker != "C1" || campaignId != match_.campaignId || policy != campaignPolicy(match_)) return false;
+            marker != (match_.campaignSix() ? "C2" : "C1") ||
+            campaignId != match_.campaignId || policy != campaignPolicy(match_)) return false;
+        if (match_.campaignSix()) {
+            unsigned n;
+            if (!(s >> n) || n > match_.campaignRounds.size()) return false;
+            auto& picked = tmp.players_[0].campaignTactics;
+            picked.resize(n);
+            for (auto& g : picked)
+                if (!(s >> g.id >> g.card >> g.start)) return false;
+        }
     }
     tmp.match_.extraTimeCards = extraCards;
     tmp.match_.buyRounds = buyRounds;
@@ -300,7 +323,16 @@ bool CardSession::validCampaignState() const {
     const unsigned resolved = c.picked | c.declined;
     const unsigned round = campaignRound();
     const bool pending = !p.queue.empty();
-    if (match_.campaignFixed) {
+    const bool six = match_.campaignSix();
+    if (six) {
+        // A temporarily empty hand is still the same round. Only ending
+        // the mission can discard the unspent suffix, never a middle pick.
+        // A contiguous picked prefix is 2^n - 1. The next bit is the
+        // only unclaimed round where a reroll could already be spent.
+        const auto next = c.picked + 1;
+        if (c.declined || (c.picked & next) || (c.skip && (c.picked | c.skip) != mask) ||
+            (c.rerolled & ~(c.picked | next))) return false;
+    } else if (match_.campaignFixed) {
         if (p.rerolls || c.rerolled) return false;
         const auto& allowed = match_.campaignRounds.front();
         auto next = allowed.begin();
@@ -317,7 +349,7 @@ bool CardSession::validCampaignState() const {
         nextToken_ != (round ? round + unsigned(pending) : count + 1) ||
         nextGrant_ != 1 + p.grants.size()) return false;
     if (p.used || p.buyAfter || p.sent || p.received || p.paidRerolls ||
-        !p.previousTactic.empty() || !p.tactics.empty() || p.chosenUsed || p.cardCopyUsed ||
+        !p.previousTactic.empty() || p.chosenUsed || p.cardCopyUsed ||
         !p.skillReady.empty() || p.intuitionGranted || p.crateNext != -1 || p.supplyNext != -1 ||
         p.airReady || !p.fullLoads.empty() || p.extensionBuilt || p.miteDeliveries ||
         p.miteGiftGranted || p.veinCount || !p.blasts.empty() || !p.debtExpiry.empty() ||
@@ -330,42 +362,57 @@ bool CardSession::validCampaignState() const {
     prior.side = p.side;
     prior.faction = p.faction;
     prior.subfaction = p.subfaction;
+    size_t tacticIndex = 0;
     unsigned commands = 0, minVersions = unsigned(pending), rerolls = 0;
     Frame earliest = 0;
     for (unsigned i = 1; i <= count; ++i) {
         const auto bit = 1u << (i - 1);
         if (c.rerolled & bit) {
-            if ((round && i > round) || match_.campaignRounds[i-1].size() < 2 ||
-                (!((resolved | c.skip) & bit) && (!pending || round != i))) return false;
+            if (six) {
+                if (!match_.campaignRerolls(i)) return false;
+            } else if ((round && i > round) || match_.campaignRounds[i-1].size() < 2 ||
+                       (!((resolved | c.skip) & bit) && (!pending || round != i))) return false;
             ++commands;
             ++minVersions;
             ++rerolls;
-            if (c.skip & bit) ++minVersions; // the original hand existed before it expired
+            // The original hand existed before it expired, even when
+            // waiting for another eligible unit in this same C2 round.
+            if (!(resolved & bit) && (!pending || round != i)) ++minVersions;
         }
         if (!(resolved & bit)) continue;
         ++commands;
         ++minVersions;
         if (!(c.picked & bit)) { ++earliest; continue; }
-        if (prior.grants.size() >= p.grants.size()) return false;
-        const auto& g = p.grants[prior.grants.size()];
-        if (g.id != prior.grants.size() + 1 || g.start < earliest || g.start > frame_ ||
-            !campaignCard(prior, i, g.card, nullptr)) return false;
+        const bool reserve = six && tacticIndex < p.campaignTactics.size() &&
+                             p.campaignTactics[tacticIndex].id == i;
+        if (!reserve && prior.grants.size() >= p.grants.size()) return false;
+        const auto& g = reserve ? p.campaignTactics[tacticIndex] : p.grants[prior.grants.size()];
+        if (g.start < earliest || g.start > frame_ || !campaignCard(prior, i, g.card, nullptr)) return false;
         earliest = g.start + 1;
-        prior.grants.push_back(g);
+        if (reserve) {
+            if (!campaignReserve(g.card,i)) return false;
+            const auto code = g.card.substr(0,3);
+            prior.tactics[code] += tacticValue(code,int(campaignTier(i)));
+            ++tacticIndex;
+        } else {
+            if (g.id != prior.grants.size() + 1 || !rules_->all().count(g.card)) return false;
+            prior.grants.push_back(g);
+        }
     }
     // advanceCampaign runs once before input. A successful pick/decline
     // cannot issue the next hand until a later step. Only an accepted reroll
     // can introduce a second version on the same simulation frame.
     if (p.lastSequence != commands || p.offerSerial < minVersions ||
         earliest + int(pending) > frame_ + 1 || p.offerSerial > frame_ + 1 + rerolls ||
-        (p.offerSerial && !pending && !resolved && !(c.ready & c.skip)) ||
-        prior.grants.size() != p.grants.size()) return false;
+        (p.offerSerial && !pending && !resolved && !(six ? (c.ready & 1u) : (c.ready & c.skip))) ||
+        prior.grants.size() != p.grants.size() || tacticIndex != p.campaignTactics.size() ||
+        prior.tactics != p.tactics) return false;
     if (!pending) return !p.offer.version && !p.rerolls;
     if (!round || p.queue.size() != 1 || p.queue.front().id != round ||
-        p.queue.front().origin || p.queue.front().rarity != Rarity::Common ||
+        p.queue.front().origin || p.queue.front().rarity != (six ? campaignTier(round) : Rarity::Common) ||
         !p.offer.version || p.offer.version != p.offerSerial || p.offer.choices.size() > 3 ||
         !(c.ready & (1u << (round - 1))) ||
-        (!match_.campaignFixed && p.rerolls != 1u - ((c.rerolled >> (round - 1)) & 1u)))
+        p.rerolls + ((c.rerolled >> (round - 1)) & 1u) != match_.campaignRerolls(round))
         return false;
     for (size_t i = 0; i < p.offer.choices.size(); ++i)
         if (p.offer.locked[i] || !campaignCard(p, round, p.offer.choices[i], nullptr)) return false;

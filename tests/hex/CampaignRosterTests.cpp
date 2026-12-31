@@ -1,5 +1,6 @@
 #include "hex/core/CardSession.h"
 #include "hex/integration/CampaignRoster.h"
+#include "hex/integration/CampaignSix.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/ui/CardPanel.h"
 #include <fstream>
@@ -73,6 +74,355 @@ static void malformedProfile() {
     REQUIRE(!implemented("HX_U_ECO_02") && !implemented(""));
 }
 
+// Exercise production-generated campaign plans and the real draft, controller
+// and HX5 codec. The engine's per-frame facts are injected. These cases check
+// the offer contract, not the existence of a particular unit in a live map.
+struct SixCoverage {
+    unsigned maps=0, mixedPicks=0, repeatPicks=0, restores=0, stale=0, roots=0;
+};
+
+static void coldSix(CardSession& live,const CardSession& pristine,SixCoverage& totals) {
+    const auto data=live.save();
+    auto cold=pristine;
+    REQUIRE(!data.empty() && cold.restore(data) && cold.save()==data);
+    live=std::move(cold);
+    ++totals.restores;
+}
+
+static Id checkSixOffer(const Catalog& catalog,const CardSession& game,const Facts& facts,unsigned round,
+                        bool repeatOnly,Intent& pick) {
+    const auto& p=game.view(0);
+    const auto& match=game.matchConfig();
+    const auto& hand=p.offer;
+    const auto expectedTier=Rarity((round-1)%3);
+    REQUIRE(game.campaignRound()==round && p.queue.size()==1 && p.queue.front().id==round);
+    REQUIRE(p.queue.front().source==Source::Campaign && p.queue.front().rarity==expectedTier);
+    REQUIRE(p.rerolls==unsigned(!match.campaignFixed && round%2==1) && !p.paidRerolls);
+    REQUIRE(hand.version && !hand.choices.empty() && hand.choices.size()<=3);
+    REQUIRE(hand.rarities.size()==hand.choices.size() && hand.locked.size()==hand.choices.size());
+    const auto& allowed=match.campaignRounds.at(round-1);
+    const auto ui=hex::ui::present(game,catalog,0,5000,&facts);
+    REQUIRE(ui.campaign && ui.sixRounds && ui.round==round && ui.cards.size()==hand.choices.size());
+    REQUIRE(ui.version==hand.version && ui.token==round && !ui.rerollCost);
+    Models seen;
+    int selected=-1;
+    const auto held=[&](const Id& id){
+        return std::any_of(p.grants.begin(),p.grants.end(),[&](const auto& g){return g.card==id;});
+    };
+    for(size_t i=0;i<hand.choices.size();++i) {
+        const auto& id=hand.choices[i];
+        REQUIRE(facts.campaignEligible.count(id) && seen.emplace(id).second && !hand.locked[i]);
+        REQUIRE(ui.cards[i].id==id && ui.cards[i].rarity==expectedTier && hand.rarities[i]==expectedTier);
+        if(catalog.all().count(id)) {
+            const auto& card=catalog.at(id);
+            REQUIRE(!repeatOnly && !held(id) && card.rarity==expectedTier);
+            REQUIRE(std::find(allowed.begin(),allowed.end(),id)!=allowed.end());
+            REQUIRE(std::all_of(card.all.begin(),card.all.end(),held));
+            REQUIRE(card.any.empty() || std::any_of(card.any.begin(),card.any.end(),held));
+            for(const auto& grant:p.grants) {
+                const auto& previous=catalog.at(grant.card);
+                for(const auto& group:card.groups)
+                    REQUIRE(std::find(previous.groups.begin(),previous.groups.end(),group)==previous.groups.end());
+                REQUIRE(std::find(previous.exclude.begin(),previous.exclude.end(),id)==previous.exclude.end());
+                REQUIRE(std::find(card.exclude.begin(),card.exclude.end(),grant.card)==card.exclude.end());
+            }
+            if(selected<0) selected=int(i);
+        } else {
+            REQUIRE(id.size()==5 && id.substr(0,2)=="B0" && id[2]>='1' && id[2]<='4');
+            REQUIRE(id[3]=='-' && id[4]=="CRP"[(round-1)%3]);
+        }
+    }
+    if(repeatOnly) {
+        REQUIRE(hand.choices.size()==1 && !ui.canRefresh);
+        REQUIRE(hand.choices.front()==Id("B02-")+"CRP"[(round-1)%3]);
+    }
+    if(selected<0) selected=0;
+    hex::ui::Controller panel;
+    panel.show(ui);
+    REQUIRE(!panel.submit(ui,Operation::Buy,1) && !panel.submit(ui,Operation::Lock,0));
+    REQUIRE(!panel.submit(ui,Operation::Decline));
+    panel.select(ui,selected);
+    REQUIRE(panel.submit(ui,Operation::Pick) && panel.pending);
+    pick=*panel.pending;
+    REQUIRE(pick.token==round && pick.version==hand.version && pick.sequence==p.lastSequence+1);
+    return hand.choices[selected];
+}
+
+static void sixRun(const Catalog& catalog,const CardSession& pristine,bool repeatOnly,SixCoverage& totals) {
+    auto game=pristine;
+    Facts facts;
+    facts.campaignPlayable=true;
+    facts.balance=5000;
+    // The core must reject unsolicited tactics, malformed tiers and cards
+    // outside this policy even if a caller mistakenly reports them as live.
+    facts.campaignEligible={"B00-C","B02-X","B02-CX","B05-C","HX_U_DRF_10","HX_U_STR_16"};
+    game.step({facts});
+    REQUIRE(game.view(0).queue.empty() && game.campaignRound()==1);
+    unsigned nFormal=0;
+    for(unsigned round=1;round<=6;++round) {
+        const auto before=game.view(0).lastSequence;
+        // Mirror the live adapter. Most maps bank six on entry. A01 banks
+        // two on unlock, one on handover and three at rescue; the rescue
+        // can precede handover. Never re-send an already unlocked stage.
+        if(game.matchConfig().campaignFixed) facts.campaignReady=round==1 ? 63u : 0u;
+        else {
+            facts.campaignReady=round==1 ? 3u : round==3 ? 4u : 0u;
+            if(round==(repeatOnly ? 1u : 4u)) facts.campaignReady|=56u;
+        }
+        facts.campaignPlayable=false;
+        game.step({facts});
+        REQUIRE(game.view(0).queue.empty() && game.campaignRound()==round);
+        facts.campaignPlayable=true;
+        game.step({facts});
+        REQUIRE(game.view(0).queue.empty() && game.campaignRound()==round);
+        facts.campaignReady=0;
+        const auto invalid=facts.campaignEligible;
+        for(char tier:std::string("CRP")) {
+            facts.campaignEligible.insert(Id("B02-")+tier);
+            if(!repeatOnly) for(auto code:{"B01-","B03-","B04-"})
+                facts.campaignEligible.insert(Id(code)+tier);
+        }
+        if(!repeatOnly) for(const auto& allowed:game.matchConfig().campaignRounds)
+            facts.campaignEligible.insert(allowed.begin(),allowed.end());
+        game.step({facts});
+        Intent pick{};
+        auto id=checkSixOffer(catalog,game,facts,round,repeatOnly,pick);
+        if(repeatOnly) {
+            const auto live=facts.campaignEligible;
+            facts.campaignEligible=invalid;
+            const auto stale=game.step({facts},{pick});
+            REQUIRE(stale.results.size()==1 && stale.results.front().second==Result::Stale);
+            REQUIRE(game.campaignRound()==round && game.view(0).lastSequence==before);
+            REQUIRE(game.view(0).queue.empty() && game.view(0).campaignTactics.size()==round-1);
+            ++totals.stale;
+            if(round==2 || round==5) coldSix(game,pristine,totals);
+            facts.campaignEligible=live;
+            game.step({facts});
+            const auto oldVersion=pick.version;
+            REQUIRE(checkSixOffer(catalog,game,facts,round,true,pick)==id && pick.version>oldVersion);
+        }
+        coldSix(game,pristine,totals);
+        // Submit exactly the ticket prepared before the save. A wrong seat
+        // cannot take it, and a second click cannot duplicate either grant.
+        auto ai=pick; ai.house=1;
+        const auto result=game.step({facts},{pick,pick,ai});
+        REQUIRE(result.results.size()==3 && result.results[0].second==Result::Ok &&
+                result.results[1].second==Result::Duplicate && result.results[2].second==Result::NotActive);
+        REQUIRE(result.cashDelta.size()==1 && !result.cashDelta[0]);
+        const auto& p=game.view(0);
+        if(!repeatOnly && p.side==3 && round==3) REQUIRE(id=="HX_U_STR_24");
+        REQUIRE(p.lastSequence==before+1 && p.queue.empty() && p.offer.choices.empty());
+        REQUIRE(game.campaignRound()==(round==6 ? 0 : round+1));
+        if(catalog.all().count(id)) {
+            ++nFormal;
+            REQUIRE(!p.grants.empty() && p.grants.back().card==id && p.grants.back().start==game.frame());
+        } else {
+            REQUIRE(!p.campaignTactics.empty());
+            const auto& last=p.campaignTactics.back();
+            REQUIRE(last.id==round && last.card==id && last.start==game.frame());
+        }
+        REQUIRE(p.grants.size()==nFormal && p.grants.size()+p.campaignTactics.size()==round);
+        if(repeatOnly) {
+            static constexpr int healing[]={4,12,24,28,36,48};
+            REQUIRE(p.grants.empty() && p.tactics.size()==1 && p.tactics.at("B02")==healing[round-1]);
+            ++totals.repeatPicks;
+        } else ++totals.mixedPicks;
+        coldSix(game,pristine,totals);
+        facts.campaignEligible=invalid;
+    }
+    if(!repeatOnly) REQUIRE(nFormal>0);
+    facts.campaignReady=63;
+    facts.campaignEligible={"B02-C","B02-R","B02-P"};
+    for(int i=0;i<3;++i) game.step({facts});
+    REQUIRE(game.campaignRound()==0 && game.view(0).queue.empty());
+    REQUIRE(game.view(0).grants.size()+game.view(0).campaignTactics.size()==6);
+}
+
+// A second link can be absent for a few frames. It must displace a
+// reserve when it becomes legal; the old slot then needs a fresh ticket.
+static void sixPriorities(const CardSession& pristine,const Id& name) {
+    Facts facts;
+    facts.campaignReady=63;
+    facts.campaignPlayable=true;
+    auto live=pristine;
+    const auto hand=[&]() -> const std::vector<Id>& {return live.view(0).offer.choices;};
+    const auto has=[&](const Id& card){return std::find(hand().begin(),hand().end(),card)!=hand().end();};
+    const auto pick=[&](const Id& card) {
+        REQUIRE(has(card));
+        const auto& p=live.view(0);
+        const auto index=unsigned(std::find(hand().begin(),hand().end(),card)-hand().begin());
+        const auto result=live.step({facts},{{0,p.lastSequence+1,Operation::Pick,p.queue.front().id,p.offer.version,index}});
+        REQUIRE(result.results.size()==1 && result.results.front().second==Result::Ok);
+    };
+    if(name==Policy::map) {
+        facts.campaignEligible={"HX_U_UNI_06","HX_U_UNI_08","HX_U_UNI_01","B02-C"};
+        live.step({facts});
+        REQUIRE(hand().size()==3 && !has("B02-C") && !live.campaignCanReroll(facts));
+        const auto version=live.view(0).offer.version;
+        const Intent refresh{0,1,Operation::Reroll,1,version};
+        auto failed=live.step({facts},{refresh});
+        REQUIRE(failed.results.front().second==Result::Invalid && live.view(0).rerolls==1);
+        REQUIRE(!live.view(0).lastSequence && live.view(0).offer.version==version);
+        facts.campaignEligible.insert("HX_U_UNI_02");
+        REQUIRE(live.campaignCanReroll(facts));
+        auto changed=live.step({facts},{refresh});
+        REQUIRE(changed.results.front().second==Result::Ok && has("HX_U_UNI_02"));
+        REQUIRE(live.view(0).offer.version>version && !live.view(0).rerolls && !changed.cashDelta[0]);
+    } else if(name=="FEMPIRE.MAP") {
+        facts.campaignEligible={"HX_U_UNI_01","HX_U_UNI_02","HX_U_UNI_06","HX_U_UNI_08",
+                                "HX_F_V1C_07","HX_U_UNI_07","B02-C"};
+        live.step({facts});
+        REQUIRE(hand().size()==3 && has("HX_F_V1C_07") && !has("HX_U_UNI_07") && !has("B02-C"));
+        REQUIRE(std::count_if(hand().begin(),hand().end(),[](const auto& id){return id.rfind("HX_U_",0)==0;})==2);
+    } else if(name=="AHAMARTIA.MAP") {
+        facts.campaignEligible={"HX_US_ARM_01","HX_U_UNI_01","HX_U_UNI_02","HX_U_UNI_08","B02-C"};
+        live.step({facts});
+        pick("HX_US_ARM_01");
+        facts.campaignEligible={"B01-R","B02-R","B03-R","HX_US_ARM_11","HX_U_UNI_12"};
+        live.step({facts});
+        REQUIRE(hand().size()==3 && !has("HX_US_ARM_11") && !has("HX_U_UNI_12"));
+        const auto version=live.view(0).offer.version;
+        facts.campaignEligible.insert("HX_US_ARM_10");
+        auto stale=live.step({facts},{{0,2,Operation::Pick,2,version,0}});
+        REQUIRE(stale.results.front().second==Result::Stale && has("HX_US_ARM_10") && hand().size()==3);
+        pick("HX_US_ARM_10");
+        facts.campaignEligible={"HX_US_ARM_21","HX_US_ARM_22","B01-P","B02-P","B03-P"};
+        live.step({facts});
+        REQUIRE(!has("HX_US_ARM_22"));
+        pick("HX_US_ARM_21");
+        REQUIRE(live.view(0).grants.size()==3);
+        facts.campaignEligible={"HX_US_ARM_01","B02-C","B02-R","B02-P","HX_US_ARM_20"};
+        live.step({facts}); REQUIRE(!has("HX_US_ARM_01")); pick("B02-C");
+        live.step({facts}); pick("B02-R");
+        live.step({facts});
+        REQUIRE(!has("HX_US_ARM_20"));
+        pick("B02-P");
+        auto restored=pristine;
+        REQUIRE(restored.restore(live.save()) && !restored.campaignRound());
+        REQUIRE(restored.view(0).grants.size()==3 && restored.view(0).campaignTactics.size()==3);
+    }
+}
+
+// A broad pool can hide an unreachable card behind the three-slot limit.
+// Isolate every authored root on its first assigned tier. Prior reserve picks
+// must not be mistaken for formal prerequisites. A01 base and rescue roots
+// are withheld from its opening hand except the paid barracks discount.
+static void sixRoots(const CardSession& pristine,const Policy& policy,SixCoverage& totals) {
+    const auto& match=pristine.matchConfig();
+    for(const auto& rule:policy.cards) {
+        auto live=pristine;
+        Facts facts;
+        facts.campaignPlayable=true;
+        facts.campaignReady=63;
+        facts.campaignEligible={rule.id,"B02-C","B02-R","B02-P"};
+        bool selected=false;
+        for(unsigned round=1;round<=6;++round) {
+            live.step({facts});
+            const auto& p=live.view(0);
+            const auto& hand=p.offer.choices;
+            REQUIRE(p.queue.size()==1 && !hand.empty());
+            auto at=std::find(hand.begin(),hand.end(),rule.id);
+            const auto& allowed=match.campaignRounds.at(round-1);
+            selected=at!=hand.end();
+            REQUIRE(selected==(std::find(allowed.begin(),allowed.end(),rule.id)!=allowed.end()));
+            if(!match.campaignFixed && rule.round>1 && round==1)
+                REQUIRE(selected==(rule.id=="HX_U_ECO_03"));
+            const auto index=selected ? unsigned(at-hand.begin()) : 0u;
+            const auto result=live.step({facts},{{0,p.lastSequence+1,Operation::Pick,round,p.offer.version,index}});
+            REQUIRE(result.results.size()==1 && result.results.front().second==Result::Ok);
+            if(!selected) continue;
+            const auto& end=live.view(0);
+            REQUIRE(end.grants.size()==1 && end.grants.front().card==rule.id &&
+                    end.campaignTactics.size()+1==round);
+            ++totals.roots;
+            break;
+        }
+        REQUIRE(selected);
+    }
+}
+
+// Synthetic six-tier policy, independent of any map's reinforcement order.
+// Exercise a fourth formal card arriving when three valid formal slots are
+// already visible. The prior hand might also have just been restored.
+static void lateSuccessor(const Catalog& catalog) {
+    current="full hand / late successor";
+    Match match;
+    match.campaign=true;
+    match.campaignId="AREDDAWN.MAP/test-late-successor";
+    match.sides={0}; match.factions={"Allied"}; match.subfactions={"USA"};
+    match.campaignRounds={{"HX_US_ARM_01"},{"HX_US_ARM_10"},{},
+                          {"HX_US_ARM_02"},{"HX_US_ARM_11"},
+                          {"HX_US_ARM_20","HX_US_ARM_21","HX_U_STR_24","HX_US_ARM_22"}};
+    CardSession game(catalog,match);
+    REQUIRE(game.enabled());
+    Facts facts;
+    facts.campaignPlayable=true;
+    facts.campaignReady=63;
+    for(const auto* id:{"HX_US_ARM_01","HX_US_ARM_10","B02-P","HX_US_ARM_02","HX_US_ARM_11"}) {
+        facts.campaignEligible={id};
+        game.step({facts});
+        const auto& p=game.view(0);
+        REQUIRE(p.queue.size()==1 && p.offer.choices==std::vector<Id>{id});
+        const auto r=game.step({facts},{{0,p.lastSequence+1,Operation::Pick,p.queue.front().id,p.offer.version,0}});
+        REQUIRE(r.results.size()==1 && r.results.front().second==Result::Ok);
+    }
+    facts.campaignEligible={"HX_US_ARM_20","HX_US_ARM_21","HX_U_STR_24"};
+    game.step({facts});
+    const auto before=game.view(0).offer;
+    REQUIRE(before.choices.size()==3 && game.campaignRound()==6);
+    CardSession restored(catalog,match);
+    REQUIRE(restored.restore(game.save()));
+    facts.campaignEligible.insert("HX_US_ARM_22");
+    const auto stale=restored.step({facts},{{0,6,Operation::Pick,6,before.version,2}});
+    REQUIRE(stale.results.size()==1 && stale.results.front().second==Result::Stale);
+    const auto after=restored.view(0).offer;
+    REQUIRE(after.version==before.version+1 && after.choices.size()==3);
+    REQUIRE(after.choices[0]==before.choices[0] && after.choices[1]==before.choices[1]);
+    REQUIRE(after.choices[2]=="HX_US_ARM_22" && restored.view(0).lastSequence==5);
+    restored.step({facts});
+    REQUIRE(restored.view(0).offer.version==after.version && restored.view(0).offer.choices==after.choices);
+    const auto success=restored.step({facts},{{0,6,Operation::Pick,6,after.version,2}});
+    REQUIRE(success.results.size()==1 && success.results.front().second==Result::Ok);
+    REQUIRE(game.restore(restored.save()) && game.view(0).grants.back().card=="HX_US_ARM_22");
+    REQUIRE(!game.campaignRound());
+}
+
+static void sixMap(const Catalog& catalog,const Trial& trial,const Policy& policy,unsigned level,
+                   SixCoverage& totals) {
+    const auto* row=trial.row;
+    const int side=row ? row->side : 0;
+    const char* factions[]={"Allied","Soviet","Epsilon","Foehn"};
+    current=Id(row ? row->map : Policy::map)+"/six/"+std::to_string(level);
+    Match match;
+    match.campaign=true;
+    match.campaignFixed=row!=nullptr;
+    match.sides={side};
+    match.factions={factions[side]};
+    match.subfactions={row ? subfaction(row->country) : "USA"};
+    match.campaignId=current+"/"+std::to_string(policy.fingerprint);
+    match.campaignRounds=sixRounds(trial,policy);
+    REQUIRE(match.campaignSix() && match.campaignRounds.size()==6);
+    for(unsigned round=1;round<=6;++round) {
+        const auto& allowed=match.campaignRounds[round-1];
+        REQUIRE(Models(allowed.begin(),allowed.end()).size()==allowed.size());
+        const bool crush=std::find(allowed.begin(),allowed.end(),"HX_U_STR_24")!=allowed.end();
+        REQUIRE(crush==(side==3 && round%3==0));
+        for(const auto& id:allowed) {
+            REQUIRE(catalog.all().count(id) && catalog.at(id).rarity==Rarity((round-1)%3));
+            REQUIRE(sixSupported(id) && tierOf(id)==catalog.at(id).rarity);
+            REQUIRE(hex::runtime::available(catalog.at(id).effect,false,side));
+            REQUIRE(id!="HX_ES_TYR_01");
+        }
+    }
+    CardSession pristine(catalog,match);
+    REQUIRE(pristine.enabled());
+    sixRoots(pristine,policy,totals);
+    sixPriorities(pristine,row ? row->map : Policy::map);
+    sixRun(catalog,pristine,true,totals);
+    sixRun(catalog,pristine,false,totals);
+    ++totals.maps;
+}
+
 int main(int argc, char** argv) try {
     std::ifstream setup("config/HEXCore.ini");
     REQUIRE(setup && trialMap(setup).empty());
@@ -96,6 +446,12 @@ int main(int argc, char** argv) try {
     Policy pilot;
     REQUIRE(trialMap(trialSettings).empty() && !Policy::parse(pilotSettings,pilot));
     malformedProfile();
+    lateSuccessor(catalog);
+    SixCoverage six;
+    std::ifstream pilotSource(argc==2 ? argv[1] : "config/HEXCore.ini");
+    REQUIRE(Policy::parse(pilotSource,pilot));
+    for(unsigned level=0;level<3;++level) sixMap(catalog,Trial{},pilot,level,six);
+    current.clear();
     for(const auto* bad:{"*","Off","All.MAP","spawnmap.ini","AREDDAWN.MAP","folder/AEAGLESFLY.MAP","AEAGLESFLY.MAP,AROADTRIP.MAP"}) {
         std::istringstream ini(std::string("[HX.Campaign]\nTrialMap=")+bad);
         REQUIRE(trialMap(ini).empty());
@@ -148,6 +504,8 @@ int main(int argc, char** argv) try {
             Policy policy;
             ++masks;
             REQUIRE(trial.prepare(row,level,policy));
+            sixMap(catalog,trial,policy,level,six);
+            current=row.map;
             REQUIRE(row.lockMask & (1u<<level));
             if(const auto it=requiredGates.find(current);it!=requiredGates.end()) {
                 const Models required{it->second};
@@ -308,6 +666,12 @@ int main(int argc, char** argv) try {
     REQUIRE(!pickedIds.count("HX_ES_TYR_01") && pickedIds.size()+1==ids.size());
     ids.erase("HX_ES_TYR_01");
     REQUIRE(ids==pickedIds);
+    REQUIRE(six.maps==78*3 && six.mixedPicks==six.maps*6 && six.repeatPicks==six.mixedPicks);
+    REQUIRE(six.roots==admitted+3*pilot.cards.size());
+    REQUIRE(six.stale==six.repeatPicks && six.restores>=4*six.repeatPicks);
+    std::cout<<"PASS six-round campaign: "<<six.maps<<" map/difficulty pairs, "
+             <<six.mixedPicks<<" mixed picks, "<<six.repeatPicks<<" repeated reserve picks, "
+             <<six.stale<<" stale tickets, "<<six.restores<<" cold restores, "<<six.roots<<" isolated roots\n";
     std::cout<<"PASS campaign roster maps="<<maps.size()<<" difficulties="<<masks<<" slots="<<slots
              <<" gated-maps="<<ready<<" eligible-slots="<<admitted<<" forbidden-slots="<<skipped
              <<" unique-grants="<<pickedIds.size()<<" dynamic-subsets="<<hands<<" pick-restores="<<picks<<"\n";

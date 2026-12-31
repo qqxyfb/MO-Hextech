@@ -658,7 +658,7 @@ void drawPanel() {
     } else {
         if(!gView.previews.empty()) button(l.preview,"渗透预览 "+std::to_string(gView.previews.size()),true,gold);
         // Three compact info capsules (queue / money / rerolls) instead of one crowded line.
-        const std::string capTexts[3]={"海克斯 ×"+std::to_string(gView.queued),"$"+thousands(gView.balance),gView.fixedDraft?"本关一次":"重抽 "+std::to_string(gView.rerolls)};
+        const std::string capTexts[3]={"海克斯 ×"+std::to_string(gView.queued),"$"+thousands(gView.balance),gView.sixRounds?"已选 "+std::to_string(gPicked[0].size())+"/6":gView.fixedDraft?"本关一次":"重抽 "+std::to_string(gView.rerolls)};
         int capW[3];
         int total=0;
         for(int i=0;i<3;++i){capW[i]=ResearchText::maskFor(ConfigText::displayText(capTexts[i]).c_str(),14).w+20;total+=capW[i];}
@@ -711,14 +711,18 @@ void drawPanel() {
             rerollLabel="重抽 $"+thousands(gView.rerollCost);
             canReroll=!allCardsLocked && gView.balance>=gView.rerollCost;
         }
-        if(!gView.fixedDraft) button(l.action,rerollLabel,canReroll,cyan);
+        if(!gView.fixedDraft && (!gView.sixRounds || (gView.round&1u))) button(l.action,rerollLabel,canReroll,cyan);
         if(gPanel.selected>=0 || gView.alt) button(l.back,gPanel.selected>=0?"取消选择":"返回原页");
-        else if(gView.campaign && gView.cards.size()==1) button(l.back,"放弃本轮");
+        else if(gView.campaign && !gView.sixRounds && gView.cards.size()==1) button(l.back,"放弃本轮");
         if(gView.version) button(l.confirm,gPanel.selected>=0 && gView.targets[gPanel.selected].limit?
             "选择目标":"确认选择",gPanel.selected>=0,gold);
         if(gView.campaign) {
             const auto& row=l.buy[0];
             center({row.x,row.y,l.buy[2].x+l.buy[2].w-row.x,row.h},
+                gView.sixRounds ? (!gView.round ? "本关强化已结束" :
+                    "战役强化  "+std::to_string(gView.round)+" / 6    "+
+                    tierName(int(hex::campaignTier(gView.round)))+
+                    (gView.version ? "    补位战术可重复选择" : "    等待剧情或可用单位")) :
                 gView.fixedDraft?"战役强化  ·  本关限选一次":
                 gView.version?"战役强化  ·  第 "+std::to_string(gView.round)+" 轮    每轮可免费重抽一次":
                 gView.round==2?"接管基地并恢复生产后发牌":gView.round==3?"援军抵达或开始反攻后发牌":"本关内保留已选强化",14,cyan);

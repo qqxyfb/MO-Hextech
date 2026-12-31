@@ -229,7 +229,7 @@ struct View {
     Key token=0,version=0,sequence=0;
     unsigned rerolls=0,queued=0;
     bool alt=false;
-    bool campaign=false, fixedDraft=false, canRefresh=false;
+    bool campaign=false, fixedDraft=false, canRefresh=false, sixRounds=false;
     unsigned round=0;
     int cooldown=0;
     std::int64_t balance=0;
@@ -248,6 +248,7 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     v.campaign=game.matchConfig().campaign;
     if(v.campaign) {
         v.round=game.campaignRound();
+        v.sixRounds=game.matchConfig().campaignSix();
         v.fixedDraft=game.matchConfig().campaignFixed;
         v.canRefresh=facts && facts->campaignPlayable && game.campaignCanReroll(*facts);
         v.rerollCost=0;
@@ -411,7 +412,7 @@ struct Controller {
         if(targeting && op!=Operation::Pick) return false;
         if(v.campaign && op!=Operation::Pick && op!=Operation::Reroll && op!=Operation::Decline) return false;
         if(op==Operation::Decline) {
-            if(!v.campaign || !v.version || v.cards.size()!=1 || arg) return false;
+            if(!v.campaign || v.sixRounds || !v.version || v.cards.size()!=1 || arg) return false;
         } else if(op==Operation::Buy) {
             if(arg<1 || arg>3 || !v.disabled[arg-1].empty()) return false;
         } else if(op==Operation::Open) {
@@ -507,7 +508,7 @@ struct Controller {
         else if(l.confirm.contains(x,y)) submit(v,Operation::Pick);
         else if(l.back.contains(x,y)) {
             if(selected>=0) clear();
-            else if(v.campaign) submit(v,Operation::Decline);
+            else if(v.campaign && !v.sixRounds) submit(v,Operation::Decline);
             else submit(v,Operation::Return);
         } else for(int i=0;i<int(v.cards.size());++i) if(l.cards[i].contains(x,y)) select(v,i);
     }

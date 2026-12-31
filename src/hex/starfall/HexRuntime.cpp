@@ -10,6 +10,7 @@
 #include <locale>
 #include "hex/integration/CampaignRules.h"
 #include "hex/integration/CampaignRoster.h"
+#include "hex/integration/CampaignSix.h"
 #include "hex/integration/CampaignSignals.h"
 #include "hex/integration/MissionProduction.h"
 #include <CCFileClass.h>
@@ -2310,6 +2311,8 @@ void revokeMissionHealth(void* unit) {
     if(!mission || !unit) return;
     auto* object=static_cast<TechnoClass*>(unit);
     mission->health.revokeIfLost(object);
+    mission->tactics.revokeIfLost(object);
+    mission->universal.revokeIfLost(object);
     mission->mining.revokeIfLost(object);
     mission->allies.revokeIfLost(object);
     mission->epsilon.revokeIfLost(object);
@@ -2345,6 +2348,9 @@ bool captureCampaign(std::string& data) {
     saved.allies=mission->allies.save();
     saved.epsilon=mission->epsilon.save();
     saved.forces=mission->forces.save();
+    saved.tactics=mission->tactics.save();
+    saved.universal=mission->universal.save();
+    if(saved.tactics.empty() || saved.universal.empty()) return false;
     saved.observations=mission->observations;
     log("campaign save engine="+std::to_string(Unsorted::CurrentFrame)+" last="+std::to_string(saved.engineFrame)+
         " core="+std::to_string(gDriver->current().frame())+" health="+std::to_string(saved.health.size()));
@@ -2356,7 +2362,7 @@ bool stageCampaign(const std::string& data) {
     // The native loader may have issued a nested StartScenario. Storage
     // is authoritative even when both campaign streams were absent.
     hex::campaign::Snapshot saved;
-    if(!data.empty() && !saved.decode(data)) return false;
+    if(!data.empty() && (!saved.decode(data) || saved.tactics.empty() || saved.universal.empty())) return false;
     missionLoad.reset();
     if(!data.empty()) missionLoad=std::move(saved);
     gPending=gPendingLoad=true;
@@ -3007,7 +3013,8 @@ int adjustWeaponReload(const void* unitPtr,int frames) {
         typeTraitsFor(seat,type).traits);
     const auto& a=alliedSeats[seat];
     const std::string_view id=type->ID;
-    if((id=="AERO" || id=="AERO2") && gDriver->current().frame()<a.skyUntil) frames=std::max(1,frames*5/6);
+    if((id=="AERO" || id=="AERO2") && (mission ? mission->allies.skyActive(const_cast<TechnoClass*>(unit)) :
+       gDriver->current().frame()<a.skyUntil)) frames=std::max(1,frames*5/6);
     if(id=="VIRUS" && a.has("HX_E_TOX_02")) frames=std::max(1,hex::epsilon::scale(frames,ep("HX_E_TOX_02").v3));
     if(id=="DEVO" && a.has("HX_EH_COLOSSUS_01")) frames=std::max(1,frames*100/ep("HX_EH_COLOSSUS_01").v2);
     if(hex::epsilon::tower(id) && a.has("HX_E_DEF_02") && static_cast<const BuildingClass*>(unit)->IsOverpowered)
@@ -3252,7 +3259,7 @@ int adjustDrain(int drain,void* owner,void* building) {
 int buildLimit(const void* owner,void* ptr,int base) {
     if(gState!=State::Active || !gDriver || !ptr) return base;
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
-    if(seat<0) return base;
+    if(seat<0 || (mission && (mission->suspended || !missionController(gHouses.front())))) return base;
     auto* type=static_cast<TechnoTypeClass*>(ptr);
     const auto& cards=alliedSeats[seat];
     const std::string_view model=type->ID;
@@ -3381,7 +3388,11 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         auto* wh=static_cast<WarheadTypeClass*>(warhead);
         auto* sourceHouse=static_cast<HouseClass*>(owner);
         const int value=missionDamage(amount,from,to,wh,sourceHouse);
-        return mission->allies.damage(value,from,to,wh,sourceHouse);
+        const int projected=mission->allies.damage(value,from,to,wh,sourceHouse);
+        const int tactical=mission->tactics.damage(amount,from,to,wh,sourceHouse);
+        if(tactical<=amount) return int(std::min<std::int64_t>(projected,std::int64_t(amount)*2));
+        return int(std::min<std::int64_t>({INT_MAX,std::int64_t(amount)*2,
+            std::int64_t(projected)+tactical-amount}));
     }
     auto* bomber=static_cast<TechnoClass*>(source);
     if(bomber && bomber->Owner && warhead && bomber->GetTechnoType() &&
@@ -4846,6 +4857,7 @@ void forgetProjectile(unsigned id) {
 void onCombat(void* victim,void* attacker) {
     if(mission) {
         mission->epsilon.hit(static_cast<TechnoClass*>(victim),static_cast<TechnoClass*>(attacker));
+        mission->tactics.hit(static_cast<TechnoClass*>(victim),static_cast<TechnoClass*>(attacker));
         return;
     }
     if(gState!=State::Active || !gDriver) return;
@@ -4893,7 +4905,8 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
         mission->allies.destroyed(v,k);
         mission->epsilon.destroyed(v,k);
         mission->forces.destroyed(v,k);
-        if(alliedSeats[0].has("HX_A_IFV_01") && missionRescue(v)) {
+        if((alliedSeats[0].has("HX_A_IFV_01") || alliedSeats[0].has("HX_A_IFV_20")) &&
+           !erasedUnits.count(v->UniqueID) && !v->TemporalTargetingMe && missionRescue(v)) {
             alliedLoss(v,0);
         }
         return;

@@ -844,7 +844,14 @@ def native_evidence(name, scene, profile):
         story &= {model for model in scene if 'Strength' in scene[model] or 'DeathWeapon' in scene[model]}
         check(story <= excluded and {'ASSN', 'MDUMMY2', 'LIBRA'} <= excluded
               and has_action('01000461', 53, '01000469'), 'EREALITY: story exclusion mismatch')
-        return {'scriptedTypes': sorted(story), 'opening': '01000461'}
+        # The campaign reserve path requires a real player team. The ordinary
+        # JUMPJET probe must never be used as evidence of this handover.
+        team = scene['01000459']
+        check(has_action('01000457', 7, '01000459') and has_action('01000457', 53, '01000461')
+              and team['House'] == scene[scene['Basic']['Player']]['Country'] == 'PsiCorps'
+              and scene[team['TaskForce']]['0'] == '1,LIBRA', 'EREALITY: solo reserve handover mismatch')
+        return {'scriptedTypes': sorted(story), 'opening': '01000461',
+                'soloTeam': '01000459', 'soloReserves': ['B02', 'B04']}
     return {}
 
 

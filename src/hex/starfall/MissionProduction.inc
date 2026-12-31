@@ -78,8 +78,9 @@ private:
         for (int i = 0; i < Ledger::count; ++i) if (out.blocked[i]) out.orders[i] = {};
         return out;
     }
-    static bool placed(const Order& order) {
-        if (!order.object || !order.nearCompletion()) return false;
+    static bool placed(const hex::campaign::ProductionLine& line) {
+        const auto& order=line.order;
+        if (!order.object || !order.nearCompletion(line.timeBP)) return false;
         for (auto* u : TechnoClass::Array) {
             if (!u || u->UniqueID != order.object) continue;
             auto* type = u->GetTechnoType();
@@ -101,15 +102,35 @@ private:
         }
         return false;
     }
-    static hex::Stats stats(TechnoTypeClass* type, const hex::ProductionRun& run) {
+    static unsigned formalGrants() {
         const auto& session = gDriver->current();
-        if (session.matchConfig().campaignFixed) {
-            // A briefing or arrival witness can be outside the current card's
-            // paid model list (e.g. SMCV in SHBD). Never price it by category.
-            const auto& grants = session.view(0).grants;
-            if (grants.size() != 1 || !missionOrderApplies(grants.front().card,type)) return {};
-        }
-        return session.query(0, categoryOf(type), type->ID, &run, productTags(0,type));
+        return session.matchConfig().campaignSix() ? unsigned(session.view(0).grants.size()) : 0;
+    }
+    static bool atStart(const char* id, TechnoTypeClass* type, unsigned opened) {
+        if (!opened || !type) return false;
+        const auto& grants = gDriver->current().view(0).grants;
+        if (opened > grants.size()) return false;
+        for (unsigned i=0;i<opened;++i)
+            if (grants[i].card == id) return missionOrderApplies(id,type);
+        return false;
+    }
+    static bool batchEligible(const hex::Id& model, unsigned opened) {
+        if (!opened || model.empty()) return false;
+        auto* type = TechnoTypeClass::Find(model.c_str());
+        return type && model==type->ID && categoryOf(type)==hex::Category::Vehicle &&
+               !productTags(0,type).logistics && atStart("HX_U_STR_08",type,opened);
+    }
+    static hex::Stats stats(TechnoTypeClass* type, const hex::ProductionRun& run,
+                            unsigned limit=~0u) {
+        // Apply only the grants authorized for this exact product. A story
+        // witness (e.g. SMCV in SHBD) must not inherit another card's discount.
+        const auto& session = gDriver->current();
+        const auto& grants = session.view(0).grants;
+        unsigned mask=0;
+        for (unsigned i=0; i<grants.size() && i<limit && i<32; ++i)
+            if (missionOrderApplies(grants[i].card,type)) mask|=1u<<i;
+        if (!mask) return {};
+        return session.campaignQuote(categoryOf(type),type->ID,run,productTags(0,type),mask);
     }
 
     static bool protectedBuilding(BuildingClass* b) {
@@ -184,6 +205,7 @@ public:
         }
         for (auto& line : ledger.lines) {
             line.run = {};
+            line.opened = 0;
             line.timeBP = 10000;
         }
         gRuns[0] = {};
@@ -221,14 +243,23 @@ public:
 
     // Inspect before observe() consumes the placement. The caller owns the
     // separate construction-complete event and any one-shot upgrade state.
-    int paidHero(TechnoClass* unit) const {
+    int paidInfantry(TechnoClass* unit) const {
         if (paused || (inherited & 1u) || !ready() || !unit || !missionControlled(unit) || !unit->IsOnMap ||
             unit->InLimbo || !unit->IsAlive || unit->Health <= 0) return 0;
         auto* type = unit->GetTechnoType();
-        if (lane(type) != 0 || !hex::runtime::hero(type->ID)) return 0;
-        const auto& order = ledger.lines[0].order;
+        if (lane(type) != 0) return 0;
+        const auto& line = ledger.lines[0];
+        const auto& order = line.order;
         return order.object == unit->UniqueID && order.model == type->ID &&
-               order.nearCompletion() && unit->Value == order.total ? order.total : 0;
+               order.nearCompletion(line.timeBP) && unit->Value == order.total ? order.total : 0;
+    }
+    int paidHero(TechnoClass* unit) const {
+        const int paid=paidInfantry(unit);
+        return paid && hex::runtime::hero(unit->GetTechnoType()->ID) ? paid : 0;
+    }
+    bool veteranRecruit(TechnoClass* unit) const {
+        return !(interrupted & 1u) && paidInfantry(unit)>0 &&
+               atStart("HX_U_INF_10",unit->GetTechnoType(),ledger.lines[0].opened);
     }
     bool paidBuilding(BuildingClass* b) const {
         if (!ready() || !b || !b->Type || !b->IsOnMap || b->InLimbo ||
@@ -237,7 +268,7 @@ public:
         if (paused || i < Ledger::mobile || (inherited & (1u << i))) return false;
         const auto& order = ledger.lines[i].order;
         return order.object == b->UniqueID && order.model == b->Type->ID &&
-               b->Value == order.total && order.nearCompletion();
+               b->Value == order.total && order.nearCompletion(ledger.lines[i].timeBP);
     }
 
     // Observe before processing picks. A card acquired mid-order affects the
@@ -264,8 +295,9 @@ public:
                 interrupted |= bit;
                 inherited |= bit;
             } else {
-                const bool delivered = !spanning && i < Ledger::mobile && !now.same(line.order) && placed(line.order);
-                line.observe(now, delivered, [&](const hex::ProductionRun& run) {
+                const bool delivered = !spanning && i < Ledger::mobile && !now.same(line.order) && placed(line);
+                const bool batch = delivered && batchEligible(line.order.model,line.opened);
+                line.observe(now, delivered, batch, formalGrants(), [&](const hex::ProductionRun& run) {
                     return stats(f.types[i],run).buildTimeBP;
                 });
             }
@@ -302,7 +334,9 @@ public:
         const auto& line = ledger.lines[i];
         if (interrupted & (1u << i)) return stats(type,{});
         const bool same = inProduction(type,line.order);
-        return stats(type,line.preview(!same && placed(line.order),same));
+        const bool delivered = !same && placed(line);
+        const bool batch = delivered && batchEligible(line.order.model,line.opened);
+        return stats(type,line.preview(delivered,same,batch));
     }
 
     std::string save() const {
@@ -333,11 +367,17 @@ public:
         for (int i = 0; i < Ledger::count; ++i) {
             const auto& line = temp.lines[i];
             if (f.blocked[i] && line.run.completed) return false;
-            if ((held & (1u << i)) && (!line.order.object || line.run.completed || line.timeBP != 10000))
-                return false;
-            // Supported build-time modifiers are reductions. New grants may have
-            // reduced today's quote, never the locked budget from an older order.
-            if (line.order.object) {
+            if ((held & (1u << i)) && (!line.order.object || line.run.completed || line.opened ||
+                                      line.timeBP != 10000)) return false;
+            if (line.opened > formalGrants()) return false;
+            if (line.run.batch && !batchEligible(line.run.model,
+                    line.order.object ? line.opened : formalGrants())) return false;
+            if (line.order.object && gDriver->current().matchConfig().campaignSix()) {
+                // Back-to-back grants can change the quote repeatedly while a
+                // paused order is still locked at an intermediate budget.
+                if (line.timeBP != stats(f.types[i],line.run,line.opened).buildTimeBP) return false;
+            } else if (line.order.object) {
+                // Earlier formats did not record a grant prefix.
                 const auto current = stats(f.types[i],line.run).buildTimeBP;
                 if (line.timeBP < current) return false;
                 // A fixed mission has at most one pick. The only earlier

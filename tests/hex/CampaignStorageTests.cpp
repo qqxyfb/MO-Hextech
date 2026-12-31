@@ -4,6 +4,7 @@
 #include "hex/integration/CampaignRoster.h"
 #include "hex/integration/CampaignSignals.h"
 #include "hex/starfall/CampaignStorage.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -153,10 +154,15 @@ hex::Match scenario(const std::string& key) {
 Snapshot sections(const hex::CardSession& session, unsigned observations) {
     Snapshot s;
     s.engineFrame = 1200 + int(session.frame());
-    s.sawLock = true;
+    s.sawLock = session.frame()>=0;
     s.observations = observations;
     s.core = session.save();
-    CHECK(s.core.find("HX5 ") == 0 && s.core.find("\nC1 ") != std::string::npos);
+    CHECK(s.core.find("HX5 ") == 0);
+    if (session.matchConfig().campaignSix()) {
+        CHECK(s.core.find("\nC2 ") != std::string::npos);
+        s.tactics = std::string("timers\0\n",8);
+        s.universal = std::string("effects\0",8);
+    } else CHECK(s.core.find("\nC1 ") != std::string::npos);
     s.health = std::string("health\0\n",8);
     s.mining = std::string("ore\xff\0",5);
     s.production = std::string("\0queue",6);
@@ -178,9 +184,11 @@ struct Restored {
             return true;
         }
         Snapshot pending;
-        if (!pending.decode(staged)) return false;
+        if (!pending.decode(staged) || (expected.campaignSix() && pending.tactics.empty())) return false;
         const auto name = expected.campaignId.substr(0,expected.campaignId.find('/'));
-        if (!hex::campaign::Story::valid(name,pending.observations,false)) return false;
+        auto* profile=hex::campaign::lookup(name);
+        const bool trigger=profile && std::string_view(profile->entryGroups).find("__TRIGGER_")!=std::string_view::npos;
+        if (!hex::campaign::Story::valid(name,pending.observations,trigger)) return false;
         auto core = std::make_unique<hex::CardSession>(catalog,expected);
         if (!core->restore(pending.core)) return false;
         envelope = std::move(pending);
@@ -401,6 +409,182 @@ void campaignIntegration(ILockBytes* bytes, IStorage*& storage) {
     std::puts("PASS HXM3 storage: seven missing/corrupt sections, story witnesses, ordinary overwrite");
 }
 
+// Exercise real C2 picks and HUD history across cold OLE reopen, including
+// an empty formal pool. No engine object or world timer is reconstructed here.
+void sixRoundStorage(ILockBytes* bytes, IStorage*& storage) {
+    using namespace hex;
+    std::ifstream ini("config/HEXCore.ini");
+    const auto catalog = Catalog::parse(ini);
+    const auto pilot = scenario("AREDDAWN.MAP");
+    auto single = scenario("EREALITY.MAP");
+    single.campaignRounds.assign(6, {});
+    CardSession run(catalog,single);
+    CHECK(run.enabled());
+    Facts facts;
+    facts.campaignPlayable = true;
+    facts.campaignReady = 63;
+    const auto cold = [&](CardSession& live) {
+        const auto flags = live.matchConfig().campaignFixed && live.frame()>=0 ?
+            campaign::Story::stagedTrigger : 0u;
+        const auto envelope = sections(live,flags);
+        snapshot = envelope.encode();
+        CHECK(snapshot.rfind("HXM4 ",0)==0 && save(storage));
+        reopen(bytes,storage,STGM_READWRITE);
+        Restored loaded;
+        CHECK(loaded.read(storage,catalog,live.matchConfig()) && loaded.session);
+        CHECK(loaded.envelope.encode()==snapshot && loaded.session->save()==envelope.core);
+        live = std::move(*loaded.session);
+    };
+    const auto bad = [](CardSession& live,const Edits& edits) {
+        const auto original = live.save();
+        CHECK(mutate(original,{}) == original);
+        CHECK(!live.restore(mutate(original,edits)) && live.save()==original);
+    };
+    const auto pick = [&](CardSession& live, const Id& name) {
+        const auto& p = live.view(0);
+        auto at = std::find(p.offer.choices.begin(),p.offer.choices.end(),name);
+        CHECK(at!=p.offer.choices.end() && p.queue.size()==1);
+        Intent click{0,p.lastSequence+1,Operation::Pick,p.queue.front().id,p.offer.version,
+                     unsigned(at-p.offer.choices.begin())};
+        auto result = live.step({facts},{click});
+        CHECK(result.results.size()==1 && result.results[0].second==Result::Ok);
+    };
+    cold(run);
+    CHECK(!run.restore(CardSession(catalog,pilot).save()));
+    auto old = scenario("EREALITY.MAP");
+    CHECK(!CardSession(catalog,old).restore(run.save()));
+    CHECK(!run.restore(CardSession(catalog,old).save()));
+    for (unsigned round=1; round<=6; ++round) {
+        const auto id = std::string("B02-")+"CRP"[(round-1)%3];
+        facts.campaignEligible = {id};
+        run.step({facts});
+        cold(run);
+        const auto& seat = run.view(0);
+        CHECK(seat.queue.size()==1 && seat.queue.front().id==round &&
+              seat.queue.front().rarity==campaignTier(round) && !seat.rerolls);
+        CHECK(seat.offer.choices.size()==1 && seat.offer.choices[0]==id);
+        if (round==1) {
+            bad(run,{{1,0,"C1"}});
+            bad(run,{{5,2,"1"}});                   // wrong token grade
+            bad(run,{{6,2,"1"},{6,4,"B02-R"}});     // well-formed but off-tier
+            bad(run,{{6,4,"B05-C"}});               // forbidden defensive fallback
+            bad(run,{{1,4,"2"}});                   // invented skipped round
+            const auto version = seat.offer.version;
+            facts.campaignEligible.clear();
+            run.step({facts});
+            CHECK(run.view(0).queue.empty() && run.campaignRound()==1);
+            cold(run);
+            facts.campaignEligible = {id};
+            const auto reply=run.step({facts},{{0,1,Operation::Pick,1,version,0}});
+            CHECK(reply.results.size()==1 && reply.results[0].second==Result::Stale);
+            CHECK(run.view(0).offer.version>version && !run.view(0).lastSequence);
+        }
+        pick(run,id);
+        cold(run);
+        const auto& current = run.view(0);
+        CHECK(current.campaignTactics.size()==round && current.grants.empty() &&
+              current.campaignTactics.back().id==round && current.campaignTactics.back().card==id);
+    }
+    CHECK(!run.campaignRound() && run.view(0).tactics.at("B02")==48);
+    bad(run,{{2,0,"7"}});               // overlarge history count
+    bad(run,{{2,4,"1"}});               // duplicate narrative ID
+    bad(run,{{2,2,"B02-P"}});           // wrong grade
+    bad(run,{{2,2,"B04-C"}});           // forged source without changing totals
+    bad(run,{{2,6,"0"}});               // non-chronological second pick
+    bad(run,{{11,3,"47"}});             // forged aggregate with valid grants
+    bad(run,{{1,5,"31"},{1,6,"32"}});   // forced decline
+    bad(run,{{1,7,"1"},{3,0,"7"}});     // no free reroll in this mission
+    auto broken = sections(run,0);
+    broken.tactics.clear();
+    CHECK(broken.encode().empty());
+    broken.universal.clear();
+    snapshot = broken.encode(); // legitimate HXM3 bytes, not enough for C2
+    CHECK(!snapshot.empty() && save(storage));
+    Restored rejected;
+    CHECK(!rejected.read(storage,catalog,single));
+    broken = sections(run,0);
+    broken.universal.clear();
+    CHECK(broken.encode().empty());
+    std::puts("PASS HXM4/C2: six repeatable picks, withdrawn slots, stale input, tiers, totals and C1 isolation");
+
+    auto mixed = pilot;
+    mixed.campaignRounds = {{"HX_U_UNI_06","HX_U_UNI_08","HX_U_UNI_01","HX_U_UNI_02"},
+                            {"HX_U_UNI_10"},{},{},{},{}};
+    CardSession chain(catalog,mixed);
+    CHECK(chain.enabled());
+    facts.campaignEligible = {"HX_U_UNI_06","HX_U_UNI_08","HX_U_UNI_01","B02-C"};
+    chain.step({facts});
+    CHECK(chain.view(0).offer.choices.size()==3 && !chain.campaignCanReroll(facts));
+    const auto unchanged = chain.view(0).offer.version;
+    auto noChange = chain.step({facts},{{0,1,Operation::Reroll,1,unchanged}});
+    CHECK(noChange.results.size()==1 && noChange.results[0].second==Result::Invalid);
+    cold(chain);
+    CHECK(chain.view(0).rerolls==1 && !chain.view(0).lastSequence &&
+          chain.view(0).offer.version==unchanged);
+    facts.campaignEligible.insert("HX_U_UNI_02");
+    CHECK(chain.campaignCanReroll(facts));
+    const auto reroll=chain.step({facts},{{0,1,Operation::Reroll,1,chain.view(0).offer.version}});
+    CHECK(reroll.results.size()==1 && reroll.results[0].second==Result::Ok);
+    cold(chain);
+    CHECK(!chain.view(0).rerolls);
+    facts.campaignEligible.clear();
+    chain.step({facts});
+    CHECK(chain.view(0).queue.empty());
+    cold(chain);
+    facts.campaignEligible={"HX_U_UNI_06"};
+    chain.step({facts});
+    cold(chain);
+    CHECK(!chain.view(0).rerolls);
+    pick(chain,"HX_U_UNI_06");
+    facts.campaignEligible={"HX_U_UNI_10"};
+    chain.step({facts});
+    cold(chain);
+    pick(chain,"HX_U_UNI_10");
+    cold(chain);
+    bad(chain,{{8,1,"HX_U_UNI_08"}}); // valid first pick, no longer permits the second
+    bad(chain,{{9,0,"3"}});           // formal IDs are independent of tactics
+    for (const Id name : {"B02-P","B02-C","B02-R","B02-P"}) {
+        facts.campaignEligible={name};
+        chain.step({facts});
+        cold(chain);
+        pick(chain,name);
+        cold(chain);
+    }
+    CHECK(!chain.campaignRound() && chain.view(0).grants.size()==2 &&
+          chain.view(0).campaignTactics.size()==4 && chain.view(0).tactics.at("B02")==36);
+    bad(chain,{{2,3,"0"}}); // a tactic cannot predate a formal prerequisite chain
+    std::puts("PASS HXM4/C2: spent reroll and target loss, formal prerequisites, mixed chronology");
+
+    // Start with tactics, then pick two formal cards. Their IDs remain
+    // consecutive even though their actual rounds are 4 and 5.
+    auto late = pilot;
+    late.campaignRounds = {{},{},{},{"HX_U_UNI_08"},{"HX_U_UNI_12"},{}};
+    CardSession arriving(catalog,late);
+    unsigned n=0;
+    for (const Id name : {"B04-C","B03-R","B02-P","HX_U_UNI_08","HX_U_UNI_12","B01-P"}) {
+        facts.campaignEligible={name};
+        arriving.step({facts});
+        pick(arriving,name);
+        cold(arriving);
+        ++n;
+        if (n==3) {
+            auto end=arriving;
+            auto done=facts;
+            done.campaignEnded=true;
+            end.step({done});
+            cold(end);
+            CHECK(!end.campaignRound() && end.view(0).campaignTactics.size()==3);
+            bad(end,{{1,4,"48"}}); // allow terminal suffix, not a skipped gap
+        }
+    }
+    const auto& final=arriving.view(0);
+    CHECK(final.grants.size()==2 && final.grants[0].id==1 && final.grants[1].id==2);
+    CHECK(final.campaignTactics.size()==4 && final.campaignTactics.back().id==6);
+    CHECK(final.tactics.at("B04")==10 && final.tactics.at("B03")==10 &&
+          final.tactics.at("B02")==12 && final.tactics.at("B01")==15);
+    std::puts("PASS HXM4/C2: all four reserves, formal cards at 4/5, terminal unspent suffix");
+}
+
 void limits(ILockBytes* bytes, IStorage*& storage) {
     snapshot.assign(maxBytes, '\x80');
     CHECK(save(storage));
@@ -434,6 +618,7 @@ int main() {
     roundTrip(bytes, storage);
     corruption(storage);
     campaignIntegration(bytes, storage);
+    sixRoundStorage(bytes, storage);
     semanticChecks();
     frameChecks();
     limits(bytes, storage);

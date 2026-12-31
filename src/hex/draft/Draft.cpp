@@ -1,4 +1,5 @@
 #include "hex/core/CardSession.h"
+#include "hex/integration/CampaignSix.h"
 #include <algorithm>
 #include "hex/integration/EpsilonRules.h"
 #include <stdexcept>
@@ -304,14 +305,19 @@ void CardSession::repairHand(HouseState& p, const Facts* facts, const std::vecto
 bool CardSession::campaignCard(const HouseState& p, unsigned round, const Id& id, const Facts* facts) const {
     if (!round || round > match_.campaignRounds.size() ||
         (facts && !facts->campaignEligible.count(id))) return false;
+    const bool six=match_.campaignSix();
+    if(six && campaignReserve(id,round)) return true;
     const auto& allowed = match_.campaignRounds[round - 1];
     if (std::find(allowed.begin(), allowed.end(), id) == allowed.end()) return false;
     const auto& c = rules_->at(id);
     const bool allowRare = match_.campaignFixed || round == 3;
-    const bool pilot=!match_.campaignFixed && match_.campaignRounds.size()==3 &&
+    const bool pilot=!match_.campaignFixed && (six || match_.campaignRounds.size()==3) &&
                      match_.campaignId.rfind("AREDDAWN.MAP/",0)==0;
-    const bool crush=pilot && round==3 && id=="HX_U_STR_24" && c.effect==Effect::CrushImmunity;
-    if (c.rarity != Rarity::Common && !(allowRare && c.rarity == Rarity::Rare) && !crush) return false;
+    const bool crush=((pilot && round==(six?6u:3u)) || (six && match_.campaignFixed && p.side==3)) &&
+        id=="HX_U_STR_24" && c.effect==Effect::CrushImmunity;
+    if(six) {
+        if(!campaign::sixSupported(id) || c.rarity!=campaignTier(round)) return false;
+    } else if (c.rarity != Rarity::Common && !(allowRare && c.rarity == Rarity::Rare) && !crush) return false;
     // Only passive effects with supported campaign state. An edited list
     // cannot opt back into a second award, unlocks, status effects or targeting.
     switch (c.effect) {
@@ -320,6 +326,11 @@ bool CardSession::campaignCard(const HouseState& p, unsigned round, const Id& id
     case Effect::ProductionTime: case Effect::DefenseTime: case Effect::PowerSaving:
     case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo:
     case Effect::InfantryHealth: case Effect::VehicleHealth:
+        break;
+    case Effect::MedicalProtocol: case Effect::NanoRepair: case Effect::Heavy:
+    case Effect::AircraftHealth: case Effect::EliteConscription: case Effect::LogisticsEngine:
+    case Effect::TotalMobilization: case Effect::SteelTorrent: case Effect::BatchProduction:
+        if(!six) return false;
         break;
     case Effect::CrushImmunity:
         if (!crush) return false;
@@ -347,22 +358,119 @@ std::vector<Id> CardSession::campaignAlternatives(const Facts& facts) const {
         if (std::find(hand.begin(), hand.end(), id) == hand.end() &&
             campaignCard(p, round, id, &facts)) result.push_back(id);
     }
+    if(match_.campaignSix()) for(const auto& id:facts.campaignEligible) {
+        if(campaignReserve(id,round) && std::find(hand.begin(),hand.end(),id)==hand.end())
+            result.push_back(id);
+    }
     return result;
 }
 
 bool CardSession::campaignCanReroll(const Facts& facts) const {
-    if (match_.campaignFixed) return false;
+    if (match_.campaignFixed && !match_.campaignSix()) return false;
     const auto round = campaignRound();
     if (!round || !facts.active || !facts.campaignPlayable || facts.campaignEnded ||
         (facts.campaignSkip & (1u << (round - 1)))) return false;
     const auto& p = players_[0];
+    if(match_.campaignSix() && p.offer.choices.size()==3 &&
+       std::none_of(p.offer.choices.begin(),p.offer.choices.end(),[&](const Id& id){return campaignReserve(id,round);})) {
+        const auto alternatives=campaignAlternatives(facts);
+        if(std::none_of(alternatives.begin(),alternatives.end(),[&](const Id& id){return !campaignReserve(id,round);})) return false;
+    }
     return !p.queue.empty() && p.rerolls &&
         std::all_of(p.offer.choices.begin(), p.offer.choices.end(),
             [&](const Id& id) { return campaignCard(p, round, id, &facts); }) &&
         !campaignAlternatives(facts).empty();
 }
 
+// Each entitlement is independent of offer width. Only a successful pick
+// consumes it. Keep legal slots stable across frames and cold restores.
+void CardSession::dealSix(const Facts& facts,bool reroll) {
+    auto& p=players_[0];
+    const auto round=campaignRound();
+    const auto tier=campaignTier(round);
+    auto& offer=p.offer;
+    const auto& old=offer.choices;
+    auto pool=campaignAlternatives(facts);
+    std::vector<Id> keep;
+    for(const auto& id:old) if(campaignCard(p,round,id,&facts)) keep.push_back(id);
+    const bool first=p.queue.empty();
+    auto reserve=[&](const Id& id){return campaignReserve(id,round);};
+    if(!first && !reroll && keep.size()==old.size()) {
+        // During the same hand, reinforcements may unlock a named card.
+        // Fill a gap or replace a reserve, never reshuffle an intact hand.
+        const bool upgrade=std::any_of(old.begin(),old.end(),reserve) &&
+            std::any_of(pool.begin(),pool.end(),[&](const Id& id){return !reserve(id);});
+        if(pool.empty()) return;
+        if(old.size()==3 && !upgrade) {
+            // A fresh legal successor can arrive after the hand was
+            // displayed. Reserve one slot, but respect an explicit reroll.
+            if(p.grants.empty() || (campaign_.rerolled & (1u<<(round-1)))) return;
+            const auto& last=p.grants.back().card;
+            const auto follows=[&](const Id& id) {
+                if(reserve(id)) return false;
+                const auto& c=rules_->at(id);
+                return std::find(c.all.begin(),c.all.end(),last)!=c.all.end() ||
+                       std::find(c.any.begin(),c.any.end(),last)!=c.any.end();
+            };
+            if(std::any_of(keep.begin(),keep.end(),follows) ||
+               std::none_of(pool.begin(),pool.end(),follows)) return;
+            keep.pop_back();
+        }
+    }
+    if(pool.empty() && keep.empty()) {
+        p.queue.clear(); offer={}; p.rerolls=0; nextToken_=round;
+        return;
+    }
+    // Guarantee a successor of the most recently chosen root where legal.
+    // Foehn favors general cards. Both priorities are subordinate to concrete
+    // eligibility, prerequisites and exclusions, including on a reroll.
+    const bool foehn=p.side==3;
+    const auto rank=[&](const Id& id) {
+        if(reserve(id)) return 100;
+        const auto& c=rules_->at(id);
+        int n=0;
+        for(auto it=p.grants.rbegin();it!=p.grants.rend();++it,++n)
+            if(std::find(c.all.begin(),c.all.end(),it->card)!=c.all.end() ||
+               std::find(c.any.begin(),c.any.end(),it->card)!=c.any.end()) return n;
+        if(campaign::lineage(id)) return 10;
+        const bool general=id.rfind("HX_U_",0)==0;
+        if(foehn) return general?20:30;
+        if(id=="HX_US_ARM_01" || id=="HX_US_ARM_02" || id=="HX_A_IFV_01" || id=="HX_A_IFV_02") return 15;
+        return 20;
+    };
+    if(first || reroll) {
+        for(unsigned n=unsigned(pool.size());n>1;--n) std::swap(pool[n-1],pool[draw(n)]);
+    }
+    std::stable_sort(pool.begin(),pool.end(),[&](const Id& a,const Id& b){return rank(a)<rank(b);});
+    if(foehn && pool.size()>3 && (first || reroll)) {
+        auto named=[&](const Id& id){return !reserve(id) && id.rfind("HX_U_",0)!=0;};
+        const auto it=std::find_if(pool.begin(),pool.end(),named);
+        if(it!=pool.end() && it>pool.begin()+2) std::iter_swap(pool.begin()+2,it);
+    }
+    std::vector<Id> next;
+    auto append=[&](const std::vector<Id>& ids,bool filler){
+        for(const auto& id:ids) if(next.size()<3 && reserve(id)==filler) next.push_back(id);
+    };
+    if(!reroll) append(keep,false);
+    append(pool,false);
+    if(reroll) append(keep,false);
+    if(!reroll) append(keep,true);
+    append(pool,true);
+    if(reroll) append(keep,true);
+    if(next==old) return;
+    if(first) {
+        p.queue.push_back({round,Source::Campaign,tier,0});
+        nextToken_=round+1;
+        p.rerolls=(campaign_.rerolled & (1u<<(round-1))) ? 0u : match_.campaignRerolls(round);
+    }
+    offer.choices=std::move(next);
+    offer.rarities.assign(offer.choices.size(),tier);
+    offer.locked.assign(offer.choices.size(),false);
+    offer.version=++p.offerSerial;
+}
+
 void CardSession::campaignDeal(const Facts& facts, bool reroll) {
+    if(match_.campaignSix()) {dealSix(facts,reroll);return;}
     auto& p = players_[0];
     auto& hand = p.offer.choices;
     // A fixed hand is the ordered intersection of its one whitelist and
@@ -408,17 +516,22 @@ Result CardSession::executeCampaign(const Intent& cmd, const Facts& facts, Repor
         return Result::Stale;
     if (cmd.op == Operation::Reroll) {
         if (!campaignCanReroll(facts)) return Result::Invalid;
+        const auto before=p.offer.version;
         campaignDeal(facts, true);
+        if(match_.campaignSix() && p.offer.version==before) return Result::Invalid;
         campaign_.rerolled |= 1u << (campaignRound() - 1);
         --p.rerolls;
     } else if (cmd.op == Operation::Decline) {
-        if (p.offer.choices.size() != 1) return Result::Invalid;
+        if (match_.campaignSix() || p.offer.choices.size() != 1) return Result::Invalid;
         finishCampaign(campaign_.declined);
     } else {
         if (cmd.argument >= p.offer.choices.size()) return Result::Invalid;
         const auto& id = p.offer.choices[cmd.argument];
         if (!campaignCard(p, campaignRound(), id, &facts)) return Result::Stale;
-        grantCard(0, id, cmd, facts, out);
+        if(match_.campaignSix() && campaignReserve(id,campaignRound())) {
+            p.campaignTactics.push_back({campaignRound(),id,frame_});
+            activateTactic(0,id);
+        } else grantCard(0, id, cmd, facts, out);
         finishCampaign(campaign_.picked);
     }
     return Result::Ok;

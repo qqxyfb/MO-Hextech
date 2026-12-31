@@ -443,7 +443,26 @@ void crew() {
     CHECK(fire(enfo) == 140);
     rider.Owner = &friendAI;
     CHECK(fire(enfo) == 100);
-    std::puts("PASS mission combat: FV/AMC gunner, live mount, impact identity, isolation and single log");
+    // The native extra projectile leaves CurrentWeaponNumber on the
+    // passenger. A live matching gunner is still required at impact.
+    rider.Owner = &player;
+    rider.type.ID = "GGI";
+    vehicle.CurrentWeaponNumber = rider.type.IFVMode = 16;
+    target.kind = AbstractType::Aircraft;
+    target.airborne = true;
+    alliedSeats[0].grants = {"HX_A_IFV_02","HX_A_IFV_11","HX_A_IFV_20"};
+    CHECK(fire(ggi)==170 && fire(base)==120); // +10/+20/+20 and +20 AA, chassis gets AA only
+    denied.insert("HX_A_IFV_20");
+    CHECK(fire(ggi)==150 && fire(base)==100);
+    denied.clear();
+    alliedSeats[0].grants = {"HX_A_IFV_01","HX_A_IFV_10","HX_A_IFV_20","HX_U_UNI_01"};
+    target.kind = AbstractType::Infantry;
+    target.airborne = false;
+    CHECK(fire(ggi)==160 && fire(base)==140); // armor path has only the ultimate passenger bonus
+    primary.Projectile=false; CHECK(fire(base)==100); primary.Projectile=true;
+    missile.Warhead=&base; CHECK(fire(base)==100); missile.Warhead=&ggi;
+    rider.Owner=&friendAI; CHECK(fire(ggi)==100 && fire(base)==100);
+    std::puts("PASS mission combat: FV/AMC gunner, paired chassis, additive AA, isolation and single log");
 }
 
 void tick(int frame) {

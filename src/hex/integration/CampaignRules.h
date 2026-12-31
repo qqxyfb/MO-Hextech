@@ -158,15 +158,18 @@ struct Snapshot {
     int engineFrame = 0;
     bool sawLock = false;
     std::string core, health, mining, production, allies, epsilon, forces;
+    std::string tactics, universal;
     unsigned observations = 0; // Per-map story witnesses; interpreted only after matching the profile.
     static constexpr std::size_t limit = 4u * 1024 * 1024;
-    static constexpr std::array<std::size_t,7> maxPart{{65536,limit,limit,1024,limit/2,limit/4,limit/4}};
+    static constexpr std::array<std::size_t,9> maxPart{{65536,limit,limit,1024,limit/2,limit/4,limit/4,limit/4,limit/4}};
     std::string encode() const {
-        const std::array<const std::string*,7> parts{{&core,&health,&mining,&production,&allies,&epsilon,&forces}};
+        const std::array<const std::string*,9> parts{{&core,&health,&mining,&production,&allies,&epsilon,&forces,&tactics,&universal}};
+        const bool six=!tactics.empty() || !universal.empty();
+        const size_t count=six?9:7;
         if(engineFrame<0 || core.size()>65536) return {};
-        std::string data="HXM3 "+std::to_string(engineFrame)+" "+std::to_string(sawLock)+" "+std::to_string(observations);
+        std::string data=std::string(six?"HXM4 ":"HXM3 ")+std::to_string(engineFrame)+" "+std::to_string(sawLock)+" "+std::to_string(observations);
         std::size_t size=0;
-        for(std::size_t i=0;i<parts.size();++i) {
+        for(std::size_t i=0;i<count;++i) {
             const auto* part=parts[i];
             if(part->empty() || part->size()>maxPart[i] || part->size()>limit-size) return {};
             size+=part->size();
@@ -175,7 +178,7 @@ struct Snapshot {
         if(size>limit-data.size()-1) return {};
         data.reserve(size+data.size()+1);
         data+='\n';
-        for(auto part:parts) data+=*part;
+        for(size_t i=0;i<count;++i) data+=*parts[i];
         return data;
     }
     bool decode(const std::string& data) {
@@ -187,19 +190,20 @@ struct Snapshot {
         Snapshot tmp;
         std::string magic;
         if(!(in>>magic>>tmp.engineFrame>>tmp.sawLock>>tmp.observations) ||
-            magic!="HXM3" || tmp.engineFrame<0) return false;
-        std::array<std::size_t,7> lengths{};
+            (magic!="HXM3" && magic!="HXM4") || tmp.engineFrame<0) return false;
+        std::array<std::size_t,9> lengths{};
+        const size_t count=magic=="HXM4"?9:7;
         std::size_t remaining=data.size()-end-1;
-        for(std::size_t i=0;i<lengths.size();++i) {
+        for(std::size_t i=0;i<count;++i) {
             auto& n=lengths[i];
             if(!(in>>n) || !n || n>maxPart[i] || n>remaining) return false;
             remaining-=n;
         }
         if(remaining || lengths[0]>65536) return false;
-        const std::array<std::string*,7> parts{{&tmp.core,&tmp.health,&tmp.mining,&tmp.production,
-                                                &tmp.allies,&tmp.epsilon,&tmp.forces}};
+        const std::array<std::string*,9> parts{{&tmp.core,&tmp.health,&tmp.mining,&tmp.production,
+                                                &tmp.allies,&tmp.epsilon,&tmp.forces,&tmp.tactics,&tmp.universal}};
         auto pos=end+1;
-        for(std::size_t i=0;i<parts.size();++i) {
+        for(std::size_t i=0;i<count;++i) {
             parts[i]->assign(data,pos,lengths[i]);
             pos+=lengths[i];
         }

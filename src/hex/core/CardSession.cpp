@@ -11,14 +11,14 @@ CardSession::CardSession(Catalog rules, Match match)
     match_.extraTimeCards = std::clamp(match_.extraTimeCards, 0u, 9u);
     match_.buyRounds = std::clamp(match_.buyRounds, 0u, 4u);
     match_.initialRerolls = std::clamp(match_.initialRerolls, 0u, 10u);
-    if (match.campaignFixed && (!match.campaign || match.campaignRounds.size()!=1 ||
+    if (match.campaignFixed && !match.campaignSix() && (!match.campaign || match.campaignRounds.size()!=1 ||
         match.campaignRounds.front().empty() || match.campaignRounds.front().size()>3)) return;
     if (match.campaign) {
         // An unrecognised scenario, an AI seat or an ambiguous controller must never
         // fall through to the normal draft (including its time/tech/test channels).
         if (match.houses != 1 || match.aiMask || match.campaignId.empty() ||
             match.campaignId.size() > 512 || match.campaignId.find_first_of(" #\t\r\n") != Id::npos ||
-            match.campaignRounds.empty() || match.campaignRounds.size() > 3 ||
+            match.campaignRounds.empty() || (match.campaignRounds.size() > 3 && !match.campaignSix()) ||
             match.sides.size() != 1 || match.sides[0] < 0 || match.sides[0] > 3 ||
             match.factions.size() != 1 || match.factions[0].empty() ||
             match.subfactions.size() > 1) return;

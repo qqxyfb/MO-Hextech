@@ -2,6 +2,7 @@
 // The simulation, order checks, trigger sampling, offers and snapshots run as in
 // the plugin. Only the native object graph and unrelated sidecars are replaced.
 #include "hex/integration/CampaignRoster.h"
+#include "hex/integration/CampaignSix.h"
 #include "hex/integration/CampaignSignals.h"
 #include "hex/integration/FrameDriver.h"
 #include "hex/integration/MissionProduction.h"
@@ -57,7 +58,7 @@ struct TechnoTypeClass : Name {
     static constexpr int MaxWeapons=18;
     int Passengers=1, IFVMode=2, WeaponCount=56;
     double Size=1,SizeLimit=1;
-    bool Gunner=true,OpenTopped=true;
+    bool Gunner=true,OpenTopped=true,Harvester=false,Crushable=false;
     Slot slots[MaxWeapons]{};
     AbstractType WhatAmI() const {return kind;}
     Slot& GetWeapon(size_t i,bool) {CHECK(i<MaxWeapons);return slots[i];}
@@ -249,7 +250,7 @@ bool plan(MissionState& target,hex::Match& match,const std::string& request,
     };
     return missionPlan(&scene,&human,load,request,settings,9783,matches,target,match);
 }
-void enter(const char* key="AREDDAWN.MAP",unsigned difficulty=0) {
+void enter(const char* key="AREDDAWN.MAP",unsigned difficulty=0,bool six=false) {
     TechnoClass::Array.clear();
     TechnoTypeClass::types.clear();
     TriggerClass::Array.clear();
@@ -275,7 +276,7 @@ void enter(const char* key="AREDDAWN.MAP",unsigned difficulty=0) {
     CHECK(!strcpy_s(scene.FileName,key));
     scene.Difficulty1=difficulty;
     CHECK(plan(*mission,match,key));
-    match.campaignRounds=mission->policy.rounds;
+    match.campaignRounds=six ? hex::campaign::sixRounds(mission->trial,mission->policy) : mission->policy.rounds;
     gDriver=std::make_unique<hex::FrameDriver>(hex::CardSession(*gCatalog,match));
     CHECK(gDriver->current().enabled());
 }
@@ -310,13 +311,15 @@ void coldSession() {
     saved.sawLock=mission->sawLock;
     saved.observations=mission->observations;
     saved.health=saved.production=saved.mining=saved.allies=saved.epsilon=saved.forces="fixture";
+    if(session.matchConfig().campaignSix()) saved.tactics=saved.universal="fixture";
     mission->sawLock=false; mission->observations=0;
     hex::campaign::Snapshot read;
     CHECK(read.decode(saved.encode()));
     MissionState restored;
     hex::Match match;
     CHECK(plan(restored,match,"",true));
-    match.campaignRounds=restored.policy.rounds;
+    match.campaignRounds=session.matchConfig().campaignSix() ?
+        hex::campaign::sixRounds(restored.trial,restored.policy) : restored.policy.rounds;
     hex::CardSession next(*gCatalog,match);
     CHECK(next.restore(read.core) && next.save()==session.save());
     CHECK(missionHistory(restored.trial,read,next));
@@ -641,6 +644,9 @@ struct SimulatedMap {
         human.IsHumanPlayer=true;
         model("E2",AbstractType::InfantryType); model("HTNK");
         for(const auto& id:mission->trial.excluded) {
+            // The E23 hero is delivered only after the briefing. Never
+            // register a vehicle placeholder with the same type ID.
+            if(reality() && id.rfind("LIBRA",0)==0 && id!="LIBRA5") continue;
             auto& u=deploy(id,human);
             u.Type->slots[0].WeaponType=&weapon;
             expect(!missionOwned(&u),"protected model",id.c_str());
@@ -954,6 +960,116 @@ void combatOrders() {
     CHECK(samples>0);
     std::printf("PASS live production for combat cards: %u map/model/difficulty pairs and negative controls\n",samples);
 }
+unsigned livePicks=0;
+void confirmSix(unsigned round,const std::string& wanted="") {
+    const auto match=gDriver->current().matchConfig();
+    const auto& offer=state().offer;
+    if(!offer.version || offer.choices.empty() || offer.choices.size()>3) {
+        std::fprintf(stderr,"Missing live offer %s R%u\n",scene.FileName,round);
+        std::exit(1);
+    }
+    CHECK(match.campaignSix() && gDriver->current().campaignRound()==round);
+    CHECK(state().grants.size()+state().campaignTactics.size()==round-1);
+    unsigned slot=0;
+    for(unsigned i=0;i<offer.choices.size();++i) {
+        const auto& id=offer.choices[i];
+        CHECK(offer.rarities[i]==hex::campaignTier(round) && eligible(id.c_str()));
+        if(id==wanted) slot=i;
+    }
+    if(!wanted.empty() && offer.choices[slot]!=wanted) {
+        std::fprintf(stderr,"Missing %s in %s R%u\n",wanted.c_str(),scene.FileName,round);
+        std::exit(1);
+    }
+    const auto selected=offer.choices[slot];
+    coldSession();
+    CHECK(state().offer.choices.at(slot)==selected);
+    pick(hex::Result::Ok,slot);
+    coldSession();
+    CHECK(state().grants.size()+state().campaignTactics.size()==round);
+    if(hex::campaignReserve(selected,round)) CHECK(state().campaignTactics.back().card==selected);
+    else CHECK(state().grants.back().card==selected);
+    ++livePicks;
+}
+void generalRecipients() {
+    enter("FEMPIRE.MAP",0,true);
+    TechnoClass infantry(model("E2",AbstractType::InfantryType));
+    // A newly transferred ordinary unit outside the named reinforcement
+    // roster can receive the general pool, never another model's card.
+    CHECK(!mission->trial.focus.count("E2"));
+    infantry.Type->Crushable=true;
+    CHECK(missionCardApplies("HX_U_UNI_06",&infantry) && missionCardApplies("HX_U_STR_24",&infantry));
+    CHECK(!missionCardApplies("HX_F_V1C_07",&infantry));
+    CHECK(missionFacts().campaignEligible.count("HX_U_STR_24"));
+    infantry.Type->Crushable=false;
+    CHECK(!missionFacts().campaignEligible.count("HX_U_STR_24"));
+    infantry.emp=true; CHECK(missionFacts().campaignEligible.empty());
+    infantry.emp=false; infantry.Type->Selectable=false;
+    CHECK(missionFacts().campaignEligible.empty());
+    infantry.Type->Selectable=true; infantry.Owner=&friendAI;
+    CHECK(missionFacts().campaignEligible.empty());
+    enter("SOPEN.MAP",1,true);
+    TechnoClass hero(model("VOLKOV",AbstractType::InfantryType));
+    TechnoClass dog(model("CHITZ",AbstractType::InfantryType),friendAI);
+    release();
+    CHECK(!eligible("HX_USR_VOLK_01") && eligible("B02-C") && eligible("B04-C"));
+    CHECK(!eligible("B01-C") && !eligible("HX_U_UNI_08"));
+    dog.Owner=&human; step();
+    CHECK(eligible("HX_USR_VOLK_01"));
+    std::puts("PASS live general categories, Foehn crushability, solo reserves and AI handoff");
+}
+void liveSix() {
+    for(unsigned level=0;level<3;++level) {
+        enter("AREDDAWN.MAP",level,true);
+        auto& gi=model("E1",AbstractType::InfantryType);
+        TechnoClass rifle(gi),carrier(model("FV")),armor(model("ABRM"),friendAI);
+        BuildingClass barracks("GAPILE");
+        gi.factory=&barracks; gi.permit=CanBuildResult::Buildable;
+        release(); CHECK(port.facts.campaignReady==3);
+        confirmSix(1,"HX_A_IFV_01"); step(); confirmSix(2,"HX_A_IFV_10");
+        step(); CHECK(state().queue.empty());
+        handover(); step(); CHECK(port.facts.campaignReady==7);
+        confirmSix(3,"HX_A_IFV_20"); step(); CHECK(state().queue.empty());
+        armor.Owner=&human; step(); CHECK(port.facts.campaignReady==63);
+        confirmSix(4,"HX_US_ARM_01"); step(); confirmSix(5,"HX_US_ARM_10"); step();
+        confirmSix(6,"HX_US_ARM_21"); step(); CHECK(!gDriver->current().campaignRound());
+
+        for(const auto& row:hex::campaign::profiles()) {
+            enter(row.map,level,true);
+            SimulatedMap sample{row,level};
+            sample.noEntry();
+            scene.UserInputLocked=true;
+            if(sample.reality()) {
+                // The player gets LIBRA (team 01000459), not an imaginary JUMPJET.
+                auto& hero=model("LIBRA",AbstractType::InfantryType);
+                auto& unit=sample.units.emplace_back(hero,friendAI);
+                sample.triggers.front().Enabled=false;
+                step();
+                CHECK(!missionTacticalTarget(&unit) && port.facts.campaignEligible.empty());
+                unit.Owner=&human;
+                CHECK(!missionOwned(&unit) && missionTacticalTarget(&unit));
+                unit.MindControlledBy=true; step();
+                CHECK(!eligible("B02-C") && !port.facts.campaignReady);
+                unit.MindControlledBy=false;
+            } else {
+                sample.placePlayer();
+                sample.signal();
+            }
+            step(); CHECK(!port.facts.campaignPlayable && state().queue.empty());
+            scene.UserInputLocked=false;
+            for(unsigned n=1;n<=6;++n) {
+                step();
+                if(sample.reality()) {
+                    CHECK(port.facts.campaignEligible.size()==6);
+                    confirmSix(n,std::string("B02-")+"CRP"[(n-1)%3]);
+                } else confirmSix(n);
+            }
+            step(); CHECK(!gDriver->current().campaignRound() && state().queue.empty());
+            if(sample.reality()) CHECK(state().tactics.at("B02")==48 && state().grants.empty());
+        }
+    }
+    CHECK(livePicks==78*3*6);
+    std::printf("PASS six-round world adapter: %u commits with pre/post cold restores, A01 IFV and ABRM, E23 solo\n",livePicks);
+}
 void allWorlds() {
     unsigned cases=0, pairs=0, gates=0;
     for(const auto& row:hex::campaign::profiles()) for(unsigned level=0;level<3;++level) {
@@ -968,6 +1084,7 @@ void allWorlds() {
 }
 }
 
+static void sixOrderMatrix();
 int main() {
     std::ifstream ini("config/HEXCore.ini",std::ios::binary);
     gCatalog=std::make_shared<hex::Catalog>(hex::Catalog::parse(ini));
@@ -977,5 +1094,74 @@ int main() {
     identities(); passengers();
     weaponsAndEnd(); deployedAndPair(); ordersMiningAndSignals();
     reactorsAndTransition(); spireAndYard();
-    combatOrders(); allWorlds();
+    combatOrders(); allWorlds(); generalRecipients(); liveSix(); sixOrderMatrix();
+}
+
+// One real table entry at a time, without a preplaced player army. The
+// fixture supplies an ordinary armed model. MissionProductionTests checks
+// the additional hero, noncombat and logistics tags independently.
+static void sixOrderMatrix() {
+    unsigned infantry=0, vehicles=0;
+    for(const auto& row:hex::campaign::profiles()) for(unsigned level=0;level<3;++level) {
+        auto products=hex::campaign::words(row.orders);
+        for(const auto& id:hex::campaign::words(row.combatOrders)) products.insert(id);
+        for(const auto& id:products) {
+            const auto kind=SimulatedMap::kind(id);
+            if(kind==AbstractType::BuildingType) continue;
+            enter(row.map,level,true);
+            SimulatedMap sample{row,level};
+            const auto& match=gDriver->current().matchConfig();
+            auto& t=model(id.c_str(),kind);
+            BuildingClass plant("TEST_FACTORY",friendAI);
+            t.factory=&plant;
+            t.permit=CanBuildResult::Buildable;
+            t.slots[0].WeaponType=&missile;
+            auto blocked=[&] {return missionFacts().campaignEligible.empty();};
+            sample.expect(blocked(),"allied factory granted cards",id.c_str());
+            plant.Owner=&human;
+            const auto facts=missionFacts();
+            const auto& pool=facts.campaignEligible;
+            const bool troop=kind==AbstractType::InfantryType;
+            const auto root=troop?"HX_U_ECO_03":"HX_U_ECO_04";
+            const auto upgrade=troop?"HX_U_INF_10":"HX_U_ARM_11";
+            const auto capstone=troop?"HX_U_STR_02":"HX_U_STR_03";
+            sample.expect(pool.count(root) && pool.count(upgrade) && pool.count(capstone),
+                          "missing order chain",id.c_str());
+            CHECK(pool.count("HX_U_PRO_01") && pool.count("HX_U_ECO_12"));
+            CHECK(bool(pool.count("HX_U_STR_08"))==!troop);
+            CHECK(missionOrderApplies(root,&t) && missionOrderApplies(capstone,&t));
+            for(const char tier:std::string_view("CRP")) {
+                CHECK(pool.count(std::string("B02-")+tier));
+                CHECK(bool(pool.count(std::string("B04-")+tier))==troop);
+            }
+            // Isolate the six-pick budget from the map's separate arrival
+            // gate. No candidates are injected or removed from the live pool.
+            auto playable=facts;
+            playable.campaignPlayable=true;
+            playable.campaignReady=63;
+            hex::CardSession session(*gCatalog,match);
+            for(unsigned round=1;round<=6;++round) {
+                session.step({playable});
+                const auto& player=session.view(0);
+                sample.expect(session.campaignRound()==round && !player.offer.choices.empty(),
+                              "empty factory-only hand",id.c_str());
+                for(const auto& card:player.offer.choices) CHECK(pool.count(card));
+                const auto result=session.step({playable},{{0,round,hex::Operation::Pick,
+                    player.queue.front().id,player.offer.version,0}});
+                CHECK(result.results.size()==1 && result.results.front().second==hex::Result::Ok);
+            }
+            CHECK(!session.campaignRound() &&
+                  session.view(0).grants.size()+session.view(0).campaignTactics.size()==6);
+            hex::CardSession restored(*gCatalog,match);
+            CHECK(restored.restore(session.save()) && restored.save()==session.save());
+            plant.emp=true; sample.expect(blocked(),"EMP factory",id.c_str());
+            plant.emp=false; t.Cost=0; sample.expect(blocked(),"free order",id.c_str());
+            t.Cost=100; t.permit=CanBuildResult::Unbuildable;
+            sample.expect(blocked(),"forbidden order",id.c_str());
+            if(troop) ++infantry; else ++vehicles;
+        }
+    }
+    CHECK(infantry && vehicles);
+    std::printf("PASS factory-only six picks and cold restore: %u infantry, %u vehicles, synthetic combat tags\n",
+                infantry,vehicles);
 }

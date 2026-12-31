@@ -70,6 +70,21 @@ inline Rarity tacticRarity(const Id& id) {
     if (id.size() >= 5 && id[3] == '-' && id[4] == 'P') return Rarity::Prismatic;
     return Rarity::Common;
 }
+inline int tacticValue(const Id& code,int tier) {
+    if(code=="B01" || code=="B03") return 5*(tier+1);   // 5/10/15
+    if(code=="B02") return 4*(tier+1);                  // 4/8/12
+    if(code=="B04" || code=="B05") return 10*(tier+1);  // 10/20/30
+    return 0;
+}
+
+inline Rarity campaignTier(unsigned round) {
+    return round==3 || round==6 ? Rarity::Prismatic :
+           round==2 || round==5 ? Rarity::Rare : Rarity::Common;
+}
+inline bool campaignReserve(const Id& id,unsigned round) {
+    return id.size()==5 && id[0]=='B' && id[1]=='0' && id[2]>='1' && id[2]<='4' &&
+           id[3]=='-' && round>=1 && round<=6 && id[4]=="CRP"[(round-1)%3];
+}
 struct PendingBlast {
     Frame due = 0;
     int x = 0, y = 0, radiusBP = 0, damage = 0;
@@ -90,6 +105,7 @@ struct HouseState {
     Key offerSerial = 0;              // 展示版本单调递增，避免旧页版本复用
     std::vector<Grant> grants;
     std::vector<Frame> debtExpiry;
+    std::vector<Grant> campaignTactics; // round, full reserve ID, committed frame
     Id previousTactic;
     std::map<Id,int> tactics;          // 补位战术累计数值：B01~B05 -> X 总和
     // 通用卡架构扩展状态
@@ -209,7 +225,11 @@ struct Match {
     bool testMode = false;          // 测试模式开关（默认关闭；开启后单机与联机一致开放）
     Id campaignId;                  // 运行时核验的任务、版本、难度、主控与策略标识
     std::vector<std::vector<Id>> campaignRounds; // 每轮独立的静态上限，顺序固定
-    bool campaignFixed = false; // 32 号单轮关卡按白名单顺序过滤，不消耗随机数，不重抽
+    bool campaignFixed = false; // 按地图表进入的主线任务，A01 使用独立策略
+    bool campaignSix() const { return campaign && campaignRounds.size()==6; }
+    unsigned campaignRerolls(unsigned round) const {
+        return !campaignFixed && (!campaignSix() || (round>=1 && round<=5 && (round&1u))) ? 1u : 0u;
+    }
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {
@@ -353,6 +373,8 @@ public:
     Result validateBuy(House h, unsigned argument, const Facts& facts, std::int64_t cash) const;
     void appendAiCommands(const std::vector<Facts>& world,std::vector<Intent>& commands) const;
     Stats query(House h, Category category,const Id& model={},const ProductionRun* run=nullptr, const ProductTags& tags={}) const;
+    // A bit in grantMask authorizes that grant index for this exact paid model.
+    Stats campaignQuote(Category,const Id&,const ProductionRun&,const ProductTags&,unsigned grantMask) const;
     PowerStats queryPower(House h, const Id& power) const;
     CombatMods combat(House attacker, House defender, const CombatContext& context) const;
     CombatMods combatTraits(House attacker, House defender, const Id& attackerModel, const Id& defenderModel,
@@ -364,7 +386,8 @@ public:
     std::vector<Id> infiltrationPreviews(House h, const Facts* facts) const;
     std::vector<Id> choicesFor(House h, const Id& card, const Facts* facts=nullptr) const;
     std::vector<CrossChoice> crossChoicesFor(House h, const Id& card, const std::vector<Facts>* world=nullptr) const;
-    unsigned campaignRound() const; // 当前轮次 1..3；非战役或全部处理完返回 0
+    unsigned campaignRound() const; // 1-based; 0 after the last commitment
+    unsigned campaignReadyMask() const {return campaign_.ready;}
     bool campaignCanReroll(const Facts&) const;
     std::string save() const;
     bool restore(const std::string& bytes);
@@ -415,6 +438,7 @@ private:
     bool campaignCard(const HouseState&, unsigned round, const Id&, const Facts*) const;
     std::vector<Id> campaignAlternatives(const Facts&) const;
     void campaignDeal(const Facts&, bool reroll);
+    void dealSix(const Facts&,bool reroll);
     Result executeCampaign(const Intent&, const Facts&, Report&);
     bool validCampaignState() const;
 
@@ -470,7 +494,7 @@ private:
     const GrantCache* cachedForState(const HouseState& p) const;
     void resetCaches() const;
     Stats queryUncached(House, Category, const Id&, const ProductionRun*, const ProductTags&,
-                        const std::vector<Id>& queryTraits, const GrantCache&) const;
+                        const std::vector<Id>& queryTraits, const GrantCache&, unsigned grantMask=~0u) const;
     WeaponStats weaponUncached(House, const Id&, const std::vector<Id>&, const GrantCache&) const;
     int buildLimitBonusUncached(House, const Id&, const std::vector<Id>&, const GrantCache&) const;
     CombatMods combatTraitsUncached(House, House, const Id&, const Id&,
