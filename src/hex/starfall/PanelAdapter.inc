@@ -1,9 +1,11 @@
 // Native surface/input boundary. Layout and command selection live in ui/CardPanel.h.
+#include "PreferencePanel.inc"
 static int detailPage=0;
 static std::string detailTitle;
 static hex::ui::Layout panelLayout() {
     const auto& r=DSurface::ViewBounds;
     const hex::ui::Rect viewport{r.X,r.Y,r.Width,r.Height};
+    if(gPanel.choosingPreference) return hex::ui::preferenceLayout(viewport);
     if(gPanel.collection.visible) return hex::ui::scoreboard(viewport,int(gHouses.size()));
     return hex::ui::layout(viewport,int(gPanel.displayed(gView).size()));
 }
@@ -34,7 +36,7 @@ extern "C" __declspec(dllexport) int __cdecl HX_DraftPauseV1(int permitStep) noe
 }
 
 static hex::ui::Rect testButton(const hex::ui::Layout& l) {
-    return {l.tab.x-112,l.tab.y,104,l.tab.h};
+    return {(gView.draftPreferences?l.preferenceTab.x:l.tab.x)-112,l.tab.y,104,l.tab.h};
 }
 static hex::ui::Rect freezeButton(const hex::ui::Layout& l) {
     return {l.tab.x+l.tab.w-162,l.tab.y+l.tab.h+6,162,25};
@@ -229,13 +231,9 @@ void drawPanel() {
     };
     const int cyan=color(98,225,243);
     const auto pointer=WWMouseClass::Instance->XY1;
+    const preference_ui::PanelArt panelArt{surface,pointer};
     auto button=[&](const hex::ui::Rect& r,const std::string& label,bool enabled=true,int accent=0){
-        const bool hover=enabled && r.contains(pointer.X,pointer.Y);
-        const int edge=!enabled?color(45,62,75):hover?ink:accent?accent:color(66,115,145);
-        box(r,hover?color(34,85,105):enabled?color(18,41,60):color(14,26,38),edge);
-        if(enabled && accent) bar(r.x+2,r.y+3,3,r.h-6,accent);
-        if(hover) bar(r.x+5,r.y+r.h-3,r.w-10,2,cyan);
-        center(r,label,14,!enabled?muted:accent&&!hover?accent:ink);
+        panelArt.button(r,ConfigText::displayText(label),enabled,accent);
     };
     // Render native sprites locally. Never spawn simulation objects for a local cue.
     const auto& session=gDriver->current();
@@ -424,6 +422,22 @@ void drawPanel() {
     const auto summary=[](const hex::ui::Face& c) {
         return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 1 帧。"):c.summary;
     };
+    if(gPanel.visible && gPanel.choosingPreference) {
+        refreshPreferencePreview();
+        const int side=session.view(gLocal).side;
+        preference_ui::paint(surface,l,gPanel,gView,pointer,side>=0 && side<=3 ? side+1 : 0);
+        return;
+    }
+    auto preferenceButton=[&](const hex::ui::Rect& r) {
+        const unsigned active=std::min(gView.preference,3u);
+        const bool enabled=!gPaused && !gPanel.pending && Unsorted::CurrentSWType<0;
+        const auto label=active?"倾向 · "+gView.preferenceLabels[active-1]:"选择倾向";
+        const auto wide=ConfigText::displayText(label);
+        if(active && ResearchText::maskFor(wide.c_str(),14).w>r.w-16) {
+            const char* brief[]={"","倾向 · 通用","倾向 · 阵营通用","倾向 · 专属"};
+            button(r,brief[active],enabled,cyan);
+        } else panelArt.button(r,wide,enabled,active?cyan:gold);
+    };
     if(!gPanel.visible) {
         int y=l.tab.y+l.tab.h+6;
         const int right=l.tab.x+l.tab.w;
@@ -481,7 +495,8 @@ void drawPanel() {
             box({l.tab.x-3,l.tab.y-3,l.tab.w+6,l.tab.h+6},color(32,34,39),glow);
             bar(l.tab.x+(l.tab.w-32)*phase/180,l.tab.y-3,32,3,ink);
             if(arrival) {
-                const hex::ui::Rect toast{l.tab.x-147,l.tab.y,139,l.tab.h};
+                const int edge=gView.draftPreferences?l.preferenceTab.x:l.tab.x;
+                const hex::ui::Rect toast{edge-147,l.tab.y,139,l.tab.h};
                 box(toast,color(56,39,19),glow);
                 center(toast,"新强化已就绪  ›",16,gold);
             }
@@ -506,21 +521,14 @@ void drawPanel() {
             text(right-150,y+3,150,14,cyan,"生产设施工时 −"+std::to_string((10000-facility)/100)+"%");
         }
         button(l.tab,"海克斯   × "+std::to_string(gView.queued),true,gView.queued?gold:cyan);
+        if(gView.draftPreferences) preferenceButton(l.preferenceTab);
         return;
     }
     const auto& p=l.panel;
     const auto& book=gPanel.collection;
     const auto& mine=gPicked[gLocal];
     const bool compact=p.w<575;
-    box(p,color(6,15,26),color(58,114,148));
-    for(int row=0;row<8;++row) bar(p.x+1,p.y+1+row*5,p.w-2,5,color(13-row,36-row*2,53-row*3));
-    bar(p.x+2,p.y+1,p.w-4,2,color(37,96,127));
-    bar(p.x+3+(p.w-68)*phase/180,p.y+1,62,2,cyan);
-    for(int dx:{0,p.w-34}) {
-        bar(p.x+dx,p.y,34,3,gold);
-        bar(p.x+dx,p.y+p.h-3,34,3,gold);
-    }
-    bar(p.x+16,p.y+43,p.w-32,1,color(44,76,98));
+    panelArt.frame(p,phase);
     button(l.close,"×");
     button(l.collection,book.visible?"返回选卡":"已选卡 "+std::to_string(mine.size()),true,cyan);
     if(book.visible) {
@@ -733,9 +741,13 @@ void drawPanel() {
         }
         if(arrival && gView.queued)
             bar(l.action.x+2,l.action.y+l.action.h-3,l.action.w-4,2,color(165+pulse,124+pulse,60));
-        textFit(p.x+16,p.y+p.h-27,p.w-32,13,muted,gPanel.pending?"等待结算":
+        const int hintW=gView.draftPreferences?l.preference.x-p.x-26:p.w-32;
+        textFit(p.x+16,p.y+p.h-24,hintW,13,muted,gPanel.pending?"等待结算":
             gPanel.selected>=0?"已选中  "+gView.cards[gPanel.selected].title+"    确认选择或重抽未锁卡":
-            gPanelStatus.empty()?"Ctrl + Alt + H  切换面板    点卡片右上角锁定后重抽只刷未锁卡    按住 ~ 速览":gPanelStatus);
+            !gPanelStatus.empty()?gPanelStatus:gView.draftPreferences?
+                "切换倾向不刷新手牌":
+                "Ctrl + Alt + H  切换面板    点卡片右上角锁定后重抽只刷未锁卡    按住 ~ 速览");
+        if(gView.draftPreferences) preferenceButton(l.preference);
     }
     if(hoverCard>=0) {
         const auto& r=l.cards[hoverCard];
@@ -747,6 +759,9 @@ void drawPanel() {
 
 bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(!window || window!=Game::hWnd) return false;
+    auto& guard=preference_ui::guard;
+    if(msg==WM_LBUTTONUP && gCaptured) {gCaptured=false;return true;}
+    if(msg==WM_KEYUP && key==VK_ESCAPE && guard.escape) {guard.escape=false;return true;}
     if(msg==WM_KEYUP && key==VK_F5) gF5Down=false;
     if(msg==WM_KEYDOWN && key==VK_F5 && ownsPauseKey() &&
        !(GetKeyState(VK_CONTROL)&0x8000) && !(GetKeyState(VK_SHIFT)&0x8000)) {
@@ -754,7 +769,9 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
         return true;
     }
     if(msg==WM_KILLFOCUS || msg==WM_CANCELMODE || msg==WM_CAPTURECHANGED) {
-        gCaptured=false; gPanel.peek(false); gPanel.clear(); return false;
+        gCaptured=false; guard.escape=false; gPanel.peek(false);
+        if(!gPanel.choosingPreference) gPanel.clear();
+        return false;
     }
     if(!panelReady() || !WWMouseClass::Instance || Unsorted::UserInputLocked ||
        !ScenarioClass::Instance || ScenarioClass::Instance->UserInputLocked) return false;
@@ -796,18 +813,54 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
             if(!selected.empty()) return true;
         }
     }
+    if(msg==WM_KEYDOWN && key==VK_ESCAPE && (guard.escape || gPanel.choosingPreference) &&
+       !MessageListClass::Instance.IsEdit) {
+        guard.escape=true;
+        if(!(coordinates&(1L<<30))) gPanel.cancelPreference();
+        return true;
+    }
     if((msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) && key=='H' &&
        (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_MENU)&0x8000)) {
+        if(gPanel.choosingPreference && (gPanel.pending || gPanel.preferenceSequence)) return true;
+        if(!gPanel.visible && gView.draftPreferences && !gView.preference && Unsorted::CurrentSWType>=0)
+            return true;
         if(!(coordinates & (1L<<30))) {
+            guard.submitted=false;
             if(gPanel.visible) gPanel.close(); else gPanel.show(gView);
             tracePanel("shortcut");
         }
         return true;
     }
-    if(msg==WM_LBUTTONUP && gCaptured) {gCaptured=false;return true;}
     if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
     const auto l=panelLayout();
     const auto p=WWMouseClass::Instance->XY1;
+    const bool press=msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK;
+    if(press && guard.repeated(p)) {gCaptured=true;return true;}
+    if(gPanel.choosingPreference) {
+        // Modal even over the cut corners and outside the chooser. In
+        // particular a wheel event must never move the card below it.
+        if(msg==WM_LBUTTONDOWN) {
+            gCaptured=true;
+            if(!gPaused && l.panel.contains(p.X,p.Y)) {
+                guard.arm(p);
+                gPanel.click(gView,l,p.X,p.Y);
+                guard.submitted=gPanel.preferenceSequence!=0;
+                tracePanel("preference");
+            }
+        }
+        return msg!=WM_MOUSEMOVE;
+    }
+    if(!gPanel.visible && gView.draftPreferences && l.preferenceTab.contains(p.X,p.Y)) {
+        if(msg==WM_LBUTTONDOWN) {
+            gCaptured=true;
+            if(!gPaused && Unsorted::CurrentSWType<0 && gPanel.showPreference(gView)) {
+                guard.submitted=false;
+                guard.arm(p);
+                tracePanel("preference-hud");
+            }
+        }
+        return msg!=WM_MOUSEMOVE;
+    }
     if(!gPanel.visible && Unsorted::CurrentSWType>=0 && (msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN)) {
         auto* type=SuperWeaponTypeClass::Find("HXReverseSync");
         if(type && type->ArrayIndex==Unsorted::CurrentSWType) {
@@ -854,8 +907,13 @@ bool panelMouse(void* window,unsigned msg,unsigned key,long coordinates) {
     if(!hit.contains(p.X,p.Y)) return false;
     if(msg==WM_LBUTTONDOWN) {
         gCaptured=true;
+        if(!gPanel.visible && gView.draftPreferences && !gView.preference && Unsorted::CurrentSWType>=0)
+            return true;
         if(!gPanel.visible) gPanel.show(gView);
-        else if(!gPaused) gPanel.click(gView,l,p.X,p.Y,longestRow());
+        else if(!gPaused && !(gView.draftPreferences && Unsorted::CurrentSWType>=0 &&
+                              !gPanel.collection.visible && l.preference.contains(p.X,p.Y)))
+            gPanel.click(gView,l,p.X,p.Y,longestRow());
+        if(gPanel.choosingPreference) {guard.submitted=false;guard.arm(p);}
         tracePanel("click");
     }
     if(msg==WM_MOUSEWHEEL) {

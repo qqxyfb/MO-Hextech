@@ -231,7 +231,7 @@ static bool drawHexCardFrame(DSurface* surface,RectangleStruct rect,int theme,in
     return true;
 }
 // Frame + icon drawn in a single surface Lock/Unlock pair (halves lock churn on candidate cards).
-static bool drawHexFaceBase(DSurface* surface,RectangleStruct rect,int theme,int tier,int iconSize,const char* iconKey,int tint) {
+static bool drawHexFaceBase(DSurface* surface,RectangleStruct rect,int theme,int tier,int iconSize,const char* iconKey,int tint,int trimTop=0) {
     if(!surface || rect.Width<=0 || rect.Height<=0 || surface->GetBytesPerPixel()!=2 ||
        static_cast<size_t>(rect.Width)*rect.Height>1024*1024) return false;
     theme=std::clamp(theme,0,4);
@@ -242,7 +242,7 @@ static bool drawHexFaceBase(DSurface* surface,RectangleStruct rect,int theme,int
     const int iconLeft=rect.X+rect.Width*180/360-iconSize/2;
     const int iconTop=rect.Y+rect.Height*129/540-iconSize/2;
     const int palette[8]={0,0,0,tint,color(240,248,255),color(255,210,120),color(232,140,250),color(120,240,205)};
-    const int left=std::max(0,rect.X),top=std::max(0,rect.Y);
+    const int left=std::max(0,rect.X),top=std::max(0,rect.Y+trimTop);
     const int right=std::min(surface->GetWidth(),rect.X+rect.Width),bottom=std::min(surface->GetHeight(),rect.Y+rect.Height);
     if(left>=right || top>=bottom) return true;
     auto* base=static_cast<BYTE*>(surface->Lock(left,top));
@@ -300,6 +300,67 @@ static int hexThemeAccent(int theme) {
         case 3: return color(228,140,255);
         case 4: return color(128,248,210);
         default: return color(255,210,118);
+    }
+}
+// Preference tile: same cached metal frame, icon palette and selection
+// outline as a dealt card. Cover the baked rarity and collector marks,
+// since a direction has neither a rarity nor an entry in the collection.
+void HexRuntime::paintPreferenceCard(int x,int y,int w,int h,int theme,int index,const char* name,
+                                     const wchar_t* value,bool active,bool selected,bool hover) {
+    auto* surface=DSurface::Composite;
+    if(!surface || w<=0 || h<=0 || index<0 || index>2) return;
+    const int lift=selected?std::max(3,h*5/270):0;
+    RectangleStruct rect{x,y-lift,w,h};
+    const int hi=hexThemeAccent(theme),base=color(20,25,33),bright=color(238,248,255);
+    const int gold=color(255,206,121);
+    const char* icons[]={"抽","众","冠"};
+    const int side=std::max(18,w/5);
+    // The top six source rows of the Allied common frame contain a stray
+    // emblem outside the metal rim. Leave the panel divider underneath intact.
+    if(!drawHexFaceBase(surface,rect,theme,0,side,icons[index],hi,theme==1?(6*h+539)/540:0)) {
+        surface->FillRect(&rect,base);
+        surface->DrawRect(&rect,hi);
+        paintIcon(x+(w-side)/2,rect.Y+h*129/540-side/2,side,icons[index],hi,true);
+    }
+    auto bar=[&](int left,int top,int width,int height,int tint) {
+        RectangleStruct box{x+w*left/360,rect.Y+h*top/540,
+            std::max(1,w*(left+width)/360-w*left/360),
+            std::max(1,h*(top+height)/540-h*top/540)};
+        surface->FillRect(&box,tint);
+    };
+    // Keep the original house insignia. The indicators repeat the
+    // active/selected state without relying on the caption alone.
+    bar(54,34,219,18,base);
+    bar(42,182,65,14,color(23,32,46));
+    bar(40,480,281,15,base);
+    bar(120,210,120,40,base);
+    for(int i=0;i<3;++i) {
+        bar(144+26*i,220,20,11,color(68,82,99));
+        bar(145+26*i,221,18,8,color(7,15,25));
+        bar(147+26*i,223,14,4,selected?gold:active?hi:color(73,88,105));
+    }
+    auto label=[&](std::wstring s,int at,int width,int size,int tint) {
+        const int maxWidth=w*width/360;
+        while(size>11 && ResearchText::maskFor(s.c_str(),size).w>maxWidth-8) --size;
+        const int height=ResearchText::maskFor(s.c_str(),size).h;
+        centered(s,{x+(w-maxWidth)/2,rect.Y,maxWidth,h},rect.Y+h*at/540-height/2,tint,size,surface);
+    };
+    const auto heading=ConfigText::displayText(name);
+    label(heading,265,304,w>=260?22:w>=190?19:16,bright);
+    label(value,371,265,std::clamp(w/7,20,38),selected?gold:hi);
+    if(active || selected) {
+        // The lamp strip and status are inside the card, never separate
+        // click targets. Current and tentative selections can differ.
+        const int edge=active?hi:gold;
+        const int height=std::max(20,h*33/540),width=std::max(60,w*100/360);
+        RectangleStruct status{x+(w-width)/2,rect.Y+h*427/540-height/2,width,height};
+        surface->FillRect(&status,color(15,33,48));
+        surface->DrawRect(&status,edge);
+        label(active?L"生效中":L"已选中",427,200,w>=210?15:12,edge);
+    }
+    if(selected || hover) {
+        drawHexCardPolyline(surface,rect,hexFrameInnerPoly,selected?bright:hi);
+        if(selected) drawHexCardPolyline(surface,rect,hexFrameInnerPolyInset,gold);
     }
 }
 void HexRuntime::paintMiniFrame(int x,int y,int w,int h,int theme,int tier) {

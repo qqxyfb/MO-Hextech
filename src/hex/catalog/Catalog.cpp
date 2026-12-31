@@ -129,7 +129,8 @@ Catalog Catalog::parse(std::istream& ini) {
     for (auto& entry : sections) {
         auto& f = entry.second;
         if (entry.first == "HX.DRAFT") {
-            static const std::array<const char*,5> keys{"CommonWeights","RareWeights","PrismaticWeights","PaidRerollBase","PaidRerollStep"};
+            static const std::array<const char*,6> keys{"CommonWeights","RareWeights","PrismaticWeights",
+                "PaidRerollBase","PaidRerollStep","PreferencePercent"};
             for (const auto& kv : f) {
                 bool knownKey = false;
                 for (const char* k : keys) if (kv.first == k) knownKey = true;
@@ -147,6 +148,11 @@ Catalog Catalog::parse(std::istream& ini) {
                     sum += unsigned(v);
                 }
                 if (!sum) throw std::invalid_argument("HX.DRAFT weight sum must be positive");
+            }
+            if (f.count("PreferencePercent")) {
+                const int v = number("PreferencePercent", f.at("PreferencePercent"));
+                if (v < 0 || v > 100) throw std::invalid_argument("HX.DRAFT PreferencePercent out of range");
+                out.preferencePercent_ = unsigned(v);
             }
             if (f.count("PaidRerollBase")) {
                 const int v = number("PaidRerollBase", f.at("PaidRerollBase"));
@@ -424,6 +430,9 @@ Catalog Catalog::parse(std::istream& ini) {
         for (unsigned w : tierWeights) hash(std::to_string(w));
     hash(std::to_string(out.paidRerollBase_));
     hash(std::to_string(out.paidRerollStep_));
+    // The default keeps the catalog fingerprint used by pre-preference HX5 saves and replays.
+    if (out.preferencePercent_ != DefaultPreferencePercent)
+        hash("PreferencePercent=" + std::to_string(out.preferencePercent_));
     return out;
 }
 } // namespace hex

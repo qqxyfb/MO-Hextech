@@ -37,7 +37,7 @@ inline bool sideAllows(Effect e,int side) {
 }
 // 万象摹本可复制的效果：排除选牌/目标选择/依赖特殊状态或递归复制的卡。
 inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
-enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant };
+enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant, SetPreference = 10 };
 inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
 inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));
@@ -78,6 +78,7 @@ struct HouseState {
     int side = -1;                    // 主阵营 0–3；-1 表示未指定（核心测试/旧调用不限制）
     Id faction, subfaction;           // Allied/Soviet/Epsilon/Foehn；USA/EU/Pacific/...
     Key lastSequence = 0;
+    unsigned preference = 0;         // 0 未选择，1 通用，2 阵营通用，3 子阵营专属
     unsigned used = 0;
     Frame buyAfter = 0;
     unsigned extraTimeIssued = 0, buyCompletedRounds = 0, buyRoundProgress = 0, buyTotalIssued = 0;
@@ -118,7 +119,7 @@ struct Intent {
     Key sequence;
     Operation op;
     Key token = 0, version = 0;
-    unsigned argument = 0; // Buy 1..3, Pick zero-based index, Gift destination
+    unsigned argument = 0; // Buy / SetPreference 1..3, Pick zero-based index, Gift destination
     std::vector<Id> targets; // 命运重铸/精炼/升格/镜像/孤注一掷/跨玩家移卡的可选目标卡
     int targetX = -1, targetY = -1; // 侦察补位目标地格（-1 表示未指定；普通卡禁止携带）
     int targetHouse = -1;           // 跨玩家卡（卡牌剥离/构筑崩解/命运馈赠）的目标席位；-1 表示未指定
@@ -203,6 +204,7 @@ struct Match {
     unsigned buyRounds = 1;         // 购买卡轮次 0..4（默认 1；0 = 不可购买）
     unsigned initialRerolls = 2;    // 开局初始重抽次数 0..10（卡效果/测试赠送另叠加）
     bool testMode = false;          // 测试模式开关（默认关闭；开启后单机与联机一致开放）
+    bool draftPreferences = false;  // 新对局显式启用，旧模式继续使用 HX5 快照
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {
@@ -336,6 +338,7 @@ public:
     Report step(const std::vector<Facts>& world, std::vector<Intent> commands = {});
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
+    std::array<std::array<unsigned,4>,4> preferenceOdds(House h,const Facts* facts=nullptr,const std::vector<Facts>* world=nullptr) const;
     bool hasEffect(House h, Effect effect) const {
         return h < players_.size() && owns(players_[h], effect);
     }

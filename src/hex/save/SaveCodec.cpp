@@ -41,10 +41,15 @@ std::string CardSession::save() const {
     if (players_.empty()) return {};
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << "HX5 " << rules_->fingerprint() << ' ' << players_.size() << ' '
+    s << (match_.draftPreferences ? "HX6 " : "HX5 ") << rules_->fingerprint() << ' ' << players_.size() << ' '
       << match_.noBases << ' ' << match_.infantryOnly << ' '
       << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
       << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
+    if (match_.draftPreferences) {
+        s << "P " << match_.aiMask;
+        for (const auto& p : players_) s << ' ' << p.preference;
+        s << '\n';
+    }
     for (const auto& p : players_) {
         s << p.lastSequence << ' ' << p.used << ' ' << p.buyAfter << ' '
           << p.sent << ' ' << p.received << ' ' << p.rerolls << ' ' << p.paidRerolls << ' '
@@ -101,13 +106,20 @@ bool CardSession::restore(const std::string& bytes) {
     if (!(s >> version >> hash >> houses >> noBases >> infantryOnly
             >> extraCards >> buyRounds >> initRerolls >> testFlag >> tmp.frame_
             >> tmp.nextToken_ >> tmp.nextGrant_ >> tmp.rng_) ||
-        version != "HX5" || hash != rules_->fingerprint() || houses != players_.size() ||
+        version != (match_.draftPreferences ? "HX6" : "HX5") ||
+        hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
         extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;
     tmp.match_.extraTimeCards = extraCards;
     tmp.match_.buyRounds = buyRounds;
     tmp.match_.initialRerolls = initRerolls;
     tmp.match_.testMode = testFlag != 0;
+    if (match_.draftPreferences) {
+        std::string marker;
+        unsigned aiMask;
+        if (!(s >> marker >> aiMask) || marker != "P" || aiMask != match_.aiMask) return false;
+        for (auto& p : tmp.players_) if (!(s >> p.preference)) return false;
+    }
     for (auto& p : tmp.players_) {
         if (!(s >> p.lastSequence >> p.used >> p.buyAfter >> p.sent
               >> p.received >> p.rerolls >> p.paidRerolls >> p.extraTimeIssued >> p.buyCompletedRounds
@@ -186,7 +198,22 @@ bool CardSession::validState() const {
     std::set<std::pair<House,Source>> slots;
     unsigned sent = 0, received = 0, extraIssuedSum = 0, buyIssuedSum = 0, extraInQueue = 0, buyRepeatInQueue = 0;
     const unsigned dueBeats = frame_ > TimeBeatFrames[5] ? static_cast<unsigned>((frame_ - TimeBeatFrames[5]) / ExtraTimeIntervalFrames) : 0u;
-    for (const auto& p : players_) {
+    for (House h = 0; h < players_.size(); ++h) {
+        const auto& p = players_[h];
+        if (match_.draftPreferences) {
+            const bool ai = (match_.aiMask & (1u << h)) != 0;
+            if (p.preference > 3 || (p.preference && (ai || !p.lastSequence || frame_ < 0))) return false;
+            // Only a Chosen One page can retain a previous hand. A switch
+            // does not change the displayed version or create a hidden page.
+            if ((p.offer.version && p.offer.version != p.offerSerial) ||
+                bool(p.savedOffer.version) != p.altActive ||
+                (!p.savedOffer.version && !p.savedOffer.choices.empty()) ||
+                (p.altActive && (!p.chosenUsed || p.savedOffer.version >= p.offer.version))) return false;
+            // The queue can be empty before the first draw or after a gift.
+            // offerSerial survives a completed pick, even if no grant remains.
+            if (!ai && !p.preference && (p.offerSerial || p.offer.version || p.savedOffer.version ||
+                p.altActive || p.paidRerolls || p.chosenUsed)) return false;
+        }
         if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 256 || p.paidRerolls > 1000000 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
         extraIssuedSum += p.extraTimeIssued;

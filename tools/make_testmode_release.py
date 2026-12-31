@@ -124,7 +124,7 @@ def main():
     digest = bm.sha256_file(bundle)
     print(f"[ok] test-mode bundle: {bundle}")
     print(f"[ok] SHA-256: {digest} (test mode checkbox enabled, default off)")
-    print("[note] In LAN/CnCNet, testMode is part of the protocol 10 handshake; "
+    print("[note] In LAN/CnCNet, testMode is part of the protocol 11 handshake; "
           "test mode ON requires all players to enable it (public clients ignore host testFlag=1).")
 
 

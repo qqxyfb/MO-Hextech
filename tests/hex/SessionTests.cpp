@@ -1,4 +1,6 @@
 #include "hex/ui/CardPanel.h"
+#include "hex/draft/DraftPreference.h"
+#include "hex/ui/PreferencePreview.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
@@ -1153,7 +1155,7 @@ void timeline() {
     CHECK(team.state().queue.size()==1 && team.state().queue.front().source==Source::Relief);
     team.act(Operation::Gift,1,Result::Used);
 }
-void draft() {
+void draftSuite() {
     auto tiny=parse("[HX_U_DRF_01]\nName=Intuition\nRarity=Common\nEffect=Intuition\nValue=5");
     Game g({},tiny);
     g.step();
@@ -3288,7 +3290,7 @@ void networkDraft() {
     // Once the handshake is complete, late greetings must not invalidate it.
     CHECK(!x.accept(1,{net::hello,7,signature,3},a.state()) && x.ready());
     // Retransmitted greetings before ready are idempotent and converge symmetrically.
-    CHECK(net::helloIntervalFrames>0 && net::handshakeTimeoutFrames>net::helloIntervalFrames);
+    static_assert(net::helloIntervalFrames>0 && net::handshakeTimeoutFrames>net::helloIntervalFrames);
     net::Sync retrans{signature,3};
     CHECK(retrans.accept(0,y.greeting(),a.state()));
     CHECK(retrans.accept(0,y.greeting(),a.state()) && retrans.received==1 && !retrans.ready() && !retrans.mismatch);
@@ -3437,23 +3439,19 @@ void networkDraft() {
 }
 void replayRecording(std::istream& f) {
     std::string tag; f >> tag;
-    if(tag.size()<4 || tag.substr(0,3)!="HXF" || tag.size()>5)
-        throw std::runtime_error("bad recording header");
-    const int format=std::stoi(tag.substr(3));
-    if(format!=18 && format!=19) throw std::runtime_error("bad recording format");
-    const bool online=format==19;
+    Match m;
+    int format=0;
+    bool online=false;
+    CHECK(recording::readFormat(tag,format,online,m));
     auto defs=catalog;
-    if(tag!="HXF1") {
-        bool mcv=false;
-        f>>mcv;
-        int side=-1;
-        if(tag!="HXF2") f>>side;
-        defs.restrictTo([&](const Card& c){return online ? net::enabled(c.effect) : runtime::available(c.effect,mcv,side,format);});
-    }
+    bool mcv=false;
+    int side=-1;
+    CHECK(f>>mcv>>side);
+    defs.restrictTo([&](const Card& c){return online ? net::enabled(c.effect) : runtime::available(c.effect,mcv,side,format);});
     std::uint32_t seed = 0, houses = 0, fp = 0; size_t cards = 0;
     f >> seed >> houses >> fp >> cards;
     CHECK(fp == defs.fingerprint() && cards == defs.all().size());
-    Match m; m.seed = seed; m.houses = houses;
+    m.seed = seed; m.houses = houses;
     if(format>=5) { f>>m.infantryOnly; CHECK(f); }
     m.legacyPurchases=format<7;
     if(!m.legacyPurchases) { f>>m.aiMask; CHECK(f); }
@@ -3469,20 +3467,19 @@ void replayRecording(std::istream& f) {
         std::string kind; in >> kind;
         if (kind == "C") {
             Frame frame; int n;
-            in >> frame >> n;
-            pending.clear();
-            for (int i = 0; i < n; ++i) {
-                Intent it; int op = 0, targetCount = 0;
-                in >> it.house >> it.sequence >> op >> it.argument >> it.token >> it.version;
-                if(format>=2) in >> it.targetX >> it.targetY;
-                in >> targetCount;
-                CHECK(in && targetCount>=0 && targetCount<=64);
-                it.op = static_cast<Operation>(op);
-                for (int t = 0; t < targetCount; ++t) { std::string target; in >> target; it.targets.push_back(target); }
-                in >> it.targetHouse;
-                CHECK(in && it.targetHouse >= -1 && it.targetHouse < 8);
+            CHECK(in >> frame >> n);
+            CHECK(pending.empty() && frame==session.frame()+1 && n>=1 && n<=int(houses));
+            unsigned seen=0;
+            for(int i=0;i<n;++i) {
+                Intent it{};
+                CHECK(recording::readCommand(in,m,it));
+                const unsigned bit=1u<<it.house;
+                CHECK(!(seen&bit));
+                seen|=bit;
                 pending.push_back(std::move(it));
             }
+            in >> std::ws;
+            CHECK(in.eof());
         } else if (kind == "F") {
             Frame frame; int n;
             in >> frame >> n;
@@ -3563,7 +3560,7 @@ void replayRecording(std::istream& f) {
             matched = true;
         }
     }
-    CHECK(frames > 0 && matched);
+    CHECK(frames > 0 && matched && pending.empty());
 }
 void replayRecording() {
     std::ifstream f(replayPath);
@@ -5558,7 +5555,7 @@ void alliedSuite() {
     using namespace runtime;
     CHECK(alliedFactoryLicense("PANTHER","GAWEAP",true) && alliedFactoryLicense("PANTHER","GAWEAPB",true));
     CHECK(alliedFactoryLicense("AHVYBOT","GAWEAP",true) && alliedFactoryLicense("AHVYBOT","GAWEAPB",true));
-    CHECK(sniperBlock==225);
+    static_assert(sniperBlock==225);
     {
         const auto& p=catalog.at("HX_PA_INF_20").base;
         CHECK(p.v1==12 && p.v2==75 && p.v5==8 && p.v6==26);
@@ -6785,9 +6782,9 @@ void matchParamsSuite() {
         CHECK(on.state().queue.size()==31 && on.state().rerolls==62);
     }
 
-    // F. Network protocol 10 and signature binding of all 4 params
+    // F. Network protocol 11, individual draft preferences and all 4 room params
     {
-        CHECK(net::protocol==10);
+        static_assert(net::protocol==11 && net::simulationRevision==10);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
         { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
@@ -6937,6 +6934,100 @@ void matchParamsSuite() {
         }
     }
 }
+#include "PreferenceTests.inc"
+#include "PreferencePanelTests.inc"
+
+// Drive the actual chooser through the local pause and the online echo.
+// Reading the odds and a failed enqueue must not deal a hand on either peer.
+static void preferenceFlow(bool online) {
+    Match m;
+    m.draftPreferences=true;
+    m.factions={"Allied"}; m.subfactions={"USA"}; m.sides={0};
+    Game g(m,catalog);
+    g.step();
+    ui::Controller panel;
+    ui::PreferencePreview preview;
+    auto read=[&] {
+        auto v=ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0],&g.facts);
+        preview.update(v,g.session,catalog,g.facts);
+        return v;
+    };
+    const auto before=g.session.save();
+    auto v=read();
+    g.facts[0].active=false;
+    const auto inactive=read();
+    panel.show(inactive);
+    CHECK(!inactive.draftPreferences && !panel.choosingPreference && !panel.pending);
+    CHECK(!panel.submit(inactive,Operation::Open) && !panel.showPreference(inactive));
+    panel.close();
+    g.facts[0].active=true;
+    panel.show(v);
+    CHECK(panel.choosingPreference && !panel.pending && v.preferenceEstimate);
+    CHECK(v.preferenceOdds[3][2]==4500 && v.preferencePercent==40);
+    CHECK(v.preferenceLabels[2]=="美国专属" && !v.preferenceSource.empty());
+    const auto l=ui::preferenceLayout({0,0,1280,720});
+    auto click=[&](ui::Rect r) {panel.click(v,l,r.x+r.w/2,r.y+r.h/2);};
+    click(l.cards[2]); click(l.confirm);
+    CHECK(g.session.save()==before && panel.pending && panel.pending->op==Operation::SetPreference);
+    net::Sync sync;
+    sync.humans=sync.received=1;
+    sync.draftPreferences=true;
+    auto advance=[&](Operation op) {
+        CHECK(panel.pending && panel.pending->op==op);
+        const auto request=*panel.pending;
+        CHECK(panel.draftPause(online,true)==(online?hxpause::Online:hxpause::Step));
+        std::vector<Intent> commands;
+        if(online) {
+            net::Delivery delivery;
+            unsigned attempts=0;
+            auto enqueue=[&](net::Packet packet){
+                if(++attempts==1) return false;
+                CHECK(sync.accept(0,packet,g.state(),&catalog));
+                return true;
+            };
+            CHECK(delivery.update(0,request,&catalog,enqueue) && !delivery.sent);
+            CHECK(delivery.update(1,request,&catalog,enqueue) && delivery.sent);
+            CHECK(delivery.update(2,request,&catalog,enqueue) && attempts==2);
+            CHECK(!delivery.update(451,request,&catalog,enqueue));
+            commands.swap(sync.inbox);
+            CHECK(commands.size()==1 && net::sameIntent(commands.front(),request));
+            auto late=request;
+            ++late.argument;
+            CHECK(!net::sameIntent(late,commands.front()));
+        } else commands.push_back(request);
+        const auto report=g.step(commands);
+        CHECK(report.results.size()==1 && report.results[0].second==Result::Ok);
+        panel.pending.reset();
+        v=read();
+        if(op==Operation::SetPreference) panel.preferenceResult(true,v);
+        panel.refresh(v); panel.openNext(v);
+    };
+    advance(Operation::SetPreference);
+    CHECK(v.preference==3 && !v.version && panel.pending && panel.pending->sequence==2);
+    advance(Operation::Open);
+    CHECK(!v.preferenceEstimate && v.version && v.cards.size()==3 && !panel.pending);
+    CHECK(v.preferenceOdds[3][0]==2000 && v.preferenceOdds[3][2]==6000);
+    CHECK(panel.showPreference(v));
+    click(l.cards[0]); click(l.confirm);
+    const auto hand=g.state().offer;
+    advance(Operation::SetPreference);
+    CHECK(v.preference==1 && !panel.pending && g.state().offer.choices==hand.choices);
+    CHECK(panel.submit(v,Operation::Reroll));
+    advance(Operation::Reroll);
+    CHECK(g.state().offer.rarities==hand.rarities && g.state().rerolls==1);
+    net::Delivery full;
+    const Intent pending{0,5,Operation::SetPreference,0,0,2};
+    const auto blocked=[](net::Packet){return false;};
+    CHECK(full.update(3,pending,&catalog,blocked));
+    CHECK(!full.update(453,pending,&catalog,blocked));
+}
+
+void preferenceSuite() {
+    preferenceFlow(false);
+    preferenceFlow(true);
+    preferenceTests(catalog);
+    preferencePanelTests();
+}
 } // namespace
 
 int main(int argc,char** argv) {
@@ -6963,9 +7054,9 @@ int main(int argc,char** argv) {
         { std::istringstream in(rawConfig); catalog = hex::Catalog::parse(in); }
         int ran=0;
         for (const auto& suite:std::map<std::string,void(*)()>{
-            {"foehn",foehnSuite},{"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draft},
+            {"foehn",foehnSuite},{"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draftSuite},
             {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"capabilities",capabilitiesSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
-            {"save",saveSuite},{"replay",replay},{"integration",integration},{"matchparams",matchParamsSuite}}) {
+            {"save",saveSuite},{"replay",replay},{"integration",integration},{"matchparams",matchParamsSuite},{"preference",preferenceSuite}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();
             std::cout<<"PASS "<<suite.first<<'\n';

@@ -11,16 +11,27 @@ inline bool enabled(Effect) { return true; }
 // Place has four 32-bit fields. House comes only from the engine envelope.
 constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
-constexpr Key protocol=10; // Protocol 10: Lock command (op 8); Pick code bits 10-13 carry optional cross-player targetHouse (bit 13 valid flag); catalog fingerprint in signature.
-// Revision 9 adds gold-paid rerolls after free rerolls are exhausted.
-constexpr Key simulationRevision=9;
+// Keep the four Place words and the Pick target bits. Op 9 is test-only.
+constexpr Key protocol=11;
+constexpr Key simulationRevision=10;
+static_assert(unsigned(Operation::SetPreference)==10, "wire op for a seat preference");
 constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::accept is idempotent for duplicates.
 constexpr int handshakeTimeoutFrames=1800; // Counted on synchronized engine frames, same on every peer.
 struct Packet { Key code, sequence, token, version; };
 inline bool owns(Key code) { return (code & 0xffff0000u)==tag; }
+// The same sequence can be reused locally after an unconfirmed send times
+// out. Never acknowledge a different selection on the strength of its ID.
+inline bool sameIntent(const Intent& a,const Intent& b) {
+    return a.house==b.house && a.sequence==b.sequence && a.op==b.op &&
+        a.token==b.token && a.version==b.version && a.argument==b.argument &&
+        a.targetX==b.targetX && a.targetY==b.targetY && a.targetHouse==b.targetHouse &&
+        a.targets==b.targets;
+}
 inline Key signature(const Match& m,Key catalog,std::string_view seats,bool allowPause=false,Key revision=simulationRevision) {
     Key hash=2166136261u;
-    for(Key v:{protocol,revision,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode)})
+    // Only shared rules participate. Each human chooses independently after greeting.
+    for(Key v:{protocol,revision,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,
+               m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode),Key(m.draftPreferences)})
         hash=(hash^v)*16777619u;
     for(unsigned char c:seats) hash=(hash^c)*16777619u;
     // Keep disabled rooms wire-compatible. Only pause-capable peers can agree on this revision.
@@ -33,7 +44,7 @@ inline bool valid(Operation op,unsigned arg) {
     case Operation::Lock: return arg<4;
     case Operation::Buy: return arg>=1 && arg<=3;
     case Operation::Pick: return arg<4;
-    case Operation::Activate: return arg>=1 && arg<=3;
+    case Operation::Activate: case Operation::SetPreference: return arg>=1 && arg<=3;
     default: return false;
     }
 }
@@ -47,7 +58,8 @@ inline std::vector<Id> orderedTargets(const Catalog& catalog) {
     return ids;
 }
 inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nullptr) {
-    if(!cmd.sequence || !valid(cmd.op,cmd.argument)) return {};
+    if(cmd.house>=8 || !cmd.sequence || !valid(cmd.op,cmd.argument)) return {};
+    if(cmd.op==Operation::SetPreference && (cmd.token || cmd.version)) return {};
     if(cmd.op==Operation::Activate) {
         if(cmd.targetHouse!=-1 || !cmd.targets.empty() || (cmd.targetX==-1)!=(cmd.targetY==-1) ||
            cmd.targetX < -1 || cmd.targetX > 511 || cmd.targetY < -1 || cmd.targetY > 511) return {};
@@ -83,10 +95,27 @@ inline std::optional<Packet> encode(const Intent& cmd,const Catalog* catalog=nul
     return Packet{tag|(Key(cmd.op)<<4)|cmd.argument|(Key(cmd.targets.size())<<8)|targetBits,
                   cmd.sequence,token,version};
 }
+// Local delivery only. A full native event queue must not leave the panel
+// disabled forever. Retry until queued, then wait for the synchronized echo.
+struct Delivery {
+    int since=-1;
+    bool sent=false;
+    template<class Send> bool update(int frame,const Intent& request,const Catalog* catalog,Send send) {
+        if(since<0) since=frame;
+        if(std::int64_t(frame)-since>=450) return false;
+        if(sent) return true;
+        const auto packet=encode(request,catalog);
+        if(!packet) return false;
+        if(send(*packet)) { sent=true; since=frame; }
+        return true;
+    }
+};
+
 struct Sync {
     Key expected=0, humans=0, received=0;
     bool mismatch=false;
     std::vector<Intent> inbox;
+    bool draftPreferences=false;
     bool ready() const { return humans && !mismatch && received==humans; }
     Packet greeting() const { return {hello,protocol,expected,humans}; }
     bool accept(House seat,Packet p,const HouseState& state,const Catalog* catalog=nullptr) {
@@ -107,6 +136,8 @@ struct Sync {
         const auto op=Operation((p.code>>4)&15);
         const unsigned arg=p.code&15;
         if(!valid(op,arg) || (targetFlag && op!=Operation::Pick)) return false;
+        if(op==Operation::SetPreference && (!draftPreferences || p.token || p.version)) return false;
+        if(op==Operation::Open && draftPreferences && !state.preference) return false;
         const unsigned count=(p.code>>8)&3;
         if(count>2 || (count && (!catalog || op!=Operation::Pick))) return false;
         if(op==Operation::Activate) {

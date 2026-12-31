@@ -296,6 +296,14 @@ Result CardSession::execute(const Intent& c, const std::vector<Facts>& world, Re
     p.lastSequence = c.sequence;
     const Facts& facts = world[c.house];
     if (c.op != Operation::Pick && c.targetHouse != -1) return Result::Invalid;
+    const bool canChoose = match_.draftPreferences && !(match_.aiMask & (1u << c.house));
+    if (c.op == Operation::SetPreference) {
+        if (!canChoose || c.token || c.version || c.argument < 1 || c.argument > 3 ||
+            !c.targets.empty() || c.targetX != -1 || c.targetY != -1) return Result::Invalid;
+        p.preference = c.argument;
+        return Result::Ok;
+    }
+    if (c.op == Operation::Open && canChoose && !p.preference) return Result::Invalid;
 #ifdef HEX_TEST_INPUT
     if (c.op == Operation::BenchGrant) {
         if (!match_.testMode || c.argument != 0 || c.targets.empty() ||

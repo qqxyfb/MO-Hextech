@@ -42,6 +42,7 @@ struct Notice {
 };
 struct Layout {
     Rect panel, tab, close, preview, action, back, confirm, collection, prevPage, nextPage, detail, sortToggle;
+    Rect preferenceTab, preference, help;
     int columns=0, pitch=0, rowHeight=0, labelWidth=0;
     Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
     Rect cards[4], buy[3], locks[4];
@@ -50,6 +51,9 @@ struct Layout {
         return {panel.x+16,panel.y+50+i*h,panel.w-32,h-4};
     }
 };
+inline int preferenceConfirmWidth(Rect v) {
+    return 154+(std::min(948,v.w-24)-456)*48/492;
+}
 inline Layout layout(Rect v,int count) {
     Layout l{};
     const int n=std::clamp(count,3,4);
@@ -60,7 +64,12 @@ inline Layout layout(Rect v,int count) {
     const int w=n*width+(n-1)*gap+32, h=164+extra+(count?width*3/2:72);
     const int x=v.x+(v.w-w)/2,y=v.y+(v.h-h)/2;
     l.tab={v.x+v.w-130,v.y+18,116,34};
+    l.preferenceTab={l.tab.x-162,l.tab.y,154,34};
     l.panel={x,y,w,h};
+    // Keep the footer entry to the right of the chooser's centred Apply,
+    // even on a short, wide viewport where the hand itself stays narrow.
+    const int pw=std::min(155,(w-preferenceConfirmWidth(v))/2-24);
+    l.preference={x+w-16-pw,y+h-28,pw,24};
     l.close={x+w-42,y+9,28,26};
     l.collection={x+w-148,y+9,98,26};
     l.preview={l.collection.x-110,y+9,102,26};
@@ -75,6 +84,26 @@ inline Layout layout(Rect v,int count) {
     l.confirm={x+w-150,row,134,30};
     const int bw=(w-44)/3;
     for(int i=0;i<3;++i) l.buy[i]={x+16+i*(bw+6),row+38,bw,30+extra};
+    return l;
+}
+// Always use the three-card hand, even over a four-card offer or empty queue.
+// Round down by at most one pixel to preserve the frame's exact 2:3 aspect.
+inline Layout preferenceLayout(Rect v) {
+    Layout l{};
+    const auto hand=layout(v,3);
+    const int gap=hand.cards[1].x-hand.cards[0].x-hand.cards[0].w;
+    const int cw=hand.cards[0].w/2*2, ch=cw/2*3;
+    const int w=3*cw+2*gap+32, h=ch+164;
+    const int x=v.x+(v.w-w)/2, y=v.y+(v.h-h)/2;
+    l.panel={x,y,w,h};
+    l.close={x+w-42,y+9,28,26};
+    l.help={l.close.x-112,y+9,102,26};
+    const int left=x+16, top=y+51;
+    for(int i=0;i<3;++i) l.cards[i]={left+i*(cw+gap),top,cw,ch};
+    l.detail={left,top+ch+8,w-32,40};
+    const int bw=preferenceConfirmWidth(v), row=l.detail.y+l.detail.h+12;
+    l.confirm={x+(w-bw)/2,row,bw,38};
+    l.back={left,row,std::min(118,l.confirm.x-left-12),38};
     return l;
 }
 inline Layout scoreboard(Rect v,int seats) {
@@ -237,12 +266,39 @@ struct View {
     std::vector<Face> cards, previews;
     std::vector<bool> locked; // 与 cards 平行：当前格是否锁定防重抽
     std::array<TargetList,4> targets;
+    bool draftPreferences=false, active=true;
+    unsigned preference=0;
+    bool preferenceEstimate=false;
+    unsigned preferencePercent=0;
+    std::string preferenceFaction,preferenceCountry,preferenceSource;
+    std::array<std::string,3> preferenceLabels;
+    // Rows 0..3 = baseline and the three choices. Columns = universal,
+    // faction, subfaction and fallback, in basis points.
+    std::array<std::array<unsigned,4>,4> preferenceOdds{};
 };
+inline void preferenceNames(View& v,const HouseState& p) {
+    const auto& country=p.subfaction;
+    v.preferenceFaction=p.faction=="Allied"?"盟军":p.faction=="Soviet"?"苏系":
+        p.faction=="Epsilon"?"厄普西隆":p.faction=="Foehn"?"焚风":"阵营";
+    v.preferenceCountry=country=="USA"?"美国":country=="EU"?"欧盟":country=="Pacific"?"太平洋阵线":
+        country=="USSR"?"苏俄":country=="Latin"?"拉丁同盟":country=="Chinese"?"中国":
+        country=="PsiCorps"?"心灵军团":country=="ScorpionCell"?"天蝎组织":
+        (country=="Headquaters" || country=="Headquarters")?"总部守卫":
+        country=="Guild1"?"狂鲨先锋":country=="Guild2"?"科洛尼亚侧翼":country=="Guild3"?"最后堡垒":"本方";
+    v.preferenceLabels={"通用",v.preferenceFaction+"通用",v.preferenceCountry+"专属"};
+}
 inline View present(const CardSession& game,const Catalog& catalog,House h,std::int64_t cash,const Facts* facts=nullptr,const std::vector<Facts>* world=nullptr) {
     const auto& p=game.view(h);
     View v;
     v.house=h; v.balance=cash; v.rerollCost=catalog.paidRerollCost(p.paidRerolls); v.sequence=p.lastSequence+1;
     v.version=p.offer.version; v.alt=p.altActive;
+    v.active=!facts || facts->active;
+    v.draftPreferences=v.active && game.matchConfig().draftPreferences && !(game.matchConfig().aiMask & (1u<<h));
+    if(v.draftPreferences) {
+        v.preference=p.preference;
+        v.preferencePercent=catalog.preferencePercent();
+        preferenceNames(v,p);
+    }
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
     v.cooldown=int(std::max<Frame>(0,p.buyAfter-game.frame())+14)/15;
     const unsigned buyRounds=game.matchConfig().buyRounds;
@@ -324,8 +380,15 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
 struct Controller {
     Collection collection;
     bool visible=false,restorePanel=false;
+    // Independent of the selected card: the queue or offer can change while
+    // the player is comparing directions. Only the session owns the live value.
+    bool choosingPreference=false,preferenceHelp=false,preferenceFromHUD=false;
+    unsigned preferenceDraft=0;
+    House preferenceHouse=0;
+    Key preferenceSequence=0;
+    bool preferenceFirst=false;
     void peek(bool down) {
-        if(down && !collection.visible && !pending) {
+        if(down && !collection.visible && !pending && !choosingPreference) {
             restorePanel=visible; visible=true; collection.open(); collection.held=true;
         } else if(!down && collection.held) {
             visible=restorePanel; collection={};
@@ -341,8 +404,9 @@ struct Controller {
         // Allow a short retry for a duplicate tick or a higher-priority command.
         // A stalled hand must not run the simulation forever or block the close button.
         if(draftSteps >= 3) {
+            if(pending->op==Operation::SetPreference) preferenceSequence=0;
+            else clear();
             pending.reset();
-            clear();
             return hxpause::Hold;
         }
         ++draftSteps;
@@ -375,8 +439,58 @@ struct Controller {
         else if(list.limit==1) choices={id};
         else if(choices.size()<list.limit) choices.push_back(id);
     }
-    void close() {visible=false; collection={}; clear();}
+    void endPreference() {
+        choosingPreference=preferenceHelp=preferenceFromHUD=preferenceFirst=false;
+        preferenceDraft=0;
+        preferenceSequence=0;
+    }
+    void close() {visible=false; collection={}; endPreference(); clear();}
+    bool showPreference(const View& v) {
+        if(!v.draftPreferences || pending || choosingPreference || collection.visible || previewing || targeting)
+            return false;
+        preferenceFromHUD=!visible;
+        preferenceHouse=v.house;
+        preferenceFirst=!v.preference;
+        preferenceDraft=v.preference;
+        visible=choosingPreference=true;
+        return true;
+    }
+    bool canApplyPreference(const View& v) const {
+        return visible && choosingPreference && !preferenceHelp && !pending && !preferenceSequence &&
+            v.draftPreferences && v.house==preferenceHouse && preferenceDraft>=1 &&
+            preferenceDraft<=3 && preferenceDraft!=v.preference;
+    }
+    // A timed-out first choice can still arrive over the network. Never
+    // submit it twice or open on a late reply without another explicit click.
+    bool canResumePreference(const View& v) const {
+        return visible && choosingPreference && preferenceFirst && !preferenceHelp && !pending &&
+            !preferenceSequence && v.draftPreferences && v.house==preferenceHouse &&
+            v.preference && v.preference==preferenceDraft && v.token && !v.version;
+    }
+    void cancelPreference() {
+        if(!choosingPreference || pending || preferenceSequence) return;
+        if(preferenceHelp) {preferenceHelp=false; return;}
+        if(preferenceFromHUD || preferenceFirst) close();
+        else endPreference();
+    }
+    void preferenceResult(bool ok,const View& v) {
+        if(!preferenceSequence) return;
+        if(pending && pending->op==Operation::SetPreference && pending->sequence==preferenceSequence)
+            pending.reset();
+        // A transport acknowledgement alone is not the new authoritative
+        // view. Wait for that sequence before allowing the next Open.
+        if(ok && v.sequence<=preferenceSequence) return;
+        preferenceSequence=0;
+        if(!ok || v.house!=preferenceHouse || v.preference!=preferenceDraft) return;
+        if(preferenceFromHUD && !preferenceFirst) close();
+        else endPreference();
+    }
     void refresh(const View& v) {
+        if(choosingPreference) {
+            if(!v.draftPreferences || v.house!=preferenceHouse) {close();return;}
+            if(preferenceSequence && v.sequence>preferenceSequence)
+                preferenceResult(v.preference==preferenceDraft,v);
+        }
         if(previewing && v.previews.empty()) previewing=false;
         if(v.token!=selectedToken || v.version!=selectedVersion || selected>=int(v.cards.size())) clear();
         if(targeting && selected>=0) {
@@ -393,11 +507,20 @@ struct Controller {
         }
     }
     void select(const View& v,int index) {
-        if(collection.visible || previewing || pending || index<0 || size_t(index)>=v.cards.size()) return;
+        if(choosingPreference || (v.draftPreferences && !v.preference) ||
+           collection.visible || previewing || pending || index<0 || size_t(index)>=v.cards.size()) return;
         clear(); selected=index; selectedToken=v.token; selectedVersion=v.version;
     }
     bool submit(const View& v,Operation op,unsigned arg=0) {
-        if(collection.visible || previewing || pending) return false;
+        if(!v.active || collection.visible || previewing || pending) return false;
+        if(op==Operation::SetPreference) {
+            if(!canApplyPreference(v) || arg!=preferenceDraft || !v.sequence) return false;
+            preferenceSequence=v.sequence;
+            draftSteps=0;
+            pending=Intent{v.house,v.sequence,op,0,0,arg};
+            return true;
+        }
+        if(choosingPreference || (v.draftPreferences && !v.preference)) return false;
         refresh(v);
         if(targeting && op!=Operation::Pick) return false;
         if(op==Operation::Buy) {
@@ -450,13 +573,28 @@ struct Controller {
         return true;
     }
     void openNext(const View& v) {
-        if(visible && !collection.visible && !targeting && !pending && v.token && !v.version)
-            submit(v,Operation::Open);
+        if(!v.active || !visible || collection.visible || choosingPreference || targeting || previewing || pending) return;
+        if(v.draftPreferences && !v.preference) showPreference(v);
+        else if(v.token && !v.version) submit(v,Operation::Open);
     }
     void show(const View& v) { visible=true; openNext(v); }
     void click(const View& v,const Layout& l,int x,int y,size_t cards=0) {
         if(pending) return;
         if(collection.held) return;
+        if(choosingPreference) {
+            if(preferenceSequence || v.house!=preferenceHouse || !v.draftPreferences) return;
+            if(l.close.contains(x,y) || l.back.contains(x,y) || (preferenceHelp && l.confirm.contains(x,y)))
+                cancelPreference();
+            else if(l.help.contains(x,y)) preferenceHelp=!preferenceHelp;
+            else if(!preferenceHelp) {
+                if(l.confirm.contains(x,y)) {
+                    if(canResumePreference(v)) {endPreference();openNext(v);}
+                    else submit(v,Operation::SetPreference,preferenceDraft);
+                }
+                else for(unsigned i=0;i<3;++i) if(l.cards[i].contains(x,y)) preferenceDraft=i+1;
+            }
+            return;
+        }
         if(l.close.contains(x,y)) {close(); return;}
         if(l.collection.contains(x,y)) {
             if(collection.visible) collection.visible=false;
@@ -486,6 +624,7 @@ struct Controller {
             else for(int i=0;i<4;++i) if(l.option(i).contains(x,y)) choose(list,page*4+i);
             return;
         }
+        if(v.draftPreferences && l.preference.contains(x,y)) {showPreference(v);return;}
         for(int i=0;i<int(v.cards.size()) && i<4;++i)
             if(l.locks[i].contains(x,y)) {submit(v,Operation::Lock,unsigned(i)); return;}
         for(unsigned i=0;i<3;++i)

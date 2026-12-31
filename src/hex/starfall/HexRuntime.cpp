@@ -7,6 +7,7 @@
 #include "hex/starfall/BenchSupport.h"
 #endif
 #include "hex/ui/CardPanel.h"
+#include "hex/ui/PreferencePreview.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/InfiltrationRules.h"
@@ -140,7 +141,8 @@ hex::net::Sync gSync;
 hex::net::MatchPause gMatchPause;
 hex::net::PauseClock gPauseClock;
 bool gF5Down=false;
-int gHelloStart=-1, gSentAt=-1, gLastHelloSent=-1;
+int gHelloStart=-1, gLastHelloSent=-1;
+hex::net::Delivery gDelivery;
 bool gNetMismatchLogged=false;
 std::vector<std::pair<int,hex::net::Packet>> gEarlyHellos;
 std::array<std::vector<hex::Kill>,8> gPeerKills;
@@ -391,6 +393,7 @@ bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
 hex::House gLocal{};
 hex::ui::Controller gPanel;
 hex::ui::View gView;
+hex::ui::PreferencePreview gPreferencePreview;
 std::string gPanelStatus;
 hex::runtime::RadarWatch gRadar;
 std::array<std::vector<hex::ui::Picked>,8> gTactics;
@@ -487,6 +490,7 @@ std::string lower(std::string s) {
 const char* opName(hex::Operation op) {
     switch (op) {
     case hex::Operation::Open: return "Open";
+    case hex::Operation::SetPreference: return "SetPreference";
     case hex::Operation::Reroll: return "Reroll";
     case hex::Operation::Pick: return "Pick";
     case hex::Operation::Buy: return "Buy";
@@ -631,7 +635,7 @@ void closeSession() {
 #if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
     checkMountCards=true;
 #endif
-    gOnline=false; gSync={}; gHelloStart=gSentAt=gLastHelloSent=-1; gPeerKills={};
+    gOnline=false; gSync={}; gDelivery={}; gHelloStart=gLastHelloSent=-1; gPeerKills={};
     gMatchPause={}; gF5Down=false;
     gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
@@ -672,6 +676,7 @@ void closeSession() {
     gLocal = 0;
     gPanel = {};
     gView = {};
+    gPreferencePreview = {};
     gPanelStatus.clear();
     gRadar = {};
     gNotice = {};
@@ -726,6 +731,7 @@ void loadTestCommands() {
             tc.intent.sequence = static_cast<hex::Key>(std::stoul(tokens[2]));
             const std::string op = lower(tokens[3]);
             if (op == "open") tc.intent.op = hex::Operation::Open;
+            else if (op == "preference") tc.intent.op = hex::Operation::SetPreference;
             else if (op == "reroll") tc.intent.op = hex::Operation::Reroll;
             else if (op == "lock") tc.intent.op = hex::Operation::Lock;
             else if (op == "pick") tc.intent.op = hex::Operation::Pick;
@@ -800,7 +806,7 @@ std::vector<hex::Intent> collectCommands(std::int64_t driverFrame) {
                 continue;
             }
         }
-        if (tc.autoRef && gDriver && it.house < gHouses.size()) {
+        if (tc.autoRef && it.op!=hex::Operation::SetPreference && gDriver && it.house < gHouses.size()) {
             const auto& state = gDriver->current().view(it.house);
             if (!state.queue.empty()) it.token = state.queue.front().id;
             it.version = state.offer.version;
@@ -1833,6 +1839,7 @@ bool placeVehicle(const hex::Event& event) {
 #include "FieldEvents.inc"
 #include "AlliedLoss.inc"
 struct EngineWorldPort final : hex::WorldPort {
+    bool preferenceAccepted=false;
     std::vector<hex::Facts> read(hex::Frame) const override {
         return gFrameFacts;
     }
@@ -1906,6 +1913,10 @@ struct EngineWorldPort final : hex::WorldPort {
             }
             if (intent.house == gLocal) {
                 gPanelStatus = result==hex::Result::Ok ? "操作成功" : "操作失败，请重新选择";
+                if(intent.op==hex::Operation::SetPreference) {
+                    preferenceAccepted=result==hex::Result::Ok;
+                    gPanelStatus=preferenceAccepted ? "抽卡倾向已更新，下次抽卡或重抽生效" : "倾向未更新，请重新选择";
+                }
                 if(intent.op==hex::Operation::Reroll) {
                     if(result==hex::Result::NoFunds) gPanelStatus="资金不足，无法付费重抽";
                     else if(result==hex::Result::Ok) {
@@ -2144,6 +2155,9 @@ void activateScenario() {
     log("runtime profile=HX3 build=hx3y local="+std::to_string(gLocal)+" mcv="+std::to_string(mcvReady)+
         " trace="+std::to_string(traceEnabled)+" moee="+std::to_string(gMoee)+" displayV1="+std::to_string(gDisplayV1));
     hex::Match match;
+    // Shared by skirmish and both multiplayer modes. Only older recordings
+    // and callers explicitly using the legacy simulation omit this step.
+    match.draftPreferences=true;
     // Localized launchers use different display names. Also check whether
     // all four standard war factories were disabled by the scenario.
     std::ifstream spawn("spawn.ini",std::ios::binary);
@@ -2184,6 +2198,7 @@ void activateScenario() {
         std::string seats;
         for(const auto& row:mapping) seats+=row+"|";
         gSync.humans=((1u<<match.houses)-1)&~match.aiMask;
+        gSync.draftPreferences=match.draftPreferences;
         gMatchPause.enabled=mp.allowPause && (mode==GameMode::LAN || mode==GameMode::Internet);
         gSync.expected=hex::net::signature(match,gCatalog->fingerprint(),seats,gMatchPause.enabled);
         log("net waiting signature="+std::to_string(gSync.expected)+" humans="+std::to_string(gSync.humans));
@@ -2525,7 +2540,7 @@ void onFrame() {
     if(gOnline && !gSync.ready()) return;
     if (!gFrames.started) {
         if(gOnline) {
-            gSentAt=-1;
+            gDelivery={};
             log("net ready frame="+std::to_string(current)+" signature="+std::to_string(gSync.expected));
         }
         gFrames.started = true;
@@ -2580,18 +2595,28 @@ void onFrame() {
         }
         if (gDriver) {
             std::vector<hex::Intent> commands;
-            bool submit=false;
+            bool submit=false,lateReply=false;
             if(gOnline) {
                 commands.swap(gSync.inbox);
-                for(const auto& c:commands)
-                    if(c.house==gLocal && gPanel.pending && gPanel.pending->sequence==c.sequence) submit=true;
-                if(gPanel.pending && !submit) {
-                    const auto packet=hex::net::encode(*gPanel.pending,gCatalog.get());
-                    if(!packet || (gSentAt>=0 && current-gSentAt>=450)) {
-                        log("net input timeout or invalid packet");
-                        gPanel.pending.reset(); gSentAt=-1;
-                        gPanelStatus="同步未确认，请核对日志";
-                    } else if(gSentAt<0 && sendDraft(*packet)) gSentAt=current;
+                for(const auto& c:commands) {
+                    if(c.house!=gLocal || !gPanel.pending || gPanel.pending->sequence!=c.sequence) continue;
+                    if(hex::net::sameIntent(*gPanel.pending,c)) { submit=true; break; }
+                    // The old request arrived after a timeout. Its seat still
+                    // commits on every peer, but the newer UI request did not.
+                    lateReply=true;
+                    log("net late input collision seq="+std::to_string(c.sequence));
+                    if(gPanel.pending->op==hex::Operation::SetPreference)
+                        gPanel.preferenceResult(false,gView);
+                    gPanel.pending.reset(); gDelivery={};
+                    break;
+                }
+                if(gPanel.pending && !submit &&
+                   !gDelivery.update(current,*gPanel.pending,gCatalog.get(),sendDraft)) {
+                    log("net input timeout or invalid packet");
+                    if(gPanel.pending->op==hex::Operation::SetPreference)
+                        gPanel.preferenceResult(false,gView);
+                    gPanel.pending.reset(); gDelivery={};
+                    gPanelStatus="同步未确认，请重试";
                 }
             } else {
                 commands=collectCommands(driverFrame);
@@ -2627,7 +2652,9 @@ void onFrame() {
                 gKills.clear(); for(auto& losses:gLosses) losses.clear();
                 gDeaths.clear();
                 gLoadReset=false;
-                if(submit) { gPanel.pending.reset(); gSentAt=-1; }
+                const bool preferenceReply=submit && gPanel.pending &&
+                    gPanel.pending->op==hex::Operation::SetPreference;
+                if(submit) { gPanel.pending.reset(); gDelivery={}; }
                 if(gOnline) for(auto& kills:gPeerKills) kills.clear();
                 dispatchEvents(driverFrame);
                 if(!gameCards.batchActive && !commands.empty()) {
@@ -2678,6 +2705,8 @@ void onFrame() {
                 for(auto& list:gView.targets) if(list.trial)
                     for(auto& opt:list.options) if(gameCards.models.count(opt.id))
                         opt.title=std::string(gameCards.models.at(opt.id)->name)+"  "+opt.id;
+                if(preferenceReply) gPanel.preferenceResult(port.preferenceAccepted,gView);
+                if(lateReply) gPanelStatus="收到上一次操作的回执，请核对后重试";
                 gPanel.refresh(gView);
                 // A rejected local Open must not grant itself a new step budget every frame.
                 if(gOnline || !submit || std::none_of(rejected.begin(),rejected.end(),[](const auto& c){
@@ -2765,6 +2794,12 @@ bool hideHealth(const void* ptr) {
 
 #include "hex/starfall/DisplayApi.inc"
 #include "hex/starfall/ProductionTooltip.inc"
+// A single-player selection page can open while simulation is paused.
+// Sample only when the page is actually drawn, never from the RNG stream.
+static void refreshPreferencePreview() {
+    if(!gDriver || !gCatalog || !gView.draftPreferences || gLocal>=gFrameFacts.size()) return;
+    gPreferencePreview.update(gView,gDriver->current(),*gCatalog,gFrameFacts);
+}
 #include "hex/starfall/PanelAdapter.inc"
 
 static bool factoryActivelyProducing(const HouseClass* house,const TechnoTypeClass* type) {
