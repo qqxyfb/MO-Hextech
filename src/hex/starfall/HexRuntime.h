@@ -21,7 +21,7 @@ void barracksExit(void* door,void* product);
 bool guidedBeacon(void* unit,void* target);
 bool receiveDraft(void* event);
 bool reactorBonus(const void* owner);
-int adjustReactorOutput(const void* owner,const char* model,int output);
+int adjustReactorOutput(const void* owner,const char* model,int output,void* building=nullptr);
 int adjustDrain(int drain,void* owner,void* building);
 int reverseLicense(const void* owner,void* type,bool allowIfInProduction);
 bool licensed(const void* owner,void* type);
@@ -80,6 +80,7 @@ void endFoehnImpact(unsigned frame);
 int secondaryDamage(void* unit,void* projectile);
 void* secondaryOrb(void* unit,void* projectile);
 int extraShots(void* unit,int slot);
+bool missionExtraTarget(void* unit,void* target);
 void onHealed(void* unit,int amount);
 #if defined(HEX_GAP_DIAG) || defined(HEX_MOUNT_SUMMARY)
 extern bool checkMountCards;

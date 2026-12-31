@@ -1,12 +1,17 @@
 // Uses real OLE structured storage in memory, without starting the game or
-// touching any player saves. Only the frame/session callbacks are test doubles.
+// touching any player saves. The game-world sections are opaque binary fixtures.
+#include "hex/core/CardSession.h"
+#include "hex/integration/CampaignRoster.h"
+#include "hex/integration/CampaignSignals.h"
 #include "hex/starfall/CampaignStorage.h"
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); std::exit(1); } } while (0)
 
 namespace {
+using hex::campaign::Snapshot;
 std::string snapshot, staged;
 bool captureOk = true, stageOk = true;
 unsigned calls = 0;
@@ -111,6 +116,198 @@ void corruption(IStorage* storage) {
     std::puts("PASS campaign storage: missing stream, truncation, trailing bytes, checksum, marker");
 }
 
+// The real runtime also reconstructs Match from the current mission before
+// restoring HX5. These are the actual A01 / EDILEMMA policies for difficulty 1.
+hex::Match scenario(const std::string& key) {
+    using namespace hex::campaign;
+    const auto* row = lookup(key);
+    Policy plan;
+    if (row) {
+        Trial trial;
+        CHECK(trial.prepare(*row,1,plan));
+    } else {
+        std::ifstream file("config/HEXCore.ini",std::ios::binary);
+        CHECK(key == Policy::map && Policy::parse(file,plan));
+    }
+    hex::Match match;
+    match.campaign = true;
+    match.campaignFixed = row != nullptr;
+    match.sides = {row ? row->side : 0};
+    match.factions = {row ? "Epsilon" : "Allied"};
+    match.subfactions = {row ? subfaction(row->country) : "USA"};
+    match.campaignId = key + "/" + std::to_string(row ? row->crc : Policy::checksum) +
+        "/70B6AECF/" + std::to_string(row ? row->houseIndex : 0) + "/1/" +
+        std::to_string(plan.fingerprint);
+    match.campaignRounds = plan.rounds;
+    return match;
+}
+
+Snapshot sections(const hex::CardSession& session, unsigned observations) {
+    Snapshot s;
+    s.engineFrame = 1200 + int(session.frame());
+    s.sawLock = true;
+    s.observations = observations;
+    s.core = session.save();
+    CHECK(s.core.find("HX5 ") == 0 && s.core.find("\nC1 ") != std::string::npos);
+    s.health = std::string("health\0\n",8);
+    s.mining = std::string("ore\xff\0",5);
+    s.production = std::string("\0queue",6);
+    s.allies = std::string("allied\n\0",8);
+    s.epsilon = std::string("eps\0\0\x80",6);
+    s.forces = std::string("forces\r\n\0",9);
+    return s;
+}
+
+struct Restored {
+    Snapshot envelope;
+    std::unique_ptr<hex::CardSession> session;
+
+    bool read(IStorage* storage, const hex::Catalog& catalog, const hex::Match& expected) {
+        if (!load(storage,true)) return false;
+        if (staged.empty()) {
+            envelope = {};
+            session.reset();
+            return true;
+        }
+        Snapshot pending;
+        if (!pending.decode(staged)) return false;
+        const auto name = expected.campaignId.substr(0,expected.campaignId.find('/'));
+        if (!hex::campaign::Story::valid(name,pending.observations,false)) return false;
+        auto core = std::make_unique<hex::CardSession>(catalog,expected);
+        if (!core->restore(pending.core)) return false;
+        envelope = std::move(pending);
+        session = std::move(core);
+        return true;
+    }
+};
+
+void campaignIntegration(ILockBytes* bytes, IStorage*& storage) {
+    using hex::campaign::Story;
+    std::ifstream ini("config/HEXCore.ini");
+    const auto catalog = hex::Catalog::parse(ini);
+    const auto pilot = scenario("AREDDAWN.MAP");
+    hex::CardSession live(catalog,pilot);
+    hex::Facts facts;
+    facts.campaignReady = 1;
+    facts.campaignPlayable = true;
+    facts.campaignEligible.insert(pilot.campaignRounds.front().begin(),pilot.campaignRounds.front().end());
+    live.step({facts});
+    const auto& initial = live.view(0);
+    CHECK(initial.offer.choices.size() == 3 && initial.rerolls == 1 && live.campaignCanReroll(facts));
+    const hex::Intent refresh{0,1,hex::Operation::Reroll,initial.queue.front().id,initial.offer.version};
+    const auto result = live.step({facts},{refresh});
+    CHECK(result.results.size() == 1 && result.results.front().second == hex::Result::Ok);
+    const auto hand = sections(live,0);
+    const auto write = [&](const std::string& data) {
+        CHECK(!data.empty());
+        snapshot = data;
+        CHECK(save(storage));
+        reopen(bytes,storage,STGM_READWRITE);
+        snapshot.clear();
+        staged.clear();
+    };
+    Restored loaded;
+    write(hand.encode());
+    CHECK(loaded.read(storage,catalog,pilot) && loaded.session);
+    CHECK(loaded.envelope.encode() == hand.encode() && loaded.session->save() == hand.core);
+    const auto& pending = loaded.session->view(0);
+    CHECK(pending.offer.choices == live.view(0).offer.choices && pending.rerolls == 0 &&
+          !pending.paidRerolls && pending.offer.version == live.view(0).offer.version);
+    const hex::Intent pick{0,2,hex::Operation::Pick,pending.queue.front().id,pending.offer.version,1};
+    live.step({facts},{pick});
+    loaded.session->step({facts},{pick});
+    CHECK(loaded.session->save() == live.save() && loaded.session->view(0).grants.size() == 1);
+    const auto picked = sections(live,0);
+    write(picked.encode());
+    for (int i=0; i<3; ++i) {
+        CHECK(loaded.read(storage,catalog,pilot) && loaded.session->save() == picked.core);
+        CHECK(loaded.session->view(0).grants.size() == 1 && loaded.session->view(0).queue.empty());
+        reopen(bytes,storage,STGM_READWRITE);
+    }
+    std::puts("PASS HXM3 storage: real HX5/C1 hand, spent reroll, cold resume, pick, repeated reopen");
+
+    const auto rejectLoad = [&](const hex::Match& m) {
+        const auto envelope = loaded.envelope.encode();
+        const auto core = loaded.session->save();
+        CHECK(!loaded.read(storage,catalog,m));
+        CHECK(loaded.envelope.encode() == envelope && loaded.session->save() == core);
+    };
+    auto wrong = pilot;
+    wrong.campaignId.replace(0,wrong.campaignId.find('/'),"AEAGLESFLY.MAP");
+    rejectLoad(wrong);
+    wrong = pilot;
+    std::reverse(wrong.campaignRounds[0].begin(),wrong.campaignRounds[0].end());
+    rejectLoad(wrong); // same map and ID, different C1 policy digest
+    auto bad = picked;
+    bad.core.back() ^= 1;
+    write(bad.encode()); // valid outer checksum, invalid HX5 checksum
+    rejectLoad(pilot);
+    bad = picked;
+    bad.observations = Story::reactorsSeen;
+    write(bad.encode());
+    rejectLoad(pilot);
+    std::puts("PASS HXM3 storage: reject wrong map, policy, inner checksum and foreign observations");
+
+    const auto fixed = scenario("EDILEMMA.MAP");
+    hex::CardSession other(catalog,fixed);
+    unsigned story = 0;
+    CHECK(!Story::observeReactors(story,5,false));
+    CHECK(Story::observeReactors(story,0,true));
+    facts.campaignEligible.clear();
+    facts.campaignEligible.insert(fixed.campaignRounds[0].begin(),fixed.campaignRounds[0].end());
+    other.step({facts});
+    const auto branch = sections(other,story);
+    CHECK(!other.view(0).offer.choices.empty());
+    write(branch.encode());
+    CHECK(loaded.read(storage,catalog,fixed));
+    CHECK(loaded.envelope.observations == (Story::reactorsSeen | Story::nextObjective) &&
+          loaded.envelope.engineFrame == branch.engineFrame && loaded.envelope.sawLock &&
+          loaded.envelope.encode() == branch.encode() && loaded.session->save() == branch.core);
+    bad = branch;
+    bad.observations = Story::nextObjective;
+    write(bad.encode());
+    rejectLoad(fixed);
+
+    // Test each omitted section even with a newly committed, valid marker.
+    // A separate bit flip checks the outer checksum over every binary payload.
+    constexpr std::array<std::string Snapshot::*,7> fields{{&Snapshot::core, &Snapshot::health,
+        &Snapshot::mining, &Snapshot::production, &Snapshot::allies, &Snapshot::epsilon, &Snapshot::forces}};
+    const auto good = branch.encode();
+    size_t offset = good.find('\n') + 1;
+    for (auto field : fields) {
+        auto cut = branch;
+        (cut.*field).clear();
+        CHECK(cut.encode().empty());
+        std::string header = "HXM3 " + std::to_string(cut.engineFrame) + " 1 " + std::to_string(story);
+        std::string body;
+        for (auto part : fields) {
+            header += " " + std::to_string((cut.*part).size());
+            body += cut.*part;
+        }
+        write(header + "\n" + body);
+        rejectLoad(fixed);
+        write(good);
+        auto flipped = good;
+        flipped.at(offset) ^= 1;
+        CHECK(writeStream(storage,dataName,flipped));
+        reopen(bytes,storage,STGM_READWRITE);
+        reject(storage);
+        offset += (branch.*field).size();
+    }
+    CHECK(offset == good.size());
+    write(good);
+    CHECK(loaded.read(storage,catalog,fixed));
+    snapshot.clear();
+    CHECK(save(storage));
+    reopen(bytes,storage,STGM_READWRITE);
+    CHECK(loaded.read(storage,catalog,fixed) && !loaded.session && staged.empty());
+    std::string value;
+    CHECK(readStream(storage,dataName,maxBytes,value) && value.empty());
+    CHECK(readStream(storage,markerName,markerBytes,value) && value.empty());
+    CHECK(readStream(storage,L"CONTENTS",16,value) && value == "world");
+    std::puts("PASS HXM3 storage: seven missing/corrupt sections, story witnesses, ordinary overwrite");
+}
+
 void limits(ILockBytes* bytes, IStorage*& storage) {
     snapshot.assign(maxBytes, '\x80');
     CHECK(save(storage));
@@ -143,6 +340,7 @@ int main() {
                                       0, &storage) == S_OK);
     roundTrip(bytes, storage);
     corruption(storage);
+    campaignIntegration(bytes, storage);
     limits(bytes, storage);
     storage->Release();
     bytes->Release();

@@ -192,11 +192,16 @@ TechLevel=11
             self.assertRegex(row['version'], r'^[1-9][0-9]*-[A-F0-9]{8}$')
             self.assertFalse(set(row['focus'].split()) & set(row['excluded'].split()))
             self.assertTrue(row['review'] and row['signals'] and row['reason'])
-            self.assertEqual(row['entry'].startswith('!'), bool(row['nextCheck']))
+            self.assertFalse(row['entry'].startswith('!'))
+            self.assertTrue(row['entry'] or name == 'EREALITY.MAP')
         self.assertEqual(profiles['AGARDENER.MAP']['focus'], 'GGI')
         self.assertEqual(profiles['ASIREN.MAP']['focus'], 'CLEG')
         self.assertIn('SCAV', profiles['ELIZARD.MAP']['excluded'].split())
-        self.assertEqual(profiles['EREALITY.MAP']['entry'], '!')
+        self.assertEqual(profiles['EREALITY.MAP']['trigger'], '01000469')
+        self.assertEqual(profiles['AHYST.MAP']['condition'], 'spire')
+        self.assertEqual(profiles['EDILEMMA.MAP']['condition'], 'reactors')
+        self.assertEqual(profiles['EBREED.MAP']['condition'], 'recaptured')
+        self.assertTrue({'ENFO', 'SHK'} <= set(profiles['FBEYOND.MAP']['focus'].split()))
         self.assertNotIn('01001026', profiles['ESING.MAP']['signals'].split())
         self.assertNotIn('01000026', profiles['SRED.MAP']['signals'].split())
 
@@ -231,6 +236,97 @@ TechLevel=11
         self.scene['Triggers']['res'] = 'Main,<none>,[DEBUG]Arrival,1,0,0,1,0'
         with self.assertRaisesRegex(ValueError, 'debug signal'):
             audit.observations(self.scene, self.inspect(), p)
+
+    def test_conflicting_controller_flags_require_the_exact_mission_identity(self):
+        for name, (index, player, country, side, controls) in audit.CONFLICTS.items():
+            info = dict(houseIndex=index, player=player, country=country, side=side,
+                        playerControl=controls, controlConflict=True, triggers={'u': {'effects': [('unlock', '0', 'A')]}})
+            profile = dict(map=name, focus='HARP', entry='HARP', reason='probe')
+            levels = {d: dict(signals=['u'], preplaced=['HARP'], transfers={}, reinforcements={})
+                      for d in audit.DIFFICULTIES}
+            result = audit.entry_review(profile, info, levels)
+            self.assertEqual(result['identity'], 'strict_current_player')
+            self.assertEqual(result['difficultyMask'], 7)
+            for field, bad in (('country', 'UnitedStates'), ('houseIndex', 0),
+                               ('player', 'Other House'), ('side', 'GDI')):
+                self.assertEqual(audit.entry_review(profile, info | {field: bad}, levels)['difficultyMask'], 0)
+
+    def test_story_roles_are_not_runtime_unit_evidence(self):
+        profile = audit.review_data('map', 'review.csv')['EREALITY.MAP']
+        roles = set(profile['excluded'].split())
+        self.assertTrue({'LIBRA', 'LIBRA5', 'ASSN', 'MDUMMY2', 'TALENT01', 'E1'} <= roles)
+        info = self.inspect()
+        info['side'] = 'ThirdSide'
+        rules = {'InfantryTypes': {'0': 'JUMPJET'}, 'VehicleTypes': {},
+                 'JUMPJET': {'Primary': '20mm'}, '20mm': {'Damage': '40', 'Warhead': 'AA'},
+                 'AA': {'Verses': '100%,100%,100%,40%'}}
+        levels = {d: dict(signals=[], preplaced=[], transfers={}, reinforcements={}) for d in audit.DIFFICULTIES}
+        for key, kind in [('HX_U_UNI_06', 'anyInfantry'), ('HX_U_UNI_01', 'anyShooter')]:
+            card = {'Pool': 'Universal', 'Rarity': 'Common', 'Effect': 'AntiInfantryAmmo'}
+            spec = audit.review_data('id', 'card_checks.csv')[key]
+            out = audit.candidate_review(key, card, spec, profile, info, self.scene, rules, levels)
+            self.assertEqual(out['kind'], kind)
+            self.assertEqual(out['blocked'], [])
+            self.assertTrue(all(not d['modelEvidence'] for d in out['byDifficulty'].values()))
+            self.assertFalse(set(out['models']) & roles)
+
+    def test_spire_requires_the_complete_tagged_perimeter(self):
+        scene = {'Structures': {'0': 'PsiCorps House,CARADI,256,142,97,0,tag'},
+                 'Tags': {'tag': '0,Capture,01000083', '01000133': '0,Cross,01000132'},
+                 'Events': {'01000132': '2,13,0,90,59,0,1'},
+                 'CellTags': {str(y * 1000 + x): '01000133' for x in range(140, 146)
+                              for y in range(95, 101) if x in (140, 145) or y in (95, 100)}}
+        self.assertEqual(audit.native_evidence('AHYST.MAP', scene, {})['bounds'], [140, 95, 145, 100])
+        scene['CellTags'].pop('95140')
+        with self.assertRaisesRegex(ValueError, 'spire'):
+            audit.native_evidence('AHYST.MAP', scene, {})
+
+    def test_reactors_must_be_the_original_five(self):
+        sites = ((148, 263), (149, 203), (175, 81), (217, 158), (222, 158))
+        scene = {'Structures': {i: f'USSR House,NANRCT,256,{x},{y},0,tag'
+                                for i, (x, y) in enumerate(sites)},
+                 'Tags': {'tag': '0,reactor,01000087'}, 'Events': {'01000085': '1,61,2,0,NANRCT'},
+                 'Actions': {'01000146': '1,53,2,01000158,0,0,0,0,A'}}
+        self.assertEqual(audit.native_evidence('EDILEMMA.MAP', scene, {})['reactors'], list(sites))
+        scene['Structures'][0] = 'USSR House,NANRCT,256,147,263,0,tag'
+        with self.assertRaisesRegex(ValueError, 'two-stage evidence'):
+            audit.native_evidence('EDILEMMA.MAP', scene, {})
+
+    def test_recap_requires_the_mapped_yard_and_real_objective(self):
+        scene = {'Structures': {'0': 'PsiCorps2 House,YACNST,256,65,66,0,tag'},
+                 'Tags': {'tag': '0,Base,01000139'}, 'Countries': {'6': 'PsiCorps'},
+                 'Events': {'01000159': '1,36,0,7'}, 'Actions': {'01000139': '1,56,0,7,0,0,0,0,A'}}
+        self.assertEqual(audit.native_evidence('EBREED.MAP', scene, {})['localVariable'], 7)
+        scene['Actions']['01000139'] = '1,56,0,6,0,0,0,0,A'
+        with self.assertRaisesRegex(ValueError, 'recapture'):
+            audit.native_evidence('EBREED.MAP', scene, {})
+
+    def test_prototype_deletion_team_is_not_a_normal_reinforcement(self):
+        scene = {'Units': {'32': 'ScorpionCell House,SCAV,256,181,123,128,Guard,tag'},
+                 'Tags': {'tag': '0,Tunnel,01000203'},
+                 'Events': {'01000057': '2,13,0,31,61,2,0,SCAV'},
+                 'Actions': {'01000203': '1,4,1,01000206,0,0,0,0,A'},
+                 '01000206': {'Script': 'delete'}, 'delete': {'0': '37,0'},
+                 'SCAV': {'Primary': 'none', 'Secondary': 'none', 'TechLevel': '11'}}
+        profile = {'excluded': 'SCAV'}
+        self.assertEqual(audit.native_evidence('ELIZARD.MAP', scene, profile)['prototype'], [181, 123])
+        scene['Actions']['01000203'] = '1,7,1,01000206,0,0,0,0,A'
+        with self.assertRaisesRegex(ValueError, 'prototype'):
+            audit.native_evidence('ELIZARD.MAP', scene, profile)
+
+    def test_transferred_partner_has_no_static_presence(self):
+        profile = audit.review_data('map', 'review.csv')['SOPEN.MAP']
+        self.assertNotIn('CHITZ', profile['focus'].split())
+        levels = {d: dict(preplaced=['VOLKOV'], transfers={}, reinforcements={})
+                  for d in audit.DIFFICULTIES}
+        info = dict(country='USSR', side='Nod', controlConflict=False)
+        card = {'Pool': 'SubFaction:USSR', 'Rarity': 'Common', 'TargetModels': 'VOLKOV'}
+        spec = {'kind': 'pair', 'check': 'test'}
+        rules = {'InfantryTypes': {'0': 'VOLKOV', '1': 'CHITZ'}, 'VehicleTypes': {}}
+        out = audit.candidate_review('HX_USR_VOLK_01', card, spec, profile, info, {}, rules, levels)
+        self.assertEqual(out['runtimePartners'], ['CHITZ'])
+        self.assertFalse(out['blocked'])
+        self.assertTrue(all(not d['partnerEvidence'] for d in out['byDifficulty'].values()))
 
     def test_script_window_requires_one_known_enabler_and_a_live_difficulty(self):
         self.scene['Actions']['loss'] = '2,47,0,0,0,0,0,0,A,53,2,tx,0,0,0,0,A'

@@ -6,10 +6,16 @@ private:
     using Ledger = hex::campaign::ProductionLedger;
     using Order = hex::campaign::ProductionOrder;
     Ledger ledger;
+    // interrupted: the active order spans a controller handoff. inherited:
+    // it also started while this seat was not human-controlled. Both break
+    // streaks, and only our own interrupted order can prove a paid placement.
+    unsigned interrupted = 0, inherited = 0;
+    bool paused = false;
 
     static bool ready() {
         return gDriver && gLocal == 0 && gHouses.size() == 1 && gHouses.front() &&
-               gHouses.front() == HouseClass::CurrentPlayer && gHouses.front()->IsHumanPlayer;
+               gHouses.front() == HouseClass::CurrentPlayer && gHouses.front()->IsHumanPlayer &&
+               !gHouses.front()->IsObserver();
     }
     static int nativeLane(TechnoTypeClass* type) {
         if (!type) return -1;
@@ -17,7 +23,7 @@ private:
         if (line >= 0 && line < Ledger::mobile) return line;
         const auto category = categoryOf(type);
         if (category == hex::Category::Defense) return Ledger::defenses;
-        if (category == hex::Category::Production) return Ledger::facilities;
+        if (category == hex::Category::Production || category == hex::Category::Building) return Ledger::facilities;
         return -1;
     }
     static int lane(TechnoTypeClass* type) {
@@ -84,14 +90,15 @@ private:
         }
         return false;
     }
-    static bool inProduction(TechnoTypeClass* type, const Order& order) {
-        if (!order.object || order.model != type->ID) return false;
+    static bool inProduction(TechnoTypeClass* type, const Order& order, bool checkControl = true) {
+        if (!type || !order.object || order.model != type->ID || gHouses.size() != 1 || !gHouses[0]) return false;
         for (auto* factory : FactoryClass::Array) {
             if (!factory || factory->Owner != gHouses.front() || factory->UniqueID != order.factory) continue;
             auto* u = factory->Object;
-            return u && u->UniqueID == order.object && u->GetTechnoType() == type &&
-                   (!u->IsOnMap || u->InLimbo) && missionControlled(u) && u->Value == order.total &&
-                   factory->Balance >= 0 && factory->Balance <= order.total;
+            return u && u->Owner == gHouses[0] && u->UniqueID == order.object && u->GetTechnoType() == type &&
+                   (!u->IsOnMap || u->InLimbo) && (!checkControl || missionControlled(u)) &&
+                   u->Value == order.total && factory->Balance >= 0 && factory->Balance <= order.remaining &&
+                   factory->Production.Value >= order.stage && factory->Production.Value <= 54;
         }
         return false;
     }
@@ -106,18 +113,150 @@ private:
         return session.query(0, categoryOf(type), type->ID, &run, productTags(0,type));
     }
 
+    static bool protectedBuilding(BuildingClass* b) {
+        if (!b || !b->Type) return true;
+        const std::string_view id = b->Type->ID;
+        return id=="CAWA2A" || id=="CAWA2B" || id=="CAWA2C" || id=="CAWA2D";
+    }
 public:
+    // A01 01000229 (MindControlBase, action 123) changes the owner, then
+    // records BOTH the original European house and the American controller.
+    // It is the scripted handover, not permission to use an allied factory.
+    static bool plant(BuildingClass* b) {
+        if (!ready() || !b || b->Owner != gHouses[0] || protectedBuilding(b) ||
+            b->MindControlledBy || b->MindControlledByAUnit) return false;
+        if (!b->MindControlledByHouse) return missionControlled(b);
+        const auto& m = gDriver->current().matchConfig();
+        auto* from = b->OriginallyOwnedByHouse;
+        if (!m.campaign || m.campaignFixed || m.campaignId.rfind("AREDDAWN.MAP/",0) != 0 ||
+            b->MindControlledByHouse != gHouses[0] || gHouses[0]->ArrayIndex != 0 ||
+            !from || HouseClass::Array.Count < 2 || HouseClass::Array.GetItem(1) != from ||
+            !from->Type || std::string_view(from->Type->ID) != "Europeans") return false;
+        const std::string_view id = b->Type->ID;
+        return id == "GACNST" || id == "GAPILE" || id == "GAWEAP" || id == "GAREFN" ||
+               id == "GAAIRC" || id == "GADEPO" || id == "GAPOWR" || id == "GAGUN" ||
+               id == "GASNPR" || id == "GAPILL" || id == "NASAM" ||
+               id == "GAGATE_C" || id == "GAGATE_D";
+    }
+    bool hasConsumers() const {
+        if (!ready()) return false;
+        for (auto* b : gHouses[0]->Buildings)
+            if (operational(b) && plant(b) && !b->BeingWarpedOut && !b->Deactivated &&
+                !b->IsUnderEMP() && b->Type->PowerDrain > 0) return true;
+        return false;
+    }
+    void refreshPower() const {
+        if (!ready()) return;
+        // Recompute from the native contribution. Do not multiply a saved
+        // drain again, force an outage to end or write a shared building type.
+        const auto& session = gDriver->current();
+        const int bp = session.query(0,hex::Category::Building).powerDrainBP;
+        const int superBP = session.query(0,hex::Category::Superweapon).powerDrainBP;
+        if (bp != gDrainBP[0] || superBP != gSuperDrain[0]) {
+            gDrainBP[0] = bp;
+            gSuperDrain[0] = superBP;
+            gHouses[0]->RecheckPower = true;
+        }
+    }
+    int drain(int native, BuildingClass* b) const {
+        if (native <= 0 || !plant(b) || !gDriver->current().hasEffect(0,hex::Effect::PowerSaving))
+            return native;
+        return hex::runtime::powerDrain(native,gDrainBP[0]);
+    }
+    void suspend() {
+        if (paused) return;
+        paused = true;
+        // Undo only a matching, still-running step written by applyBuildTime.
+        // Its elapsed ticks, paid stages and native suspension remain intact.
+        for (auto* factory : FactoryClass::Array) {
+            if (!factory || !factory->Object || gHouses.size() != 1 ||
+                factory->Owner != gHouses[0] || factory->IsSuspended || factory->OnHold) continue;
+            auto* type = factory->Object->GetTechnoType();
+            const int i = nativeLane(type);
+            if (i < 0) continue;
+            auto& stage = factory->Production;
+            const auto& line = ledger.lines[i];
+            if (line.timeBP >= 10000 || stage.Rate <= 1 || stage.Value != line.order.stage ||
+                factory->UniqueID != line.order.factory || !inProduction(type,line.order,false) ||
+                !stage.Timer.IsTicking() || stage.Timer.GetTimeLeft() <= 0) continue;
+            const int duration = hex::runtime::stageDuration(stage.Rate,stage.Value,line.timeBP);
+            if (duration < stage.Rate && stage.Timer.TimeLeft == duration)
+                stage.Timer.TimeLeft = stage.Rate;
+        }
+        for (auto& line : ledger.lines) {
+            line.run = {};
+            line.timeBP = 10000;
+        }
+        gRuns[0] = {};
+    }
+
+    // The price hook can precede the first frame that observes the loss of
+    // control. The caller already identified the originating House instance.
+    // No card query, model-wide discount or new AI quote is allowed here.
+    int suspendedPrice(TechnoTypeClass* type) const {
+        if (!paused && ready()) return 0;
+        const int i = nativeLane(type);
+        if (i < 0 || (inherited & (1u << i))) return 0;
+        const auto& order = ledger.lines[i].order;
+        return inProduction(type,order,false) ? order.total : 0;
+    }
+
+    void resume() {
+        if (!paused || !ready()) return;
+        const auto f = sample();
+        const unsigned oldInherited = inherited;
+        inherited = interrupted = 0;
+        for (int i=0; i<Ledger::count; ++i) {
+            const auto& current = f.orders[i];
+            auto& line = ledger.lines[i];
+            const auto bit = 1u << i;
+            if (current.object) {
+                interrupted |= bit;
+                if ((oldInherited & bit) || !current.follows(line.order)) inherited |= bit;
+            }
+            line = {};
+            line.order = current;
+        }
+        paused = false;
+    }
+
+    // Inspect before observe() consumes the placement. The caller owns the
+    // separate construction-complete event and any one-shot upgrade state.
+    int paidHero(TechnoClass* unit) const {
+        if (paused || (inherited & 1u) || !ready() || !unit || !missionControlled(unit) || !unit->IsOnMap ||
+            unit->InLimbo || !unit->IsAlive || unit->Health <= 0) return 0;
+        auto* type = unit->GetTechnoType();
+        if (lane(type) != 0 || !hex::runtime::hero(type->ID)) return 0;
+        const auto& order = ledger.lines[0].order;
+        return order.object == unit->UniqueID && order.model == type->ID &&
+               order.nearCompletion() && unit->Value == order.total ? order.total : 0;
+    }
+    bool paidBuilding(BuildingClass* b) const {
+        if (!ready() || !b || !b->Type || !b->IsOnMap || b->InLimbo ||
+            !b->IsAlive || b->Health <= 0 || !missionControlled(b)) return false;
+        const int i = lane(b->Type);
+        if (paused || i < Ledger::mobile || (inherited & (1u << i))) return false;
+        const auto& order = ledger.lines[i].order;
+        return order.object == b->UniqueID && order.model == b->Type->ID && order.nearCompletion();
+    }
+
     // Observe before processing picks. A card acquired mid-order affects the
     // next order only, even if the current object is suspended or out of funds.
     void observe() {
-        if (!ready()) return;
+        if (paused || !ready()) return;
         const auto f = sample();
         for (int i = 0; i < Ledger::count; ++i) {
             auto& line = ledger.lines[i];
             const auto& now = f.orders[i];
+            const auto bit = 1u << i;
+            const bool spanning = (interrupted & bit) != 0;
+            if (spanning && !now.follows(line.order)) {
+                interrupted &= ~bit;
+                inherited &= ~bit;
+            }
             if (f.blocked[i]) line = {};
             else {
-                const bool delivered = i < Ledger::mobile && !now.same(line.order) && placed(line.order);
+                const bool delivered = !spanning && i < Ledger::mobile && !now.same(line.order) && placed(line.order);
                 line.observe(now, delivered, [&](const hex::ProductionRun& run) {
                     return stats(f.types[i],run).buildTimeBP;
                 });
@@ -127,7 +266,8 @@ public:
     }
 
     int buildBP(FactoryClass* f, int normal) const {
-        if (!ready() || !f || f->Owner != gHouses.front() || !f->Object) return normal;
+        if (paused || !ready()) return 10000;
+        if (!f || f->Owner != gHouses.front() || !f->Object) return normal;
         auto* type = f->Object->GetTechnoType();
         const int i = lane(type);
         if (i < 0 || !missionControlled(f->Object)) return 10000;
@@ -141,33 +281,51 @@ public:
     // before querying its price, so the new unit can use the new card set.
     int lockedPrice(TechnoTypeClass* type) const {
         const int i = lane(type);
-        if (i < 0 || !ready()) return 0;
+        if (paused || i < 0 || !ready()) return 0;
         const auto& line = ledger.lines[i];
-        return inProduction(type,line.order) && stats(type,line.run).priceBP != 10000 ?
+        return inProduction(type,line.order) &&
+               ((interrupted & (1u << i)) || stats(type,line.run).priceBP != 10000) ?
                line.order.total : 0;
     }
 
     hex::Stats preview(TechnoTypeClass* type) const {
         const int i = lane(type);
-        if (i < 0 || !ready()) return {};
+        if (paused || i < 0 || !ready()) return {};
         const auto& line = ledger.lines[i];
+        if (interrupted & (1u << i)) return stats(type,{});
         const bool same = inProduction(type,line.order);
         return stats(type,line.preview(!same && placed(line.order),same));
     }
 
     std::string save() const {
-        if (!ready()) return {};
-        return ledger.save(sample().orders);
+        if (paused || !ready()) return {};
+        const auto data = ledger.save(sample().orders);
+        if (!interrupted || data.empty()) return data;
+        return "MPS1 " + std::to_string(interrupted) + " " + std::to_string(inherited) + "\n" + data;
     }
 
     bool load(const std::string& bytes) {
-        if (!ready()) return false;
+        if (paused || !ready() || bytes.size() > 1056) return false;
+        unsigned held = 0, foreign = 0;
+        size_t offset = 0;
+        if (bytes.compare(0,5,"MPS1 ") == 0) {
+            const auto end = bytes.find('\n');
+            if (end == bytes.npos || end > 31) return false;
+            std::istringstream prefix(bytes.substr(5,end-5));
+            prefix.imbue(std::locale::classic());
+            if (!(prefix >> held >> foreign) || !held || held >= (1u << Ledger::count) ||
+                (foreign & ~held) || bytes.substr(0,end) !=
+                    "MPS1 " + std::to_string(held) + " " + std::to_string(foreign)) return false;
+            offset = end+1;
+        }
         const auto f = sample();
         Ledger temp;
-        if (!temp.load(bytes,f.orders,savedLane)) return false;
+        if (!temp.load(bytes.substr(offset),f.orders,savedLane)) return false;
         for (int i = 0; i < Ledger::count; ++i) {
             const auto& line = temp.lines[i];
             if (f.blocked[i] && line.run.completed) return false;
+            if ((held & (1u << i)) && (!line.order.object || line.run.completed || line.timeBP != 10000))
+                return false;
             // Supported build-time modifiers are reductions. New grants may have
             // reduced today's quote, never the locked budget from an older order.
             if (line.order.object) {
@@ -179,6 +337,8 @@ public:
                     line.timeBP != current && line.timeBP != 10000) return false;
             }
         }
+        interrupted = held;
+        inherited = foreign;
         ledger = std::move(temp);
         for (int i = 0; i < Ledger::mobile; ++i) gRuns[0][i] = ledger.lines[i].run;
         return true;

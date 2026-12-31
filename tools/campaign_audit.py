@@ -298,6 +298,18 @@ def check_config(maps, cards):
 DIFFICULTIES = ('easy', 'normal', 'hard')
 KINDS_OF_CHECK = {'order', 'ammunition', 'pair', 'crew', 'infantry', 'vehicle', 'unit', 'miner', 'income'}
 SIDES = {'GDI': 'Allied', 'Nod': 'Soviet', 'ThirdSide': 'Epsilon', 'FourthSide': 'Foehn'}
+# Basic.Player, not PlayerControl, identifies the requested House on these
+# two maps. The native runtime must still confirm the unique human instance.
+CONFLICTS = {
+    'EHUEHUE.MAP': (8, 'Headquaters House', 'Headquaters', 'ThirdSide', ['UnitedStates House']),
+    'EBREED.MAP': (3, 'PsiCorps House', 'PsiCorps', 'ThirdSide', []),
+}
+
+
+def strict_identity(profile, info):
+    expected = CONFLICTS.get(profile['map'])
+    return bool(expected and (info['houseIndex'], info['player'], info['country'], info['side'],
+                              info['playerControl']) == expected)
 
 
 def review_data(key, file):
@@ -483,8 +495,20 @@ def candidate_review(card_id, card, spec, profile, info, scene, rules, observati
                 if guns:
                     detail[model] = guns
         extra = set(detail)
+    # This chapter contains many story stand-ins. JUMPJET is an observed
+    # ordinary type on the map, not evidence that it ever belongs to the player.
+    # The runtime checks each instance, its weapon and its story exclusions.
+    dynamic = profile['map'] == 'EREALITY.MAP' and card_id in ('HX_U_UNI_06', 'HX_U_UNI_01')
+    if dynamic:
+        kind = 'anyInfantry' if card_id == 'HX_U_UNI_06' else 'anyShooter'
+        matched = {'JUMPJET'}
+        detail = {'JUMPJET': weapons(scene, rules, 'JUMPJET', versus='AntiInfantryAmmo')}
+        check(detail['JUMPJET'] and not (matched & excluded), 'EREALITY: invalid ordinary unit probe')
+    runtime_partners = []
+    if kind == 'pair' and profile['map'] == 'SOPEN.MAP' and 'CHITZ' not in excluded:
+        runtime_partners = ['CHITZ']
     blocked = []
-    if info['controlConflict']:
+    if info['controlConflict'] and not strict_identity(profile, info):
         blocked.append('主控标记冲突')
     if targets & excluded:
         blocked.append('命中剧情保护型号 ' + '、'.join(sorted(targets & excluded)))
@@ -492,7 +516,7 @@ def candidate_review(card_id, card, spec, profile, info, scene, rules, observati
         blocked.append('未找到可核准型号或订单')
     if kind == 'crew' and not extra:
         blocked.append('未确认同主武装乘员')
-    if kind == 'pair' and not extra <= scope:
+    if kind == 'pair' and not extra <= scope and not runtime_partners:
         blocked.append('未发现同主配对')
     if kind == 'income' and not extra <= scope:
         blocked.append('没有同主卸矿点')
@@ -517,6 +541,7 @@ def candidate_review(card_id, card, spec, profile, info, scene, rules, observati
         }
     return {'kind': kind, 'pool': pool, 'rarity': card['Rarity'], 'verify': spec['check'],
             'models': sorted(matched), 'partners': sorted(extra), 'blocked': blocked,
+            'runtimePartners': runtime_partners,
             'evidence': detail, 'byDifficulty': by_level}
 
 
@@ -528,8 +553,11 @@ def entry_review(profile, info, observed):
     script = expr.startswith('!')
     condition = profile.get('condition', 'owned')
     trigger = profile.get('trigger', '')
-    check(condition in ('owned', 'order', 'mining', 'trigger') and
+    check(condition in ('owned', 'order', 'mining', 'trigger', 'reactors', 'spire', 'recaptured') and
           bool(trigger) == (condition == 'trigger'), f"{profile['map']}: invalid entry condition")
+    native = {'reactors': 'EDILEMMA.MAP', 'spire': 'AHYST.MAP', 'recaptured': 'EBREED.MAP'}
+    if condition in native:
+        check(native[condition] == profile['map'], f'{condition}: wrong map')
     if trigger:
         target = info['triggers'].get(trigger, {})
         enablers = [k for k, op in target.get('referencedBy', []) if op == 53]
@@ -543,10 +571,11 @@ def entry_review(profile, info, observed):
     requirements = expr.removeprefix('!')
     groups = [s.split('|') for s in requirements.split('+')] if requirements else []
     models = {m for group in groups for m in group}
-    check((groups or script) and models <= set(profile['focus'].split()) and profile['reason'],
+    dynamic = profile['map'] == 'EREALITY.MAP' and trigger == '01000469'
+    check((groups or script or dynamic) and models <= set(profile['focus'].split()) and profile['reason'],
           f"{profile['map']}: invalid entry requirements")
     mode = 'script_required' if script else 'unlock_owned'
-    if info['controlConflict']:
+    if info['controlConflict'] and not strict_identity(profile, info):
         mode = 'identity_blocked'
     levels = {}
     mask = 0
@@ -568,6 +597,7 @@ def entry_review(profile, info, observed):
             mask |= 1 << bit
     return {'mode': mode, 'groups': groups, 'difficultyMask': mask,
             'condition': condition, 'trigger': trigger,
+            'identity': 'strict_current_player',
             'reason': profile['reason'], 'byDifficulty': levels}
 
 
@@ -603,6 +633,71 @@ def form_links(scene, rules, profile):
     return links
 
 
+def native_evidence(name, scene, profile):
+    """Cross-check the special native predicates used by the campaign hook."""
+    def matches(section, model):
+        return [v.split(',') for v in scene.get(section, {}).values() if v.split(',')[1] == model]
+
+    def tag_matches(row, expected, section='Structures'):
+        return scene['Tags'][row[KINDS[section]]].rsplit(',', 1)[-1] == expected
+
+    def has_action(key, code, value):
+        return any(op == code and target == value for op, target, _ in actions(scene['Actions'][key]))
+
+    if name == 'AHYST.MAP':
+        tower, = matches('Structures', 'CARADI')
+        perimeter = {str(y * 1000 + x) for x in range(140, 146) for y in range(95, 101)
+                     if x in (140, 145) or y in (95, 100)}
+        check(tower[3:5] == ['142', '97'] and tag_matches(tower, '01000083')
+              and all(scene['CellTags'].get(cell) == '01000133' for cell in perimeter)
+              and scene['Tags']['01000133'].endswith(',01000132')
+              and scene['Events']['01000132'].endswith(',59,0,1'), 'AHYST: spire area mismatch')
+        return {'tower': [142, 97], 'bounds': [140, 95, 145, 100], 'tag': '01000133'}
+    if name == 'EDILEMMA.MAP':
+        reactors = matches('Structures', 'NANRCT')
+        cells = sorted((int(row[3]), int(row[4])) for row in reactors)
+        check(cells == [(148, 263), (149, 203), (175, 81), (217, 158), (222, 158)]
+              and all(r[0] == 'USSR House' and tag_matches(r, '01000087') for r in reactors)
+              and scene['Events']['01000085'] == '1,61,2,0,NANRCT'
+              and has_action('01000146', 53, '01000158'), 'EDILEMMA: missing two-stage evidence')
+        return {'reactors': cells, 'allGone': '01000085', 'resume': '01000146'}
+    if name == 'EBREED.MAP':
+        yard, = matches('Structures', 'YACNST')
+        check(yard[3:5] == ['65', '66'] and tag_matches(yard, '01000139')
+              and has_action('01000139', 56, '7') and scene['Events']['01000159'] == '1,36,0,7'
+              and scene['Countries']['6'] == 'PsiCorps', 'EBREED: recapture mismatch')
+        return {'yard': [65, 66], 'capture': '01000139', 'localVariable': 7, 'countryIndex': 6}
+    if name in ('SMACHINE.MAP', 'EHUEHUE.MAP'):
+        key, team, change = (('01000018', '01000017', '20,3') if name == 'SMACHINE.MAP'
+                             else ('01000087', '01000035', '20,8'))
+        check(scene[team]['House'] == 'Pacific' and change in scene[scene[team]['Script']].values()
+              and has_action(key, 4 if name == 'SMACHINE.MAP' else 7, team),
+              f'{name}: initial script handover mismatch')
+        return {'team': team, 'trigger': key, 'scriptStep': change}
+    if name == 'ELIZARD.MAP':
+        prototype, = matches('Units', 'SCAV')
+        check(prototype[3:5] == ['181', '123'] and tag_matches(prototype, '01000203', 'Units')
+              and scene['Events']['01000057'].endswith(',61,2,0,SCAV')
+              and has_action('01000203', 4, '01000206')
+              and '37,0' in scene[scene['01000206']['Script']].values()
+              and scene['SCAV']['Primary'] == scene['SCAV']['Secondary'] == 'none'
+              and scene['SCAV']['TechLevel'] == '11' and 'SCAV' in profile['excluded'].split(),
+              'ELIZARD: protected prototype mismatch')
+        return {'prototype': [181, 123], 'tag': '01000204', 'loss': '01000057', 'deleteTeam': '01000206'}
+    if name == 'EREALITY.MAP':
+        excluded = set(profile['excluded'].split())
+        story = {model for model, fields in scene.items()
+                 if model.startswith(('LIBRA', 'TALENT')) or
+                 fields.get('DeathWeapon', '').upper().startswith('SP_LIBRAHEAL')}
+        # Only registered combat object types enter the exclusion list; the
+        # map also contains weapons named after the story's actors.
+        story &= {model for model in scene if 'Strength' in scene[model] or 'DeathWeapon' in scene[model]}
+        check(story <= excluded and {'ASSN', 'MDUMMY2', 'LIBRA'} <= excluded
+              and has_action('01000461', 53, '01000469'), 'EREALITY: story exclusion mismatch')
+        return {'scriptedTypes': sorted(story), 'opening': '01000461'}
+    return {}
+
+
 def mission_review(name, profile, info, scene, rules, cards, checks, doc):
     check(profile['version'] == f"{info['bytes']}-{info['crc32']}" and profile['house'] == info['player'],
           f'{name}: review fingerprint or controller mismatch')
@@ -614,7 +709,8 @@ def mission_review(name, profile, info, scene, rules, cards, checks, doc):
     known.update(model for e in observed.values() for model in e['transfers'])
     check(set(profile['focus'].split()) <= known, f'{name}: unsupported model in review focus')
     return {
-        'status': 'review-only',
+        'status': 'static-evidence',
+        'nativeEvidence': native_evidence(name, scene, profile),
         'entry': entry_review(profile, info, observed),
         'orderModels': profile['orders'].split(),
         'forms': form_links(scene, rules, profile),
@@ -693,7 +789,7 @@ def review_lines(info, names):
     review = info['review']
     entry = review['entry']
     marked = [h for h in info['playerControl'] if h != info['player']]
-    risk = '主控标记冲突，整关关闭' if info['controlConflict'] else '需比对真人实例'
+    risk = '主控标记存在冲突，仅当唯一真人实例与预期主控完全一致才处理' if info['controlConflict'] else '需比对真人实例'
     if marked:
         risk += '。排除额外可控方 ' + '、'.join(marked)
     yield f"- 主控　{info['player']}（{info['side']}，科技 {info['techLevel']}）。{risk}。"
@@ -702,8 +798,8 @@ def review_lines(info, names):
                          for group in entry['groups'])
     label = {'unlock_owned': '核对操作解锁和在场对象', 'script_required': '仍需独立剧情或生产信号',
              'identity_blocked': '主控未定'}[entry['mode']]
-    reason = '详见前文的待核关卡表。' if review['nextCheck'] else entry['reason']
-    yield f"- 入场检查　{label}。待查对象为 {groups or '未知'}。{reason}"
+    reason = '详见前文的特殊关卡表。' if review['nextCheck'] else entry['reason']
+    yield f"- 入场检查　{label}。待查对象为 {groups or '实际非剧情普通作战单位'}。{reason}"
     if entry['condition'] == 'trigger':
         signal = entry['trigger']
         upstream = next(k for k, op in info['triggers'][signal]['referencedBy'] if op == 53)
@@ -716,6 +812,10 @@ def review_lines(info, names):
     if review['forms']:
         pairs = '、'.join(f"{k} → {v[0]}" for k, v in review['forms'].items())
         yield f"- 形态线索　{pairs}。只核对同一对象的变化，不据此发牌或推定可生产。"
+    if 'prototype' in review['nativeEvidence']:
+        yield ('- 暴君原型　唯一预置 SCAV 在 (181,123)，标签 01000204。01000203 用动作 4 组建'
+               '删除队 01000206。地图将该型号的主副武器都设为 none，科技等级为 11，'
+               '01000057 还按全型号不存在判负。因此整关排除此型号，不能把删除队当增援。')
     bulk = {k: e for diff in review['byDifficulty'].values() for k, e in diff['wholeHouseTransfers'].items()}
     for key, transfer in bulk.items():
         units = '、'.join(f'{k} ×{v}' for k, v in transfer['initial'].items())
@@ -740,7 +840,8 @@ def review_lines(info, names):
     yield '|---|---|---|'
     tags = {'order': '付费订单', 'crew': '载具', 'unit': '实有或可生产', 'pair': '现持',
             'infantry': '步兵', 'vehicle': '载具', 'ammunition': '有效射手',
-            'income': '运营矿车', 'miner': '矿车'}
+            'income': '运营矿车', 'miner': '矿车', 'anyInfantry': '实际普通步兵，示例',
+            'anyShooter': '实际有效射手，示例'}
     for key, card in review['candidates'].items():
         targets = tags[card['kind']] + '　' + ('、'.join(card['models']) or '未知')
         if card['partners']:
@@ -798,6 +899,9 @@ def markdown(report):
                                  ('order', '还须核对本方付费产线'),
                                  ('mining', '还须核对本方采矿及卸矿'),
                                  ('trigger', '还须核对剧情触发器'),
+                                 ('spire', '还须核对雷达旋塔区域'),
+                                 ('reactors', '还须核对五炉早期状态与后段接管'),
+                                 ('recaptured', '还须核对建造场夺回状态'),
                                  ('script_required', '入场节点尚未确定'),
                                  ('identity_blocked', '先解决主控冲突')):
             titles = checks_by_condition[condition]
@@ -805,12 +909,12 @@ def markdown(report):
         yield ''
         for bit, level in enumerate(('简单', '中等', '困难')):
             count = sum(bool(r['entry']['difficultyMask'] & (1 << bit)) for r in reviews)
-            yield f'- {level}难度有 {count} 关同时找到解除锁控及所需各组对象的静态来源，可优先复核。'
+            yield f'- {level}难度有 {count} 关完成入场条件静态核对，是否具备可选对象由实际场景决定。'
         pending = [m for m in maps.values() if m.get('review', {}).get('nextCheck')]
         if pending:
-            yield f'\n## 待核关卡表（{len(pending)} 关）\n'
-            yield '下列关卡缺少入场或主控证据，保持关闭。每项都要对照简单、中等、困难三个难度，且不得把编队定义当作实际到场。\n'
-            yield '| 关卡 | 仍然阻断发牌的原因 | 需要补的证据 |'
+            yield f'\n## 特殊关卡表（{len(pending)} 关）\n'
+            yield '以下判定来自地图脚本。仍需分难度验证实际主控与事件顺序，编队定义不能证明已经到场。\n'
+            yield '| 关卡 | 运行时条件及脚本依据 | 待验证场景 |'
             yield '|---|---|---|'
             for item in pending:
                 review = item['review']

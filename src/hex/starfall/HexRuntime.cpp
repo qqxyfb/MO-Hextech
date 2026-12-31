@@ -4,12 +4,19 @@
 #include "GpuBlit.h"
 #include "hex/starfall/HexRuntime.h"
 #include "hex/starfall/CampaignStorage.h"
+#include <bit>
+#include <cmath>
+#include <iomanip>
+#include <locale>
 #include "hex/integration/CampaignRules.h"
 #include "hex/integration/CampaignRoster.h"
+#include "hex/integration/CampaignSignals.h"
 #include "hex/integration/MissionProduction.h"
 #include <CCFileClass.h>
 #include <TriggerTypeClass.h>
 #include <TriggerClass.h>
+#include <TagClass.h>
+#include <TagTypeClass.h>
 #ifdef HEX_TEST_INPUT
 #include "hex/starfall/BenchSupport.h"
 #endif
@@ -1166,7 +1173,7 @@ static void applyBuildTime() {
         auto* type=object->GetTechnoType();
         if(!type || object->Owner!=factory->Owner) continue;
         const auto order = orderStats(seat,type);
-        if(type->WhatAmI()==AbstractType::InfantryType) {
+        if(!session.matchConfig().campaign && type->WhatAmI()==AbstractType::InfantryType) {
             if(std::string_view(type->ID)=="E2" && alliedSeats[seat].has("HX_S_INF_03"))
                 object->Veterancy.SetElite();
             if(hex::runtime::trainVeteran(order.veteranInfantry,type->Trainable,
@@ -2297,6 +2304,9 @@ void revokeMissionHealth(void* unit) {
     auto* object=static_cast<TechnoClass*>(unit);
     mission->health.revokeIfLost(object);
     mission->mining.revokeIfLost(object);
+    mission->allies.revokeIfLost(object);
+    mission->epsilon.revokeIfLost(object);
+    mission->forces.revokeIfLost(object);
 }
 
 bool captureCampaign(std::string& data) {
@@ -2310,7 +2320,7 @@ bool captureCampaign(std::string& data) {
         gPending=false;
     }
     if(!mission) return !missionLoad;
-    if(gInFrame || gState!=State::Active || !gDriver ||
+    if(gInFrame || gState!=State::Active || !gDriver || mission->suspended ||
        gDriver->current().frame()!=(gFrames.started?std::int64_t(gFrames.last)-gFrames.zero:-1) ||
        HouseClass::CurrentPlayer!=gHouses.front() || !gHouses.front()->IsHumanPlayer) return false;
     hex::campaign::Snapshot saved;
@@ -2320,11 +2330,14 @@ bool captureCampaign(std::string& data) {
     saved.health=mission->health.save();
     saved.mining=mission->mining.save();
     saved.production=mission->production.save();
+    saved.allies=mission->allies.save();
+    saved.epsilon=mission->epsilon.save();
+    saved.forces=mission->forces.save();
+    saved.observations=mission->observations;
     log("campaign save engine="+std::to_string(Unsorted::CurrentFrame)+" last="+std::to_string(saved.engineFrame)+
         " core="+std::to_string(gDriver->current().frame())+" health="+std::to_string(saved.health.size()));
-    if(saved.core.empty() || saved.health.empty() || saved.mining.empty() || saved.production.empty()) return false;
     data=saved.encode();
-    return true;
+    return !data.empty();
 }
 
 bool stageCampaign(const std::string& data) {
@@ -3018,7 +3031,8 @@ int minimumRange(const void* ptr,int range) {
     if(range>3*256 && gState==State::Active && u && u->GetTechnoType() &&
        std::string_view(u->GetTechnoType()->ID)=="TARCHIA" && alliedFor(u->Owner).has("HX_FC_V1C_05")) return 3*256;
     if(range>256 && gState==State::Active && u && u->GetTechnoType() &&
-       std::string_view(u->GetTechnoType()->ID)=="PROME" && alliedFor(u->Owner).has("HX_FL_V1C_05")) return 256;
+       std::string_view(u->GetTechnoType()->ID)=="PROME" && alliedFor(u->Owner).has("HX_FL_V1C_05") &&
+       (!mission || missionCardApplies("HX_FL_V1C_05",const_cast<TechnoClass*>(u)))) return 256;
     if(gState==State::Active && u && u->GetTechnoType() && std::string_view(u->GetTechnoType()->ID)=="IDRAG" && infHas(u,"HX_S_T4_04")) return 0;
     return range;
 }
@@ -3089,6 +3103,10 @@ bool canSellTechBuildingWithoutBuildup(const void* buildingPtr) {
         b->Owner && b->Owner==b->InitialOwner && isTechBuildingUnlockModel(b->Type->ID);
 }
 void onBuildingProduced(void* buildingPtr) {
+    if(mission) {
+        mission->allies.built(static_cast<TechnoClass*>(buildingPtr));
+        return;
+    }
     handleProduced(static_cast<TechnoClass*>(buildingPtr));
 }
 bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
@@ -3100,6 +3118,7 @@ bool crushBlocked(const void* victimPtr,const void* crusherPtr) {
     const auto kind=victim->WhatAmI();
     if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
     if(!victim->Owner) return false;
+    if(mission) return mission->allies.crush(victim);
     return ownsEffect(victim->Owner,hex::Effect::CrushImmunity);
 }
 bool occupyLethalBuilding(void* ptr,void* warhead,void* owner,int damage,int health) {
@@ -3184,11 +3203,13 @@ bool powerBypass(void* superPtr) {
 }
 bool reactorBonus(const void* ptr) {
     if(gState!=State::Active) return false;
+    if(mission) return mission->allies.hasTurbines(static_cast<const HouseClass*>(ptr));
     const auto& cards=alliedFor(static_cast<const HouseClass*>(ptr));
     return cards.has("HX_S_NUK_01") || cards.has("HX_E_ECO_03");
 }
-int adjustReactorOutput(const void* ptr,const char* model,int output) {
+int adjustReactorOutput(const void* ptr,const char* model,int output,void* building) {
     if(gState!=State::Active || !model || output<=0) return output;
+    if(mission) return mission->allies.power(static_cast<BuildingClass*>(building),output);
     const auto& cards=alliedFor(static_cast<const HouseClass*>(ptr));
     if(!strcmp(model,"NANRCT") && cards.has("HX_S_NUK_01")) return output+output/2;
     if(!strcmp(model,"YAPOWR") && cards.has("HX_E_ECO_03")) {
@@ -3202,6 +3223,7 @@ int adjustDrain(int drain,void* owner,void* building) {
     const int seat=seatOf(static_cast<const HouseClass*>(owner));
     if(seat<0) return drain;
     auto* b=static_cast<BuildingClass*>(building);
+    if(mission) return mission->production.drain(drain,b);
     if(b && b->Type && gCatalog) {
         const auto stats=gDriver->current().query(hex::House(seat),categoryOf(b->Type),b->Type->ID,nullptr,productTags(seat,b->Type));
         return hex::runtime::powerDrain(drain,stats.powerDrainBP);
@@ -3337,8 +3359,13 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
     if(amount<=0 || !target || !damagePipelineActive(warhead)) return amount;
     auto* to=static_cast<TechnoClass*>(target);
     if(!to || !to->Owner || !to->GetTechnoType()) return amount;
-    if(mission) return missionDamage(amount,static_cast<TechnoClass*>(source),to,
-        static_cast<WarheadTypeClass*>(warhead),static_cast<HouseClass*>(owner));
+    if(mission) {
+        auto* from=static_cast<TechnoClass*>(source);
+        auto* wh=static_cast<WarheadTypeClass*>(warhead);
+        auto* sourceHouse=static_cast<HouseClass*>(owner);
+        const int value=missionDamage(amount,from,to,wh,sourceHouse);
+        return mission->allies.damage(value,from,to,wh,sourceHouse);
+    }
     auto* bomber=static_cast<TechnoClass*>(source);
     if(bomber && bomber->Owner && warhead && bomber->GetTechnoType() &&
        hex::soviet::vultureBomb(bomber->GetTechnoType()->ID,static_cast<WarheadTypeClass*>(warhead)->ID) &&
@@ -3730,6 +3757,7 @@ bool airSlot(void* unit,void* target) {
     if(!u->Owner) return false;
     const auto& seat=alliedFor(u->Owner);
     if(!seat.hasMountRules || seat.cards.empty()) return false;
+    if(mission && !mission->allies.aircraft(u)) return false;
     auto* type=u->GetTechnoType();
     if(!type) return false;
     const std::string_view model=type->ID;
@@ -3755,7 +3783,11 @@ void prepareShot(void* unit,void* projectile,int slot) {
     auto* u=static_cast<TechnoClass*>(unit);
     auto* b=static_cast<BulletClass*>(projectile);
     if(!u->GetTechnoType() || !b->WeaponType) return;
-    if(mission) return; // Mission damage is combined once per verified victim at impact.
+    if(mission) {
+        mission->allies.prepareShot(u,b,slot);
+        mission->epsilon.prepareShot(u,b,slot);
+        return;
+    }
     onLaunch(b->UniqueID,u);
     infiltrationPrepareShot(u,b,slot);
     const auto& a=alliedFor(u->Owner);
@@ -3883,7 +3915,7 @@ void prepareShot(void* unit,void* projectile,int slot) {
 void* alliedMount(void* ptr,int slot) {
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || slot<0 || slot>=12 || !gDriver) return nullptr;
-    if(mission && !missionCardApplies("HX_A_INF_01",u)) return nullptr;
+    if(mission && !missionCardApplies("HX_A_INF_01",u) && !mission->allies.aircraft(u)) return nullptr;
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty() || !a.hasMountRules) return nullptr;
     auto* type=u->GetTechnoType();
@@ -4098,6 +4130,7 @@ bool sovietDeploy(void* ptr,bool execute) {
 bool frozen(void* ptr) {
     auto* t=static_cast<TechnoClass*>(ptr);
     if(!t || gState!=State::Active || !gDriver) return false;
+    if(mission && mission->allies.iceImmune(t)) return false;
     if(t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="PROME" &&
        alliedFor(t->Owner).has("HX_FL_V1P_09")) return false;
     if(t->Transporter && t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="YUNRU" &&
@@ -4113,6 +4146,7 @@ void alliedPower(void* ptr,const void* target) {
     auto* sw=static_cast<SuperClass*>(ptr);
     int seat=seatOf(sw->Owner);
     if(seat<0 || !sw->Type) return;
+    if(mission) { mission->allies.powerCast(sw); return; }
     const std::string_view id=sw->Type->ID;
     auto& a=alliedSeats[seat];
     if((id=="ChronoWarpSpecial" || id=="PostliftSpecial") && a.warpKind) {
@@ -4183,6 +4217,7 @@ void shotCommitted(void* ptr) {
     if(gState!=State::Active || !gDriver || !ptr) return;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u->GetTechnoType()) return;
+    if(mission) { mission->epsilon.shotCommitted(u); return; }
     const auto& a=alliedFor(u->Owner);
     if(a.cards.empty()) return;
     const std::string_view id=u->GetTechnoType()->ID;
@@ -4280,6 +4315,7 @@ int gunnerSlot(void* ptr) {
 int beginFoehnImpact(void* projectile,unsigned frame) {
     if(gState!=State::Active || !projectile) return -1;
     auto* b=static_cast<BulletClass*>(projectile);
+    if(mission) { mission->epsilon.beginImpact(b,frame); return -1; }
     sovietBegin(b,frame);
     startVultureImpact(b,frame);
     if(!kingsShots.empty() || !kingsImpacts.empty()) {
@@ -4316,6 +4352,7 @@ void endIronExplosion(unsigned frame) {
     }
 }
 void endFoehnImpact(unsigned frame) {
+    if(mission) { mission->epsilon.endImpact(frame); return; }
     finishVultureImpact(frame);
     endIronExplosion(frame);
     if(!sovietBursts.empty() && sovietBursts.back().frame==frame) sovietBursts.pop_back();
@@ -4369,10 +4406,14 @@ void* secondaryOrb(void* ptr,void* projectile) {
     if(!best) b->Health=b->Health*5/4;
     return best;
 }
+bool missionExtraTarget(void* unit,void* target) {
+    return !mission || mission->allies.extraTarget(static_cast<TechnoClass*>(unit),static_cast<TechnoClass*>(target));
+}
 int extraShots(void* ptr,int slot) {
     if(ptr==firingRider) return 0;
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!u || gState!=State::Active || !gDriver || !u->GetTechnoType()) return 0;
+    if(mission) return mission->allies.extraShots(u,slot);
     const auto& a=alliedFor(u->Owner);
     const std::string_view id=u->GetTechnoType()->ID;
     if(id=="UNDER" && slot==0 && a.has("HX_ES_MORA_04")) return -5;
@@ -4736,6 +4777,7 @@ bool ownFallout(void* ptr,const void* coords) {
 }
 bool forgetFallout(const void* site) {return !fallout.empty() && fallout.erase(static_cast<const RadSiteClass*>(site))!=0;}
 void forgetProjectile(unsigned id) {
+    if(mission) { mission->epsilon.forgetProjectile(id); return; }
     if(!mortarFlights.empty()) mortarFlights.erase(id);
     if(!smokeRockets.empty()) smokeRockets.erase(id);
     epsilonWorld.salvos.erase(id);epsilonWorld.charged.erase(id);
@@ -4748,7 +4790,10 @@ void forgetProjectile(unsigned id) {
 }
 
 void onCombat(void* victim,void* attacker) {
-    if(mission) return;
+    if(mission) {
+        mission->epsilon.hit(static_cast<TechnoClass*>(victim),static_cast<TechnoClass*>(attacker));
+        return;
+    }
     if(gState!=State::Active || !gDriver) return;
     for(void* ptr:{victim,attacker}) {
         auto* unit=static_cast<TechnoClass*>(ptr);
@@ -4790,9 +4835,12 @@ void onDestroyed(void* victimPtr,void* killerPtr) {
     auto* k=static_cast<TechnoClass*>(killerPtr);
     if(!v || !v->Owner || gDeaths.count(v->UniqueID)) return;
     if(mission) {
+        gDeaths.insert(v->UniqueID);
+        mission->allies.destroyed(v,k);
+        mission->epsilon.destroyed(v,k);
+        mission->forces.destroyed(v,k);
         if(missionCardApplies("HX_A_IFV_01",v) && isIFV(v->GetTechnoType()->ID) &&
            alliedSeats[0].has("HX_A_IFV_01") && missionOwned(v->Passengers.FirstPassenger)) {
-            gDeaths.insert(v->UniqueID);
             alliedLoss(v,0);
         }
         return;
@@ -4927,7 +4975,15 @@ int adjustProductionPrice(int price, void* housePtr, void* typePtr) {
     for (size_t i = 0; i < gHouses.size(); ++i) {
         if (gHouses[i] == house) { mapped = int(i); break; }
     }
-    if (mapped < 0 || (mission && !missionOrderAllowed(type))) return price;
+    if(mapped<0) return price;
+    if(mission && (mission->suspended || house!=HouseClass::CurrentPlayer ||
+                   !house->IsHumanPlayer || house->IsObserver())) {
+        // A transfer cannot change the cancellation basis of the original
+        // paid order. A later object (even of the same type) is a new quote.
+        const int locked=mission->production.suspendedPrice(type);
+        return locked>0?locked:price;
+    }
+    if(mission && !missionOrderAllowed(type)) return price;
     const auto seat=hex::House(mapped);
     // The next queued order can be priced before this frame's post-update
     // scan sees the preceding delivery. Preview it without mutating the run.

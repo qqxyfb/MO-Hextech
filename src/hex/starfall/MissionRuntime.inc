@@ -3,16 +3,22 @@
 using MissionPolicy = hex::campaign::Policy;
 static bool missionControlled(TechnoClass* unit) {
     return unit && unit->Owner && seatOf(unit->Owner)==0 &&
-           unit->Owner==HouseClass::CurrentPlayer && unit->Owner->IsHumanPlayer && !unit->MindControlledBy &&
+           unit->Owner==HouseClass::CurrentPlayer && unit->Owner->IsHumanPlayer && !unit->Owner->IsObserver() &&
+           !unit->MindControlledBy &&
            !unit->MindControlledByAUnit && !unit->MindControlledByHouse;
 }
 static bool missionOwned(TechnoClass*);
 static bool missionCardApplies(const std::string&,TechnoClass*);
 static bool missionOrderAllowed(TechnoTypeClass*);
 static bool missionOrderApplies(const std::string&,TechnoTypeClass*);
+static bool missionExcluded(TechnoClass*);
+static bool missionPaidBuilding(BuildingClass*);
 #include "MissionHealth.inc"
-#include "MissionMining.inc"
 #include "MissionProduction.inc"
+#include "MissionMining.inc"
+#include "MissionAllies.inc"
+#include "MissionEpsilon.inc"
+#include "MissionForces.inc"
 
 struct MissionState {
     MissionPolicy policy;
@@ -20,10 +26,22 @@ struct MissionState {
     MissionHealth health;
     MissionMining mining;
     MissionProduction production;
-    bool sawLock=false;
+    MissionAllies allies;
+    MissionEpsilon epsilon;
+    MissionForces forces;
+    unsigned observations=0;
+    bool sawLock=false, suspended=false;
     std::string lastSample;
 };
 static std::unique_ptr<MissionState> mission;
+static bool missionPowerAmount(const SuperWeaponTypeClass* type,HouseClass* owner,int& amount) {
+    if(!mission) return false;
+    amount=mission->forces.powerAmount(type,owner,amount);
+    return true;
+}
+static bool missionPaidBuilding(BuildingClass* b) {
+    return mission && mission->production.paidBuilding(b);
+}
 static bool missionExcluded(TechnoClass* unit) {
     if(!unit || !unit->GetTechnoType()) return true;
     const auto id=unit->GetTechnoType()->ID;
@@ -33,7 +51,15 @@ static bool missionExcluded(TechnoClass* unit) {
 static bool missionModel(TechnoClass* object) {
     if(!missionControlled(object) || missionExcluded(object)) return false;
     const auto id=object->GetTechnoType()->ID;
-    return mission && mission->trial.row ? mission->trial.object(id) : MissionPolicy::unit(id);
+    if(!mission || !mission->trial.row) return MissionPolicy::unit(id);
+    if(std::string_view(mission->trial.row->map)=="EREALITY.MAP") {
+        const auto kind=object->WhatAmI();
+        auto* type=object->GetTechnoType();
+        if(kind!=AbstractType::Infantry && kind!=AbstractType::Unit) return false;
+        return hex::campaign::Story::ordinary(id,type->Selectable,type->IsSelectableCombatant,
+            type->Insignificant,type->DeathWeapon ? type->DeathWeapon->ID : "");
+    }
+    return mission->trial.object(id);
 }
 static bool missionOwned(TechnoClass* unit) {
     return missionModel(unit) && (!unit->Transporter || missionModel(unit->Transporter));
@@ -41,7 +67,13 @@ static bool missionOwned(TechnoClass* unit) {
 static bool missionCardApplies(const std::string& id,TechnoClass* unit) {
     if(!missionOwned(unit)) return false;
     const auto model=unit->GetTechnoType()->ID;
-    if(mission && mission->trial.row) return mission->trial.affects(id,model);
+    if(mission && mission->trial.row) {
+        if(id=="HX_E_GENE_01" && std::string_view(model)=="SAVG" && unit->InitialOwner!=unit->Owner)
+            return false;
+        if(std::string_view(mission->trial.row->map)=="EREALITY.MAP")
+            return id=="HX_U_UNI_01" || (id=="HX_U_UNI_06" && unit->WhatAmI()==AbstractType::Infantry);
+        return mission->trial.affects(id,model);
+    }
     if(id=="HX_A_IFV_01" || id=="HX_A_IFV_02") return std::string_view(model)=="FV";
     return true;
 }
@@ -62,7 +94,7 @@ static bool missionOrderAllowed(TechnoTypeClass* type) {
        !gHouses.front()->IsHumanPlayer) return false;
     const auto id=type->ID;
     if(!mission->trial.row) return hex::campaign::productionLine(id)>=0 ||
-        hex::campaign::contains("GAPILE GAWEAP GAPILL NASAM GAWALL GAGUN GAGATE_C GAGATE_D",id);
+        hex::campaign::contains("GAPOWR GAAIRC GAPILE GAWEAP GAPILL NASAM GAWALL GAGUN GAGATE_C GAGATE_D",id);
     return mission->trial.object(id);
 }
 #include "MissionCombat.inc"
@@ -111,8 +143,9 @@ static void missionGrants() {
     seat.hasMountRules=hasMountRules(seat.cards);
     rebuildAlliedCardHash(0,seat.cards);
     gAmmo[0]=session.query(0,hex::Category::Other);
-    gCombatMods=ammoActive() || seat.has("HX_A_IFV_02") || (mission->trial.row && !grants.empty());
+    gCombatMods=!grants.empty();
     gPicked[0]=hex::ui::picked(session.view(0),*gCatalog,gTactics[0]);
+    mission->production.refreshPower();
 }
 static bool startMission(bool load) {
     auto* scenario=ScenarioClass::Instance;
@@ -131,7 +164,7 @@ static bool startMission(bool load) {
     if(!row && key!=MissionPolicy::map) return false;
     if(row) {
         std::ifstream settings("HEXCore.ini",std::ios::binary);
-        if(hex::campaign::trialMap(settings)!=key) return false;
+        if(!hex::campaign::allowsMap(settings,key)) return false;
     }
     const auto index=row?row->houseIndex:0;
     const auto side=row?row->side:0;
@@ -165,6 +198,19 @@ static bool startMission(bool load) {
     match.subfactions={hex::campaign::subfaction(country)};
     match.campaignId=key+"/"+std::to_string(crc)+"/70B6AECF/"+std::to_string(index)+
         "/"+std::to_string(scenario->Difficulty1)+"/"+std::to_string(state->policy.fingerprint);
+    // Support prices are read by the existing Ares adapters, never written
+    // to shared type data. Check this dependency only on affected missions.
+    const auto power=[](const auto& rule){return rule.id=="HX_F_V1R_15" || rule.id=="HX_S_MAINT_01";};
+    if(std::any_of(state->policy.cards.begin(),state->policy.cards.end(),power) &&
+       (!prepareAres() || !installFoehnNative())) {
+        // A save created without this optional component must be readable
+        // under the same conditions. The C1 policy digest checks the filtered set.
+        logError("campaign Ares support price interface unavailable");
+        std::erase_if(state->policy.cards,power);
+        for(auto& round:state->policy.rounds)
+            std::erase_if(round,[](const auto& id){return id=="HX_F_V1R_15" || id=="HX_S_MAINT_01";});
+    }
+    if(state->policy.cards.empty()) return false;
     match.campaignRounds=state->policy.rounds;
     for(const auto& rule:state->policy.cards) {
         if(!config.catalog->all().count(rule.id) ||
@@ -185,8 +231,13 @@ static bool startMission(bool load) {
         const auto& saved=*missionLoad;
         const int current=Unsorted::CurrentFrame;
         auto frame=gDriver->current().frame();
+        const bool hasTrigger=row && std::string_view(row->entryGroups).find("__TRIGGER_")!=std::string_view::npos;
+        if(!hex::campaign::Story::valid(key,saved.observations,hasTrigger)) return false;
+        mission->observations=saved.observations;
         if(frame < -1 || frame>INT_MAX-1 || current<0 || !mission->health.load(saved.health) ||
-           !mission->mining.load(saved.mining) || !mission->production.load(saved.production)) return false;
+           !mission->mining.load(saved.mining) || !mission->production.load(saved.production) ||
+           !mission->allies.load(saved.allies) || !mission->epsilon.load(saved.epsilon) ||
+           !mission->forces.load(saved.forces)) return false;
         gFrames.started=true;
         gFrames.zero=frame<0 ? current : current-int(frame)-(current==saved.engineFrame?0:1);
         gFrames.last=current;
@@ -206,158 +257,36 @@ static bool startMission(bool load) {
     return true;
 }
 
-static bool missionTrigger(const char* key) {
-    for(auto* trigger:TriggerClass::Array)
-        if(trigger && trigger->Enabled && !trigger->Destroyed && trigger->Type &&
-           !strcmp(trigger->Type->ID,key)) return true;
-    return false;
-}
-static bool missionOrder(TechnoTypeClass* type,HouseClass* player) {
-    if(!type || type->Cost<=0 ||
-       player->CanBuild(type,false,false)==CanBuildResult::Unbuildable) return false;
-    // Check the real producer, including a busy one, independently of cash or queue.
-    auto* plant=type->FindFactory(true,true,false,player);
-    return operational(plant) && plant->Owner==player && !plant->BeingWarpedOut &&
-        !plant->Deactivated && !plant->IsUnderEMP() &&
-        !plant->MindControlledBy && !plant->MindControlledByAUnit;
-}
-static void missionWeapons(hex::campaign::World& world,TechnoTypeClass* type) {
-    if(!type || !world.has(type->ID) || type->WhatAmI()==AbstractType::BuildingType) return;
-    auto* inf=InfantryTypeClass::Find("E2");
-    auto* armor=UnitTypeClass::Find("HTNK");
-    for(int slot=0;slot<2;++slot) {
-        auto* gun=type->GetWeapon(size_t(slot),false).WeaponType;
-        if(!gun || gun->Damage<=0 || !gun->Warhead || !gun->Projectile || !gun->Projectile->AG) continue;
-        auto effective=[&](TechnoTypeClass* target,bool infantry) {
-            if(!target || !gCatalog->all().count(infantry?"HX_U_UNI_01":"HX_U_UNI_02")) return false;
-            const auto damage=MapClass::GetTotalDamage(gun->Damage,gun->Warhead,target->Armor,0);
-            if(damage<=0) return false;
-            const auto ratio=MapClass::GetTotalDamage(10000,gun->Warhead,target->Armor,0);
-            hex::Stats stats;
-            if(infantry) { stats.antiInfantry=1; stats.infantryAmmo=gCatalog->at("HX_U_UNI_01").base; }
-            else { stats.antiArmor=1; stats.armorAmmo=gCatalog->at("HX_U_UNI_02").base; }
-            return (std::int64_t(damage)*stats.ammoPercent(infantry,ratio)+50)/100>damage;
-        };
-        if(effective(inf,true)) world.vsInfantry.insert(type->ID);
-        if(effective(armor,false)) world.vsArmor.insert(type->ID);
-    }
-}
-static hex::Facts missionFacts() {
-    auto* player=gHouses.front();
-    auto* scenario=ScenarioClass::Instance;
-    hex::Facts facts;
-    if(!scenario || player!=HouseClass::CurrentPlayer || !player->IsHumanPlayer ||
-       player->IsWinner || player->IsLoser || player->Defeated ||
-       (!mission->trial.row && (missionTrigger("01000179") || missionTrigger("01000242") ||
-                                missionTrigger("01000467")))) {
-        if(mission->lastSample!="ended") {
-            log("campaign ended winner="+std::to_string(player->IsWinner)+" loser="+
-                std::to_string(player->IsLoser)+" defeated="+std::to_string(player->Defeated));
-            mission->lastSample="ended";
-        }
-        facts.campaignEnded=true;
-        return facts;
-    }
-    const bool locked=Unsorted::UserInputLocked || scenario->UserInputLocked;
-    mission->sawLock |= locked;
-    const auto& trial=mission->trial;
-    const bool requireLock=!trial.row || (trial.row->lockMask&trial.difficulty);
-    facts.campaignPlayable=(!requireLock || mission->sawLock) && !locked && Unsorted::TacticalActive;
-    facts.balance=player->Available_Money();
-    if(!gDriver->current().campaignRound()) {
-        if(alliedSeats[0].has("HX_U_ECO_01") || alliedSeats[0].has("HX_A_ECO_01"))
-            mission->mining.tick(facts);
-        return facts;
-    }
-    hex::campaign::World world;
-    for(auto* unit:TechnoClass::Array) {
-        if(!unit || unit->Owner!=player || !unit->IsAlive || unit->Health<=0 || !missionOwned(unit)) continue;
-        if(trial.row && usable(unit) && !unit->Transporter &&
-           (unit->WhatAmI()!=AbstractType::Building || operational(static_cast<BuildingClass*>(unit))))
-            world.deployed.insert(unit->GetTechnoType()->ID);
-        if(usable(unit) || (unit->Transporter && usable(unit->Transporter)))
-            world.owned.insert(unit->GetTechnoType()->ID);
-    }
-    world.mining=mission->mining.tick(facts);
-    auto candidate=[&](TechnoTypeClass* type,bool producible=true) {
-        if(!type) return;
-        if(producible && missionOrder(type,player)) world.orders.insert(type->ID);
-        missionWeapons(world,type);
-    };
-    if(trial.row) {
-        // A list of team members is not authority to sell, produce or empower
-        // them. Sample actual ownership separately from a legal native order.
-        for(const auto& model:trial.focus) {
-            if(trial.excluded.count(model)) continue;
-            auto* type=TechnoTypeClass::Find(model.c_str());
-            if(!type || model!=type->ID) continue;
-            candidate(type,trial.production.count(model)!=0);
-        }
-        for(const auto& model:trial.production) {
-            if(trial.focus.count(model) || trial.excluded.count(model)) continue;
-            auto* type=TechnoTypeClass::Find(model.c_str());
-            if(type && model==type->ID) candidate(type);
-        }
-        for(const auto& group:trial.groups) for(const auto& gate:group)
-            if(gate.rfind("__TRIGGER_",0)==0 && missionTrigger(gate.c_str()+10))
-                world.triggered.insert(gate.substr(10));
-        if(facts.campaignPlayable && trial.arrived(world)) facts.campaignReady=1;
-        for(const auto& rule:mission->policy.cards)
-            if(rule.applies(world)) facts.campaignEligible.insert(rule.id);
-        if(gLogEnabled) {
-            std::string line=std::string(trial.row->map)+" ready="+std::to_string(facts.campaignReady);
-            for(const auto& rule:mission->policy.cards)
-                line+=" "+rule.id+"="+(facts.campaignEligible.count(rule.id)?"available":rule.condition);
-            if(line!=mission->lastSample) {
-                mission->lastSample=line;
-                log("campaign trial frame="+std::to_string(Unsorted::CurrentFrame)+" "+line);
-            }
-        }
-        return facts;
-    }
-    for(auto id:{"E1","GGI","ADOG","ENGINEER","AMEDIC"}) candidate(InfantryTypeClass::Find(id));
-    for(auto id:{"AHMV","ETNK","FV","CMIN"}) candidate(UnitTypeClass::Find(id));
-    for(auto id:{"ETNK2","ABRM","AERO","AERO2"}) candidate(UnitTypeClass::Find(id),false);
-    for(auto id:{"GAPILE","GAWEAP","GAPILL","NASAM","GAWALL","GAGUN","GAGATE_C","GAGATE_D",
-                 "GAPOWR","GAREFN","GADEPO"})
-        candidate(BuildingTypeClass::Find(id));
-    const auto level=[](const char* id,int n) {
-        auto* b=BuildingTypeClass::Find(id);
-        return b && b->TechLevel==n;
-    };
-    // A01 actions 01000138 (47), 01000229 (106 x4), 01000236 (53).
-    if(facts.campaignPlayable) facts.campaignReady|=1;
-    if(level("GADEPO",3) && level("GAREFN",2) && level("GAPILE",1) && level("GAPOWR",1)
-       && !world.orders.empty()) facts.campaignReady|=2;
-    const bool rescued=world.owned.count("ABRM") || world.owned.count("AERO") || world.owned.count("AERO2");
-    const bool counter=missionTrigger("01000243") || missionTrigger("01000644");
-    if(rescued || counter) facts.campaignReady|=4;
-    for(const auto& rule:mission->policy.cards)
-        if(rule.applies(world)) facts.campaignEligible.insert(rule.id);
-    if(gLogEnabled) {
-        std::string line="locked="+std::to_string(locked)+" ready="+std::to_string(facts.campaignReady)+
-            " mining="+std::to_string(world.mining)+" rescue="+std::to_string(rescued)+" counter="+std::to_string(counter)+" levels=";
-        for(auto id:{"GAPOWR","GAPILE","GAREFN","GADEPO"}) {
-            auto* type=BuildingTypeClass::Find(id);
-            line+=std::to_string(type?type->TechLevel:-1)+",";
-        }
-        line+=" owned=";
-        for(const auto& id:world.owned) line+=id+",";
-        line+=" orders=";
-        for(const auto& id:world.orders) line+=id+",";
-        if(line!=mission->lastSample) {
-            mission->lastSample=line;
-            log("campaign frame="+std::to_string(Unsorted::CurrentFrame)+" "+line);
-            for(const auto& rule:mission->policy.cards)
-                if(!facts.campaignEligible.count(rule.id)) log("campaign filtered "+rule.id+" missing="+rule.condition);
-        }
-    }
-    return facts;
-}
+#include "MissionWorld.inc"
 
 static void missionTick(hex::Frame frame) {
-    mission->production.observe();
-    gFrameFacts[0]=missionFacts();
+    const bool controlled=HouseClass::CurrentPlayer==gHouses[0] && gHouses[0]->IsHumanPlayer &&
+                          !gHouses[0]->IsObserver();
+    if(!controlled && !mission->suspended) {
+        // Some mission actions change the controller without changing the
+        // Owner of every unit. Object-gain callbacks alone cannot catch that.
+        mission->suspended=true;
+        for(auto* unit:TechnoClass::Array) if(unit) revokeMissionHealth(unit);
+        mission->forces.suspend();
+        mission->production.suspend();
+        gHouses[0]->RecheckPower=true;
+        gDrainBP[0]=gSuperDrain[0]=10000;
+        alliedSeats[0]={}; gAlliedCardHash[0].ready=false;
+        gAmmo[0]={}; gCombatMods=false;
+        log("campaign controller suspended");
+    }
+    if(controlled) {
+        if(mission->suspended) {
+            mission->suspended=false;
+            mission->production.resume();
+            missionGrants();
+            log("campaign controller resumed");
+        }
+        mission->allies.beforeOrders(mission->production);
+        mission->production.observe();
+    }
+    gFrameFacts[0]=controlled?missionFacts():hex::Facts{};
+    if(!controlled) gFrameFacts[0].active=false;
     const auto& facts=gFrameFacts[0];
     const auto& before=gDriver->current().view(0);
     const auto previous=before.offer.version;
@@ -371,6 +300,10 @@ static void missionTick(hex::Frame frame) {
     if(gDriver->advance(frame,port,std::move(input))!=hex::Advance::Applied)
         missionFailure("frame commit");
     gDeaths.clear();
+    if(!controlled) {
+        gView={}; gPanel.close();
+        return;
+    }
     const auto& session=gDriver->current();
     const auto& player=session.view(0);
     if(player.grants.size()!=grants) {
@@ -381,12 +314,17 @@ static void missionTick(hex::Frame frame) {
         mission->health.apply();
         if(!facts.campaignEnded) applyBuildTime();
     }
+    mission->allies.tick(frame);
+    mission->epsilon.tick(frame);
+    mission->forces.tick(frame);
     if(!facts.campaignPlayable) {
         gPanel.close();
         gView={}; // A pending save restored during input lock opens on the first playable frame.
         return;
     }
     gView=hex::ui::present(session,*gCatalog,0,facts.balance,&facts,&gFrameFacts);
+    for(auto& face:gView.cards) if(!mission->trial.row && face.id=="HX_A_BLD_01")
+        face.summary="盟军发电厂、兵营、战车工厂、空指部价格 −10%、工时 −22%。新建发电厂获得等效涡轮供电，不占升级位，已有升级不叠加。";
     for(auto& face:gView.cards) if(!mission->trial.row && face.id=="HX_US_ARM_01")
         face.summary="艾布拉姆斯主炮装填时间 −10%。本关仅有增援，价格与工时优惠暂不生效。";
     gPanel.refresh(gView);

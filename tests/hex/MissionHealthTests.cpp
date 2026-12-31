@@ -187,7 +187,7 @@ int main() {
     infantry.Transporter = &vehicle;
     health.apply();
     const auto match = gDriver->current().matchConfig();
-    const hex::campaign::Snapshot saved{1440, true, gDriver->current().save(), health.save(), "MOR0", "queue"};
+    const hex::campaign::Snapshot saved{1440, true, gDriver->current().save(), health.save(), "MOR0", "queue", "allies", "epsilon", "forces"};
     CHECK(!saved.health.empty());
     const auto bytes = saved.encode();
     gDriver.reset();

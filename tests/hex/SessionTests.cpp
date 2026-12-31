@@ -1,6 +1,7 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/CampaignRules.h"
+#include "hex/integration/CampaignSignals.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
 #include "hex/integration/InfiltrationRules.h"
@@ -6432,7 +6433,34 @@ void worldFacts() {
 }
 std::string withSaveChecksum(const std::string& body);
 
+void campaignStoryTests() {
+    using hex::campaign::Story;
+    CHECK(Story::inTowerArea(140,95) && Story::inTowerArea(145,100));
+    CHECK(!Story::inTowerArea(139,95) && !Story::inTowerArea(145,101));
+    CHECK(Story::ordinary("JUMPJET",true,true,false,""));
+    for(auto model:{"SP_FAKE","PENTGENX","MDUMMY3","CDUMMY","TALENT05"})
+        CHECK(!Story::ordinary(model,true,true,false,""));
+    CHECK(!Story::ordinary("E1",true,true,false,"SP_LibraHeal"));
+    CHECK(!Story::ordinary("JUMPJET",false,true,false,""));
+    CHECK(!Story::ordinary("JUMPJET",true,true,true,""));
+    CHECK(!Story::ordinary("JUMPJET",true,false,false,""));
+    unsigned state=0;
+    CHECK(!Story::observeReactors(state,0,true) && state==0);
+    CHECK(!Story::observeReactors(state,5,false) && state==Story::reactorsSeen);
+    CHECK(!Story::observeReactors(state,1,true));
+    CHECK(Story::observeReactors(state,0,true));
+    CHECK(Story::observeReactors(state,0,false));
+    CHECK(!Story::valid("EDILEMMA.MAP",Story::nextObjective,false));
+    CHECK(Story::valid("EDILEMMA.MAP",state,false) && !Story::valid("EBREED.MAP",state,false));
+    CHECK(Story::valid("AHYST.MAP",Story::spireVisited,false));
+    CHECK(Story::valid("EBREED.MAP",Story::yardRecaptured,false));
+    CHECK(!Story::valid("AREDDAWN.MAP",Story::stagedTrigger,false));
+    CHECK(Story::valid("APANIC.MAP",Story::stagedTrigger,true));
+    CHECK(!Story::valid("APANIC.MAP",0xffffffffu,true));
+}
+
 void campaignRulesTests() {
+    campaignStoryTests();
     using namespace hex::campaign;
     Policy policy;
     const auto load = [&](const std::string& config, Policy& out) {
@@ -6440,8 +6468,8 @@ void campaignRulesTests() {
         return Policy::parse(ini,out);
     };
     CHECK(load(rawConfig,policy));
-    CHECK(policy.cards.size() == 16 && policy.rounds.size() == 3 && policy.rounds[0].size() == 7 &&
-          policy.rounds[1].size() == 15 && policy.rounds[2].size() == 16);
+    CHECK(policy.cards.size() == 22 && policy.rounds.size() == 3 && policy.rounds[0].size() == 7 &&
+          policy.rounds[1].size() == 20 && policy.rounds[2].size() == 22);
     CHECK(crc32("123456789") == 0xCBF43926u);
     CHECK(std::string(Policy::map) == "AREDDAWN.MAP" && std::string(Policy::house) == "UnitedStates House" &&
           Policy::bytes == 427052 && Policy::checksum == 0x71EC8835u);
@@ -6475,9 +6503,12 @@ void campaignRulesTests() {
              changed("Excluded",""), changed("R1","InputUnlocked,Common,2"),
              changed("R2","InputUnlocked,Common,1"), changed("HX_A_IFV_03","1,Combat,FV"),
              changed("HX_US_ARM_01","3,Order,ABRM"), metadata+"\nHX_U_STR_15=1,Combat,E1"}) {
-        CHECK(!load(bad,policy) && policy.fingerprint == fp && policy.cards.size() == 16);
+        CHECK(!load(bad,policy) && policy.fingerprint == fp && policy.cards.size() == 22);
     }
-    CHECK(load(changed("HX_A_IFV_02",""),other) && other.fingerprint != fp && other.cards.size() == 15);
+    CHECK(load(changed("HX_A_IFV_02",""),other) && other.fingerprint != fp && other.cards.size() == 21);
+    CHECK(load(changed("AllowPrismatic","1"),other) && other.rounds.back().size()==23 && other.prismatic);
+    CHECK(other.cards.size()==23 && other.cards.back().id=="HX_U_STR_24");
+    CHECK(!load(changed("AllowPrismatic","2"),other));
     CHECK(load("; local comment\n"+metadata,other) && other.fingerprint == fp);
 
     auto eligible = [&](const World& w) {
@@ -6490,6 +6521,14 @@ void campaignRulesTests() {
     w.mining = true;
     CHECK(eligible(w)==Models({"HX_U_ECO_01","HX_A_ECO_01"}));
     w.mining = false;
+    w.consumers=true;
+    CHECK(eligible(w)==Models({"HX_U_UNI_09"}));
+    w.consumers=false;
+    w.owned={"AERO2","CMON"};
+    CHECK(eligible(w)==Models({"HX_US_ARM_02","HX_A_CHR_01","HX_U_UNI_08"}));
+    w.orders={"GAPOWR"};
+    CHECK(eligible(w).count("HX_A_BLD_01"));
+    w.orders.clear();
     w.owned = {"FV"};
     CHECK(eligible(w) == Models({"HX_U_UNI_08","HX_A_IFV_01"}));
     w.owned.insert("ENGINEER");
@@ -6498,7 +6537,7 @@ void campaignRulesTests() {
     w.vsInfantry = {"E1"};
     w.vsArmor = {"ETNK"};
     CHECK(eligible(w) == Models({"HX_A_INF_01","HX_U_UNI_06","HX_U_UNI_08","HX_U_UNI_01",
-                               "HX_A_IFV_01","HX_A_IFV_02","HX_U_ECO_03","HX_U_ECO_04","HX_A_IFV_03","HX_U_PRO_01"}));
+                               "HX_A_IFV_01","HX_A_IFV_02","HX_U_ECO_03","HX_U_ECO_04","HX_A_IFV_03","HX_U_PRO_01","HX_U_ECO_12","HX_A_INF_03"}));
     w.orders.clear();
     w.owned = {"ETNK2"};
     CHECK(eligible(w) == Models({"HX_U_UNI_08"})); // ETNK's weapon evidence cannot authorize ETNK2.
@@ -6523,8 +6562,35 @@ void campaignRulesTests() {
     scenario.sides = {0};
     scenario.factions = {"Allied"};
     scenario.subfactions = {"USA"};
-    scenario.campaignId = std::string(Policy::map)+":"+std::to_string(policy.fingerprint);
+    scenario.campaignId = std::string(Policy::map)+"/"+std::to_string(policy.fingerprint);
     scenario.campaignRounds = policy.rounds;
+    // Exercise every pilot card through eligibility, award and the real core
+    // restore path. A disabled quality must not be forced via forged facts.
+    Policy extended;
+    CHECK(load(changed("AllowPrismatic","1"),extended));
+    for(const auto& rule:extended.cards) {
+        auto authorized=scenario;
+        authorized.campaignRounds=extended.rounds;
+        Game proposal(authorized,catalog);
+        auto& live=proposal.facts[0];
+        live.campaignPlayable=true;
+        live.campaignReady=1u<<(rule.round-1);
+        live.campaignSkip=live.campaignReady-1;
+        live.campaignEligible.insert(rule.id);
+        proposal.step();
+        CHECK(proposal.has(rule.id));
+        proposal.pick(rule.id);
+        auto stored=proposal.session.save();
+        CardSession restored(catalog,authorized);
+        CHECK(restored.restore(stored) && restored.view(0).grants.at(0).card==rule.id);
+        if(rule.id=="HX_U_STR_24") {
+            Game off(scenario,catalog);
+            off.facts[0]=live;
+            off.step();
+            CHECK(!off.has(rule.id));
+            CHECK(!off.session.restore(stored));
+        }
+    }
     Game game(scenario,catalog);
     w.owned = {"E1","FV"};
     game.facts[0].campaignEligible = eligible(w);
@@ -6539,14 +6605,30 @@ void campaignRulesTests() {
     data.health = std::string("HP\0\n",4);
     data.mining = "MOR0";
     data.production = "queue";
+    data.allies = "test-a"; data.epsilon = "test-e"; data.forces = "test-f"; data.observations=1;
     const auto blob = data.encode();
     Snapshot read;
     CHECK(read.decode(blob) && read.engineFrame == 3700 && read.sawLock && read.health == data.health &&
-          read.production == data.production && read.mining == data.mining);
+          read.production == data.production && read.mining == data.mining &&
+          read.allies==data.allies && read.epsilon==data.epsilon && read.forces==data.forces &&
+          read.observations==data.observations);
+    for(auto field:{&Snapshot::forces,&Snapshot::epsilon,&Snapshot::production,&Snapshot::allies}) {
+        auto large=data;
+        const auto size=field==&Snapshot::production?1024u:field==&Snapshot::allies?2097152u:1048576u;
+        (large.*field).resize(size,'x');
+        Snapshot check;
+        CHECK(check.decode(large.encode()));
+        (large.*field)+='x';
+        CHECK(large.encode().empty());
+    }
+    for(auto missing:{&Snapshot::allies,&Snapshot::epsilon,&Snapshot::forces,&Snapshot::mining,&Snapshot::health}) {
+        auto cut=data; (cut.*missing).clear(); CHECK(cut.encode().empty());
+    }
     CardSession restored(catalog,scenario);
     CHECK(restored.restore(read.core) && restored.save() == game.session.save());
     for (const std::string& bad : std::vector<std::string>{
-             blob.substr(0,blob.size()-1), blob+"x", "HXM2 0 0 1 1\nab",
+             blob.substr(0,blob.size()-1), blob+"x", "HXM3 0 0 0 1 1 1 1 1 1 0\n123456",
+             "HXM3 0 0 0 1 1 1 1 1 1 4294967295\nabcdef", "HXM3 0 0 0 65537 1 1 1 1 1 1\n"+std::string(65543,'a'), "HXM2 0 0 1 1\nab",
              "HXM2 0 1 1 1 0 2\nabcd", "HXM2 0 1 1 1 2 0\nabcd", "HXM2 0 1 1 1 4294967295 3\nabcd",
              "HXM2 0 1 65537 1 1 1\n"+std::string(65540,'a'), "HXM1 -1 0 1 1\nab",
              "HXM1 0001 0 1 1\nab", "HXM1 1 2 1 1\nab", "HXM1 1 1 0 1\na",

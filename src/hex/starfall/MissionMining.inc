@@ -45,14 +45,75 @@ private:
         }
     } previous;
 
-    static bool enabled() {
+    using Holds = std::map<DWORD,hex::runtime::ExtraCargo>;
+    Holds holds;
+
+    static bool has(const char* card) {
         if (!gDriver || gHouses.size() != 1 || !gHouses[0]) return false;
         for (const auto& grant : gDriver->current().view(0).grants)
-            if (grant.card == "HX_U_ECO_01" || grant.card == "HX_A_ECO_01") return true;
+            if (grant.card == card) return true;
         return false;
     }
+    static bool income() { return has("HX_U_ECO_01") || has("HX_A_ECO_01"); }
+    static bool expanded() { return has("HX_A_CHR_01"); }
+    static int capacity(UnitClass* unit) {
+        if (!unit || !unit->Type || !unit->Type->Harvester) return 0;
+        const std::string_view id = unit->Type->ID;
+        if (id == "CMIN") return unit->Type->Storage;
+        if (id != "CMON") return 0;
+        // The unloading form omits Storage in MO 3.3.6. Never interpret
+        // its zero as a full miner or erase the original CMIN capacity.
+        auto* miner = UnitTypeClass::Find("CMIN");
+        return miner ? miner->Storage : 0;
+    }
+    static bool unloading(UnitClass* miner) {
+        return std::string_view(miner->Type->ID) == "CMON" || miner->Unloading ||
+            miner->CurrentMission == Mission::Unload || miner->CurrentMission == Mission::Enter;
+    }
+    static bool allowed(UnitClass* miner) {
+        return miner && miner->IsAlive && miner->Health > 0 && missionOwned(miner) &&
+               missionCardApplies("HX_A_CHR_01",miner);
+    }
+    static bool sane(UnitClass* miner,int cap) {
+        if (cap <= 0 || cap > 4096) return false;
+        for (int i = 0; i < 4; ++i) {
+            const float n = miner->Tiberium.GetAmount(i);
+            if (!std::isfinite(n) || n < 0 || n > cap) return false;
+        }
+        return miner->Tiberium.GetTotalAmount() <= float(cap)+0.001f;
+    }
+    // On transfer, restore at most the original capacity from real mined
+    // ore. Never grant the new owner a hold or money for excess cargo.
+    static void release(UnitClass* miner,hex::runtime::ExtraCargo hold) {
+        const int cap = capacity(miner);
+        if (miner && miner->IsAlive && miner->Health > 0 && sane(miner,cap))
+            hold.balance(miner->Tiberium,cap,0,true);
+    }
+    void rebalance() {
+        Holds next;
+        for (auto* miner : UnitClass::Array) {
+            if (!miner) continue;
+            const auto it = holds.find(miner->UniqueID);
+            const bool carrying = it != holds.end();
+            const int cap = capacity(miner);
+            if (cap <= 0 || !allowed(miner)) {
+                if (carrying) release(miner,it->second);
+                continue;
+            }
+            auto hold = carrying ? it->second : hex::runtime::ExtraCargo{};
+            const bool returning = unloading(miner);
+            // Entering a refinery refills freed native slots. A disabled
+            // miner retains its hold until it can operate again.
+            if (usable(miner) && !miner->Deactivated && !miner->IsUnderEMP() &&
+                !miner->Transporter && sane(miner,cap) &&
+                (returning || miner->IsHarvesting || miner->CurrentMission == Mission::Harvest))
+                hold.balance(miner->Tiberium,cap,hex::runtime::cargoStages(true,false,false,false),returning);
+            if (hold.amount() > 0) next.emplace(miner->UniqueID,hold);
+        }
+        holds.swap(next);
+    }
 
-    static Sample sample() {
+    static Sample sample(const Holds& cargoHolds) {
         Sample s;
         if (gHouses.size() != 1 || !gHouses[0]) return s;
         auto* owner = gHouses[0];
@@ -60,22 +121,30 @@ private:
         s.harvested = owner->HarvestedCredits;
         std::vector<BuildingClass*> plants;
         for (auto* b : owner->Buildings) {
-            if (!operational(b) || !missionControlled(b) || b->BeingWarpedOut || b->Deactivated ||
+            if (!operational(b) || !MissionProduction::plant(b) || b->BeingWarpedOut || b->Deactivated ||
                 b->IsUnderEMP() || !b->IsPowerOnline() || !b->Type->Refinery || !b->Type->DockUnload ||
                 b->Type->NumberOfDocks < 1 || std::string_view(b->Type->ID) != "GAREFN") continue;
             plants.push_back(b);
             s.docks.insert(b->UniqueID);
         }
-        if (plants.empty()) return s;
+        size_t checked = 0;
         for (auto* miner : UnitClass::Array) {
-            if (!usable(miner) || miner->Owner != owner || !miner->Type || !miner->Type->Harvester ||
-                !missionOwned(miner) || miner->Transporter || miner->Deactivated || miner->IsUnderEMP()) continue;
-            const std::string_view model(miner->Type->ID);
+            if (!miner || miner->Owner != owner || !missionOwned(miner)) continue;
+            const int cap = capacity(miner);
+            if (!sane(miner,cap)) continue;
+            const auto it = cargoHolds.find(miner->UniqueID);
+            auto bin = miner->Tiberium;
+            if (it != cargoHolds.end()) {
+                if (!allowed(miner) || it->second.amount() > cap/2.f) return {};
+                ++checked;
+                for (int i=0; i<4; ++i) bin.AddAmount(it->second.held[i],i);
+            }
             Cargo cargo;
-            cargo.cmon = model == "CMON";
-            if (!cargo.cmon && (model != "CMIN" || miner->Type->Storage <= 0)) continue;
+            cargo.cmon = std::string_view(miner->Type->ID) == "CMON";
+            const bool running = usable(miner) && !miner->Transporter &&
+                                 !miner->Deactivated && !miner->IsUnderEMP();
             bool compatible = false;
-            for (auto* b : plants) {
+            if (running) for (auto* b : plants) {
                 if (miner->Type->Dock.FindItemIndex(b->Type) < 0) continue;
                 compatible = true;
                 if (b->ContainsLink(miner) || miner->ContainsLink(b)) {
@@ -83,19 +152,18 @@ private:
                     break;
                 }
             }
-            if (!compatible) continue;
-            const auto& bin = miner->Tiberium;
+            if (!compatible && it == cargoHolds.end()) continue;
             cargo.bins = {bin.Tiberium1, bin.Tiberium2, bin.Tiberium3, bin.Tiberium4};
             if (std::any_of(cargo.bins.begin(), cargo.bins.end(),
                 [](float n) { return !std::isfinite(n) || n < 0; })) continue;
             cargo.value = bin.GetTotalValue();
             if (cargo.value < 0) continue;
-            cargo.unloading = cargo.cmon || miner->Unloading ||
-                miner->CurrentMission == Mission::Unload || miner->CurrentMission == Mission::Enter;
-            // An idle, empty truck and a building alone do not establish harvesting.
-            s.working |= cargo.value > 0 || miner->IsHarvesting;
-            s.miners.emplace(miner->UniqueID, cargo);
+            cargo.unloading = unloading(miner);
+            // CMON's harvest flag can linger through the last empty frame.
+            s.working |= compatible && (cargo.value > 0 || (!cargo.cmon && miner->IsHarvesting));
+            if (!s.miners.emplace(miner->UniqueID, cargo).second) return {};
         }
+        if (checked != cargoHolds.size()) return {};
         return s;
     }
 
@@ -117,8 +185,9 @@ public:
     // Called once before FrameDriver::advance. The core applies both mining
     // multipliers before rounding. Only EngineWorldPort commits the cash delta.
     bool tick(hex::Facts& facts) {
-        auto next = sample();
-        if (enabled() && previous.owner == next.owner) {
+        if (expanded()) rebalance();
+        auto next = sample(holds);
+        if (income() && previous.owner == next.owner) {
             const auto earned = std::int64_t(next.harvested) - previous.harvested;
             std::int64_t total = 0;
             std::vector<hex::Unload> drops;
@@ -142,26 +211,78 @@ public:
 
     void revokeIfLost(TechnoClass* unit) {
         if (!unit || missionControlled(unit)) return;
+        if (auto it = holds.find(unit->UniqueID); it != holds.end()) {
+            for (auto* miner : UnitClass::Array)
+                if (miner == unit) { release(miner,it->second); break; }
+            holds.erase(it);
+        }
         previous.miners.erase(unit->UniqueID);
+        if (previous.docks.count(unit->UniqueID) && gHouses.size() == 1 && gHouses[0])
+            for (auto* b : gHouses[0]->Buildings)
+                if (b == unit && MissionProduction::plant(b)) return;
         if (previous.docks.erase(unit->UniqueID))
             for (auto& [id, cargo] : previous.miners)
                 if (cargo.dock == unit->UniqueID) cargo.dock = 0;
     }
 
     std::string save() const {
-        if (!enabled()) return "MOR0";
-        const auto data = previous.encode();
-        return !data.empty() && data == sample().encode() ? data : std::string{};
+        if (!income() && !expanded()) return "MOR0";
+        const auto witness = previous.encode();
+        if (witness.empty() || witness != sample(holds).encode()) return {};
+        if (holds.empty()) return witness;
+        if (!expanded() || holds.size() > 4096) return {};
+        std::string bytes = "MCX1";
+        auto word = [&](std::uint32_t value) {
+            for (unsigned shift=0; shift<32; shift+=8)
+                bytes.push_back(static_cast<char>((value >> shift) & 255));
+        };
+        word(std::uint32_t(holds.size()));
+        for (const auto& [id, hold] : holds) {
+            word(id);
+            for (float value : hold.held) {
+                std::uint32_t bits = 0;
+                std::memcpy(&bits,&value,sizeof(bits));
+                word(bits);
+            }
+        }
+        return bytes + witness;
     }
     bool load(const std::string& data) {
-        if (!enabled()) {
+        if (!income() && !expanded()) {
             if (data != "MOR0") return false;
             previous = {};
+            holds.clear();
             return true;
         }
-        auto restored = sample();
-        if (data.empty() || data != restored.encode()) return false;
-        previous = std::move(restored);
+        MissionMining tmp;
+        size_t offset = 0;
+        if (data.compare(0,4,"MCX1") == 0) {
+            if (!expanded() || data.size() < 8) return false;
+            offset = 4;
+            auto word = [&] {
+                std::uint32_t value = 0;
+                for (unsigned shift=0; shift<32; shift+=8)
+                    value |= std::uint32_t(static_cast<unsigned char>(data[offset++])) << shift;
+                return value;
+            };
+            const auto count = word();
+            if (!count || count > 4096 || data.size() < offset + count*20u) return false;
+            for (unsigned n=0; n<count; ++n) {
+                const auto id = word();
+                hex::runtime::ExtraCargo hold;
+                for (auto& amount : hold.held) {
+                    const auto bits = word();
+                    std::memcpy(&amount,&bits,sizeof(bits));
+                    if (!std::isfinite(amount) || amount < 0) return false;
+                }
+                if (!id || !(hold.amount() > 0) || !tmp.holds.emplace(id,hold).second) return false;
+            }
+        }
+        // Native storage is already restored. Only validate a copy, never
+        // redistribute ore or trigger an unload on the read path.
+        tmp.previous = sample(tmp.holds);
+        if (data.empty() || tmp.previous.encode() != data.substr(offset) || tmp.save() != data) return false;
+        *this = std::move(tmp);
         return true;
     }
 };

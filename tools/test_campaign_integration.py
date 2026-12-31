@@ -42,6 +42,16 @@ class CampaignIntegration(unittest.TestCase):
         # would lose this setting even if the A01 metadata happened to survive.
         self.settings['HX.Campaign']['TrialMap'] = 'AEAGLESFLY.MAP'
 
+    def test_development_config(self):
+        import stage_campaign_dev
+        raw = CONFIG.read_bytes()
+        modified = stage_campaign_dev.developer_ini(raw)
+        self.assertEqual(modified.replace(b'TrialMap=All', b'TrialMap=Off'), raw)
+        self.assertIn(b'TrialMap=All', modified)
+        for invalid in (modified, raw + b'\nTrialMap=Off'):
+            with self.assertRaises(ValueError):
+                stage_campaign_dev.developer_ini(invalid)
+
     def test_catalog_regeneration(self):
         for subdir in ('config', 'tools', 'docs'):
             (self.folder / subdir).mkdir()

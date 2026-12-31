@@ -1,5 +1,6 @@
 #include "hex/core/CardSession.h"
 #include "hex/integration/CampaignRoster.h"
+#include "hex/integration/RuntimeRules.h"
 #include "hex/ui/CardPanel.h"
 #include <fstream>
 #include <iostream>
@@ -10,11 +11,81 @@ using namespace hex::campaign;
 static std::string current;
 #define REQUIRE(x) do { if(!(x)) throw std::runtime_error(current+" line "+std::to_string(__LINE__)+": " #x); } while(false)
 
-int main() try {
+static void eligibility(const Rule& rule, const World& full) {
+    REQUIRE(rule.applies(full) && !rule.applies(World{}));
+    World missing=full;
+    if(rule.condition=="AnyInfantry") missing.safeInfantry=false;
+    else if(rule.condition=="AnyShooter") missing.safeShooter=false;
+    else if(rule.condition=="Mining") missing.mining=false;
+    else if(rule.condition=="Order") {
+        missing.orders.clear();
+        // Owning every type, with no legal purchase, cannot authorize an order.
+        missing.owned.insert(rule.models.begin(),rule.models.end());
+    } else if(rule.condition=="Pair" || rule.condition=="Crew") {
+        REQUIRE(!rule.partners.empty());
+        for(const auto& id:rule.partners) {
+            missing.owned.erase(id);
+            missing.orders.erase(id);
+        }
+        REQUIRE(!rule.applies(missing));
+        if(rule.condition=="Pair") {
+            missing.orders.insert(rule.partners.begin(),rule.partners.end());
+            REQUIRE(!rule.applies(missing)); // A partner must actually be present.
+        }
+        missing=full;
+        for(const auto& id:rule.models) {
+            missing.orders.erase(id);
+            missing.owned.erase(id);
+        }
+    } else if(rule.condition=="AmmoInfantry") missing.vsInfantry.clear();
+    else if(rule.condition=="AmmoArmor") missing.vsArmor.clear();
+    else {
+        REQUIRE(rule.condition=="Combat");
+        for(const auto& id:rule.models) {
+            missing.orders.erase(id);
+            missing.owned.erase(id);
+        }
+    }
+    REQUIRE(!rule.applies(missing));
+}
+
+static void malformedProfile() {
+    auto row=profiles()[0];
+    Trial trial;
+    Policy plan;
+    REQUIRE(trial.prepare(row,0,plan));
+    REQUIRE(!trial.prepare(row,3,plan) && !trial.row && plan.cards.empty());
+    const auto refuse=[&](CampaignProfile bad) {
+        REQUIRE(!trial.prepare(bad,0,plan) && !trial.row && trial.groups.empty() && plan.cards.empty());
+    };
+    auto bad=row; bad.cards[0].kind="order"; refuse(bad);
+    bad=row; bad.cards[0].id="HX_U_ECO_02"; refuse(bad);
+    bad=row; bad.cards[1]=bad.cards[0]; refuse(bad);
+    bad=row; bad.cards[0].models=row.excluded; refuse(bad);
+    bad=row; bad.entryGroups="__TRIGGER_not_in_signals"; refuse(bad);
+    bad=row; bad.entryGroups="__ORDER__"; refuse(bad);
+    bad=row; bad.entryGroups="__LOCAL_7__"; refuse(bad);
+    bad=row; bad.entryGroups="__MISSING__"; refuse(bad);
+    bad=row; bad.crc=0; refuse(bad);
+    bad=row; bad.difficultyMask=8; refuse(bad);
+    REQUIRE(!implemented("HX_U_ECO_02") && !implemented(""));
+}
+
+int main(int argc, char** argv) try {
     std::ifstream setup("config/HEXCore.ini");
     REQUIRE(setup && trialMap(setup).empty());
     std::ifstream source("config/HEXCore.ini");
     auto catalog=Catalog::parse(source);
+    REQUIRE(argc==1 || argc==2);
+    if(argc==2) {
+        std::ifstream dev(argv[1]), pilotIni(argv[1]), devCards(argv[1]);
+        REQUIRE(dev && trialMap(dev)=="ALL");
+        Policy primary;
+        REQUIRE(Policy::parse(pilotIni,primary) && primary.rounds.size()==3 &&
+                primary.rounds[0].size()==7 && primary.rounds[1].size()==20 &&
+                primary.rounds[2].size()==22 && !primary.prismatic);
+        REQUIRE(Catalog::parse(devCards).fingerprint()==catalog.fingerprint());
+    }
     std::ifstream full("config/HEXCore.ini");
     std::ostringstream malformed;
     malformed<<full.rdbuf()<<"\n[HX.Campaign]\nTrialMap=\nTrialMap=*\n[HX.Campaign.A01]\ninvalid field\n";
@@ -22,13 +93,33 @@ int main() try {
     REQUIRE(Catalog::parse(mixed).fingerprint()==catalog.fingerprint());
     Policy pilot;
     REQUIRE(trialMap(trialSettings).empty() && !Policy::parse(pilotSettings,pilot));
-    for(const auto* bad:{"*","All","spawnmap.ini","AREDDAWN.MAP","folder/AEAGLESFLY.MAP","AEAGLESFLY.MAP,AROADTRIP.MAP"}) {
+    malformedProfile();
+    for(const auto* bad:{"*","Off","All.MAP","spawnmap.ini","AREDDAWN.MAP","folder/AEAGLESFLY.MAP","AEAGLESFLY.MAP,AROADTRIP.MAP"}) {
         std::istringstream ini(std::string("[HX.Campaign]\nTrialMap=")+bad);
         REQUIRE(trialMap(ini).empty());
     }
     REQUIRE(!lookup("AREDDAWN.MAP") && !lookup("spawnmap.ini"));
-    unsigned slots=0, ready=0, masks=0, hands=0, picks=0;
-    Models maps;
+    const auto enabled=[](std::string setting,std::string_view map) {
+        std::istringstream ini("[HX.Campaign]\r\nTrialMap="+setting+"\r\n");
+        return allowsMap(ini,map);
+    };
+    REQUIRE(!enabled("All","spawnmap.ini") && !enabled("All","CUSTOM.MAP"));
+    REQUIRE(!enabled("All","AREDDAWN.MAP") && !enabled("All","../AEAGLESFLY.MAP"));
+    REQUIRE(!enabled("All\nTrialMap=AEAGLESFLY.MAP","AEAGLESFLY.MAP"));
+    REQUIRE(!enabled("All\n[HX.Campaign]\nTrialMap=All","AEAGLESFLY.MAP"));
+    unsigned slots=0, ready=0, masks=0, hands=0, picks=0, admitted=0, skipped=0;
+    Models maps, ids, pickedIds;
+    const std::map<Id,Id> requiredGates={
+        {"AROADTRIP.MAP","__MINING__"}, {"AHYST.MAP","__SPIRE__"},
+        {"EDILEMMA.MAP","__REACTORS__"}, {"EBREED.MAP","__LOCAL_7__"},
+        {"ASUNLIGHT.MAP","__ORDER__"}, {"AGHOST.MAP","__ORDER__"},
+        {"SHBD.MAP","__ORDER__"}, {"SDRAGON.MAP","__ORDER__"}, {"SEXIST.MAP","__ORDER__"},
+        {"SJUGGER.MAP","__ORDER__"}, {"SMELT.MAP","__ORDER__"},
+        {"APANIC.MAP","__TRIGGER_01000125"}, {"ASTORM.MAP","__TRIGGER_01000754"},
+        {"ESCRAP.MAP","__TRIGGER_01000079"}, {"EDIVER.MAP","__TRIGGER_01000096"},
+        {"EHEAD.MAP","__TRIGGER_01000044"}, {"EREALITY.MAP","__TRIGGER_01000469"},
+        {"EMIGDAL.MAP","__TRIGGER_01000897"}, {"FEMPIRE.MAP","__TRIGGER_01000333"},
+    };
     const char* sides[]={"Allied","Soviet","Epsilon","Foehn"};
     for(const auto& row:profiles()) {
         current=row.map;
@@ -37,8 +128,12 @@ int main() try {
         REQUIRE(row.cards.size()>=2 && row.cards.size()<=3);
         std::istringstream ini("[HX.Campaign]\nTrialMap="+current+"\n");
         REQUIRE(trialMap(ini)==current);
+        REQUIRE(enabled("All",current) && enabled("all",current) && enabled(current,current));
+        REQUIRE(!enabled("Off",current) && !enabled("*",current));
+        REQUIRE(enabled("aeaglesfly.map",current)==(current=="AEAGLESFLY.MAP"));
         for(const auto& card:row.cards) {
-            REQUIRE(catalog.all().count(card.id));
+            REQUIRE(catalog.all().count(card.id) && implemented(card.id));
+            ids.insert(card.id);
             REQUIRE(!(card.difficultyMask & ~row.difficultyMask));
             ++slots;
         }
@@ -47,11 +142,35 @@ int main() try {
         for(unsigned level=0;level<3;++level) {
             Policy policy;
             ++masks;
-            const bool prepared=trial.prepare(row,level,policy);
-            if(current=="EHUEHUE.MAP" || current=="EBREED.MAP" || current=="EREALITY.MAP") REQUIRE(!prepared);
-            if(!prepared) {
-                for(const auto& card:row.cards) REQUIRE(!(card.difficultyMask & (1u<<level)) || !implemented(card.id));
-                continue;
+            REQUIRE(trial.prepare(row,level,policy));
+            REQUIRE(row.lockMask & (1u<<level));
+            if(const auto it=requiredGates.find(current);it!=requiredGates.end()) {
+                const Models required{it->second};
+                REQUIRE(std::find(trial.groups.begin(),trial.groups.end(),required)!=trial.groups.end());
+            }
+            std::vector<Id> ceiling;
+            for(const auto& card:row.cards) {
+                const bool allowed=(card.difficultyMask & (1u<<level))!=0;
+                REQUIRE(trial.admits(card)==allowed);
+                if(allowed) {
+                    REQUIRE(hex::runtime::available(catalog.at(card.id).effect,false,row.side));
+                    ceiling.push_back(card.id);
+                    ++admitted;
+                } else {
+                    ++skipped;
+                    REQUIRE(current=="ELIZARD.MAP" && std::string_view(card.id)=="HX_ES_TYR_01");
+                    for(const auto& id:words(card.models)) REQUIRE(!trial.affects(card.id,id));
+                }
+            }
+            REQUIRE(policy.rounds.size()==1 && policy.rounds.front()==ceiling);
+            REQUIRE(policy.cards.size()==ceiling.size());
+            if(current=="ELIZARD.MAP") {
+                REQUIRE(!trial.object("SCAV") && !trial.affects("HX_ES_TYR_01","SCAV"));
+                REQUIRE(std::find(ceiling.begin(),ceiling.end(),"HX_ES_TYR_01")==ceiling.end());
+            }
+            if(current=="EREALITY.MAP") {
+                REQUIRE(!trial.object("LIBRA") && !trial.object("ASSN") && !trial.object("MDUMMY2"));
+                REQUIRE(policy.cards.size()==2);
             }
             any=true;
             REQUIRE(trial.difficulty==(1u<<level) && policy.rounds.size()==1);
@@ -65,7 +184,7 @@ int main() try {
                 if(gate.rfind("__TRIGGER_",0)==0) w.triggered.insert(gate.substr(10));
             w.orders=trial.production;
             w.vsInfantry=w.vsArmor=trial.focus;
-            w.mining=true;
+            w.mining=w.reactors=w.spire=w.recaptured=w.safeInfantry=w.safeShooter=true;
             REQUIRE(trial.arrived(w));
             for(const auto& group:trial.groups) {
                 World partial=w;
@@ -74,6 +193,9 @@ int main() try {
                     if(member.rfind("__TRIGGER_",0)==0) partial.triggered.erase(member.substr(10));
                     if(member=="__ORDER__") partial.orders.clear();
                     if(member=="__MINING__") partial.mining=false;
+                    if(member=="__REACTORS__") partial.reactors=false;
+                    if(member=="__SPIRE__") partial.spire=false;
+                    if(member=="__LOCAL_7__") partial.recaptured=false;
                 }
                 REQUIRE(!trial.arrived(partial));
             }
@@ -89,7 +211,24 @@ int main() try {
             Facts f;
             f.campaignReady=1;
             for(const auto& rule:policy.cards) {
-                REQUIRE(!rule.applies(World{}) && rule.applies(w));
+                eligibility(rule,w);
+                for(const auto& model:rule.models) REQUIRE(trial.affects(rule.id,model));
+                for(const auto& model:trial.excluded) REQUIRE(!trial.affects(rule.id,model));
+                if(rule.id=="HX_F_V1C_07") for(const auto& partner:rule.partners)
+                    REQUIRE(trial.affects(rule.id,partner));
+                if(rule.id=="HX_E_GENE_01" || rule.id=="HX_F_V1R_15") {
+                    const auto* alternate=rule.id=="HX_E_GENE_01"?"SAVG":"DEVI";
+                    REQUIRE(trial.affects(rule.id,alternate) && trial.object(alternate));
+                    World converted;
+                    converted.owned.insert(alternate);
+                    REQUIRE(!rule.applies(converted));
+                }
+                if(rule.id=="HX_F_V1C_28") {
+                    REQUIRE(trial.affects(rule.id,"KINGS") && trial.affects(rule.id,"RAIL"));
+                    World alternates;
+                    alternates.owned={"KINGS","RAIL"};
+                    REQUIRE(!rule.applies(alternates));
+                }
                 f.campaignEligible.insert(rule.id);
             }
             base.step({f});
@@ -123,15 +262,23 @@ int main() try {
                     REQUIRE(again.restore(chosen.save()));
                     again.step({f});
                     REQUIRE(again.view(0).queue.empty() && again.view(0).grants.size()==1);
+                    pickedIds.insert(expected[n]);
                     ++picks;
                 }
             }
         }
         ready+=any;
     }
-    REQUIRE(maps.size()==77 && masks==231 && slots==226 && ready>0 && ready<=75);
+    for(const auto& item:requiredGates) REQUIRE(maps.count(item.first));
+    REQUIRE(maps.size()==77 && masks==231 && slots==226 && ready==77 && ids.size()==51);
+    REQUIRE(admitted==675 && skipped==3 && admitted+skipped==slots*3);
+    REQUIRE(hands==1776 && picks==2628);
+    REQUIRE(!pickedIds.count("HX_ES_TYR_01") && pickedIds.size()+1==ids.size());
+    ids.erase("HX_ES_TYR_01");
+    REQUIRE(ids==pickedIds);
     std::cout<<"PASS campaign roster maps="<<maps.size()<<" difficulties="<<masks<<" slots="<<slots
-             <<" trial-ready="<<ready<<" dynamic-subsets="<<hands<<" pick-restores="<<picks<<"\n";
+             <<" gated-maps="<<ready<<" eligible-slots="<<admitted<<" forbidden-slots="<<skipped
+             <<" unique-grants="<<pickedIds.size()<<" dynamic-subsets="<<hands<<" pick-restores="<<picks<<"\n";
 } catch(const std::exception& e) {
     std::cerr<<"FAIL "<<e.what()<<"\n";
     return 1;

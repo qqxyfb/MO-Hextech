@@ -4,8 +4,10 @@ static bool requiresFoehnNative(std::string_view id) {
     return id=="HX_F_V1C_12" || id=="HX_F_V1R_15" || id=="HX_F_V1P_04" ||
            id=="HX_F_V1P_10" || id=="HX_FH_V1P_01" || id=="HX_FH_V1P_05";
 }
+static bool missionPowerAmount(const SuperWeaponTypeClass*,HouseClass*,int&);
 static int supportAmount(const SuperWeaponTypeClass* type,HouseClass* owner,int amount) {
     if(!type || !owner || gState!=State::Active || amount>=0) return amount;
+    if(missionPowerAmount(type,owner,amount)) return amount;
     const int h=seatOf(owner);
     if(h<0 || h>=8) return amount;
     if(gDriver && (gDriver->current().view(hex::House(h)).side==2 ||

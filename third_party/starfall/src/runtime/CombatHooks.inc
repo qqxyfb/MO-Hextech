@@ -934,7 +934,8 @@ DEFINE_HOOK(0x6FF031,SF_MultiShotLaunch,10) {
                 if(!alive(other) || !other->Owner || other->InLimbo || !other->IsOnMap ||
                    other==bullet->Target || !other->IsInAir() || unit->Owner==other->Owner ||
                    unit->Owner->IsAlliedWith(other->Owner) || other->Owner->IsAlliedWith(unit->Owner) ||
-                   !other->GetTechnoType()->LegalTarget || !unit->IsCloseEnough(other,slotHex)) continue;
+                   !other->GetTechnoType()->LegalTarget || !unit->IsCloseEnough(other,slotHex) ||
+                   !HexRuntime::missionExtraTarget(unit,other)) continue;
                 auto error=unit->GetFireError(other,slotHex,false);
                 if(error==FireError::OK || error==FireError::FACING || error==FireError::ROTATING || error==FireError::REARM)
                     targets.push_back(other);

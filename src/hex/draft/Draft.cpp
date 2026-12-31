@@ -308,7 +308,10 @@ bool CardSession::campaignCard(const HouseState& p, unsigned round, const Id& id
     if (std::find(allowed.begin(), allowed.end(), id) == allowed.end()) return false;
     const auto& c = rules_->at(id);
     const bool allowRare = match_.campaignFixed || round == 3;
-    if (c.rarity != Rarity::Common && !(allowRare && c.rarity == Rarity::Rare)) return false;
+    const bool pilot=!match_.campaignFixed && match_.campaignRounds.size()==3 &&
+                     match_.campaignId.rfind("AREDDAWN.MAP/",0)==0;
+    const bool crush=pilot && round==3 && id=="HX_U_STR_24" && c.effect==Effect::CrushImmunity;
+    if (c.rarity != Rarity::Common && !(allowRare && c.rarity == Rarity::Rare) && !crush) return false;
     // Only passive effects with supported campaign state. An edited list
     // cannot opt back into a second award, unlocks, status effects or targeting.
     switch (c.effect) {
@@ -318,13 +321,19 @@ bool CardSession::campaignCard(const HouseState& p, unsigned round, const Id& id
     case Effect::AntiInfantryAmmo: case Effect::AntiArmorAmmo:
     case Effect::InfantryHealth: case Effect::VehicleHealth:
         break;
+    case Effect::CrushImmunity:
+        if (!crush) return false;
+        break;
     default: return false;
     }
     if (!c.activeSkill.empty() || !c.unlockCards.empty() || !c.unlockModels.empty() ||
         !c.requiresBuildable.empty() || c.auraRadius || c.cryo.active() ||
         !c.onHitFieldKind.empty() || !c.onHitStatus.empty() || !c.completeFieldKind.empty() ||
-        !c.completePassengers.empty() || c.completeVeteran || c.veteranUnits ||
-        !c.completeUpgrade.empty() || c.radarFull || c.radarImmune) return false;
+        !c.completePassengers.empty() || c.completeVeteran ||
+        (c.veteranUnits && !(pilot && round>=2 && id=="HX_A_INF_03")) ||
+        (!c.completeUpgrade.empty() && !(pilot && round>=2 && id=="HX_A_BLD_01" &&
+                                         c.completeUpgrade=="GAPOWRUP")) ||
+        c.radarFull || c.radarImmune) return false;
     return poolAllows(p, c) && legal(p, c, facts);
 }
 

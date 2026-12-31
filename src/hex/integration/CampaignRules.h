@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <locale>
 #include <cstdint>
 #include <istream>
 #include <map>
@@ -22,7 +24,9 @@ inline std::uint32_t crc32(const std::string& data) {
 
 struct World {
     Models owned, deployed, orders, vsInfantry, vsArmor, triggered;
-    bool mining = false;
+    bool mining = false, consumers = false;
+    bool reactors = false, spire = false, recaptured = false;
+    bool safeInfantry = false, safeShooter = false;
     bool has(const std::string& id) const { return owned.count(id) || orders.count(id); }
 };
 struct Rule {
@@ -31,6 +35,14 @@ struct Rule {
     std::vector<std::string> models, partners;
     bool applies(const World& w) const {
         if (condition=="Mining") return w.mining;
+        if (condition=="Power") return w.consumers;
+        if (condition=="AnyInfantry") return w.safeInfantry;
+        if (condition=="AnyShooter") return w.safeShooter;
+        if (condition=="Pair") {
+            const auto held=[&](const auto& id){return w.owned.count(id)!=0;};
+            return std::any_of(models.begin(),models.end(),held) &&
+                   std::any_of(partners.begin(),partners.end(),held);
+        }
         if (condition=="Crew") {
             if(partners.empty()) return w.has("FV") && (w.has("E1") || w.has("GGI"));
             const auto live=[&](const auto& id){return w.has(id);};
@@ -51,6 +63,7 @@ struct Policy {
     std::vector<Rule> cards;
     std::vector<std::vector<std::string>> rounds{3};
     std::uint32_t fingerprint = 0;
+    bool prismatic = false;
     static constexpr const char* map = "AREDDAWN.MAP";
     static constexpr const char* house = "UnitedStates House";
     static constexpr int bytes = 427052;
@@ -81,7 +94,11 @@ struct Policy {
             {"HX_U_PRO_03","2,Order,GAPILE,GAWEAP"},{"HX_U_PRO_02","2,Order,GAPILL,NASAM,GAWALL,GAGUN,GAGATE_C,GAGATE_D"},
             {"HX_U_PRO_01","2,Order,E1,GGI,ADOG,ENGINEER,AMEDIC,AHMV,ETNK,FV,CMIN"},
             {"HX_U_ECO_01","2,Mining,CMIN,CMON,GAREFN"},{"HX_A_ECO_01","2,Mining,CMIN,CMON,GAREFN"},
-            {"HX_US_ARM_01","3,Owned,ABRM"}};
+            {"HX_U_ECO_12","2,Order,E1,GGI,ADOG,ENGINEER,AMEDIC,AHMV,ETNK,FV,CMIN"},
+            {"HX_A_INF_03","2,Order,E1,GGI"},{"HX_A_CHR_01","2,Combat,CMIN,CMON"},
+            {"HX_U_UNI_09","2,Power"},{"HX_A_BLD_01","2,Order,GAPOWR,GAPILE,GAWEAP,GAAIRC"},
+            {"HX_US_ARM_01","3,Owned,ABRM"},{"HX_US_ARM_02","3,Owned,AERO,AERO2"},
+            {"HX_U_STR_24","3,Owned,E1,GGI,ADOG,ENGINEER,AMEDIC,AHMV,ETNK,ETNK2,FV,CMIN,CMON,ABRM,AERO,AERO2"}};
         Policy tmp;
         bool active=false, found=false;
         Models seen;
@@ -107,6 +124,11 @@ struct Policy {
                 if (field->second!=value) return false;
                 continue;
             }
+            if (key=="AllowPrismatic") {
+                if(value!="0" && value!="1") return false;
+                tmp.prismatic=value=="1";
+                continue;
+            }
             const auto binding=supported.find(key);
             if (binding==supported.end() || binding->second!=value) return false;
             Rule rule;
@@ -114,11 +136,17 @@ struct Policy {
             std::istringstream parts(value.substr(2));
             std::getline(parts,rule.condition,',');
             for (std::string id;std::getline(parts,id,',');) rule.models.push_back(id);
-            for (unsigned i=rule.round-1;i<tmp.rounds.size();++i) tmp.rounds[i].push_back(key);
+
             tmp.cards.push_back(std::move(rule));
         }
         if (!found || tmp.cards.empty() || in.bad()) return false;
         for (const auto& field:required) if (!seen.count(field.first)) return false;
+        if(!tmp.prismatic) tmp.cards.erase(std::remove_if(tmp.cards.begin(),tmp.cards.end(),
+            [](const Rule& rule){return rule.id=="HX_U_STR_24";}),tmp.cards.end());
+        if(tmp.cards.empty()) return false;
+        for(const auto& rule:tmp.cards) {
+            for(unsigned i=rule.round-1;i<tmp.rounds.size();++i) tmp.rounds[i].push_back(rule.id);
+        }
         tmp.fingerprint=crc32(text);
         result=std::move(tmp);
         return true;
@@ -129,30 +157,53 @@ struct Policy {
 struct Snapshot {
     int engineFrame = 0;
     bool sawLock = false;
-    std::string core, health, mining, production;
+    std::string core, health, mining, production, allies, epsilon, forces;
+    unsigned observations = 0; // Per-map story witnesses; interpreted only after matching the profile.
+    static constexpr std::size_t limit = 4u * 1024 * 1024;
+    static constexpr std::array<std::size_t,7> maxPart{{65536,limit,limit,1024,limit/2,limit/4,limit/4}};
     std::string encode() const {
-        return "HXM2 "+std::to_string(engineFrame)+" "+std::to_string(sawLock)+" "+
-            std::to_string(core.size())+" "+std::to_string(health.size())+" "+
-            std::to_string(mining.size())+" "+std::to_string(production.size())+"\n"+
-            core+health+mining+production;
+        const std::array<const std::string*,7> parts{{&core,&health,&mining,&production,&allies,&epsilon,&forces}};
+        if(engineFrame<0 || core.size()>65536) return {};
+        std::string data="HXM3 "+std::to_string(engineFrame)+" "+std::to_string(sawLock)+" "+std::to_string(observations);
+        std::size_t size=0;
+        for(std::size_t i=0;i<parts.size();++i) {
+            const auto* part=parts[i];
+            if(part->empty() || part->size()>maxPart[i] || part->size()>limit-size) return {};
+            size+=part->size();
+            data+=" "+std::to_string(part->size());
+        }
+        if(size>limit-data.size()-1) return {};
+        data.reserve(size+data.size()+1);
+        data+='\n';
+        for(auto part:parts) data+=*part;
+        return data;
     }
     bool decode(const std::string& data) {
-        // The native stream limit includes all sections and the header. Check
-        // sizes before slicing, and publish no section after a failed read.
-        if (data.size()>4u*1024*1024) return false;
+        if(data.size()>limit) return false;
         const auto end=data.find('\n');
-        if (end==data.npos || end>96) return false;
+        if(end==data.npos || end>128) return false;
         std::istringstream in(data.substr(0,end));
+        in.imbue(std::locale::classic());
         Snapshot tmp;
         std::string magic;
-        unsigned a=0,b=0,c=0,d=0;
-        if (!(in>>magic>>tmp.engineFrame>>tmp.sawLock>>a>>b>>c>>d) || magic!="HXM2" || tmp.engineFrame<0 ||
-            !a || a>65536 || !b || !c || !d || std::uint64_t(end)+1+a+b+c+d!=data.size()) return false;
-        tmp.core=data.substr(end+1,a);
-        tmp.health=data.substr(end+1+a,b);
-        tmp.mining=data.substr(end+1+a+b,c);
-        tmp.production=data.substr(end+1+a+b+c,d);
-        if (tmp.encode()!=data) return false;
+        if(!(in>>magic>>tmp.engineFrame>>tmp.sawLock>>tmp.observations) ||
+            magic!="HXM3" || tmp.engineFrame<0) return false;
+        std::array<std::size_t,7> lengths{};
+        std::size_t remaining=data.size()-end-1;
+        for(std::size_t i=0;i<lengths.size();++i) {
+            auto& n=lengths[i];
+            if(!(in>>n) || !n || n>maxPart[i] || n>remaining) return false;
+            remaining-=n;
+        }
+        if(remaining || lengths[0]>65536) return false;
+        const std::array<std::string*,7> parts{{&tmp.core,&tmp.health,&tmp.mining,&tmp.production,
+                                                &tmp.allies,&tmp.epsilon,&tmp.forces}};
+        auto pos=end+1;
+        for(std::size_t i=0;i<parts.size();++i) {
+            parts[i]->assign(data,pos,lengths[i]);
+            pos+=lengths[i];
+        }
+        if(tmp.encode()!=data) return false;
         *this=std::move(tmp);
         return true;
     }

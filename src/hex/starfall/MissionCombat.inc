@@ -62,8 +62,10 @@ static int missionDamage(int amount, TechnoClass* from, TechnoClass* to,
     if (amount <= 0 || !wh || !to || !to->Owner || missionExcluded(to) ||
         gHouses.size() != 1 || !gHouses[0] || !gCatalog) return amount;
     if (from && (!from->Owner || (owner && owner != from->Owner))) return amount;
+    mission->forces.observeSync(to,from,wh,owner,amount);
     auto* sourceHouse = from ? from->Owner : owner;
-    if (!sourceHouse || sourceHouse == to->Owner || sourceHouse->IsNeutral() || to->Owner->IsNeutral() ||
+    if (sourceHouse == to->Owner) return mission->epsilon.cloud(amount,to,from,wh,sourceHouse);
+    if (!sourceHouse || sourceHouse->IsNeutral() || to->Owner->IsNeutral() ||
         sourceHouse->IsAlliedWith(to->Owner) || to->Owner->IsAlliedWith(sourceHouse)) return amount;
     const auto& cards = alliedSeats[0];
     const auto applies = [&](const char* id, TechnoClass* unit) {
@@ -75,7 +77,7 @@ static int missionDamage(int amount, TechnoClass* from, TechnoClass* to,
         if (std::string_view(to->GetTechnoType()->ID) == "CLEG" && to->TemporalImUsing &&
             to->TemporalImUsing->Target && missionOwned(to) && applies("HX_A_CHR_02", to))
             return int(std::int64_t(amount) * 80 / 100);
-        return amount;
+        return mission->forces.defend(amount,to);
     }
     if (sourceHouse != gHouses[0] || !from || !UnitHealth::alive(from) || missionExcluded(from))
         return amount;
@@ -94,7 +96,8 @@ static int missionDamage(int amount, TechnoClass* from, TechnoClass* to,
     const std::string_view id(from->GetTechnoType()->ID);
     const bool infantry = to->WhatAmI() == AbstractType::Infantry;
     const bool vehicle = to->WhatAmI() == AbstractType::Unit;
-    std::int64_t add = 0;
+    std::int64_t add = mission->epsilon.bonus(from,to,wh);
+    add += mission->forces.bonus(from,wh);
     int crewBonus = 0;
     if (id == "FV" || id == "AMC") {
         const int slot = missionIFVSlot(from, wh);

@@ -1749,7 +1749,7 @@ DEFINE_HOOK(0x508D07,SF_BuildingPowerOutput,7) {
     const int output=static_cast<int>(static_cast<unsigned>(house->PowerOutput)-static_cast<unsigned>(before));
     if(output>0) {
         const int scaled=reactor && building && building->Type ?
-            HexRuntime::adjustReactorOutput(house,building->Type->ID,output) : output;
+            HexRuntime::adjustReactorOutput(house,building->Type->ID,output,building) : output;
         house->PowerOutput=before+powerContribution(building,scaled,before);
     }
     return 0;
@@ -1766,7 +1766,7 @@ DEFINE_HOOK(0x508D29,SF_BuildingPowerOutageCheck,5) {
     const bool reactor=building && building->Type && HexRuntime::reactorBonus(building->Owner);
     if(buildingPower.empty() && !reactor) return 0;
     const int output=building->GetPowerOutput();
-    const int scaled=reactor?HexRuntime::adjustReactorOutput(building->Owner,building->Type->ID,output):output;
+    const int scaled=reactor?HexRuntime::adjustReactorOutput(building->Owner,building->Type->ID,output,building):output;
     R->EAX(powerContribution(building,scaled,0));
     return 0x508D2E;
 }

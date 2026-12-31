@@ -6,10 +6,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); std::exit(1); } } while (0)
 
 namespace {
+using DWORD = std::uint32_t;
+namespace Unsorted { int CurrentFrame = 0; }
 struct BuildingClass;
 struct HouseClass {
     bool neutral = false;
@@ -17,6 +20,7 @@ struct HouseClass {
     std::vector<BuildingClass*> Buildings;
     bool IsNeutral() const { return neutral; }
     bool IsAlliedWith(HouseClass* house) const { return house == ally; }
+    int ArrayIndex = 0;
 };
 enum class AbstractType { Infantry, Unit, Aircraft, Building };
 enum class LandType { Water, Beach, Clear };
@@ -32,6 +36,7 @@ struct WeaponTypeClass {
     WarheadTypeClass* Warhead;
     int Damage = 30;
     bool Projectile = true;
+    const char* ID = "TEST";
 };
 struct Mount { WeaponTypeClass* WeaponType = nullptr; };
 struct TemporalClass { void* Target; };
@@ -41,9 +46,11 @@ struct TechnoTypeClass {
     bool Gunner = false;
     static constexpr int MaxWeapons = 18;
     std::array<Mount,MaxWeapons> weapons{};
+    int EmptyReload = 60;
     Mount& GetWeapon(size_t index, bool) { return weapons.at(index); }
 };
 struct TechnoClass {
+    inline static std::vector<TechnoClass*> Array;
     HouseClass* Owner;
     TechnoTypeClass type;
     AbstractType kind = AbstractType::Unit;
@@ -57,12 +64,32 @@ struct TechnoClass {
     struct { int NumPassengers = 0; TechnoClass* FirstPassenger = nullptr; } Passengers;
     struct { bool IsElite() const { return false; } } Veterancy;
     Mount* GetWeapon(int slot) { return &type.GetWeapon(size_t(slot), false); }
+    DWORD UniqueID = 1;
+    int Health = 50, maximum = 100;
+    int LastFireBulletFrame = 0, CurrentBurstIndex = 0, Ammo = 4;
+    int GattlingValue = 0, CurrentGattlingStage = 0;
+    TechnoClass* Target = nullptr;
+    void GattlingRateUp(int value) { GattlingValue += value; }
+    void GattlingRateDown(int value) { GattlingValue -= value; }
+    void MarkForRedraw() {}
+    struct {
+        int TimeLeft = 0;
+        int GetTimeLeft() const { return TimeLeft; }
+        void Start(int n) { TimeLeft = n; }
+    } ReloadTimer;
     TechnoTypeClass* GetTechnoType() { return &type; }
     AbstractType WhatAmI() const { return kind; }
     CellClass* GetMapCoords() const { return cell; }
     bool IsInAir() const { return airborne; }
 };
 struct InfantryClass : TechnoClass {};
+struct BulletClass {
+    inline static std::vector<BulletClass*> Array;
+    DWORD UniqueID;
+    TechnoClass *Owner, *Target;
+    WeaponTypeClass* WeaponType;
+    WarheadTypeClass* WH;
+};
 struct BuildingClass : TechnoClass {
     struct Slots {
         InfantryClass* unit = nullptr;
@@ -74,6 +101,9 @@ struct BuildingClass : TechnoClass {
 };
 namespace UnitHealth {
 bool alive(TechnoClass* unit) { return unit && unit->alive; }
+struct Values { int current, maximum; };
+Values read(TechnoClass* unit) { return {unit->Health, unit->maximum}; }
+void heal(TechnoClass* unit, int hp) { unit->Health = hp; }
 }
 HouseClass player, enemy, friendAI, neutral;
 std::vector<HouseClass*> gHouses{&player};
@@ -104,12 +134,32 @@ int gAmmoSamples = 0;
 std::vector<std::string> messages;
 void log(const std::string& msg) { messages.push_back(msg); }
 bool operational(BuildingClass* b) { return UnitHealth::alive(b) && !b->InLimbo; }
+bool usable(TechnoClass* u) { return UnitHealth::alive(u) && u->IsOnMap && !u->InLimbo; }
+struct Driver {
+    hex::Frame now = 0;
+    hex::HouseState state;
+    const Driver& current() const { return *this; }
+    const hex::HouseState& view(int) const { return state; }
+    hex::Frame frame() const { return now; }
+} driver;
+Driver* gDriver = &driver;
+#include "hex/starfall/MissionEpsilon.inc"
+struct Mission {
+    MissionEpsilon epsilon;
+    struct {
+        void observeSync(TechnoClass*,TechnoClass*,WarheadTypeClass*,HouseClass*,int) {}
+        int defend(int n,TechnoClass*) { return n; }
+        int bonus(TechnoClass*,WarheadTypeClass*) { return 0; }
+    } forces;
+} state;
+Mission* mission = &state;
 #include "hex/starfall/MissionCombat.inc"
 
 void choose(int side, const char* sub, const std::vector<hex::Id>& ids) {
     const char* factions[] = {"Allied", "Soviet", "Epsilon"};
     hex::Match match;
     match.campaign = true;
+    match.campaignFixed = ids.size() == 1;
     match.campaignId = "MissionCombat";
     match.sides = {side};
     match.factions = {factions[side]};
@@ -131,6 +181,12 @@ void choose(int side, const char* sub, const std::vector<hex::Id>& ids) {
     }
     hex::CardSession restored(*gCatalog, match);
     CHECK(restored.restore(session.save()));
+    driver.state = restored.view(0);
+    driver.now = 0;
+    Unsorted::CurrentFrame = 0;
+    mission->epsilon = {};
+    TechnoClass::Array.clear();
+    BulletClass::Array.clear();
     alliedSeats[0].grants.clear();
     for (const auto& grant : restored.view(0).grants) alliedSeats[0].grants.insert(grant.card);
     gAmmo[0] = restored.query(0, hex::Category::Other);
@@ -340,6 +396,251 @@ void crew() {
     CHECK(fire(enfo) == 100);
     std::puts("PASS mission combat: FV/AMC gunner, live mount, impact identity, isolation and single log");
 }
+
+void tick(int frame) {
+    driver.now = Unsorted::CurrentFrame = frame;
+    mission->epsilon.tick(frame);
+}
+void resume() {
+    auto& e = mission->epsilon;
+    const auto bytes = e.save();
+    CHECK(!bytes.empty());
+    CHECK(!e.load("") && !e.load(bytes.substr(1)) && !e.load(bytes+"x") && e.save() == bytes);
+    e = {};
+    CHECK(e.load(bytes) && e.save() == bytes);
+}
+void epsilonTimers() {
+    choose(2, "Headquaters", {"HX_EH_MIRAGE_01"});
+    auto& e = mission->epsilon;
+    TechnoClass tank{&player,{"SHADOW"}}, rival{&enemy,{"HTNK"}};
+    TechnoClass::Array = {&tank,&rival};
+    rival.UniqueID = 2;
+    tick(0);
+    tank.type.ID = "SHADOWF";
+    tick(5);
+    tick(40);
+    e.hit(&tank,&rival);
+    resume();
+    tick(489);
+    CHECK(tank.Health == 50);
+    tick(490);
+    CHECK(tank.Health == 52);
+    resume();
+    tick(564);
+    CHECK(tank.Health == 52);
+    tank.Health = 79;
+    tick(565);
+    CHECK(tank.Health == 80);
+    tank.Health = 85;
+    tick(640);
+    CHECK(tank.Health == 85);
+    tank.controlled = true;
+    e.revokeIfLost(&tank);
+    tank.Health = 50;
+    tick(1500);
+    CHECK(tank.Health == 50);
+    tank.controlled = false;
+    tick(1501);
+    CHECK(tank.Health == 50);
+    std::puts("PASS epsilon repair: ceasefire, damage reset, first and recurring pulse, cap, control");
+
+    choose(2,"PsiCorps",{"HX_EP_TNK_01","HX_E_DEF_01"});
+    TechnoClass cannon{&player,{"YTNK"}};
+    cannon.UniqueID = 3;
+    cannon.Target = &rival;
+    BuildingClass turret{{&player,{"YAGGUN"},AbstractType::Building}};
+    turret.UniqueID = 4;
+    turret.Target = &rival;
+    tank.type.ID = "LTNK";
+    TechnoClass::Array = {&tank,&cannon,&turret};
+    tick(1);
+    tank.Ammo = 1;
+    e.shotCommitted(&tank);
+    CHECK(!tank.ReloadTimer.GetTimeLeft());
+    tank.Ammo = 0;
+    tank.ReloadTimer.Start(60);
+    e.shotCommitted(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft() == 42);
+    cannon.GattlingValue = 2;
+    turret.GattlingValue = 1;
+    tick(2);
+    CHECK(cannon.GattlingValue == 4 && turret.GattlingValue == 2);
+    resume();
+    tick(3);
+    CHECK(cannon.GattlingValue == 4);
+    const auto bytes = e.save();
+    cannon.CurrentGattlingStage = 1;
+    CHECK(!e.load(bytes));
+    cannon.CurrentGattlingStage = 0;
+    CHECK(e.load(bytes));
+    tank.ReloadTimer.TimeLeft = 20;
+    e.shotCommitted(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft() == 20);
+    tank.Owner = &friendAI;
+    e.revokeIfLost(&tank);
+    CHECK(tank.ReloadTimer.GetTimeLeft() == 38);
+    rival.airborne = true;
+    CHECK(hit(cannon,rival,"GattAAWH") == 125 && hit(turret,rival,"GattAAWHE") == 125);
+    rival.airborne = false;
+    CHECK(hit(cannon,rival,"GattAAWH") == 100);
+    cannon.Owner = &friendAI;
+    e.revokeIfLost(&cannon);
+    CHECK(cannon.GattlingValue == 2);
+    std::puts("PASS epsilon magazine and Gattling: empty only, no replay, both forms, reversible contribution");
+}
+
+void epsilonProjectiles() {
+    choose(2,"ScorpionCell",{"HX_ES_TRIKE_01"});
+    auto& e = mission->epsilon;
+    TechnoClass bike{&player,{"TRIKE"}}, rival{&enemy,{"HTNK"}};
+    rival.UniqueID = 2;
+    TechnoClass::Array = {&bike,&rival};
+    WarheadTypeClass rocket{"SpeederHE"};
+    WeaponTypeClass weapon{&rocket,28,true,"SpeederStrikeB"};
+    BulletClass bullet{11,&bike,&rival,&weapon,&rocket};
+    BulletClass::Array = {&bullet};
+    const auto fire = [&] {
+        e.prepareShot(bullet.Owner,&bullet,0);
+        ++bullet.Owner->CurrentBurstIndex;
+    };
+    const auto impact = [&](int amount) {
+        e.beginImpact(&bullet,10);
+        CHECK(missionDamage(100,bullet.Owner,bullet.Target,bullet.WH,&player) == amount);
+        e.endImpact(10);
+        e.forgetProjectile(bullet.UniqueID++);
+    };
+    tick(0);
+    bike.type.ID = "TRIKE2";
+    tick(1);
+    resume();
+    fire();
+    const auto pending = e.save();
+    CHECK(!pending.empty());
+    bullet.UniqueID++;
+    CHECK(!e.load(pending));
+    bullet.UniqueID--;
+    resume();
+    e.beginImpact(&bullet,10);
+    CHECK(e.save().empty());
+    BulletClass nested{15,&bike,&rival,&weapon,&rocket};
+    e.beginImpact(&nested,20);
+    CHECK(hit(bike,rival,"SpeederHE") == 100);
+    e.endImpact(20);
+    CHECK(hit(bike,rival,"SpeederHE") == 135);
+    e.endImpact(10);
+    CHECK(hit(bike,rival,"SpeederHE") == 100);
+    bullet.UniqueID++;
+    fire();
+    impact(135);
+    bike.CurrentBurstIndex = 0;
+    fire();
+    impact(100);
+    bike.type.ID = "TRIKE";
+    tick(50); // locked out until 181
+    bike.CurrentBurstIndex = 0;
+    fire();
+    impact(100);
+    bike.type.ID = "TRIKE2";
+    tick(181);
+    tick(271);
+    bike.CurrentBurstIndex = 0;
+    fire();
+    impact(100); // 90 frame window expired
+    std::puts("PASS epsilon trike: switch lockout, burst, nested impact, in-flight save and expiry");
+
+    choose(2,"PsiCorps",{"HX_E_TOX_07","HX_E_TOX_01"});
+    InfantryClass dune{{&player,{"DUNE"},AbstractType::Infantry}};
+    BuildingClass base{{&enemy,{"GAREFN"},AbstractType::Building}};
+    base.UniqueID = 9;
+    rival.kind = AbstractType::Infantry;
+    TechnoClass::Array = {&dune,&rival,&base};
+    WarheadTypeClass grenade{"RazgarWH"};
+    weapon = {&grenade,70,true,"HoverGrenade"};
+    bullet = {21,&dune,&rival,&weapon,&grenade};
+    BulletClass::Array = {&bullet};
+    tick(0);
+    tick(74);
+    fire();
+    impact(100);
+    tick(149);
+    fire();
+    resume();
+    impact(140);
+    fire();
+    impact(100);
+    CHECK(hit(dune,base,"RazgarWH") == 125);
+    CHECK(hit(dune,dune,"VirusGas") == 20 && hit(rival,dune,"VirusGas") == 100);
+    WarheadTypeClass gas{"VirusGas"};
+    CHECK(missionDamage(100,nullptr,&dune,&gas,&player) == 20);
+    CHECK(missionDamage(100,nullptr,&dune,&gas,nullptr) == 100);
+    dune.controlled = true;
+    CHECK(missionDamage(100,nullptr,&dune,&gas,&player) == 100);
+    dune.controlled = false;
+    tick(224);
+    fire();
+    dune.Owner = &friendAI;
+    e.revokeIfLost(&dune);
+    dune.Owner = &player;
+    impact(100);
+    std::puts("PASS epsilon poison: one charged grenade, structures, own cloud only, control and transfer");
+
+    choose(2,"PsiCorps",{"HX_E_STL_10"});
+    TechnoClass basil{&player,{"BASIL"}};
+    basil.Target = &base;
+    TechnoClass::Array = {&basil,&base};
+    WarheadTypeClass siege{"BasiliskWH"};
+    weapon = {&siege,75,true,"BasiliskCannon"};
+    bullet = {31,&basil,&base,&weapon,&siege};
+    BulletClass::Array = {&bullet};
+    tick(1);
+    fire();
+    impact(100);
+    resume();
+    tick(90);
+    basil.CurrentBurstIndex = 0;
+    fire();
+    resume();
+    impact(135);
+    tick(180);
+    basil.CurrentBurstIndex = 0;
+    fire();
+    impact(100);
+    basil.Target = &rival;
+    tick(181);
+    basil.Target = &base;
+    basil.CurrentBurstIndex = 0;
+    fire();
+    impact(100);
+    std::puts("PASS epsilon siege: same target second salvo, saved missile, timeout and retarget");
+
+    choose(2,"PsiCorps",{"HX_E_GENE_01"});
+    InfantryClass brute{{&player,{"BRUTE"},AbstractType::Infantry}};
+    TechnoClass::Array = {&brute,&rival};
+    WarheadTypeClass fist{"Battering"};
+    weapon = {&fist,85,true,"Punch"};
+    bullet = {41,&brute,&rival,&weapon,&fist};
+    BulletClass::Array = {&bullet};
+    tick(2);
+    e.destroyed(&rival,&brute);
+    CHECK(brute.Health == 50);
+    fire();
+    resume();
+    e.beginImpact(&bullet,1);
+    CHECK(hit(brute,rival,"Battering") == 100);
+    e.destroyed(&rival,&brute);
+    e.destroyed(&rival,&brute);
+    CHECK(brute.Health == 65);
+    e.endImpact(1);
+    brute.type.ID = "SAVG";
+    ++bullet.UniqueID;
+    fire();
+    e.beginImpact(&bullet,2);
+    CHECK(hit(brute,rival,"Smashing") == 100);
+    e.destroyed(&rival,&brute);
+    CHECK(brute.Health == 65);
+    e.endImpact(2);
+    std::puts("PASS epsilon beast: direct Punch + enemy infantry kill, duplicate and wrong warhead refused");
+}
 }
 
 int main() {
@@ -352,4 +653,6 @@ int main() {
     weapons();
     ammunition();
     crew();
+    epsilonTimers();
+    epsilonProjectiles();
 }

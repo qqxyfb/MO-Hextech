@@ -1,4 +1,4 @@
-"""Compile the reviewed non-pilot mission ceilings. No mission is enabled by this tool.
+"""Compile mission identities, entry gates and per-difficulty card ceilings.
 
 python -B tools/generate_campaign_profiles.py "path/to/Mental Omega" [--check]
 """
@@ -35,9 +35,22 @@ def input_masks(info):
     return locked, unlocked
 
 
-def choice_mask(card):
+def choice_mask(name, card_id, card):
     if card['blocked'] or not card['models']:
         return 0
+    # The ordinary troop on E23 is not a guaranteed reinforcement. At the
+    # scripted checkpoint the engine must find a live, safe, player-owned
+    # infantryman or an effective shooter. Never assume a specific transfer.
+    if card['kind'] in ('anyInfantry', 'anyShooter'):
+        check(name == 'EREALITY.MAP' and (card_id, card['kind']) in (
+            ('HX_U_UNI_06', 'anyInfantry'), ('HX_U_UNI_01', 'anyShooter')),
+            f'{name}: invalid runtime-only troop evidence')
+        return 7
+    partners = card.get('runtimePartners', [])
+    if partners:
+        check(name == 'SOPEN.MAP' and card_id == 'HX_USR_VOLK_01'
+              and card['kind'] == 'pair' and partners == ['CHITZ'],
+              f'{name}: unexpected runtime partner')
     mask = 0
     for difficulty, bit in LEVELS.items():
         evidence = card['byDifficulty'][difficulty]
@@ -45,7 +58,7 @@ def choice_mask(card):
         # the live scenario. A placed object cannot substitute for an order.
         if card['kind'] != 'order' and not evidence['modelEvidence']:
             continue
-        if card['kind'] in ('pair', 'crew', 'income') and not evidence['partnerEvidence']:
+        if card['kind'] in ('pair', 'crew', 'income') and not evidence['partnerEvidence'] and not partners:
             continue
         mask |= bit
     return mask
@@ -70,7 +83,9 @@ def profile(name, info, source):
           f'{name}: unknown campaign stage')
     mask = entry['difficultyMask']
     check(0 <= mask <= 7 and all(groups), f'{name}: invalid difficulty mask or empty entry group')
-    if info['controlConflict'] or entry['mode'] != 'unlock_owned' or not groups:
+    if entry['mode'] != 'unlock_owned':
+        mask = 0
+    if info['controlConflict'] and entry.get('identity') != 'strict_current_player':
         mask = 0
     check(all(set(group) <= set(source['focus'].split()) for group in groups),
           f'{name}: entry group contains a non-player or excluded model')
@@ -78,16 +93,27 @@ def profile(name, info, source):
     check(not any(model.startswith('__') for group in groups for model in group),
           f'{name}: reserved token in model groups')
     condition = entry.get('condition', 'owned')
-    check(condition in ('owned', 'order', 'mining', 'trigger'), f'{name}: unknown entry condition')
+    check(condition in ('owned', 'order', 'mining', 'trigger', 'reactors', 'spire', 'recaptured'),
+          f'{name}: unknown entry condition')
     if condition == 'order':
         check(source['orders'].split(), f'{name}: no reviewed orders')
         gates.append('__ORDER__')
     elif condition == 'mining':
         gates.append('__MINING__')
+    elif condition == 'recaptured':
+        check(name == 'EBREED.MAP', f'{name}: invalid recapture gate')
+        gates.append('__LOCAL_7__')
+    elif condition == 'reactors':
+        check(name == 'EDILEMMA.MAP', f'{name}: invalid reactor gate')
+        gates.append('__REACTORS__')
+    elif condition == 'spire':
+        check(name == 'AHYST.MAP', f'{name}: invalid spire gate')
+        gates.append('__SPIRE__')
     elif condition == 'trigger':
         check(re.fullmatch(r'[a-zA-Z0-9_]+', entry['trigger']), f'{name}: invalid trigger marker')
         check(entry['trigger'] in source['signals'].split(), f'{name}: missing reviewed trigger')
         gates.append('__TRIGGER_' + entry['trigger'])
+    check(gates or not mask, f'{name}: no entry requirements')
     locked, unlocked = input_masks(info)
     mask &= (~locked | unlocked)
     forms = review['forms']
@@ -98,13 +124,17 @@ def profile(name, info, source):
     check(len(info['candidateCeiling']) in (2, 3), f'{name}: invalid candidate width')
     for card_id in info['candidateCeiling']:  # Keep the authored order in docs/32.
         card = review['candidates'][card_id]
-        allowed = mask & choice_mask(card)
+        allowed = mask & choice_mask(name, card_id, card)
         available |= allowed
+        partners = list(dict.fromkeys(card['partners'] + card.get('runtimePartners', [])))
+        if allowed:
+            check(not excluded.intersection(card['models'] + partners),
+                  f'{name}: protected model in {card_id}')
         models = (' '.join(card['models']) if card['kind'] == 'order'
                   else with_forms(card['models'], forms, excluded))
         choices.append('{' + ','.join((
             quoted(card_id), quoted(card['kind']), quoted(models),
-            quoted(' '.join(card['partners'])), str(allowed))) + '}')
+            quoted(' '.join(partners)), str(allowed))) + '}')
     fields = [
         quoted(name), str(info['bytes']), f'0x{int(info["crc32"], 16):08X}u',
         quoted(info['player']), str(info['houseIndex']), quoted(info['country']),
@@ -121,7 +151,7 @@ def generate(game):
     sources = review_data('map', 'review.csv')
     lines = [
         '// Generated by tools/generate_campaign_profiles.py. Do not edit.',
-        '// Review ceilings only. Difficulty bits: easy 1, normal 2, hard 4.',
+        '// Static ceilings; runtime ownership and capabilities are mandatory. Easy 1, normal 2, hard 4.',
     ]
     slots = trials = 0
     for name, info in maps.items():
@@ -147,8 +177,8 @@ def main():
             check(OUTPUT.read_text(encoding='ascii') == content,
                   f'{OUTPUT.name} out of date; regenerate without --check')
         else:
-            OUTPUT.write_bytes(content.encode('ascii'))
-        print(f'77 profiles, 226 choices, {trials} maps with static entry evidence. '
+            OUTPUT.write_text(content, encoding='ascii')
+        print(f'77 profiles, 226 choices, {trials} maps with entry gates. '
               'No runtime approval implied.')
     except (ValueError, KeyError, OSError, StopIteration) as error:
         parser.error(f'campaign generation failed: {error}')

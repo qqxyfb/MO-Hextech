@@ -11,9 +11,19 @@
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#expr); std::exit(1); } } while (0)
 
 namespace {
+struct BuildingClass;
+struct Country { const char* ID; };
 struct HouseClass {
     inline static HouseClass* CurrentPlayer = nullptr;
+    struct Houses { int Count; HouseClass* eu; HouseClass* GetItem(int i) {return i==1?eu:nullptr;} };
+    inline static Houses Array{};
     bool IsHumanPlayer = false;
+    bool observer = false;
+    bool IsObserver() const { return observer; }
+    int ArrayIndex = 0;
+    Country* Type = nullptr;
+    bool RecheckPower = false;
+    std::vector<BuildingClass*> Buildings;
 };
 struct TechnoTypeClass {
     inline static std::vector<TechnoTypeClass*> Array;
@@ -22,7 +32,7 @@ struct TechnoTypeClass {
         return nullptr;
     }
     const char* ID;
-    int line, Cost = 1000;
+    int line, Cost = 1000, PowerDrain = 0;
 };
 struct TechnoClass {
     inline static std::vector<TechnoClass*> Array;
@@ -33,6 +43,14 @@ struct TechnoClass {
     bool IsOnMap = false, InLimbo = true, IsAlive = true, controlled = false;
     TechnoTypeClass* GetTechnoType() { return Type; }
 };
+struct BuildingClass : TechnoClass {
+    bool MindControlledBy=false, MindControlledByAUnit=false, BeingWarpedOut=false, Deactivated=false;
+    HouseClass* OriginallyOwnedByHouse=nullptr;
+    HouseClass* MindControlledByHouse=nullptr;
+    bool IsUnderEMP() const {return false;}
+};
+bool operational(BuildingClass* b) {return b && b->IsOnMap && !b->InLimbo;}
+std::array<int,8> gDrainBP{10000}, gSuperDrain{10000};
 struct FactoryClass {
     inline static std::vector<FactoryClass*> Array;
     hex::Key UniqueID;
@@ -40,7 +58,14 @@ struct FactoryClass {
     TechnoClass* Object = nullptr;
     int Balance = 1000;
     bool IsSuspended = false, OnHold = false;
-    struct { int Value = 0; } Production;
+    struct {
+        int Value = 0, Rate = 0;
+        struct {
+            int TimeLeft = 0, elapsed = 0;
+            bool IsTicking() const { return TimeLeft > 0; }
+            int GetTimeLeft() const { return TimeLeft - elapsed; }
+        } Timer;
+    } Production;
     struct Queue : std::vector<TechnoTypeClass*> { int Count = 0; } QueuedObjects;
     void start(TechnoClass& product) {
         Object = &product;
@@ -80,7 +105,8 @@ bool missionOrderApplies(const std::string& card, TechnoTypeClass* type) {
 bool missionOrderAllowed(TechnoTypeClass* t) {
     if (trial) return trial->object(t->ID);
     if (gDriver->current().matchConfig().campaignFixed) return allowed.count(t->ID) > 0;
-    return hex::campaign::productionLine(t->ID) >= 0 || std::string_view(t->ID) == "GAPILE";
+    return hex::campaign::productionLine(t->ID) >= 0 || std::string_view(t->ID) == "GAPILE" ||
+           std::string_view(t->ID) == "GAPOWR";
 }
 int lineOf(TechnoTypeClass* type) { return type->line < 4 ? type->line : -1; }
 hex::Category categoryOf(TechnoTypeClass* type) {
@@ -98,7 +124,7 @@ void choose(const hex::Catalog& catalog, const std::vector<hex::Id>& cards, int 
     hex::Match m;
     m.campaign = true;
     m.campaignFixed = profile >= 0;
-    m.campaignId = m.campaignFixed ? "mainline:production" : "AREDDAWN.MAP:production";
+    m.campaignId = m.campaignFixed ? "mainline:production" : "AREDDAWN.MAP/production";
     const int side = std::max(profile,0);
     const char* factions[] = {"Allied","Soviet","Epsilon","Foehn"};
     const char* countries[] = {"USA","USSR","PsiCorps","Guild3"};
@@ -189,6 +215,16 @@ void mainlineOrders(const hex::Catalog& catalog) {
             CHECK(!resumed.load(bad) && resumed.save() == mid);
         }
         if (c.price < 10000) CHECK(resumed.lockedPrice(&type) - local.Balance == 100);
+        if (std::string_view(c.model) == "TANY") {
+            CHECK(resumed.paidHero(&fresh) == 0);
+            local.lastStep();
+            resumed.observe();
+            local.place();
+            CHECK(resumed.paidHero(&fresh) == fresh.Value && resumed.paidHero(&enemy) == 0);
+            resumed.observe();
+            CHECK(resumed.paidHero(&fresh) == 0);
+            continue;
+        }
         local.Object = nullptr;
         resumed.observe();
         CHECK(resumed.lockedPrice(&type) == 0);
@@ -304,6 +340,176 @@ void profileOrderGates(const hex::Catalog& catalog) {
     std::printf("PASS production: %u authored order cards, %u admitted model/difficulty cases\n",positions,ready);
 }
 
+void commandTransfer(const hex::Catalog& catalog) {
+    Country european{"Europeans"};
+    ai.Type = &european;
+    ai.ArrayIndex = 1;
+    HouseClass::Array = {2,&ai};
+    TechnoTypeClass war{"GAWEAP",4,1000,100}, goal{"CAWA2D",-1,1000,200};
+    TechnoTypeClass power{"GAPOWR",-1};
+    TechnoTypeClass::Array = {&power,&war,&goal};
+    BuildingClass plant{{65,&ai,&war}};
+    plant.IsOnMap=true;
+    plant.InLimbo=false;
+    human.Buildings={&plant};
+    MissionProduction prod;
+    choose(catalog,{});
+    CHECK(!prod.hasConsumers() && !MissionProduction::plant(&plant));
+    plant.Owner=&human;
+    plant.MindControlledByHouse=&human;
+    CHECK(!prod.hasConsumers()); // controller only, missing the original owner
+    plant.OriginallyOwnedByHouse=&ai;
+    CHECK(prod.hasConsumers() && prod.drain(100,&plant)==100);
+    choose(catalog,{"HX_U_UNI_09"});
+    prod.refreshPower();
+    CHECK(human.RecheckPower && gDrainBP[0]==7500 && gSuperDrain[0]==7500);
+    CHECK(prod.drain(100,&plant)==75 && war.PowerDrain==100);
+    human.RecheckPower=false;
+    prod.refreshPower();
+    CHECK(!human.RecheckPower && prod.drain(100,&plant)==75 && prod.drain(-200,&plant)==-200);
+    plant.MindControlledByAUnit=true;
+    CHECK(!prod.hasConsumers() && prod.drain(100,&plant)==100);
+    plant.MindControlledByAUnit=false;
+    plant.Type=&goal;
+    CHECK(!prod.hasConsumers() && prod.drain(200,&plant)==200);
+    plant.Type=&war;
+    plant.Owner=&ai;
+    CHECK(!prod.hasConsumers() && prod.drain(100,&plant)==100);
+    plant.Owner=&human;
+    choose(catalog,{"HX_U_UNI_09"},0);
+    CHECK(!prod.hasConsumers() && prod.drain(100,&plant)==100); // same flags, wrong map
+    choose(catalog,{});
+    prod.refreshPower();
+    CHECK(gDrainBP[0]==10000);
+    BuildingClass building{{111,&human,&power}};
+    FactoryClass factory{79,&human};
+    FactoryClass::Array={&factory};
+    TechnoClass::Array={&building};
+    choose(catalog,{"HX_A_INF_01","HX_A_BLD_01","HX_U_ECO_12"});
+    CHECK(prod.preview(&power).priceBP == 9000 && prod.preview(&power).buildTimeBP == 7800);
+    building.Value = 900;
+    factory.start(building);
+    factory.lastStep();
+    prod.observe();
+    CHECK(!prod.paidBuilding(&building));
+    CHECK(prod.lockedPrice(&power) == 900 && prod.buildBP(&factory,10000) == 7800);
+    CHECK(prod.load(prod.save()));
+    factory.place();
+    CHECK(prod.paidBuilding(&building));
+    prod.observe();
+    CHECK(!prod.paidBuilding(&building));
+    human.Buildings.clear();
+    ai.Type=nullptr;
+    std::puts("PASS production: A01 scripted base handover, native power scaling and paid placement");
+}
+
+void controllerTransfer(const hex::Catalog& catalog) {
+    TechnoTypeClass e1{"E1",0}, ggi{"GGI",0}, power{"GAPOWR",-1};
+    TechnoTypeClass::Array = {&e1,&ggi,&power};
+    TechnoClass first{200,&human,&e1}, second{201,&human,&e1}, third{202,&human,&e1,750};
+    TechnoClass next{203,&human,&e1}, another{204,&human,&e1};
+    TechnoClass::Array = {&first,&second,&third,&next,&another};
+    FactoryClass barracks{50,&human};
+    FactoryClass::Array = {&barracks};
+    choose(catalog,{"HX_A_INF_01","HX_U_PRO_01","HX_U_ECO_12"});
+    MissionProduction prod;
+    for (auto* item : {&first,&second}) {
+        barracks.start(*item);
+        barracks.lastStep();
+        prod.observe();
+        barracks.place();
+        prod.observe();
+    }
+    CHECK(prod.preview(&e1).priceBP == 7500);
+    barracks.start(third);
+    prod.observe();
+    CHECK(prod.lockedPrice(&e1) == 750 && prod.buildBP(&barracks,10000) == 8000);
+    CHECK(prod.suspendedPrice(&e1) == 0);
+    barracks.Production.Rate = 10;
+    barracks.Production.Timer.TimeLeft = 8;
+    barracks.Production.Timer.elapsed = 2;
+    human.observer = true;
+    CHECK(prod.suspendedPrice(&e1) == 750 && prod.save().empty());
+    human.observer = false;
+    HouseClass::CurrentPlayer = &ai;
+    CHECK(prod.suspendedPrice(&e1) == 750); // before the controller-change frame
+    prod.suspend();
+    prod.suspend();
+    CHECK(barracks.Production.Timer.GetTimeLeft() == 8 && barracks.Balance == 750);
+    CHECK(prod.save().empty() && !prod.load("MPR1\n"));
+    CHECK(prod.buildBP(&barracks,8000) == 10000 && prod.preview(&e1).priceBP == 10000);
+    CHECK(prod.suspendedPrice(&e1)-barracks.Balance == 0 && prod.suspendedPrice(&ggi) == 0);
+    barracks.pay(115);
+    CHECK(prod.suspendedPrice(&e1)-barracks.Balance == 115);
+    third.Owner = &ai;
+    CHECK(prod.suspendedPrice(&e1) == 0);
+    third.Owner = &human;
+    barracks.Owner = &ai;
+    CHECK(prod.suspendedPrice(&e1) == 0);
+    barracks.Owner = &human;
+    third.Value = 800;
+    CHECK(prod.suspendedPrice(&e1) == 0);
+    third.Value = 750;
+    HouseClass::CurrentPlayer = &human;
+    prod.resume();
+    prod.resume();
+    prod.observe();
+    CHECK(prod.lockedPrice(&e1)-barracks.Balance == 115 && gRuns[0][0].completed == 0);
+    CHECK(prod.buildBP(&barracks,8000) == 10000 && prod.preview(&e1).priceBP == 10000);
+    const auto bytes = prod.save();
+    CHECK(bytes.find("MPS1 1 0\n") == 0);
+    MissionProduction cold;
+    CHECK(cold.load(bytes) && cold.save() == bytes);
+    CHECK(!cold.load("MPS1 1 2\n"+bytes.substr(9)) && cold.save() == bytes);
+    CHECK(!cold.load("MPS1 3 0\n"+bytes.substr(9)) && !cold.load("MPS1 64 0\n"+bytes.substr(9)));
+    CHECK(!cold.load("MPS1 1 0") && cold.lockedPrice(&e1) == 750);
+    barracks.lastStep();
+    cold.observe();
+    barracks.place();
+    barracks.start(next);
+    CHECK(cold.preview(&e1).priceBP == 10000 && !cold.lockedPrice(&e1));
+    cold.observe();
+    CHECK(!gRuns[0][0].completed && cold.save().find("MPR1\n") == 0);
+
+    // A unit started while the controller was away is never an inherited
+    // discount. The first *new* order after return can use the regular cards.
+    choose(catalog,{"HX_U_ECO_03"});
+    human.IsHumanPlayer = false;
+    cold.suspend();
+    barracks.start(another);
+    CHECK(!cold.suspendedPrice(&e1));
+    barracks.pay(200);
+    human.IsHumanPlayer = true;
+    cold.resume();
+    cold.observe();
+    CHECK(cold.lockedPrice(&e1)-barracks.Balance == 200 && cold.preview(&e1).priceBP == 8000);
+    const auto replacement = cold.save();
+    CHECK(replacement.find("MPS1 1 1\n") == 0 && cold.load(replacement));
+    cold.suspend();
+    CHECK(!cold.suspendedPrice(&e1));
+    cold.resume();
+    CHECK(cold.save() == replacement);
+    barracks.Object = nullptr;
+    cold.observe();
+    CHECK(!cold.lockedPrice(&e1) && cold.preview(&e1).priceBP == 8000);
+    std::puts("PASS production: suspended refund, AI replacement, repeated handoff, cold reload and streak reset");
+
+    // A script or AI cannot generate a free turbine while the owner is away.
+    choose(catalog,{"HX_A_INF_01","HX_A_BLD_01","HX_U_ECO_12"});
+    BuildingClass borrowed{{210,&human,&power}};
+    TechnoClass::Array = {&borrowed};
+    cold.suspend();
+    barracks.start(borrowed);
+    barracks.lastStep();
+    cold.resume();
+    cold.observe();
+    const auto interim = cold.save();
+    CHECK(cold.load(interim) && cold.buildBP(&barracks,7800)==10000);
+    barracks.place();
+    CHECK(!cold.paidBuilding(&borrowed));
+    std::puts("PASS production: construction started while suspended cannot receive an upgrade");
+}
+
 int main() {
     std::ifstream file("config/HEXCore.ini");
     const auto catalog = hex::Catalog::parse(file);
@@ -350,11 +556,15 @@ int main() {
     barracks.Object = war.Object = nullptr;
     prod.observe();
     CHECK(prod.save() == empty && prod.lockedPrice(&e1) == 0);
+    choose(catalog,{"HX_A_INF_01","HX_A_CHR_01","HX_U_ECO_04"});
+    TechnoTypeClass cmin{"CMIN",1,1400};
+    CHECK(prod.preview(&cmin).priceBP == 7650 && prod.preview(&cmin).price(1400)==1071);
     std::puts("PASS production: price at start, unpaid/partial cancellation basis, AI and free spawns");
 
-    // The cost streak is exercised under an explicit test-only whitelist.
-    // This does not enable it in the released scenario policy.
+    // Exercise the shared streak calculation separately from the order
+    // eligibility checks. Third-unit prices and budgets lock at start.
     choose(catalog,{"HX_U_PRO_01","HX_U_ECO_12","HX_U_ECO_03"});
+    CHECK(prod.preview(&abrm).priceBP == 10000);
     one.Value = two.Value = 800;
     barracks.start(one);
     barracks.lastStep();
@@ -448,4 +658,6 @@ int main() {
     std::puts("PASS production: same-frame cancel/restart, model switch and ownership isolation");
     mainlineOrders(catalog);
     profileOrderGates(catalog);
+    commandTransfer(catalog);
+    controllerTransfer(catalog);
 }
