@@ -2,6 +2,7 @@
 // fail transiently. Retain the exact unresolved request, never replay cash.
 static void pulse(CellStruct cell,hex::Effect effect,hex::Frame now,int duration=35) {
     auto& list=gameCards.pulses;
+    std::erase_if(list,[now](const Pulse& p){return p.end<=now;});
     if(list.size()>=128) list.erase(list.begin());
     list.push_back({cell,now,now+std::max(1,duration),effect});
 }
@@ -201,6 +202,7 @@ static const char* grantOneTimeSuperweapon(HouseClass* owner,const char* const* 
 }
 static void dispatchEvents(hex::Frame now) {
     auto& state=gameCards;
+    state.combat.prune(now);
     auto& active=state.pulses;
     active.erase(std::remove_if(active.begin(),active.end(),[now](const Pulse& p){return p.end<=now;}),active.end());
     for(auto it=state.pending.begin();it!=state.pending.end();) {

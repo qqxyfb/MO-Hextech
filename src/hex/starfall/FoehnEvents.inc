@@ -97,7 +97,16 @@ static void resolveCutterLocks(hex::Frame now) {
         if(!lock.due(now,p.v2) || victim->IsIronCurtained() || victim->TemporalTargetingMe) continue;
         int damage=hex::foehn::cutterDamage(UnitHealth::read(victim).maximum,p.v1);
         // The HP percentage is already the final amount. Retain native death and kill credit.
-        if(damage>0) victim->ReceiveDamage(&damage,0,RulesClass::Instance->C4Warhead,tower,true,false,tower->Owner);
+        if(damage>0) {
+            const auto id=lock.target;
+            const auto pos=victim->GetCenterCoords();
+            const int before=mindEffectivePoints(victim);
+            victim->ReceiveDamage(&damage,0,RulesClass::Instance->C4Warhead,tower,true,false,tower->Owner);
+            if(hex::runtime::sufferedLoss(before,mindEffectivePoints(findLive(id)))) {
+                cardFlashAt(pos,"XLASREXP2",20,id);
+                impactSound(gameCards.laserSounds,id,pos,"AthenaBlast","Explosion13");
+            }
+        }
     }
 }
 static void foehnImpact(BulletClass* b,const CoordStruct& pos) {
@@ -122,8 +131,11 @@ static void foehnImpact(BulletClass* b,const CoordStruct& pos) {
     if(id=="SICALI" && a.has("HX_FH_V1P_06") && b->WeaponType && std::string_view(b->WeaponType->ID)=="HXFAlize") {
         SecondaryBatch wave{h,u->UniqueID,b->WH->ID,{}};
         for(auto* t:InfantryClass::Array) if(usable(t) && t!=b->Target && opponents(u->Owner,t->Owner) &&
-            around(t->GetMapCoords(),center,2)) wave.hits.push_back({t->UniqueID,b->Health,false});
-        if(!wave.hits.empty()) secondaryHits.push_back(std::move(wave));
+            around(t->GetMapCoords(),center,2)) wave.hits.push_back({t->UniqueID,b->Health,false,HitVisual::Alize});
+        if(!wave.hits.empty()) {
+            if(auto* expl=AnimTypeClass::Find("FSCOMBUST")) GameCreate<AnimClass>(expl,pos);
+            secondaryHits.push_back(std::move(wave));
+        }
     }
     if(wh=="SpinGeneratorWH" && a.has("HX_F_V1C_13") && id=="FASPIN") {
         for(auto* t:UnitClass::Array) if(usable(t) && t->Owner==u->Owner && !t->Transporter &&

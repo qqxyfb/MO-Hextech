@@ -7,6 +7,7 @@ struct SovietZone {
     int radius,damage;
     hex::Id wh;
     hex::Key source;
+    hex::Frame start;
 };
 static std::vector<SovietZone> sovietZones;
 struct HammerKill {
@@ -160,7 +161,7 @@ static void sovietZone(int h,CellStruct pos,SovietZone::Kind kind,int radius,int
                        const char* wh,hex::Key source,int delay) {
     if(h<0 || !inBounds(pos.X,pos.Y)) return;
     auto begin=gDriver->current().frame()+delay;
-    sovietZones.push_back({h,pos,begin,begin+frames,kind,radius,damage,wh,source});
+    sovietZones.push_back({h,pos,begin,begin+frames,kind,radius,damage,wh,source,begin});
 }
 static bool sovietEMP(TechnoClass* t,int duration) {
     if(!usable(t) || t->IsIronCurtained() || t->IsInAir() || duration<=0) return false;
@@ -574,10 +575,8 @@ static void sovietTick(hex::Frame now) {
         }
         auto* wh=WarheadTypeClass::Find(z.wh.c_str());
         if(!wh) continue;
-        if(z.kind==SovietZone::Fire) {
-            const bool phos=alliedSeats[z.seat].has("HX_LC_PHOS_01");
-            cardFlash(z.cell,phos?(((now/15)&1)?"BURNEXPW2":"BURNEXPW"):"NAPALMF",15);
-        }
+        // SovietZone::Fire flames are drawn every render frame across the full radius
+        // in PanelAdapter.inc, so center-only pulses are not emitted here.
         // SniperFire draws its full-length NAPALMF once at creation. Re-flashing
         // here would restart the native flame animation every damage tick.
         if(z.kind==SovietZone::Fragments || z.kind==SovietZone::SmallBomb || z.kind==SovietZone::Blast)
@@ -611,7 +610,9 @@ static void sovietTick(hex::Frame now) {
         }
         if(!batch.hits.empty()) secondaryHits.push_back(std::move(batch));
         z.next=now+(z.kind==SovietZone::Rad?16:15);
-        if(z.next<z.end) sovietZones.push_back(std::move(z));
+        // Keep the final fire interval visible without scheduling another hit.
+        if(hex::runtime::keepZone(z.kind==SovietZone::Fire,now,z.next,z.end))
+            sovietZones.push_back(std::move(z));
     }
 }
 static bool vultureOperational(TechnoClass* u) {

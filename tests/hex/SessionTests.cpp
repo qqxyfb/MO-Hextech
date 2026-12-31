@@ -3515,6 +3515,53 @@ void displaySuite() {
 }
 
 void runtimeSuite() {
+    {
+        struct Point {int X,Y,Z;};
+        const Point impact{100,200,300};
+        const auto sky=runtime::cloudOrigin(impact,480);
+        CHECK(sky.X==impact.X && sky.Y==impact.Y && sky.Z==780 && impact.Z==300);
+        struct Hit {Key id; const char* visual;};
+        std::vector<Hit> fringe{{10,"BLIMPEXP"},{11,"BLIMPEXP"}};
+        runtime::removeNativeHit(fringe,10);
+        CHECK(fringe.size()==1 && fringe.front().id==11);
+        runtime::removeNativeHit(fringe,11);
+        CHECK(fringe.empty());
+        const auto disk=runtime::diskOffsets(4);
+        CHECK(disk.size()==49 && runtime::diskOffsets(3).size()==29);
+        for(int x=-5;x<=5;++x) for(int y=-5;y<=5;++y)
+            CHECK(std::count(disk.begin(),disk.end(),std::make_pair(x,y))==(x*x+y*y<=16?1:0));
+        for(int duration:{30,45,67,90}) {
+            int hits=0,next=60,end=60+duration;
+            bool retained=true;
+            for(int now=0;now<=end;++now) {
+                CHECK((retained && runtime::fireVisible(now,60,end))==(now>=60 && now<end));
+                if(now<end && now>=next) {
+                    ++hits; next=now+15;
+                    retained=runtime::keepZone(true,now,next,end);
+                }
+            }
+            CHECK(hits==(duration+14)/15 && !runtime::keepZone(true,end,next,end));
+            CHECK(!runtime::keepZone(false,end-1,next,end));
+        }
+        CHECK(!runtime::sufferedLoss(100,100) && !runtime::sufferedLoss(80,100));
+        CHECK(runtime::sufferedLoss(100,80) && runtime::sufferedLoss(10,0));
+        runtime::CombatFeedback fx;
+        fx.add({1,10,20,420,0,30,"YURICNTL"});
+        fx.add({1,11,21,421,0,36,"YURICNTL"});
+        CHECK(fx.flashes.size()==1 && fx.flashes[0].end==36 && fx.flashes[0].z==420);
+        fx.add({2,10,20,420,0,30,"YURICNTL"});
+        fx.add({1,10,20,420,0,20,"FINPIFF"});
+        CHECK(fx.flashes.size()==3);
+        fx.prune(30); CHECK(fx.flashes.size()==1);
+        for(Key i=1;i<=300;++i) fx.add({i,1,2,3,36,55,"FINPIFF"});
+        CHECK(fx.flashes.size()==256);
+        fx.prune(55); CHECK(fx.flashes.empty());
+        runtime::ImpactSounds sounds;
+        CHECK(sounds.allow(1,1,10,10) && !sounds.allow(1,2,14,10));
+        CHECK(!sounds.allow(5,1,20,20) && sounds.allow(6,1,10,10));
+        CHECK(sounds.allow(6,2,20,10) && sounds.allow(6,3,30,10) && sounds.allow(6,4,40,10));
+        CHECK(!sounds.allow(6,5,50,10));
+    }
     CHECK(runtime::isNativeSelfKillDamage(100,100,150,true,true,true,false));
     CHECK(runtime::isNativeSelfKillDamage(100,100,150,true,true,false,true));
     CHECK(!runtime::isNativeSelfKillDamage(99,100,150,true,true,true,true));
@@ -6632,7 +6679,7 @@ void matchParamsSuite() {
         Match m; m.houses=3; m.aiMask=4;
         net::Sync sync; sync.humans=3; sync.received=1;
         sync.expected=net::signature(m,12345,"A|B|AI",true);
-        auto previous=sync; previous.expected=net::signature(m,12345,"A|B|AI",true,6);
+        auto previous=sync; previous.expected=net::signature(m,12345,"A|B|AI",true,7);
         CHECK(!previous.accept(1,sync.greeting(),game.state()) && previous.mismatch);
         auto old=sync; old.expected=net::signature(m,12345,"A|B|AI");
         CHECK(!old.accept(1,sync.greeting(),game.state()) && old.mismatch);

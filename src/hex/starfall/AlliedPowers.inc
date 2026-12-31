@@ -597,7 +597,15 @@ static void processPowers(hex::Frame now) {
     auto hits=std::move(reflected);reflected.clear();
     for(auto hit:hits) if(auto* t=findLive(hit.target)) {
         auto* u=findLive(hit.source);
-        if(u) t->ReceiveDamage(&hit.damage,0,RulesClass::Instance->C4Warhead,u,true,false,u->Owner);
+        if(u) {
+            const auto pos=t->GetCenterCoords();
+            const int before=mindEffectivePoints(t);
+            t->ReceiveDamage(&hit.damage,0,RulesClass::Instance->C4Warhead,u,true,false,u->Owner);
+            if(hex::runtime::sufferedLoss(before,mindEffectivePoints(findLive(hit.target)))) {
+                cardFlashAt(pos,"CRYEXPB",32,hit.target);
+                impactSound(gameCards.iceSounds,hit.target,pos,"IceBoom","Explosion14");
+            }
+        }
     }
     for(auto* t:TechnoClass::Array) if(usable(t) && t->MindControlledBy && t->MindControlledBy->CaptureManager) {
         auto* owner=t->OriginallyOwnedByHouse;

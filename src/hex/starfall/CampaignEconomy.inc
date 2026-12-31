@@ -10,10 +10,9 @@ struct Pulse {
     hex::Frame start,end;
     hex::Effect effect;
     int amount=0;
-    const char* animation=nullptr;
 };
 struct Campaign {
-    struct NorioCloud { hex::Frame due; CoordStruct point; int seat; unsigned variant; };
+    struct NorioCloud { hex::Frame due; CoordStruct point,sky; int seat; unsigned variant; };
     std::vector<NorioCloud> norioClouds;
     // The model registry lives for the match, as do supply and trialSides.
     // Keep misses retryable for types supplied by late clone initialization.
@@ -25,6 +24,8 @@ struct Campaign {
         return type;
     }
     std::vector<Pulse> pulses;
+    hex::runtime::CombatFeedback combat;
+    hex::runtime::ImpactSounds iceSounds,laserSounds;
     std::array<std::map<hex::Key,hex::runtime::Cargo>,8> cargo;
     std::map<hex::Key,hex::runtime::ExtraCargo> holds;
     std::array<int,8> minerBonus{};

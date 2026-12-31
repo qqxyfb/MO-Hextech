@@ -81,7 +81,7 @@ static void drawUnitFeedback(hex::Frame now) {
     auto* surface=DSurface::Composite;
     auto bounds=DSurface::ViewBounds;
     if(!viewer || !surface || !TacticalClass::Instance) return;
-    auto arrow=[&](const char* name,Point2D at) {
+    auto arrow=[&](const char* name,Point2D at,bool aboveBar=false) {
         auto* anim=AnimTypeClass::Find(name);
         auto* shp=anim?anim->GetImage():nullptr;
         if(!shp && anim) {
@@ -92,6 +92,7 @@ static void drawUnitFeedback(hex::Frame now) {
         }
         auto* image=shp?shp->GetData():nullptr;
         if(!image || !image->Frames || !FileSystem::ANIM_PAL) return;
+        if(aboveBar) at.Y-=image->Height/2+2;
         TacticalClass::Instance->RegisterDirtyArea({at.X-image->Width/2,at.Y-image->Height/2,image->Width,image->Height},false);
         surface->DrawSHP(FileSystem::ANIM_PAL,image,int(now%image->Frames),&at,&bounds,
             BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
@@ -124,7 +125,7 @@ static void drawUnitFeedback(hex::Frame now) {
         if(nuclear) a.speedUp=a.fireUp=a.armorDown=false;
         const bool station=m.foehn.maintenance && !m.foehn.pack && !u->Deactivated && !u->IsUnderEMP();
         const bool repairing=m.foehn.craneGlow>now;
-        if(!station && !repairing && !tagged && !nuclear && m.foehn.silenced<=now && !points && timed<=0 && psionic<=0 && !a.positive() && !a.negative()) continue;
+        if(!station && !repairing && !tagged && !nuclear && m.foehn.silenced<=now && m.mindPayMarkUntil<=now && !points && timed<=0 && psionic<=0 && !a.positive() && !a.negative()) continue;
         Point2D anchor{};
         if(!ArtSp::TipsLabel::project(u,viewer,anchor)) continue;
         const bool inf=u->WhatAmI()==AbstractType::Infantry;
@@ -145,6 +146,7 @@ static void drawUnitFeedback(hex::Frame now) {
             (epsilon?UnitHealth::read(u).maximum:0)+(capShield?UnitHealth::read(u).maximum:0),Drawing::RGB_To_Int(38,228,255));
         if(psionic>0) shield(psionic,5,Drawing::RGB_To_Int(120,235,215));
         if(timed>0) shield(timed,u->IronCurtainTimer.TimeLeft,Drawing::RGB_To_Int(179,141,255));
+        if(m.mindPayMarkUntil>now) arrow("YURICNTL",{anchor.X,y-(tagged?18:0)},true);
         auto [at,visible]=TacticalClass::Instance->CoordsToClient(u->GetCenterCoords());
         if(!visible) continue;
         if(tagged) {
@@ -238,11 +240,11 @@ void drawPanel() {
     // Render native sprites locally. Never spawn simulation objects for a local cue.
     const auto& session=gDriver->current();
     const auto now=session.frame();
-    auto sprite=[&](CellStruct at,SHPStruct* image,ConvertClass* palette,int frame) {
+    auto sprite=[&](CellStruct at,SHPStruct* image,ConvertClass* palette,int frame,const CoordStruct* hit=nullptr) {
         if(!image || image->Frames<=0 || !palette) return;
         auto* cell=MapClass::Instance.TryGetCellAt(at);
         if(!cell || cell->IsShrouded() || cell->IsFogged()) return;
-        auto pos=cell->GetCoordsWithBridge();
+        auto pos=hit?*hit:cell->GetCoordsWithBridge();
         Point2D xy{};
         if(!TacticalClass::Instance->CoordsToClient(&pos,&xy)) return;
         auto bounds=DSurface::ViewBounds;
@@ -250,7 +252,10 @@ void drawPanel() {
         surface->DrawSHP(palette,image,frame%image->Frames,&xy,&bounds,
             BlitterFlags::Centered,0,0,ZGradient::Ground,1000,0,nullptr,0,0,0);
     };
-    if(TacticalClass::Instance && !gPanel.visible) {
+    // Battlefield cues (unit feedback, cryo/burn fields, cardFlash explosions) must
+    // stay visible while the draft panel is open; only collapsed HUD widgets below
+    // are gated by !gPanel.visible.
+    if(TacticalClass::Instance) {
         drawUnitFeedback(now);
         const int tier=domeTier(alliedSeats[gLocal]);
         if(tier) for(auto* b:gHouses[gLocal]->Buildings) {
@@ -318,10 +323,18 @@ void drawPanel() {
             Game::DrawRadialIndicator(false,true,pos,b->Owner->Color,radius,false,true);
             DSurface::Temp=previous;
         }
-        auto animate=[&](CellStruct pos,const char* name,int tick) {
+        // Resolve each native image at most once per draw, never keep it across scenarios.
+        std::map<std::string_view,SHPStruct*> sprites;
+        auto imageFor=[&](const char* name) -> SHPStruct* {
+            auto [it,added]=sprites.try_emplace(name,nullptr);
+            if(!added) return it->second;
             auto* anim=AnimTypeClass::Find(name);
             auto* shp=anim?anim->GetImage():nullptr;
-            if(shp) sprite(pos,shp->GetData(),FileSystem::ANIM_PAL,tick);
+            if(!shp && anim) shp=anim->LoadImage();
+            return it->second=shp?shp->GetData():nullptr;
+        };
+        auto animate=[&](CellStruct pos,const char* name,int tick) {
+            sprite(pos,imageFor(name),FileSystem::ANIM_PAL,tick);
         };
         // Maverick2 -> BEAGAP -> CRYEXPB -> IceCloud1 -> IceCloudD1.
         // Read the original FCLOUD1 / FCLOUD1D images and timing, without
@@ -339,12 +352,46 @@ void drawPanel() {
                 animate({short(field.x),short(field.y)},stage->ImageFile,frame);
             }
         }
-        for(const auto& burn:burns)
-            if(now>=burn.start && now<burn.start+150) animate(burn.center,"MERCCHAR",int(now-burn.start));
+        // The screen X projection is independent of terrain elevation. Leave ample
+        // vertical padding for slopes and bridges. Never coalesce damage zones.
+        static std::map<int,std::vector<std::pair<int,int>>> disks;
+        std::set<std::tuple<short,short,std::string_view>> painted;
+        auto fireDisk=[&](CellStruct center,int r,const char* name,int age) {
+            auto* cell=MapClass::Instance.TryGetCellAt(center);
+            if(!cell) return;
+            const auto xy=TacticalClass::Instance->CoordsToClient(cell->GetCoordsWithBridge()).first;
+            const auto& view=DSurface::ViewBounds;
+            const int pad=60*r+180;
+            if(xy.X < -pad || xy.X>view.Width+pad || xy.Y < -pad-512 || xy.Y>view.Height+pad+512) return;
+            auto* image=imageFor(name);
+            if(!image) return;
+            auto [it,added]=disks.try_emplace(r);
+            if(added) it->second=hex::runtime::diskOffsets(r);
+            for(const auto [dx,dy]:it->second) {
+                const CellStruct at{short(center.X+dx),short(center.Y+dy)};
+                if(painted.emplace(at.X,at.Y,name).second)
+                    sprite(at,image,FileSystem::ANIM_PAL,age+(dx+r)*3+(dy+r)*5);
+            }
+        };
+        for(const auto& burn:burns) if(hex::runtime::fireVisible(now,burn.start,burn.start+150))
+            fireDisk(burn.center,4,"MERCCHAR",int(now-burn.start));
+        for(const auto& z:sovietZones) {
+            if(z.kind!=SovietZone::Fire || !hex::runtime::fireVisible(now,z.start,z.end)) continue;
+            const int r=std::max(1,z.radius);
+            const bool phos=alliedSeats[z.seat].has("HX_LC_PHOS_01");
+            const char* flame=phos?(((int(now)/15)&1)?"BURNEXPW2":"BURNEXPW"):"NAPALMF";
+            fireDisk(z.cell,r,flame,int(now-z.start));
+        }
+        for(const auto& fx:gameCards.combat.flashes) {
+            if(now<fx.start || now>=fx.end) continue;
+            const CoordStruct pos{fx.x,fx.y,fx.z};
+            if(auto* image=imageFor(fx.animation)) sprite(CellClass::Coord2Cell(pos),image,FileSystem::ANIM_PAL,
+                int((now-fx.start)*image->Frames/(fx.end-fx.start)),&pos);
+        }
         for(const auto& fx:gameCards.pulses) {
             if(now<fx.start || now>=fx.end) continue;
-            const char* name=fx.animation;
-            if(!name) switch(fx.effect) {
+            const char* name=nullptr;
+            switch(fx.effect) {
             case hex::Effect::Loot:
             case hex::Effect::Immortal: name="MONEY"; break;
             case hex::Effect::Debt: name="FIREPOWR"; break;
@@ -365,9 +412,7 @@ void drawPanel() {
                 text(x+1,y+1,104,17,color(5,32,12),label);
                 text(x,y,104,17,color(132,255,142),label);
             }
-            auto* anim=AnimTypeClass::Find(name);
-            auto* shp=anim?anim->GetImage():nullptr;
-            auto* image=shp?shp->GetData():nullptr;
+            auto* image=imageFor(name);
             if(image) sprite(fx.cell,image,FileSystem::ANIM_PAL,int((now-fx.start)*image->Frames/(fx.end-fx.start)));
         }
     }

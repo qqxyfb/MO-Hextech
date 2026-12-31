@@ -3,8 +3,69 @@
 #include <algorithm>
 #include <climits>
 #include <string_view>
+#include <vector>
+#include <utility>
 
 namespace hex::runtime {
+template<class Point> Point cloudOrigin(Point impact,int lift) {
+    impact.Z+=lift;
+    return impact;
+}
+template<class Hit> void removeNativeHit(std::vector<Hit>& fringe,Key id) {
+    fringe.erase(std::remove_if(fringe.begin(),fringe.end(),[id](const Hit& hit){return hit.id==id;}),fringe.end());
+}
+inline bool inDisk(int x,int y,int radius) {
+    return std::int64_t(x)*x+std::int64_t(y)*y<=std::int64_t(radius)*radius;
+}
+inline std::vector<std::pair<int,int>> diskOffsets(int radius) {
+    std::vector<std::pair<int,int>> result;
+    for(int x=-radius;x<=radius;++x) for(int y=-radius;y<=radius;++y)
+        if(inDisk(x,y,radius)) result.emplace_back(x,y);
+    return result;
+}
+inline bool fireVisible(Frame now,Frame start,Frame end) { return start<=now && now<end; }
+inline bool keepZone(bool fire,Frame now,Frame next,Frame end) {
+    return fire ? now<end : next<end;
+}
+struct Flash {
+    Key target;
+    int x,y,z;
+    Frame start,end;
+    const char* animation; // static animation IDs only
+};
+struct CombatFeedback {
+    std::vector<Flash> flashes;
+    Frame lastPrune=-1;
+    void prune(Frame now) {
+        if(now==lastPrune) return;
+        lastPrune=now;
+        flashes.erase(std::remove_if(flashes.begin(),flashes.end(),[now](const Flash& f){return f.end<=now;}),flashes.end());
+    }
+    void add(Flash f) {
+        prune(f.start);
+        for(auto i=flashes.rbegin();i!=flashes.rend() && i->start==f.start;++i) {
+            if(i->target==f.target && std::string_view(i->animation)==f.animation &&
+               (f.target || (i->x==f.x && i->y==f.y && i->z==f.z))) {
+                i->end=std::max(i->end,f.end);
+                return;
+            }
+        }
+        if(flashes.size()>=256) flashes.erase(flashes.begin());
+        flashes.push_back(f);
+    }
+};
+struct ImpactSounds {
+    struct Cue {Frame frame; Key target; int x,y;};
+    std::vector<Cue> recent;
+    bool allow(Frame now,Key target,int x,int y) {
+        recent.erase(std::remove_if(recent.begin(),recent.end(),[now](const Cue& c){return now-c.frame>=5;}),recent.end());
+        if(recent.size()>=4) return false;
+        for(const auto& c:recent) if(c.target==target || inDisk(x-c.x,y-c.y,4)) return false;
+        recent.push_back({now,target,x,y});
+        return true;
+    }
+};
+inline bool sufferedLoss(int before,int after) { return before>after; }
 // SpySatActive belongs to the engine. An unpowered or absent satellite must
 // never cause repeated satellite acquisition and loss notifications.
 struct RadarWatch {

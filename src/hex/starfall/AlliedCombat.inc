@@ -131,7 +131,7 @@ static void healBy(TechnoClass* u,int points) {
 }
 static bool around(CellStruct here,CellStruct there,int cells) {
     int x=here.X-there.X,y=here.Y-there.Y;
-    return x*x+y*y<=cells*cells;
+    return hex::runtime::inDisk(x,y,cells);
 }
 static int domeTier(const AlliedSeat& a) {
     return a.has("HX_EU_DEF_01") ? 1+int(a.has("HX_EU_DEF_10"))+int(a.has("HX_EU_DEF_20")) : 0;
@@ -142,11 +142,12 @@ static bool closeTo(TechnoClass* u,const char* id,int radius) {
            around(u->GetMapCoords(),b->GetMapCoords(),radius)) return true;
     return false;
 }
+enum class HitVisual { None,Thor,Alize,Truck };
 struct AlliedHit {
     hex::Key id;
     int amount;
     bool purge;
-    bool thorArc=false;
+    HitVisual visual=HitVisual::None;
 };
 static bool mortarTarget(TechnoClass* t) {
     if(!usable(t)) return false;
@@ -219,14 +220,15 @@ static void norioShot(TechnoClass* u,BulletClass* bullet,std::string_view weapon
     if(!gUnitMods[u->UniqueID].norioCharge.fire(seat,weapon,now,p)) return;
     const auto point=bullet->Target?bullet->Target->GetCenterCoords():bullet->TargetCoords;
     const unsigned variant=unsigned(bullet->UniqueID)%3;
-    gameCards.norioClouds.push_back({now+std::max(1,p.v5),point,seat,variant});
     const char* const clouds[]={"WCCLOUD1","WCCLOUD2","WCCLOUD3"};
-    auto sky=point;
+    int lift=0;
     // Native Strike places the cloud half a bolt image above the impact.
     if(auto* bolt=norioBolt(variant)) if(auto* image=bolt->GetImage()) {
         using HeightFromPixels=int(__fastcall*)(int);
-        sky.Z+=reinterpret_cast<HeightFromPixels>(0x6D2120)(image->Height/2);
+        lift=reinterpret_cast<HeightFromPixels>(0x6D2120)(image->Height/2);
     }
+    const auto sky=hex::runtime::cloudOrigin(point,lift);
+    gameCards.norioClouds.push_back({now+std::max(1,p.v5),point,sky,seat,variant});
     norioAnim(AnimTypeClass::Find(clouds[variant]),sky,u->Owner);
 }
 static void resolveNorioClouds(hex::Frame now) {
@@ -255,8 +257,15 @@ static void resolveNorioClouds(hex::Frame now) {
         for(auto [key,distance]:hits) if(auto* t=findLive(key)) {
             if(!opponents(owner,t->Owner)) continue;
             int damage=hex::runtime::norioDamage(p,t->WhatAmI()==AbstractType::Building);
-            // Credit the house, not an ARMR weapon: no secondary slow or AA multiplier.
-            if(damage>0) t->ReceiveDamage(&damage,distance,wh,nullptr,false,false,owner);
+            // Strike each hit target with a native lightning arc from the cloud so
+            // edge targets inside the 2.6-cell circle do not lose HP invisibly.
+            if(damage>0) {
+                const auto point=t->GetCenterCoords();
+                const int before=mindEffectivePoints(t);
+                t->ReceiveDamage(&damage,distance,wh,nullptr,false,false,owner);
+                if(hex::runtime::sufferedLoss(before,mindEffectivePoints(findLive(key))) && point!=cloud.sky)
+                    if(auto* bolt=GameCreate<EBolt>()) bolt->Fire(cloud.sky,point,0);
+            }
         }
     }
 }
@@ -343,7 +352,7 @@ static void alliedImpact(BulletClass* b,const CoordStruct& pos) {
             else GameCreate<LaserDrawClass>(pos,victim->GetCenterCoords(),ColorStruct{123,123,163},
                 ColorStruct{155,255,255},ColorStruct{155,255,255},25);
         }
-        hits.push_back({key,std::max(1,b->Health*chainPercent/100),false,id=="THOR"});
+        hits.push_back({key,std::max(1,b->Health*chainPercent/100),false,id=="THOR"?HitVisual::Thor:HitVisual::None});
     }
     if(!hits.empty()) secondaryHits.push_back({seatOf(u->Owner),u->UniqueID,b->WH->ID,std::move(hits),false,pos});
 }
@@ -363,12 +372,18 @@ static void resolveSecondaryHits() {
             } else if(hit.amount<0) {
                 if(t->Owner==owner || owner->IsAlliedWith(t->Owner)) healBy(t,-hit.amount);
             } else if(hit.amount>0 && opponents(owner,t->Owner)) {
-                if(hit.thorArc) {
+                if(hit.visual==HitVisual::Thor) {
                     const auto point=t->GetCenterCoords();
                     if(auto* bolt=GameCreate<EBolt>()) bolt->Fire(batch.arcFrom,point,0);
                     batch.arcFrom=point;
                 }
-                if(batch.dot) {MindPeriodicScope scope;t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);}
+                if(hit.visual==HitVisual::Alize || hit.visual==HitVisual::Truck) {
+                    const auto pos=t->GetCenterCoords();
+                    const int before=mindEffectivePoints(t);
+                    t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
+                    if(hex::runtime::sufferedLoss(before,mindEffectivePoints(findLive(hit.id))))
+                        cardFlashAt(pos,hit.visual==HitVisual::Truck?"BLIMPEXP":"FINPIFF",20,hit.id);
+                } else if(batch.dot) {MindPeriodicScope scope;t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);}
                 else t->ReceiveDamage(&hit.amount,0,wh,attacker,false,false,owner);
             }
         }

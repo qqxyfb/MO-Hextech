@@ -106,10 +106,15 @@ static void resolveMindPaybackJobs() {
                 if(!node) {died[i]=true;continue;}
                 const int before=mindEffectivePoints(node);
                 int amount=shares[i];
+                const auto pos=node->GetCenterCoords();
                 if(amount>0) node->ReceiveDamage(&amount,0,wh,attacker,false,false,source);
                 auto* afterNode=findLive(current[i]);
                 const int after=afterNode?mindEffectivePoints(afterNode):0;
                 absorbed[i]=std::clamp(before-after,0,before);
+                if(absorbed[i]>0) {
+                    cardFlashAt(pos,"YURICNTL",30,current[i]);
+                    if(afterNode) gUnitMods[current[i]].mindPayMarkUntil=gDriver->current().frame()+30;
+                }
                 died[i]=afterNode==nullptr;
                 if(afterNode) survivors.push_back(current[i]);
             }
@@ -119,7 +124,11 @@ static void resolveMindPaybackJobs() {
         }
         if(pool>0) if(auto* controller=findLive(job.controller)) {
             int remaining=pool;
+            const auto pos=controller->GetCenterCoords();
+            const int before=mindEffectivePoints(controller);
             controller->ReceiveDamage(&remaining,0,wh,attacker,false,false,source);
+            if(hex::runtime::sufferedLoss(before,mindEffectivePoints(findLive(job.controller))))
+                cardFlashAt(pos,"YURICNTL",36,job.controller);
         }
     }
 }

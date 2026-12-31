@@ -8,6 +8,7 @@
 #endif
 #include "hex/ui/CardPanel.h"
 #include "hex/integration/NetworkDraft.h"
+#include "hex/integration/RuntimeRules.h"
 #include "hex/integration/InfiltrationRules.h"
 #include "hex/integration/MatchPause.h"
 #include "hex/integration/CryoFields.h"
@@ -303,6 +304,7 @@ std::map<unsigned,int> kingsShots;
 #include "UnlockClones.inc"
 struct UnitMods {
     bool visited=false;
+    hex::Frame mindPayMarkUntil=0;
     EpsilonUnit epsilon;
     FoehnUnit foehn;
     SovietUnit soviet;
@@ -899,11 +901,24 @@ static const TypeTraitsCacheEntry& typeTraitsFor(int seat, TechnoTypeClass* type
 }
 
 #include "StatusFields.inc"
+static void cardFlashAt(const CoordStruct& pos,const char* animation,int duration,hex::Key id=0) {
+    const auto now=gDriver->current().frame();
+    gameCards.combat.add({id,pos.X,pos.Y,pos.Z,now,now+std::max(1,duration),animation});
+}
 static void cardFlash(CellStruct pos,const char* animation,int duration=22) {
-    auto& list=gameCards.pulses;
-    if(list.size()>=128) list.erase(list.begin());
-    auto now=gDriver->current().frame();
-    list.push_back({pos,now,now+duration,hex::Effect::Loot,0,animation});
+    if(auto* cell=MapClass::Instance.TryGetCellAt(pos)) cardFlashAt(cell->GetCoordsWithBridge(),animation,duration);
+}
+static int mindEffectivePoints(TechnoClass* u);
+static void impactSound(hex::runtime::ImpactSounds& gate,hex::Key id,const CoordStruct& pos,
+                        const char* name,const char* fallback) {
+    const auto xy=CellClass::Coord2Cell(pos);
+    auto* cell=MapClass::Instance.TryGetCellAt(xy);
+    if(!cell || cell->IsShrouded() || cell->IsFogged() || !TacticalClass::Instance ||
+       !TacticalClass::Instance->CoordsToClient(pos).second ||
+       !gate.allow(gDriver->current().frame(),id,xy.X,xy.Y)) return;
+    int snd=VocClass::FindIndex(name);
+    if(snd<0) snd=VocClass::FindIndex(fallback);
+    if(snd>=0 && snd<VocClass::Array.Count) VocClass::PlayAt(snd,pos);
 }
 // YRpp declares BulletClass::ApplyRadiationToCell as cdecl, but the engine
 // function at 0x46ADE0 ends in `ret 0xc` (stdcall). Calling the YRpp wrapper
@@ -3250,7 +3265,7 @@ int adjustDamage(int amount,void* source,void* target,void* warhead,void* owner)
         auto& fringe=truckBlasts.back().fringe;
         auto* firingHouse=gHouses[fringe.seat];
         if(from!=to && (firingHouse==to->Owner || firingHouse->IsAlliedWith(to->Owner))) return 0;
-        std::erase_if(fringe.hits,[&](const AlliedHit& hit){return hit.id==hex::Key(to->UniqueID);});
+        hex::runtime::removeNativeHit(fringe.hits,to->UniqueID);
     }
     if(!madImpacts.empty()) {
         const auto& hit=madImpacts.back();
@@ -4525,7 +4540,7 @@ int beginTruckBlast(unsigned frame,void* warhead,void* source,void* house,const 
             const int dist=int(CellSpread::GetDistance(c.X-center.X,c.Y-center.Y));
             if(dist<=10 || dist>radius) continue;
             const int hit=int(damage*(1.0-(1.0-wh->PercentAtMax)*dist/radius)+0.5);
-            if(hit>0) fringe.hits.push_back({hex::Key(t->UniqueID),hit,false});
+            if(hit>0) fringe.hits.push_back({hex::Key(t->UniqueID),hit,false,HitVisual::Truck});
         }
     }
     truckBlasts.push_back({frame,std::move(fringe)});
