@@ -13,7 +13,7 @@ constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
 // Keep the four Place words and the Pick target bits. Op 9 is test-only.
 constexpr Key protocol=11;
-constexpr Key simulationRevision=10;
+constexpr Key simulationRevision=11; // Fixed seat preference weights, unchanged command layout.
 static_assert(unsigned(Operation::SetPreference)==10, "wire op for a seat preference");
 constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::accept is idempotent for duplicates.
 constexpr int handshakeTimeoutFrames=1800; // Counted on synchronized engine frames, same on every peer.
@@ -31,7 +31,8 @@ inline Key signature(const Match& m,Key catalog,std::string_view seats,bool allo
     Key hash=2166136261u;
     // Only shared rules participate. Each human chooses independently after greeting.
     for(Key v:{protocol,revision,m.seed,m.houses,m.aiMask,Key(m.infantryOnly),catalog,
-               m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode),Key(m.draftPreferences)})
+               m.extraTimeCards,m.buyRounds,m.initialRerolls,Key(m.testMode),
+               Key(m.draftPreferences),Key(m.legacyPreferenceWeights)})
         hash=(hash^v)*16777619u;
     for(unsigned char c:seats) hash=(hash^c)*16777619u;
     // Keep disabled rooms wire-compatible. Only pause-capable peers can agree on this revision.

@@ -178,18 +178,7 @@ bool successorOfHeld(const Card& c, const HouseState& p) {
 using CardPool = std::vector<const Card*>;
 using Buckets = std::array<std::array<CardPool,3>,2>;
 
-template<class Eligible>
-std::array<CardPool,3> rarityPools(const Catalog& rules, Eligible eligible) {
-    std::array<CardPool,3> pools;
-    for (const auto& entry : rules.all()) {
-        const Card& card = entry.second;
-        if (eligible(card)) pools[unsigned(card.rarity)].push_back(&card);
-    }
-    return pools;
-}
-
 // Filter the slot before both the Early check and the two-stage lottery.
-// First-slot odds and actual draws must see exactly the same groups.
 Buckets slotBuckets(const HouseState& p, const CardPool& pool, const std::set<Id>& excluded) {
     const bool early = p.queue.front().source == Source::Initial &&
         std::any_of(pool.begin(),pool.end(),[&](const Card* c){return c->early && !excluded.count(c->id);});
@@ -212,77 +201,7 @@ std::array<unsigned,2> availableGroups(Source source, const Buckets& buckets) {
 std::array<bool,3> availableTiers(const std::array<CardPool,3>& group) {
     return {!group[0].empty(), !group[1].empty(), !group[2].empty()};
 }
-
-// Accumulate exact shares across rarity and successor groups, then distribute
-// leftover basis points by largest remainder. No extra draws or float rounding.
-struct FirstSlotOdds {
-    std::array<std::uint64_t,4> shares{};
-    unsigned scale = 1;
-
-    void add(unsigned tier, unsigned numerator, unsigned denominator = 1) {
-        const unsigned common = std::lcm(scale, denominator);
-        if (common != scale) {
-            for (auto& share : shares) share *= common / scale;
-            scale = common;
-        }
-        shares[tier] += std::uint64_t(numerator) * (scale / denominator);
-    }
-    std::array<unsigned,4> basisPoints() const {
-        const auto total = std::accumulate(shares.begin(), shares.end(), std::uint64_t{});
-        std::array<unsigned,4> result{};
-        if (!total) return result;
-        auto remainder = shares;
-        unsigned left = 10000;
-        for (unsigned i = 0; i < shares.size(); ++i) {
-            result[i] = unsigned(shares[i] * 10000 / total);
-            remainder[i] = shares[i] * 10000 % total;
-            left -= result[i];
-        }
-        for (; left; --left) {
-            auto best = std::max_element(remainder.begin(),remainder.end());
-            ++result[best - remainder.begin()];
-            *best = 0;
-        }
-        return result;
-    }
-};
 } // namespace
-
-std::array<std::array<unsigned,4>,4> CardSession::preferenceOdds(
-    House h, const Facts* facts, const std::vector<Facts>* world) const {
-    std::array<std::array<unsigned,4>,4> result{};
-    if (!match_.draftPreferences || !seatTargetActive(h,world) || (facts && !facts->active) ||
-        (match_.aiMask & (1u<<h))) return result;
-    if (!facts && world) facts = &(*world)[h];
-    const auto& p = players_[h];
-    if (p.queue.empty() || p.offer.version) return result;
-    const auto& token = p.queue.front();
-    const auto rarities = rules_->slotRarityWeights(token.rarity, 0);
-    const auto pools = rarityPools(*rules_,[&](const Card& c){ return legal(p,c,facts,world); });
-    std::array<FirstSlotOdds,4> odds{};
-    for (unsigned r = 0; r < rarities.size(); ++r) {
-        if (!rarities[r]) continue;
-        const auto buckets = slotBuckets(p,pools[r],{});
-        const auto groups = availableGroups(token.source,buckets);
-        const unsigned groupSum = groups[0] + groups[1];
-        if (!groupSum) {
-            for (auto& row : odds) row.add(3, rarities[r]); // Same-rarity reserve.
-            continue;
-        }
-        for (unsigned g = 0; g < groups.size(); ++g) {
-            if (!groups[g]) continue;
-            const auto available = availableTiers(buckets[g]);
-            for (unsigned pref = 0; pref < odds.size(); ++pref) {
-                const auto tiers = draft::tierWeights(token.source,available,pref,rules_->preferencePercent());
-                const unsigned tierSum = tiers[0] + tiers[1] + tiers[2];
-                for (unsigned t = 0; t < tiers.size(); ++t)
-                    odds[pref].add(t, rarities[r] * groups[g] * tiers[t], groupSum * tierSum);
-            }
-        }
-    }
-    for (unsigned i = 0; i < result.size(); ++i) result[i] = odds[i].basisPoints();
-    return result;
-}
 
 Rarity CardSession::rollSlotRarity(HouseState&, Rarity tier, unsigned slot) {
     const auto w = rules_->slotRarityWeights(tier, slot);
@@ -313,9 +232,12 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const st
     const unsigned assigned = std::min<unsigned>(unsigned(offer.rarities.size()),width);
     offer.rarities.resize(width);
     // Per-tier formal pools; each slot draws only from its own rolled rarity pool.
-    const auto pools = rarityPools(*rules_,[&](const Card& c) {
-        return (!ai || effectSpec(c.effect).ai) && legal(p,c,facts,world);
-    });
+    std::array<CardPool,3> pools;
+    for (const auto& entry : rules_->all()) {
+        const Card& c = entry.second;
+        if (ai && !effectSpec(c.effect).ai) continue;
+        if (legal(p,c,facts,world)) pools[unsigned(c.rarity)].push_back(&c);
+    }
     const unsigned preference = match_.draftPreferences && !ai ? p.preference : 0;
     for (unsigned slot = 0; slot < width; ++slot) {
         if (slot >= assigned) offer.rarities[slot] = rollSlotRarity(p,token.rarity,slot);
@@ -328,8 +250,10 @@ void CardSession::fill(HouseState& p, bool refresh, const Facts* facts, const st
             // Retain the original RNG call order, including descending tier order.
             const unsigned group = groups[0] && groups[1]
                 ? draw(groups[0] + groups[1]) < groups[1] : groups[1] != 0;
-            const auto tiers = draft::tierWeights(token.source,availableTiers(buckets[group]),
-                                                  preference,rules_->preferencePercent());
+            const auto available = availableTiers(buckets[group]);
+            const auto tiers = preference && match_.legacyPreferenceWeights
+                ? draft::legacyTierWeights(token.source,available,preference,rules_->legacyPreferencePercent())
+                : draft::tierWeights(token.source,available,preference);
             const unsigned roll = draw(tiers[0] + tiers[1] + tiers[2]);
             const unsigned tier = roll < tiers[2] ? 2u : roll < tiers[2] + tiers[1] ? 1u : 0u;
             const auto& bucket = buckets[group][tier];

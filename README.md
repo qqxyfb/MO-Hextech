@@ -4,13 +4,13 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（**29 项零覆盖包**，含 `MO-Hextech/SHA256SUMS`，不覆盖任何官方文件）。`config/HEXCore.ini` 共 600 个卡片章节，含通用 80、盟军 135、苏系 138、厄普西隆 133、焚风 114。厄普西隆已接入开发版；新增/合并卡已全部实现并取消 `Deferred` 进入非暂缓设计池（各卡实机验收状态见 `docs/01_开发进度.md`）。免费重抽用完后，可用金币重抽未锁定的卡片。默认首次花费 3000 金币，每次递增 1000，同一玩家整局累计。联机双方须使用同一测试包（同版配置、同版桥接）及协议 11（模拟修订号 10）。
+当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（**29 项零覆盖包**，含 `MO-Hextech/SHA256SUMS`，不覆盖任何官方文件）。`config/HEXCore.ini` 共 600 个卡片章节，含通用 80、盟军 135、苏系 138、厄普西隆 133、焚风 114。厄普西隆已接入开发版；新增/合并卡已全部实现并取消 `Deferred` 进入非暂缓设计池（各卡实机验收状态见 `docs/01_开发进度.md`）。免费重抽用完后，可用金币重抽未锁定的卡片。默认首次花费 3000 金币，每次递增 1000，同一玩家整局累计。联机双方须使用同一测试包（同版配置、同版桥接）及协议 11（模拟修订号 11）。
 
 ## 个人抽卡倾向
 
-在遭遇战或联机中点右上角海克斯按钮，或按 `Ctrl+Alt+H`。每局首次开牌前先选通用卡、阵营通用卡或专属卡。确认前可以比较首格预估。点击面板下方或战场右上角的倾向按钮可免费更改，新方向从下次抽卡或重抽开始影响新卡位。锁定卡、已掷出的品质和已有手牌不会改变。
+在遭遇战或联机中点右上角海克斯按钮，或按 `Ctrl+Alt+H`。每局首次开牌前先选通用卡、阵营通用卡或专属卡。点选后确认即可抽卡。点击面板下方或战场右上角的倾向按钮可免费更改，新方向从下次抽卡或重抽开始影响新卡位。锁定卡、已掷出的品质和已有手牌不会改变。
 
-每位真人独立选择，AI 使用原权重。联机所有玩家须使用相同构建及配置。详见 [概率和缺牌处理](docs/10_海克斯卡片玩法设计.md)。
+每位真人独立选择，AI 使用原权重。联机所有玩家须使用相同构建及配置。详见 [选卡规则](docs/10_海克斯卡片玩法设计.md)。
 
 ## 安装、启动与卸载（零覆盖）
 

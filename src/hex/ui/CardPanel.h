@@ -42,7 +42,7 @@ struct Notice {
 };
 struct Layout {
     Rect panel, tab, close, preview, action, back, confirm, collection, prevPage, nextPage, detail, sortToggle;
-    Rect preferenceTab, preference, help;
+    Rect preferenceTab, preference;
     int columns=0, pitch=0, rowHeight=0, labelWidth=0;
     Rect slot(int row,int col) const {return {panel.x+labelWidth+col*pitch,panel.y+52+row*rowHeight,pitch-4,rowHeight-4};}
     Rect cards[4], buy[3], locks[4];
@@ -97,7 +97,6 @@ inline Layout preferenceLayout(Rect v) {
     const int x=v.x+(v.w-w)/2, y=v.y+(v.h-h)/2;
     l.panel={x,y,w,h};
     l.close={x+w-42,y+9,28,26};
-    l.help={l.close.x-112,y+9,102,26};
     const int left=x+16, top=y+51;
     for(int i=0;i<3;++i) l.cards[i]={left+i*(cw+gap),top,cw,ch};
     l.detail={left,top+ch+8,w-32,40};
@@ -268,13 +267,8 @@ struct View {
     std::array<TargetList,4> targets;
     bool draftPreferences=false, active=true;
     unsigned preference=0;
-    bool preferenceEstimate=false;
-    unsigned preferencePercent=0;
-    std::string preferenceFaction,preferenceCountry,preferenceSource;
+    std::string preferenceFaction,preferenceCountry;
     std::array<std::string,3> preferenceLabels;
-    // Rows 0..3 = baseline and the three choices. Columns = universal,
-    // faction, subfaction and fallback, in basis points.
-    std::array<std::array<unsigned,4>,4> preferenceOdds{};
 };
 inline void preferenceNames(View& v,const HouseState& p) {
     const auto& country=p.subfaction;
@@ -296,7 +290,6 @@ inline View present(const CardSession& game,const Catalog& catalog,House h,std::
     v.draftPreferences=v.active && game.matchConfig().draftPreferences && !(game.matchConfig().aiMask & (1u<<h));
     if(v.draftPreferences) {
         v.preference=p.preference;
-        v.preferencePercent=catalog.preferencePercent();
         preferenceNames(v,p);
     }
     v.queued=unsigned(p.queue.size()); v.rerolls=p.rerolls;
@@ -382,7 +375,7 @@ struct Controller {
     bool visible=false,restorePanel=false;
     // Independent of the selected card: the queue or offer can change while
     // the player is comparing directions. Only the session owns the live value.
-    bool choosingPreference=false,preferenceHelp=false,preferenceFromHUD=false;
+    bool choosingPreference=false,preferenceFromHUD=false;
     unsigned preferenceDraft=0;
     House preferenceHouse=0;
     Key preferenceSequence=0;
@@ -440,7 +433,7 @@ struct Controller {
         else if(choices.size()<list.limit) choices.push_back(id);
     }
     void endPreference() {
-        choosingPreference=preferenceHelp=preferenceFromHUD=preferenceFirst=false;
+        choosingPreference=preferenceFromHUD=preferenceFirst=false;
         preferenceDraft=0;
         preferenceSequence=0;
     }
@@ -456,20 +449,19 @@ struct Controller {
         return true;
     }
     bool canApplyPreference(const View& v) const {
-        return visible && choosingPreference && !preferenceHelp && !pending && !preferenceSequence &&
+        return visible && choosingPreference && !pending && !preferenceSequence &&
             v.draftPreferences && v.house==preferenceHouse && preferenceDraft>=1 &&
             preferenceDraft<=3 && preferenceDraft!=v.preference;
     }
     // A timed-out first choice can still arrive over the network. Never
     // submit it twice or open on a late reply without another explicit click.
     bool canResumePreference(const View& v) const {
-        return visible && choosingPreference && preferenceFirst && !preferenceHelp && !pending &&
+        return visible && choosingPreference && preferenceFirst && !pending &&
             !preferenceSequence && v.draftPreferences && v.house==preferenceHouse &&
             v.preference && v.preference==preferenceDraft && v.token && !v.version;
     }
     void cancelPreference() {
         if(!choosingPreference || pending || preferenceSequence) return;
-        if(preferenceHelp) {preferenceHelp=false; return;}
         if(preferenceFromHUD || preferenceFirst) close();
         else endPreference();
     }
@@ -583,15 +575,12 @@ struct Controller {
         if(collection.held) return;
         if(choosingPreference) {
             if(preferenceSequence || v.house!=preferenceHouse || !v.draftPreferences) return;
-            if(l.close.contains(x,y) || l.back.contains(x,y) || (preferenceHelp && l.confirm.contains(x,y)))
-                cancelPreference();
-            else if(l.help.contains(x,y)) preferenceHelp=!preferenceHelp;
-            else if(!preferenceHelp) {
-                if(l.confirm.contains(x,y)) {
-                    if(canResumePreference(v)) {endPreference();openNext(v);}
-                    else submit(v,Operation::SetPreference,preferenceDraft);
-                }
-                else for(unsigned i=0;i<3;++i) if(l.cards[i].contains(x,y)) preferenceDraft=i+1;
+            if(l.close.contains(x,y) || l.back.contains(x,y)) cancelPreference();
+            else if(l.confirm.contains(x,y)) {
+                if(canResumePreference(v)) {endPreference();openNext(v);}
+                else submit(v,Operation::SetPreference,preferenceDraft);
+            } else {
+                for(unsigned i=0;i<3;++i) if(l.cards[i].contains(x,y)) preferenceDraft=i+1;
             }
             return;
         }

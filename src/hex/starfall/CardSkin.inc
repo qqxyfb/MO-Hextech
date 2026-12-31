@@ -306,7 +306,7 @@ static int hexThemeAccent(int theme) {
 // outline as a dealt card. Cover the baked rarity and collector marks,
 // since a direction has neither a rarity nor an entry in the collection.
 void HexRuntime::paintPreferenceCard(int x,int y,int w,int h,int theme,int index,const char* name,
-                                     const wchar_t* value,bool active,bool selected,bool hover) {
+                                     bool active,bool selected,bool hover) {
     auto* surface=DSurface::Composite;
     if(!surface || w<=0 || h<=0 || index<0 || index>2) return;
     const int lift=selected?std::max(3,h*5/270):0;
@@ -347,7 +347,29 @@ void HexRuntime::paintPreferenceCard(int x,int y,int w,int h,int theme,int index
     };
     const auto heading=ConfigText::displayText(name);
     label(heading,265,304,w>=260?22:w>=190?19:16,bright);
-    label(value,371,265,std::clamp(w/7,20,38),selected?gold:hi);
+    // Only the tentative choice carries a check. The live card keeps
+    // its lamp and status until the command is confirmed.
+    const int cx=x+w/2,cy=rect.Y+h*((active || selected)?361:384)/540;
+    const int radius=std::clamp(w/13,10,22);
+    const int rim=selected?gold:(active || hover)?hi:color(117,142,164);
+    const int well=color(6,15,26);
+    for(int dy=-radius;dy<=radius;++dy) {
+        const int half=std::min(radius,radius+radius/2-std::abs(dy));
+        RectangleStruct strip{cx-half,cy+dy,2*half+1,1};
+        surface->FillRect(&strip,dy<0?rim:color(68,84,100));
+        if(std::abs(dy)<radius-1) {
+            strip.X+=2; strip.Width-=4;
+            surface->FillRect(&strip,selected?color(70,53,20):well);
+        }
+    }
+    if(selected) {
+        for(int offset=-1;offset<=1;++offset) {
+            Point2D left{cx-radius/2,cy+offset},mid{cx-radius/7,cy+radius/3+offset},
+                    right{cx+radius/2,cy-radius/3+offset};
+            surface->DrawLine(&left,&mid,rim);
+            surface->DrawLine(&mid,&right,rim);
+        }
+    }
     if(active || selected) {
         // The lamp strip and status are inside the card, never separate
         // click targets. Current and tentative selections can differ.

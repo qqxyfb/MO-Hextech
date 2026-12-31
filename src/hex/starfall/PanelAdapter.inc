@@ -423,7 +423,6 @@ void drawPanel() {
         return gDefenseTest && c.id=="HX_U_PRO_02"?std::string("测试 · 防御工时 −90%，最低 1 帧。"):c.summary;
     };
     if(gPanel.visible && gPanel.choosingPreference) {
-        refreshPreferencePreview();
         const int side=session.view(gLocal).side;
         preference_ui::paint(surface,l,gPanel,gView,pointer,side>=0 && side<=3 ? side+1 : 0);
         return;

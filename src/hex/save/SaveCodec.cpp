@@ -5,6 +5,11 @@
 
 namespace hex {
 namespace {
+const char* snapshotVersion(const Match& match) {
+    if (!match.draftPreferences) return "HX5";
+    // Same seat data, different lottery for the next hand or reroll.
+    return match.legacyPreferenceWeights ? "HX6" : "HX7";
+}
 Key checksum(const std::string& s) {
     Key value = 2166136261u;
     for (unsigned char c : s) value = (value ^ c) * 16777619u;
@@ -41,7 +46,7 @@ std::string CardSession::save() const {
     if (players_.empty()) return {};
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << (match_.draftPreferences ? "HX6 " : "HX5 ") << rules_->fingerprint() << ' ' << players_.size() << ' '
+    s << snapshotVersion(match_) << ' ' << rules_->fingerprint() << ' ' << players_.size() << ' '
       << match_.noBases << ' ' << match_.infantryOnly << ' '
       << match_.extraTimeCards << ' ' << match_.buyRounds << ' ' << match_.initialRerolls << ' ' << (match_.testMode ? 1 : 0) << ' '
       << frame_ << ' ' << nextToken_ << ' ' << nextGrant_ << ' ' << rng_ << '\n';
@@ -106,7 +111,7 @@ bool CardSession::restore(const std::string& bytes) {
     if (!(s >> version >> hash >> houses >> noBases >> infantryOnly
             >> extraCards >> buyRounds >> initRerolls >> testFlag >> tmp.frame_
             >> tmp.nextToken_ >> tmp.nextGrant_ >> tmp.rng_) ||
-        version != (match_.draftPreferences ? "HX6" : "HX5") ||
+        version != snapshotVersion(match_) ||
         hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
         extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;

@@ -2,7 +2,6 @@
 // simulator, live catalog and recording reader, including ordinary HX5 games.
 namespace preference_checks {
 using Weights = std::array<unsigned,3>;
-using Odds = std::array<unsigned,4>;
 
 Match match(unsigned seats=1) {
     Match m;
@@ -14,11 +13,10 @@ Match match(unsigned seats=1) {
     return m;
 }
 
-Catalog commonPool(unsigned percent) {
+Catalog commonPool() {
     return subset({"HX_U_UNI_01","HX_U_UNI_02","HX_U_UNI_06","HX_U_UNI_08",
                    "HX_A_INF_01","HX_A_ECO_01","HX_A_IFV_01","HX_A_IFV_02",
-                   "HX_US_ARM_01","HX_US_ARM_02","HX_US_ARM_03","HX_US_INF_01"},
-                  kFixedDraftIni+"PreferencePercent="+std::to_string(percent)+"\n");
+                   "HX_US_ARM_01","HX_US_ARM_02","HX_US_ARM_03","HX_US_INF_01"});
 }
 
 Intent command(const Game& g, House h, unsigned tier) {
@@ -55,158 +53,228 @@ void choose(Game& g,unsigned tier,House h=0) {
     }
 }
 
+Weights baseWeights(Source s) {
+    switch(s) {
+    case Source::Initial: case Source::Buy1: case Source::Buy2:
+    case Source::Buy3: case Source::BuyRepeat: return {1,1,1};
+    case Source::Relief: return {3,2,1};
+    default: return {1,2,3};
+    }
+}
+
 void weights() {
     using S=Source;
-    // Check proportions independently of the common divisor chosen by the
-    // sampler. Eliminate empty buckets *before* assigning preference mass.
     for(auto source:{S::Initial,S::Buy1,S::Buy2,S::Buy3,S::BuyRepeat,S::Relief,
                      S::Time1,S::Time2,S::Time3,S::Time4,S::Time5,S::N1,S::N2,S::N3,
                      S::ExtraTime,S::Supply,S::Test,S::FateGift}) {
         const bool buy=source==S::Buy1 || source==S::Buy2 || source==S::Buy3 || source==S::BuyRepeat;
-        const bool relief=source==S::Relief;
-        const Weights base=buy || source==S::Initial ? Weights{1,1,1} :
-                           relief ? Weights{3,2,1} : Weights{1,2,3};
         const auto groups=hex::draft::groupWeights(source);
-        CHECK(groups[0]==(buy?1u:2u) && groups[1]==(buy||relief?1u:3u));
+        CHECK(groups[0]==(buy?1u:2u) && groups[1]==(buy||source==S::Relief?1u:3u));
         for(unsigned mask=0;mask<8;++mask) {
             const std::array<bool,3> available{bool(mask&1),bool(mask&2),bool(mask&4)};
-            unsigned original=0;
-            for(unsigned i=0;i<3;++i) if(available[i]) original+=base[i];
-            for(unsigned pref=0;pref<=3;++pref) for(unsigned pct:{0u,1u,17u,40u,50u,99u,100u}) {
-                const auto result=hex::draft::tierWeights(source,available,pref,pct);
-                const auto total=result[0]+result[1]+result[2];
-                CHECK((total==0)==(mask==0));
-                const unsigned bias=pref && available[pref-1] ? pct : 0;
+            for(unsigned preference=0;preference<=3;++preference) {
+                auto expected=baseWeights(source);
                 for(unsigned i=0;i<3;++i) {
-                    const auto expected=available[i] ? base[i]*(100-bias)+(i+1==pref?bias*original:0) : 0u;
-                    CHECK(result[i]*100*original==expected*total);
-                    if(!bias) CHECK(result[i]==(available[i]?base[i]:0u));
+                    if(preference) expected[i]=i+1==preference?3u:1u;
+                    if(!available[i]) expected[i]=0;
                 }
+                CHECK(hex::draft::tierWeights(source,available,preference)==expected);
             }
         }
     }
 }
 
-void probabilities(const Catalog& defs) {
-    CHECK(defs.preferencePercent()==40);
-    const auto implicit=subset({"HX_U_UNI_01"});
-    const auto specified=subset({"HX_U_UNI_01"},kFixedDraftIni+"PreferencePercent=40\n");
-    CHECK(implicit.preferencePercent()==40 && implicit.fingerprint()==specified.fingerprint());
-    CHECK(commonPool(0).fingerprint()!=commonPool(100).fingerprint());
-    for(auto bad:{"-1","101","40.5","40%","1\nPreferencePercent=2"}) {
-        bool rejected=false;
-        try { (void)subset({"HX_U_UNI_01"},kFixedDraftIni+"PreferencePercent="+bad+"\n"); }
-        catch(const std::invalid_argument&) { rejected=true; }
-        CHECK(rejected);
+unsigned category(const Catalog& defs,const HouseState& player,size_t slot=0) {
+    const auto& card=defs.at(player.offer.choices.at(slot));
+    if(card.pool=="Universal") return 0;
+    if(card.pool=="Faction:"+player.faction) return 1;
+    CHECK(card.pool=="SubFaction:"+player.subfaction);
+    return 2;
+}
+
+// Prime only the RNG in a real pending snapshot. Each case uses an actual
+// token acquired through the ordinary timeline, order, AI or gift path.
+// With no successors available, the first draw sets rarity and the second
+// chooses the category. Cover every residue once without a sampling margin.
+Key seedFor(unsigned bound,unsigned residue,bool reroll=false) {
+    const auto next=[](Key x) { x^=x<<13; x^=x>>17; x^=x<<5; return x; };
+    for(Key seed=1;seed<100000;++seed) {
+        const auto a=next(seed), b=next(a);
+        if(reroll) {
+            if(a<=UINT32_MAX-UINT32_MAX%bound && (a-1)%bound==residue) return seed;
+            continue;
+        }
+        if(a>UINT32_MAX-UINT32_MAX%100u || b>UINT32_MAX-UINT32_MAX%bound) continue;
+        if((a-1)%100<75 && (b-1)%bound==residue) return seed;
     }
-    auto m=match();
-    Game usa(m,defs);
-    usa.step();
-    const auto before=usa.session.save();
-    const auto odds=usa.session.preferenceOdds(0,&usa.facts[0],&usa.facts);
-    CHECK(odds[0]==(Odds{3750,3750,2500,0}));
-    CHECK(odds[1]==(Odds{6250,2250,1500,0}));
-    CHECK(odds[2]==(Odds{2250,6250,1500,0}));
-    CHECK(odds[3]==(Odds{2750,2750,4500,0}));
-    CHECK(usa.session.preferenceOdds(0,&usa.facts[0],&usa.facts)==odds && usa.session.save()==before);
-    Game empty(m,subset({"HX_U_STR_01"}));
-    empty.step();
-    for(const auto& row:empty.session.preferenceOdds(0)) CHECK(row==(Odds{0,0,0,10000}));
-    choose(empty,3);
-    empty.open();
-    for(const auto& id:empty.state().offer.choices) CHECK(isTactic(id) && id.back()=='C');
+    throw std::runtime_error("no seed for tier fixture");
+}
 
-    // Only one universal and one faction card survive. The absence of
-    // exclusive cards must not divert the draw to another rarity or country.
-    const auto sparse=subset({"HX_U_UNI_06","HX_A_INF_01","HX_EU_ARM_01","HX_U_STR_01"},
-                             kFixedDraftIni+"PreferencePercent=100\n");
-    Game missing(m,sparse);
-    missing.step();
-    CHECK(missing.session.preferenceOdds(0)[3]==(Odds{5000,5000,0,0}));
-    choose(missing,3);
-    missing.open();
-    CHECK(missing.has("HX_U_UNI_06") && missing.has("HX_A_INF_01") &&
-          !missing.has("HX_EU_ARM_01") && isTactic(missing.state().offer.choices[2]));
+void prime(Game& g,Key seed) {
+    auto body=g.session.save();
+    body.resize(body.rfind('#'));
+    const auto end=body.find('\n');
+    const auto start=body.rfind(' ',end)+1;
+    body.replace(start,end-start,std::to_string(seed));
+    CHECK(g.session.restore(withSaveChecksum(body)));
+}
 
-    // Enabling the preference system at zero intensity must be bit-identical
-    // to the legacy random sequence, including the draw within each class.
-    auto legacy=m;
-    legacy.draftPreferences=false;
-    const auto zero=commonPool(0);
-    for(unsigned i=1;i<=32;++i) {
-        m.seed=legacy.seed=2654435761u*i;
-        Game a(m,zero),b(legacy,zero);
-        a.step(); b.step();
-        choose(a,1); b.step();
-        a.open(); b.open();
-        CHECK(sameHand(a.state().offer,b.state().offer) && rng(a)==rng(b));
+void verifyDeal(const Game& pending,const Catalog& defs,Source source,unsigned mask=7,House h=0) {
+    const auto& p=pending.session.view(h);
+    CHECK(!p.offer.version && !p.queue.empty() && p.queue.front().source==source);
+    const auto& config=pending.session.matchConfig();
+    const bool ai=(config.aiMask & (1u<<h))!=0;
+    const bool legacy=config.legacyPreferenceWeights;
+    const bool human=config.draftPreferences && !ai;
+    for(unsigned preference=human?1u:0u;preference<=(human?3u:0u);++preference) {
+        auto expected=baseWeights(source);
+        const unsigned sum=expected[0]+expected[1]+expected[2];
+        for(unsigned i=0;i<3;++i) {
+            if(human && legacy) {
+                CHECK(mask==7);
+                expected[i]=3*expected[i]+(i+1==preference?2*sum:0);
+            } else if(human) expected[i]=(i+1==preference?3u:1u);
+            if(!(mask & (1u<<i))) expected[i]=0;
+        }
+        const auto bound=expected[0]+expected[1]+expected[2];
+        Weights hits{};
+        for(unsigned residue=0;residue<bound;++residue) {
+            auto g=pending;
+            prime(g,seedFor(bound,residue));
+            if(human) choose(g,preference,h);
+            if(ai) {
+                std::vector<Intent> commands;
+                g.session.appendAiCommands(g.facts,commands);
+                CHECK(commands.size()==1 && commands.front().house==h && commands.front().op==Operation::Open);
+                CHECK(g.step(commands).results.at(0).second==Result::Ok);
+            } else stepIntent(g,h,Operation::Open);
+            const auto& after=g.session.view(h);
+            CHECK(after.offer.rarities.front()==p.queue.front().rarity);
+            const auto actual=category(defs,after);
+            ++hits[actual];
+            CHECK(actual==(residue<expected[2]?2u:residue<expected[1]+expected[2]?1u:0u));
+        }
+        CHECK(hits==expected);
     }
 }
 
-void previewVsDeal(const Catalog& defs) {
-    // No held card means exactly one successor group on the first slot.
-    // At 40% all initial category denominators divide 30 (15, 10, 3, 2, 1).
-    // Stratify the first two RNG draws to cover every tier interval in each
-    // rarity. Compare the UI with the actual dealt records, not a simulation
-    // of eligibility or a probabilistic tolerance on a small random sample.
-    std::array<std::array<Key,30>,3> seeds{};
-    auto next=[](Key x) { x^=x<<13; x^=x>>17; x^=x<<5; return x; };
-    unsigned remaining=90;
-    for(Key i=1;i<100000 && remaining;++i) {
-        const Key seed=i*2654435761u;
-        const Key a=next(seed), b=next(a);
-        if(a>UINT32_MAX-UINT32_MAX%100u || b>UINT32_MAX-UINT32_MAX%30u) continue;
-        const auto roll=(a-1)%100;
-        auto& slot=seeds[roll<75?0:roll<95?1:2][(b-1)%30];
-        if(!slot) { slot=seed; --remaining; }
+Catalog sourcePool(unsigned mask=7,const std::string& extra={}) {
+    std::string data=extra;
+    const char* pools[]={"Universal","Faction:Allied","SubFaction:USA"};
+    for(unsigned i=0;i<3;++i) if(mask & (1u<<i)) {
+        for(auto rarity:{"Common","Rare","Prismatic"}) for(unsigned j=0;j<7;++j) {
+            const auto name=std::to_string(i)+rarity[0]+std::to_string(j);
+            data+="[HX_TEST_"+name+"]\nName=Test"+name+"\nEffect=Data\nPool="+pools[i]+
+                  "\nRarity="+rarity+"\n";
+        }
     }
-    CHECK(!remaining);
+    return parse(data);
+}
+
+void sources(const Catalog& original) {
     const char* factions[]={"Allied","Soviet","Epsilon","Foehn"};
     const char* countries[]={"USA","EU","Pacific","USSR","Latin","Chinese",
                              "PsiCorps","ScorpionCell","Headquaters","Guild1","Guild2","Guild3"};
-    const unsigned mass[]={75,20,5};
     for(int i=0;i<12;++i) {
         auto m=match();
         m.sides={i/3}; m.factions={factions[i/3]}; m.subfactions={countries[i]};
-        Game reference(m,defs);
-        reference.step();
-        ui::PreferencePreview preview;
-        auto v=ui::present(reference.session,defs,0,reference.facts[0].balance,&reference.facts[0],&reference.facts);
-        preview.update(v,reference.session,defs,reference.facts);
-        CHECK(v.preferenceEstimate && v.preferenceCountry!="本方");
-        std::array<Odds,4> hits{};
-        for(unsigned rarity=0;rarity<3;++rarity) for(auto seed:seeds[rarity]) {
-            m.seed=seed;
-            Game base(m,defs);
-            base.step();
-            for(unsigned pref=1;pref<=3;++pref) {
-                auto g=base;
-                choose(g,pref);
-                g.open();
-                const auto& row=g.state().offer;
-                CHECK(row.choices.size()==3 && unsigned(row.rarities.front())==rarity);
-                const auto& first=row.choices.front();
-                unsigned tier=3;
-                if(!isTactic(first)) {
-                    const auto& pool=defs.at(first).pool;
-                    if(pool=="Universal") tier=0;
-                    else if(pool=="Faction:"+m.factions[0]) tier=1;
-                    else if(pool=="SubFaction:"+m.subfactions[0]) tier=2;
-                    else CHECK(false);
-                }
-                hits[pref][tier]+=mass[rarity];
-            }
-        }
-        for(unsigned pref=1;pref<=3;++pref) for(unsigned t=0;t<4;++t) {
-            const int difference=int(hits[pref][t]*10000)-int(v.preferenceOdds[pref][t]*3000);
-            CHECK(difference>-3000 && difference<3000); // UI rounds to one basis point
-        }
+        Game g(m,original);
+        g.step();
+        verifyDeal(g,original,Source::Initial);
     }
+    const auto defs=sourcePool();
+    auto m=match();
+    m.extraTimeCards=1;
+    m.testMode=true;
+    Game timed(m,defs);
+    timed.facts[0].nodes={true,true,true};
+    timed.facts[0].initialBaseKilled=true;
+    timed.step();
+    choose(timed,2);
+    for(unsigned tier=1;tier<=3;++tier) {
+        timed.until(std::max(timed.session.frame(),timed.state().buyAfter));
+        timed.act(Operation::Buy,tier);
+    }
+    timed.until(TimeBeatFrames[5]+ExtraTimeIntervalFrames);
+    timed.act(Operation::Test);
+    std::set<Source> seen;
+    while(!timed.state().queue.empty()) {
+        const auto source=timed.state().queue.front().source;
+        if(!seen.insert(source).second) break;
+        verifyDeal(timed,defs,source);
+        timed.open(); timed.act(Operation::Pick);
+    }
+    for(auto source:{Source::Initial,Source::Time1,Source::Time2,Source::Time3,Source::Time4,Source::Time5,
+                     Source::N1,Source::N2,Source::N3,Source::Buy1,Source::Buy2,Source::Buy3,Source::Relief,
+                     Source::ExtraTime,Source::Test}) CHECK(seen.count(source));
+    m.buyRounds=2;
+    Game repeat(m,defs);
+    repeat.step(); choose(repeat,2); repeat.open(); repeat.act(Operation::Pick);
+    repeat.act(Operation::Buy,1);
+    verifyDeal(repeat,defs,Source::BuyRepeat);
+
+    // A missing preferred category leaves two equal weights, even for
+    // Relief and Time1, whose legacy source weights were not equal.
+    for(unsigned mask:{1u,2u,3u,4u,5u,6u}) {
+        const auto partial=sourcePool(mask);
+        Game g(match(),partial);
+        g.step(); choose(g,3); g.open(); g.act(Operation::Pick);
+        reliefToken(g);
+        verifyDeal(g,partial,Source::Relief,mask);
+        g.open(); g.act(Operation::Pick);
+        g.until(TimeBeatFrames[1]);
+        verifyDeal(g,partial,Source::Time1,mask);
+    }
+
+    // The same sources must retain the old integer bounds for HX6
+    // recordings. AI gets unmodified source weights under both rules.
+    for(bool legacy:{false,true}) for(bool ai:{false,true}) {
+        if(!legacy && !ai) continue;
+        auto profile=match();
+        profile.legacyPreferenceWeights=legacy;
+        profile.aiMask=unsigned(ai);
+        Game g(profile,defs);
+        g.step();
+        if(!ai) choose(g,2);
+        g.open(); g.act(Operation::Pick);
+        reliefToken(g);
+        verifyDeal(g,defs,Source::Relief);
+        g.open(); g.act(Operation::Pick);
+        g.until(TimeBeatFrames[1]);
+        verifyDeal(g,defs,Source::Time1);
+    }
+    for(bool gift:{false,true}) {
+        const Id card=gift?"HX_U_DRF_14":"HX_U_DRF_12";
+        const auto grantPool=sourcePool(7,section(card));
+        auto two=match(2);
+        two.initialRerolls=10;
+        Game g(two,grantPool);
+        g.step(); choose(g,1); g.open(); g.act(Operation::Pick);
+        choose(g,2,1);
+        stepIntent(g,1,Operation::Open);
+        stepIntent(g,1,Operation::Pick);
+        reliefToken(g);
+        g.open();
+        for(int i=0;!g.has(card) && i<25;++i) g.act(Operation::Reroll);
+        CHECK(g.has(card));
+        if(gift) stepIntent(g,0,Operation::Pick,slotOf(g,0,card),{},1);
+        else g.pick(card);
+        verifyDeal(g,grantPool,gift?Source::FateGift:Source::Supply,7,gift?1:0);
+    }
+
+    Game empty(match(),subset({"HX_U_STR_01"}));
+    empty.step(); choose(empty,3); empty.open();
+    for(const auto& id:empty.state().offer.choices) CHECK(isTactic(id) && id.back()=='C');
+    const auto sparse=subset({"HX_U_UNI_06","HX_A_INF_01","HX_EU_ARM_01","HX_U_STR_01"});
+    Game missing(match(),sparse);
+    missing.step(); choose(missing,3); missing.open();
+    CHECK(missing.has("HX_U_UNI_06") && missing.has("HX_A_INF_01") &&
+          !missing.has("HX_EU_ARM_01") && isTactic(missing.state().offer.choices[2]));
 }
 
 void commands() {
     auto m=match();
-    const auto defs=commonPool(100);
+    const auto defs=commonPool();
     Game g(m,defs);
     g.step();
     const auto first=g.state().queue.front().id;
@@ -267,32 +335,56 @@ void commands() {
     CHECK(ai.state().grants.front().card==oldAi.state().grants.front().card);
 }
 
+void verifyReroll(const Game& opened,const Catalog& defs) {
+    // commonPool has four choices per category. Excluding the old three
+    // never empties a category before the first unlocked slot. Unlike Open,
+    // the first draw here is already the category roll (no rarity draw).
+    for(unsigned pref=1;pref<=3;++pref) {
+        Weights hits{};
+        for(unsigned residue=0;residue<5;++residue) {
+            auto g=opened;
+            prime(g,seedFor(5,residue,true));
+            choose(g,pref);
+            const auto& before=opened.state().offer;
+            const auto result=g.act(Operation::Reroll);
+            CHECK(result.cashDelta[0]==(opened.state().rerolls?0:-3000));
+            CHECK(g.state().offer.rarities==before.rarities && g.state().offer.locked==before.locked);
+            CHECK(g.state().offer.choices[0]==before.choices[0]);
+            ++hits[category(defs,g.state(),1)];
+        }
+        for(unsigned t=0;t<3;++t) CHECK(hits[t]==(t+1==pref?3u:1u));
+    }
+}
+
 void switching() {
     auto m=match();
     m.initialRerolls=1;
-    const auto defs=commonPool(100);
+    const auto defs=commonPool();
     Game g(m,defs);
     g.step();
     choose(g,3);
     g.open();
     const auto first=g.state().offer;
-    for(const auto& id:first.choices) CHECK(defs.at(id).pool=="SubFaction:USA");
+    CHECK(first.choices.size()==3);
     g.act(Operation::Lock,0);
+    verifyReroll(g,defs);
     choose(g,1);
     g.act(Operation::Reroll);
     CHECK(!g.state().rerolls && !g.state().paidRerolls && g.state().offer.rarities==first.rarities);
-    for(size_t i:{1u,2u}) CHECK(defs.at(g.state().offer.choices[i]).pool=="Universal");
+    for(size_t i:{1u,2u}) CHECK(!g.has(first.choices[i]));
+    verifyReroll(g,defs);
     choose(g,2);
     const auto saved=g.session.save();
     Game restored(m,defs);
     restored.facts=g.facts;
     CHECK(restored.session.restore(saved) && restored.session.save()==saved);
     for(auto* game:{&g,&restored}) {
+        const auto previous=game->state().offer;
         const auto fee=game->act(Operation::Reroll);
         const auto& row=game->state().offer;
         CHECK(fee.cashDelta[0]==-3000 && game->state().paidRerolls==1);
         CHECK(row.locked[0] && row.choices[0]==first.choices[0] && row.rarities==first.rarities);
-        for(size_t i:{1u,2u}) CHECK(defs.at(row.choices[i]).pool=="Faction:Allied");
+        for(size_t i:{1u,2u}) CHECK(!game->has(previous.choices[i]));
         game->act(Operation::Lock,1);
         game->act(Operation::Lock,2);
         choose(*game,1);
@@ -303,8 +395,8 @@ void switching() {
         choose(*game,2);
         game->act(Operation::Buy,1);
         choose(*game,3);
+        verifyDeal(*game,defs,Source::Buy1);
         game->open();
-        for(const auto& id:game->state().offer.choices) CHECK(defs.at(id).pool=="SubFaction:USA");
     }
     CHECK(restored.session.save()==g.session.save());
 
@@ -321,31 +413,35 @@ void switching() {
     stepIntent(gifted,1,Operation::Pick);
     CHECK(!gifted.session.view(1).queue.front().origin);
     choose(gifted,3,1);
-    stepIntent(gifted,1,Operation::Open);
-    for(const auto& id:gifted.session.view(1).offer.choices) CHECK(defs.at(id).pool=="SubFaction:USA");
+    verifyDeal(gifted,defs,Source::Initial,7,1);
     CHECK(gifted.state().preference==1);
 
-    // Each successor group is selected first. A 100% preference for USA
-    // cannot divert the 50% Buy draw reserved for a universal successor.
-    const auto groupDefs=parseRaw(section("HX_U_UNI_06")+section("HX_US_ARM_01")+
-        "[HX_TEST_NEXT]\nName=Next\nRarity=Common\nEffect=Data\nPrereq=HX_U_UNI_06\n"+
-        kFixedDraftIni+"PreferencePercent=100\n");
-    Game groups(m,groupDefs);
-    groups.step(); choose(groups,1); groups.open(); groups.pick("HX_U_UNI_06");
-    groups.act(Operation::Buy,1);
-    CHECK(groups.session.preferenceOdds(0)[3]==(Odds{5000,0,5000,0}));
+    // Changing the selected category cannot shift the 1:1 successor
+    // lottery on a Buy token. There is one card in each group.
+    const auto groupDefs=parse(section("HX_U_UNI_06")+section("HX_US_ARM_01")+
+        "[HX_TEST_NEXT]\nName=Next\nRarity=Common\nEffect=Data\nPrereq=HX_U_UNI_06\n");
+    for(unsigned i=1;i<=16;++i) {
+        m.seed=i;
+        Game a(m,groupDefs);
+        a.step(); choose(a,1); a.open(); a.pick("HX_U_UNI_06");
+        a.act(Operation::Buy,1);
+        auto b=a;
+        choose(a,1); choose(b,3);
+        a.open(); b.open();
+        CHECK(sameHand(a.state().offer,b.state().offer) && rng(a)==rng(b));
+    }
 }
 
 void pages() {
-    const auto m=match();
-    const std::string prismatic="[HX.DRAFT]\nCommonWeights=0,0,100\nPreferencePercent=100\n";
+    auto m=match();
+    m.seed=5; // The initial faction roll takes the only buildable infiltration card.
+    const std::string prismatic="[HX.DRAFT]\nCommonWeights=0,0,100\n";
     // A lost production permission invalidates only the affected slot.
     const auto cards=subset({"HX_A_T4_01","HX_US_ARM_20","HX_US_ARM_21","HX_US_ARM_22",
                              "HX_US_ARM_23","HX_U_STR_05"},prismatic);
     Game repair(m,cards);
     repair.step();
     repair.facts[0].buildable={"QUICK"};
-    CHECK(repair.session.preferenceOdds(0,&repair.facts[0])[2]==(Odds{0,10000,0,0}));
     choose(repair,2);
     repair.open();
     CHECK(repair.state().offer.choices[0]=="HX_A_T4_01");
@@ -358,6 +454,7 @@ void pages() {
     for(size_t i:{1u,2u}) CHECK(repair.state().offer.choices[i]==prior.choices[i]);
     CHECK(repair.state().offer.rarities==prior.rarities);
 
+    m.seed=2; // Both universal cards appear on the original page.
     Game alt(m,subset({"HX_U_STR_21","HX_U_STR_05","HX_US_ARM_20","HX_US_ARM_21",
                        "HX_US_ARM_22","HX_US_ARM_23","HX_US_ARM_24"},prismatic));
     alt.step();
@@ -381,26 +478,25 @@ void pages() {
 void specialDraws() {
     const auto m=match();
     const auto defs=subset({"HX_U_DRF_01","HX_US_ARM_01","HX_US_ARM_02","HX_US_ARM_03","HX_US_INF_01",
-                            "HX_A_INF_01","HX_A_ECO_01","HX_A_IFV_01","HX_A_IFV_02"},
-                           kFixedDraftIni+"PreferencePercent=100\n");
+                            "HX_A_INF_01","HX_A_ECO_01","HX_A_IFV_01","HX_A_IFV_02"});
     Game four(m,defs);
     four.step(); choose(four,1); four.open(); four.pick("HX_U_DRF_01");
     four.act(Operation::Buy,1);
     choose(four,3); four.open();
     CHECK(four.state().offer.choices.size()==4);
-    for(const auto& id:four.state().offer.choices) CHECK(defs.at(id).pool=="SubFaction:USA");
+    CHECK(std::set<Id>(four.state().offer.choices.begin(),four.state().offer.choices.end()).size()==4);
     four.act(Operation::Lock,3);
     const auto hand=four.state().offer;
     choose(four,2);
     four.act(Operation::Reroll);
     const auto& updated=four.state().offer;
     CHECK(updated.locked==hand.locked && updated.choices[3]==hand.choices[3] && updated.rarities==hand.rarities);
-    for(unsigned i=0;i<3;++i) CHECK(defs.at(updated.choices[i]).pool=="Faction:Allied");
+    for(unsigned i=0;i<3;++i) CHECK(!four.has(hand.choices[i]));
     CHECK(four.session.restore(four.session.save()));
 
     // Preferences operate only at the category lottery. The Master's two
     // direct grants and CardCopy's explicit targets bypass this lottery.
-    const std::string prism="[HX.DRAFT]\nCommonWeights=0,0,100\nPreferencePercent=100\n";
+    const std::string prism="[HX.DRAFT]\nCommonWeights=0,0,100\n";
     Game a(m,subset({"HX_U_STR_15","HX_U_UNI_01","HX_A_IFV_01","HX_US_ARM_01","HX_U_ECO_03"},prism));
     a.step(); choose(a,1); a.open();
     auto b=a;
@@ -420,9 +516,10 @@ void specialDraws() {
     CHECK(copy.state().grants.size()==1 && copy.state().grants[0].card=="HX_US_ARM_01");
 }
 
-void snapshots() {
-    const auto defs=commonPool(40);
+void snapshots(bool legacyWeights) {
+    const auto defs=commonPool();
     auto m=match(3); m.aiMask=4;
+    m.legacyPreferenceWeights=legacyWeights;
     Game g(m,defs);
     g.step();
     CHECK(g.session.restore(g.session.save()));
@@ -444,7 +541,7 @@ void snapshots() {
     invalid("\n1 3 0 0 ","\n2 3 0 0 "); // version must agree with offerSerial
     invalid("\n0 0\n0\n","\n1 1 0 0 HX_U_UNI_06\n0\n"); // no inactive backup page
     const auto bytes=g.session.save();
-    CHECK(bytes.find("HX6 ")==0);
+    CHECK(bytes.find(legacyWeights?"HX6 ":"HX7 ")==0);
     const auto pos=bytes.find("\nP 4 3 2 0\n");
     CHECK(pos!=bytes.npos);
     for(auto replacement:{"P 4 0 2 0","P 4 4 2 0","P 4 3 2 1","P 0 3 2 0","P 4 3 2","P 4 3 2 0 0","Q 4 3 2 0"}) {
@@ -453,8 +550,11 @@ void snapshots() {
         CHECK(!g.session.restore(withSaveChecksum(body)) && g.session.save()==bytes);
     }
     auto wrong=m; wrong.aiMask=0;
-    CHECK(!CardSession(defs,wrong).restore(bytes) && !CardSession(commonPool(41),m).restore(bytes));
+    CHECK(!CardSession(defs,wrong).restore(bytes) && !CardSession(sourcePool(),m).restore(bytes));
+    wrong=m; wrong.legacyPreferenceWeights=!legacyWeights;
+    CHECK(!CardSession(defs,wrong).restore(bytes));
     m.draftPreferences=false;
+    m.legacyPreferenceWeights=false;
     CardSession legacy(defs,m);
     CHECK(!legacy.restore(bytes) && !g.session.restore(legacy.save()));
     CHECK(g.session.save()==bytes && g.session.restore(bytes));
@@ -467,12 +567,13 @@ void snapshots() {
 
 void network() {
     auto m=match(3); m.aiMask=4;
-    const auto defs=commonPool(100);
+    const auto defs=commonPool();
     const auto signature=net::signature(m,defs.fingerprint(),"USA USA USA");
     auto old=m; old.draftPreferences=false;
-    static_assert(net::protocol==11 && net::simulationRevision==10);
+    static_assert(net::protocol==11 && net::simulationRevision==11);
     CHECK(net::signature(old,defs.fingerprint(),"USA USA USA")!=signature);
-    CHECK(net::signature(m,commonPool(0).fingerprint(),"USA USA USA")!=signature);
+    old.draftPreferences=old.legacyPreferenceWeights=true;
+    CHECK(net::signature(old,defs.fingerprint(),"USA USA USA")!=signature);
     Game left(m,defs),right(m,defs);
     left.step(); right.step();
     net::Sync a,b;
@@ -544,8 +645,7 @@ void network() {
         return Intent{h,p.lastSequence+1,operation,p.queue.front().id,p.offer.version};
     };
     send(op(0,Operation::Open),op(1,Operation::Open));
-    CHECK(defs.at(left.state().offer.choices.front()).pool=="SubFaction:USA");
-    CHECK(defs.at(left.session.view(1).offer.choices.front()).pool=="Universal");
+    CHECK(left.state().preference==3 && left.session.view(1).preference==1);
     send(op(0,Operation::Lock),command(left,1,3));
     send(command(left,0,2),op(1,Operation::Reroll));
     send(op(0,Operation::Pick),op(1,Operation::Pick));
@@ -555,16 +655,17 @@ void network() {
 }
 
 void recordings(const Catalog& original) {
-    for(bool online:{false,true}) {
+    for(bool weighted:{false,true}) for(bool online:{false,true}) {
         auto m=match(2);
+        m.legacyPreferenceWeights=weighted;
         auto defs=original;
-        const int format=online?21:20;
+        const int format=(weighted?20:22)+int(online);
         defs.restrictTo([&](const Card& c) {
             return online ? net::enabled(c.effect) : runtime::available(c.effect,true,0,format);
         });
         std::stringstream trace;
         recording::header(trace,online,true,0,m,defs);
-        CHECK(trace.str().find(online?"HXF21 ":"HXF20 ")==0);
+        CHECK(trace.str().find("HXF"+std::to_string(format)+" ")==0);
         Game g(m,defs);
         const auto frame=[&](std::vector<Intent> commands) {
             const auto n=g.session.frame()+1;
@@ -609,13 +710,13 @@ void recordings(const Catalog& original) {
 
 static void preferenceTests(const hex::Catalog& definitions) {
     preference_checks::weights();
-    preference_checks::probabilities(definitions);
-    preference_checks::previewVsDeal(definitions);
+    preference_checks::sources(definitions);
     preference_checks::commands();
     preference_checks::switching();
     preference_checks::pages();
     preference_checks::specialDraws();
-    preference_checks::snapshots();
+    preference_checks::snapshots(false);
+    preference_checks::snapshots(true);
     preference_checks::network();
     preference_checks::recordings(definitions);
 }

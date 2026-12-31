@@ -22,10 +22,22 @@ constexpr std::array<unsigned,2> groupWeights(Source source) {
     return sourceWeights(source).groups;
 }
 
-// One integer draw from the nonempty tiers of a single rarity and group.
-// At 40%, each base weight becomes 3*w and the preferred tier gains 2*sum.
+// Only the selected rarity and successor group participate. Removing an empty
+// tier leaves the other weights unchanged, even if the missing tier was preferred.
 constexpr std::array<unsigned,3> tierWeights(Source source, const std::array<bool,3>& available,
-                                             unsigned preference, unsigned percent) {
+                                             unsigned preference) {
+    auto weights = sourceWeights(source).tiers;
+    for (unsigned i = 0; i < weights.size(); ++i) {
+        if (!available[i]) weights[i] = 0;
+        else if (preference >= 1 && preference <= 3) weights[i] = preference == i+1 ? 3u : 1u;
+    }
+    return weights;
+}
+
+// HXF20/HXF21 only. Preserve the original integer draw bound as well as the
+// proportions, since reducing the weights further would change replay results.
+constexpr std::array<unsigned,3> legacyTierWeights(Source source, const std::array<bool,3>& available,
+                                                   unsigned preference, unsigned percent) {
     auto weights = sourceWeights(source).tiers;
     unsigned sum = 0;
     for (unsigned i = 0; i < weights.size(); ++i) {

@@ -166,7 +166,8 @@ public:
         if (tier == Rarity::Prismatic && slot == 0) return {0u,0u,100u};
         return tier == Rarity::Common ? rarityWeights_[0] : tier == Rarity::Rare ? rarityWeights_[1] : rarityWeights_[2];
     }
-    unsigned preferencePercent() const { return preferencePercent_; }
+    // Only HXF20/HXF21 replays use the old catalog setting when drawing cards.
+    unsigned legacyPreferencePercent() const { return legacyPreferencePercent_; }
     int paidRerollBase() const { return paidRerollBase_; }
     int paidRerollStep() const { return paidRerollStep_; }
     std::int64_t paidRerollCost(unsigned paidCount) const {
@@ -176,8 +177,8 @@ private:
     std::map<Id, Card> cards_;
     std::vector<Id> previews_; // Explicit previews only, never capability failures.
     std::array<std::array<unsigned,3>,3> rarityWeights_{{{75,20,5},{20,70,10},{5,25,70}}};
-    static constexpr unsigned DefaultPreferencePercent = 40;
-    unsigned preferencePercent_ = DefaultPreferencePercent;
+    static constexpr unsigned DefaultLegacyPreferencePercent = 40;
+    unsigned legacyPreferencePercent_ = DefaultLegacyPreferencePercent;
     int paidRerollBase_ = 3000, paidRerollStep_ = 1000;
     std::uint32_t fingerprint_ = 0;
 };

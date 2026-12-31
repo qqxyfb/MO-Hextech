@@ -149,10 +149,11 @@ Catalog Catalog::parse(std::istream& ini) {
                 }
                 if (!sum) throw std::invalid_argument("HX.DRAFT weight sum must be positive");
             }
+            // Accept archived HXF20/HXF21 catalogs, including non-default strengths.
             if (f.count("PreferencePercent")) {
                 const int v = number("PreferencePercent", f.at("PreferencePercent"));
                 if (v < 0 || v > 100) throw std::invalid_argument("HX.DRAFT PreferencePercent out of range");
-                out.preferencePercent_ = unsigned(v);
+                out.legacyPreferencePercent_ = unsigned(v);
             }
             if (f.count("PaidRerollBase")) {
                 const int v = number("PaidRerollBase", f.at("PaidRerollBase"));
@@ -430,9 +431,9 @@ Catalog Catalog::parse(std::istream& ini) {
         for (unsigned w : tierWeights) hash(std::to_string(w));
     hash(std::to_string(out.paidRerollBase_));
     hash(std::to_string(out.paidRerollStep_));
-    // The default keeps the catalog fingerprint used by pre-preference HX5 saves and replays.
-    if (out.preferencePercent_ != DefaultPreferencePercent)
-        hash("PreferencePercent=" + std::to_string(out.preferencePercent_));
+    // Omission and the old default must match the original catalog fingerprint.
+    if (out.legacyPreferencePercent_ != DefaultLegacyPreferencePercent)
+        hash("PreferencePercent=" + std::to_string(out.legacyPreferencePercent_));
     return out;
 }
 } // namespace hex

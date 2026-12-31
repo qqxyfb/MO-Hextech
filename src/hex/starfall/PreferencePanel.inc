@@ -42,15 +42,6 @@ struct PanelArt {
         text(r,label,14,!enabled?muted:accent&&!hover?accent:ink);
     }
 };
-static std::wstring percent(unsigned bp) {
-    std::wstring s=std::to_wstring(bp/100);
-    if(bp%100) {
-        s+=L'.';
-        s+=wchar_t(L'0'+bp/10%10);
-        if(bp%10) s+=wchar_t(L'0'+bp%10);
-    }
-    return s+L'%';
-}
 // Win32 may deliver the second press as either DOWN or DBLCLK. Remember a
 // page transition until the OS double-click window expires, including while
 // a local or network command is being acknowledged.
@@ -76,57 +67,21 @@ static void paint(DSurface* surface,const hex::ui::Layout& l,const hex::ui::Cont
     const bool compact=p.w<620;
     const bool wait=panel.pending.has_value() || panel.preferenceSequence;
     const unsigned draft=std::min(3u,panel.preferenceDraft);
-    const auto& odds=v.preferenceOdds[draft];
     const bool first=panel.preferenceFirst && v.token && !v.version;
     const bool resume=panel.canResumePreference(v);
     const bool retry=guard.submitted && !wait && !resume && panel.canApplyPreference(v);
-    const auto source=ConfigText::displayText(v.preferenceSource);
-    const auto title=panel.preferenceHelp?L"概率说明":v.preference?L"切换抽卡倾向":L"选择抽卡倾向";
+    const auto title=v.preference?L"切换抽卡倾向":L"选择抽卡倾向";
     ui.frame(p,90);
-    ui.text({p.x+16,p.y+6,l.help.x-p.x-18,32},title,compact?16:18,ui.gold,true);
+    ui.text({p.x+16,p.y+6,l.close.x-p.x-24,32},title,compact?16:18,ui.gold,true);
     ui.button(l.close,L"×",!wait);
-    if(panel.preferenceHelp) {
-        const int left=l.detail.x,w=l.detail.w,y=l.cards[0].y;
-        const int step=std::min(50,(l.cards[0].h-32)/5);
-        const int start=y+(l.cards[0].h-step*5-26)/2;
-        ui.text({left,start,w,24},source,compact?15:18,ui.ink);
-        const bool reserves=std::any_of(v.preferenceOdds.begin(),v.preferenceOdds.end(),
-            [](const auto& row){return row[3]!=0;});
-        const int columns=reserves?5:4, cw=w/columns;
-        constexpr const wchar_t* labels[]={L"倾向",L"通用",L"阵营通用",L"专属",L"补位"};
-        for(int row=0;row<5;++row) {
-            const int ry=start+28+row*step;
-            const bool picked=row==int(draft)+1;
-            ui.bar(left,ry,w,step-1,!row?rgb(23,52,73):picked?rgb(24,62,82):rgb(13,29,44));
-            if(picked) ui.bar(left,ry,3,step-1,ui.cyan);
-            for(int col=0;col<columns;++col) {
-                const auto label=!row?std::wstring(labels[col]):!col?
-                    std::wstring(row==1?L"原比例":labels[row-1]):percent(v.preferenceOdds[row-1][col-1]);
-                ui.text({left+cw*col,ry,cw,step-1},label,compact?14:17,
-                        !row?ui.muted:picked?ui.cyan:ui.ink);
-            }
-        }
-        ui.text(l.detail,L"所选类别可抽时，分配 "+std::to_wstring(v.preferencePercent)+
-            L"% 给它，其余按原比例分配。",compact?14:16,ui.ink);
-        ui.button(l.confirm,L"返回选择",true,ui.cyan);
-        return;
-    }
-    ui.button(l.help,L"概率说明",!wait,ui.cyan);
     for(int i=0;i<3;++i) {
         const auto& r=l.cards[i];
-        const auto value=percent(odds[i]);
         const auto name=v.preferenceLabels[i]+"卡";
-        HexRuntime::paintPreferenceCard(r.x,r.y,r.w,r.h,i?theme:0,i,name.c_str(),value.c_str(),
+        HexRuntime::paintPreferenceCard(r.x,r.y,r.w,r.h,i?theme:0,i,name.c_str(),
             v.preference==unsigned(i+1),draft==unsigned(i+1),!wait && r.contains(pointer.X,pointer.Y));
     }
-    std::wstring line=source;
-    if(odds[3]) line+=L"    补位 "+percent(odds[3]);
-    else if(v.preferenceEstimate) line+=L"概率";
-    else line+=L"（三类均可用时）";
-    if(retry) line=L"未收到确认，请重试";
-    else if(resume) line=L"上一次选择已生效";
-    else if(v.preference && !v.preferenceEstimate && !odds[3])
-        line=source+L"（三类均可用）    下次抽卡或重抽生效";
+    const auto line=retry?L"未收到确认，请重试":resume?L"上一次选择已生效":
+        v.preference?L"下次抽卡或重抽时生效":L"选定后，本局可随时切换";
     ui.text(l.detail,line,compact?14:16,retry?ui.gold:ui.ink);
     ui.button(l.back,v.preference?L"取消":L"稍后选择",!wait);
     ui.button(l.confirm,wait?L"等待确认":resume?L"继续抽卡":first?L"确认并抽卡":L"应用倾向",

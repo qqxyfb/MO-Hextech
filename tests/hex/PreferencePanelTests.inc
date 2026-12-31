@@ -12,7 +12,7 @@ static void preferencePanelTests() {
         const auto three=ui::layout(bounds,3);
         CHECK(inside(bounds,page.panel));
         CHECK(page.panel.w>=450 && page.panel.w<=924 && page.panel.h>=365 && page.panel.h<=596);
-        const ui::Rect controls[]={page.close,page.help,page.cards[0],page.cards[1],page.cards[2],
+        const ui::Rect controls[]={page.close,page.cards[0],page.cards[1],page.cards[2],
                                    page.detail,page.back,page.confirm};
         for(const auto& a:controls) {
             CHECK(inside(page.panel,a));
@@ -100,9 +100,23 @@ static void preferencePanelTests() {
     panel.peek(true);
     panel.refresh(v); panel.openNext(v);
     CHECK(!panel.collection.visible && panel.preferenceDraft==2 && panel.canApplyPreference(v));
-    click(page,page.help);
-    choose(1); click(page,page.confirm);
-    CHECK(!panel.preferenceHelp && !panel.pending && panel.preferenceDraft==2);
+    // Only the close button is interactive in the header. The footer text
+    // and spaces between choices must not submit or change an active draft.
+    for(int x=page.panel.x;x<page.close.x;++x) {
+        panel.click(v,page,x,page.close.y+page.close.h/2);
+        CHECK(panel.canApplyPreference(v) && panel.preferenceDraft==2);
+    }
+    click(page,page.detail);
+    panel.click(v,page,page.confirm.x-1,page.confirm.y);
+    CHECK(panel.canApplyPreference(v) && panel.preferenceDraft==2);
+    for(unsigned i=0;i<3;++i) {
+        const auto r=page.cards[i];
+        const unsigned before=panel.preferenceDraft;
+        panel.click(v,page,r.x-1,r.y);
+        CHECK(panel.preferenceDraft==before);
+        panel.click(v,page,r.x+r.w-1,r.y+r.h-1);
+        CHECK(panel.preferenceDraft==i+1 && panel.canApplyPreference(v));
+    }
     click(page,page.back);
     CHECK(!panel.visible && !panel.choosingPreference && !panel.pending && !g.state().preference);
     panel.show(v); choose(3); choose(3);

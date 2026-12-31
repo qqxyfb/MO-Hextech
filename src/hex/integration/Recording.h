@@ -1,21 +1,29 @@
 #pragma once
 #include "hex/core/CardSession.h"
+#include <array>
 #include <istream>
 #include <ostream>
 
 namespace hex::recording {
-// HXF20/21 retain the HXF18/19 command fields. The header selects the
-// simulation rules; player choices arrive only as committed C commands.
+// Each offline/online pair keeps the same command fields. The tag selects
+// the sampling rules and snapshot digest: HX5, weighted HX6 or fixed HX7.
+inline constexpr std::array<const char*,6> formats{
+    "HXF18", "HXF19", "HXF20", "HXF21", "HXF22", "HXF23"
+};
 inline bool readFormat(const std::string& tag, int& format, bool& online, Match& m) {
-    if (tag!="HXF18" && tag!="HXF19" && tag!="HXF20" && tag!="HXF21") return false;
-    online = tag=="HXF19" || tag=="HXF21";
-    m.draftPreferences = tag=="HXF20" || tag=="HXF21";
-    format = (m.draftPreferences ? 20 : 18) + int(online);
-    return true;
+    for (std::size_t i=0; i<formats.size(); ++i) {
+        if (tag != formats[i]) continue;
+        format = 18 + int(i);
+        online = (i & 1) != 0;
+        m.draftPreferences = format >= 20;
+        m.legacyPreferenceWeights = format == 20 || format == 21;
+        return true;
+    }
+    return false;
 }
 inline void header(std::ostream& out, bool online, bool mcv, int side, const Match& m, const Catalog& catalog) {
-    out << (m.draftPreferences ? (online ? "HXF21 " : "HXF20 ") : (online ? "HXF19 " : "HXF18 "))
-        << (!online && mcv) << ' ' << (online ? -1 : side)
+    const unsigned pair = !m.draftPreferences ? 0 : m.legacyPreferenceWeights ? 2 : 4;
+    out << formats[pair + unsigned(online)] << ' ' << (!online && mcv) << ' ' << (online ? -1 : side)
         << ' ' << m.seed << ' ' << m.houses << ' ' << catalog.fingerprint() << ' '
         << catalog.all().size() << ' ' << m.infantryOnly << ' ' << m.aiMask;
     for (House h=0; h<m.houses; ++h) {

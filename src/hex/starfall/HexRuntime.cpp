@@ -7,7 +7,6 @@
 #include "hex/starfall/BenchSupport.h"
 #endif
 #include "hex/ui/CardPanel.h"
-#include "hex/ui/PreferencePreview.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/InfiltrationRules.h"
@@ -393,7 +392,6 @@ bool ownsEffect(const HouseClass* owner, hex::Effect effect) {
 hex::House gLocal{};
 hex::ui::Controller gPanel;
 hex::ui::View gView;
-hex::ui::PreferencePreview gPreferencePreview;
 std::string gPanelStatus;
 hex::runtime::RadarWatch gRadar;
 std::array<std::vector<hex::ui::Picked>,8> gTactics;
@@ -676,7 +674,6 @@ void closeSession() {
     gLocal = 0;
     gPanel = {};
     gView = {};
-    gPreferencePreview = {};
     gPanelStatus.clear();
     gRadar = {};
     gNotice = {};
@@ -2794,12 +2791,6 @@ bool hideHealth(const void* ptr) {
 
 #include "hex/starfall/DisplayApi.inc"
 #include "hex/starfall/ProductionTooltip.inc"
-// A single-player selection page can open while simulation is paused.
-// Sample only when the page is actually drawn, never from the RNG stream.
-static void refreshPreferencePreview() {
-    if(!gDriver || !gCatalog || !gView.draftPreferences || gLocal>=gFrameFacts.size()) return;
-    gPreferencePreview.update(gView,gDriver->current(),*gCatalog,gFrameFacts);
-}
 #include "hex/starfall/PanelAdapter.inc"
 
 static bool factoryActivelyProducing(const HouseClass* house,const TechnoTypeClass* type) {

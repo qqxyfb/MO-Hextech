@@ -205,6 +205,7 @@ struct Match {
     unsigned initialRerolls = 2;    // 开局初始重抽次数 0..10（卡效果/测试赠送另叠加）
     bool testMode = false;          // 测试模式开关（默认关闭；开启后单机与联机一致开放）
     bool draftPreferences = false;  // 新对局显式启用，旧模式继续使用 HX5 快照
+    bool legacyPreferenceWeights = false; // 仅兼容 HXF20/21 旧回放的来源权重
 };
 struct Repair { House house; int x, y, radius, amount; bool evolved=false; };
 struct TriggerCue {
@@ -338,7 +339,6 @@ public:
     Report step(const std::vector<Facts>& world, std::vector<Intent> commands = {});
     Frame frame() const { return frame_; }
     const HouseState& view(House h) const { return players_.at(h); }
-    std::array<std::array<unsigned,4>,4> preferenceOdds(House h,const Facts* facts=nullptr,const std::vector<Facts>* world=nullptr) const;
     bool hasEffect(House h, Effect effect) const {
         return h < players_.size() && owns(players_[h], effect);
     }

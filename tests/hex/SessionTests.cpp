@@ -1,6 +1,5 @@
 #include "hex/ui/CardPanel.h"
 #include "hex/draft/DraftPreference.h"
-#include "hex/ui/PreferencePreview.h"
 #include "hex/integration/NetworkDraft.h"
 #include "hex/integration/Recording.h"
 #include "hex/integration/MatchParams.h"
@@ -6784,7 +6783,7 @@ void matchParamsSuite() {
 
     // F. Network protocol 11, individual draft preferences and all 4 room params
     {
-        static_assert(net::protocol==11 && net::simulationRevision==10);
+        static_assert(net::protocol==11 && net::simulationRevision==11);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
         { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
@@ -6938,7 +6937,7 @@ void matchParamsSuite() {
 #include "PreferencePanelTests.inc"
 
 // Drive the actual chooser through the local pause and the online echo.
-// Reading the odds and a failed enqueue must not deal a hand on either peer.
+// A local selection and a failed enqueue must not deal a hand on either peer.
 static void preferenceFlow(bool online) {
     Match m;
     m.draftPreferences=true;
@@ -6946,11 +6945,8 @@ static void preferenceFlow(bool online) {
     Game g(m,catalog);
     g.step();
     ui::Controller panel;
-    ui::PreferencePreview preview;
     auto read=[&] {
-        auto v=ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0],&g.facts);
-        preview.update(v,g.session,catalog,g.facts);
-        return v;
+        return ui::present(g.session,catalog,0,g.facts[0].balance,&g.facts[0],&g.facts);
     };
     const auto before=g.session.save();
     auto v=read();
@@ -6962,9 +6958,8 @@ static void preferenceFlow(bool online) {
     panel.close();
     g.facts[0].active=true;
     panel.show(v);
-    CHECK(panel.choosingPreference && !panel.pending && v.preferenceEstimate);
-    CHECK(v.preferenceOdds[3][2]==4500 && v.preferencePercent==40);
-    CHECK(v.preferenceLabels[2]=="美国专属" && !v.preferenceSource.empty());
+    CHECK(panel.choosingPreference && !panel.pending);
+    CHECK(v.preferenceLabels[2]=="美国专属");
     const auto l=ui::preferenceLayout({0,0,1280,720});
     auto click=[&](ui::Rect r) {panel.click(v,l,r.x+r.w/2,r.y+r.h/2);};
     click(l.cards[2]); click(l.confirm);
@@ -7005,8 +7000,7 @@ static void preferenceFlow(bool online) {
     advance(Operation::SetPreference);
     CHECK(v.preference==3 && !v.version && panel.pending && panel.pending->sequence==2);
     advance(Operation::Open);
-    CHECK(!v.preferenceEstimate && v.version && v.cards.size()==3 && !panel.pending);
-    CHECK(v.preferenceOdds[3][0]==2000 && v.preferenceOdds[3][2]==6000);
+    CHECK(v.version && v.cards.size()==3 && !panel.pending);
     CHECK(panel.showPreference(v));
     click(l.cards[0]); click(l.confirm);
     const auto hand=g.state().offer;
