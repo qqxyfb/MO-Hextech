@@ -5249,6 +5249,50 @@ void alliedSuite() {
     }
     CHECK(expandedRunwaySlot("GAAIRC",4,runwayCapacity(4,8,false,true),8,7));
     CHECK(!expandedRunwaySlot("GAAIRC",4,runwayCapacity(4,8,false,false),8,7));
+    CHECK(runwayOverflowOffset(-1).first==0 && runwayOverflowOffset(-1).second==0);
+    CHECK(runwayOverflowOffset(3).first==0 && runwayOverflowOffset(3).second==0);
+    CHECK(runwayOverflowOffset(8).first==0 && runwayOverflowOffset(8).second==0);
+    {
+        // Foundation centers sit at (W*128,H*128) from the origin corner (GetCoords at 0x447AC0).
+        // Screen linear part is px=30*(x-y)/256, py=15*(x+y)/256 (CoordsToScreen at 0x6D1F10).
+        const struct { int w,h,native[4][2]; } fields[2]={
+            {3,5,{{40,-400},{40,150},{220,-150},{220,400}}},
+            {2,5,{{-40,-400},{-40,150},{140,-150},{140,400}}}
+        };
+        for(const auto& f:fields) {
+            int ox[8],oy[8];
+            for(int i=0;i<4;++i) { ox[i]=f.native[i][0]; oy[i]=f.native[i][1]; }
+            for(int i=0;i<4;++i) {
+                const auto o=runwayOverflowOffset(4+i);
+                ox[4+i]=o.first; oy[4+i]=o.second;
+            }
+            bool seen[8][8]={};
+            auto screenSq=[](int dx,int dy)->long long {
+                const long long sx=30LL*(dx-dy), sy=15LL*(dx+dy);
+                return sx*sx+sy*sy;
+            };
+            long long nativeScreenMin=0x7fffffffffffffffLL;
+            for(int i=0;i<8;++i) {
+                const int wx=f.w*128+ox[i], wy=f.h*128+oy[i];
+                const int cx=wx/256, cy=wy/256;
+                CHECK(wx>=0 && wy>=0 && cx>=0 && cx<f.w && cy>=0 && cy<f.h);
+                CHECK(!seen[cx][cy]);
+                seen[cx][cy]=true;
+            }
+            for(int i=0;i<4;++i) for(int j=i+1;j<4;++j) {
+                const long long s=screenSq(ox[i]-ox[j],oy[i]-oy[j]);
+                if(s<nativeScreenMin) nativeScreenMin=s;
+            }
+            for(int i=4;i<8;++i) for(int j=0;j<8;++j) if(i!=j) {
+                const long long s=screenSq(ox[i]-ox[j],oy[i]-oy[j]);
+                const long long w=static_cast<long long>(ox[i]-ox[j])*(ox[i]-ox[j])+
+                                  static_cast<long long>(oy[i]-oy[j])*(oy[i]-oy[j]);
+                CHECK(s>=nativeScreenMin);
+                CHECK(s>=28LL*28LL*256LL*256LL);
+                CHECK(w>=200LL*200LL);
+            }
+        }
+    }
     CHECK(freezeAmbient(0)==95 && freezeAmbient(5)==92 && freezeAmbient(45)==75 && freezeAmbient(75)==75);
     for(bool trained:{false,true}) {
         int credit=0,steps=0;

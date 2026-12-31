@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <climits>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hex::runtime {
@@ -194,6 +195,14 @@ inline int runwayCapacity(int native,int current,bool granted,bool overflowBusy)
 // Keep occupied overflow slots usable after a change of owner until the links shrink.
 inline bool expandedRunwaySlot(std::string_view id,int native,int links,int offsets,int slot) {
     return native==4 && links==8 && slot>=4 && slot<links && offsets>=links && alliedAirfield(id);
+}
+// Overflow slots 4..7 relative to the foundation center for 3x5 GAAIRC and 2x5 GAHPAD.
+// Uniform (+128,-128) pushed GAHPAD slots 6..7 past its 2-cell X width into exterior cells
+// (256+268=524 > 512 leptons). These keep all 8 slots in 8 distinct apron cells inside
+// the foundation, with min screen spacing >=29 px (native min 26.5 px).
+inline std::pair<int,int> runwayOverflowOffset(int slot) {
+    static constexpr std::pair<int,int> xy[4]={{200,-560},{-96,448},{-112,-168},{248,120}};
+    return slot>=4 && slot<8 ? xy[slot-4] : std::pair<int,int>{0,0};
 }
 inline int eraseBoost(bool trained,bool dual) {
     return (trained?25:0)+(dual?40:0);

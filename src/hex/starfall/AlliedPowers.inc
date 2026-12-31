@@ -433,9 +433,10 @@ static int updateRunway(BuildingClass* b,bool granted) {
             if(offsets.Capacity<8) {
                 if(!offsets.SetCapacity(8,nullptr)) return 0;
                 for(int i=0;i<4;++i) {
+                    const auto off=hex::runtime::runwayOverflowOffset(4+i);
                     offsets.Items[4+i]=offsets.Items[i];
-                    offsets.Items[4+i].X+=128;
-                    offsets.Items[4+i].Y-=128;
+                    offsets.Items[4+i].X=off.first;
+                    offsets.Items[4+i].Y=off.second;
                 }
             }
         }
