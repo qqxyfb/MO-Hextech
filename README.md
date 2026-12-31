@@ -38,7 +38,8 @@ $env:MOE_MINGW = 'C:\Tools\msys64\mingw32\bin'
 日常单独执行（不改动游戏目录）：
 
 ```powershell
-.\tools\build_core.cmd                 # 仅编译核心并跑 20 组测试
+.\tools\build_core.cmd                 # 编译核心并跑 20 组测试（核心库 /O2 + /MP；测试文件默认 /Od，可用 HEX_TEST_OPT=/O1 或 /O2 覆盖）
+.\tools\build_runtime.cmd integrated   # 增量编译 HEXCore.dll / HEXCore.mix（无改动约 2s；末尾加 clean 参数强制全量）
 python tools/build_bridge.py           # 编译品牌启动器和桥接到 build/release/bridge
 python tools/test_launcher.py          # 临时目录模拟启动、重复启动和预检
 python tools/test_zero_overwrite.py    # 临时目录验证 29 项打包/卸载、Harmony 下载重试与引导编译回退
