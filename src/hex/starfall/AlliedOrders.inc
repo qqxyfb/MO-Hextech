@@ -196,7 +196,7 @@ static void alliedOrders() {
     }
     std::vector<hex::Key> moving;
     for(auto* u:TechnoClass::Array) {
-        if(!usable(u)) continue;
+        if(!usable(u) || timeStopped(u)) continue;
         const auto& a=alliedFor(u->Owner);
         if(u->TemporalImUsing && u->TemporalImUsing->Target && std::string_view(u->GetTechnoType()->ID)=="CLEG")
             secondBeam(u,u->TemporalImUsing);

@@ -139,6 +139,8 @@ bool gOnline=false;
 hex::net::Sync gSync;
 hex::net::MatchPause gMatchPause;
 hex::net::PauseClock gPauseClock;
+std::vector<EventClass> gHeldPlans;
+hex::runtime::TimeStop gTimeStop;
 bool gF5Down=false;
 int gHelloStart=-1, gLastHelloSent=-1;
 hex::net::Delivery gDelivery;
@@ -635,6 +637,8 @@ void closeSession() {
 #endif
     gOnline=false; gSync={}; gDelivery={}; gHelloStart=gLastHelloSent=-1; gPeerKills={};
     gMatchPause={}; gF5Down=false;
+    gHeldPlans.clear();
+    gTimeStop={};
     gNetMismatchLogged=false; gEarlyHellos.clear();
     gameCards=Campaign{};
     gameCards.needOptions.fill(true);
@@ -1482,14 +1486,17 @@ void applyStatsToEngine() {
         mods.arrows={};
         mods.arrows.include(effectMods.speedBP,effectMods.firepowerBP,effectMods.damageTakenBP,effectMods.damageDealtBP);
         const int beforeFire=stats.firepowerBP;
-        alliedUnit(unit,type,stats,mods,session.frame());
-        sovietUnit(unit,mapped,type->ID,stats,mods,session.frame(),vultureBombs);
-        if(unit->Owner->Type && unit->Owner->Type->SideIndex==3)
-            foehnUnit(unit,mapped,type->ID,stats,mods,session.frame());
-        if(epsilonWorld.active) epsilonUnit(unit,mapped,type->ID,stats,mods,session.frame());
-        else {
-            epStillStealth(unit,mapped,mods.epsilon,session.frame());
-            epFields(unit,mapped,type->ID,mods.epsilon,stats,session.frame());
+        const bool stopped=timeStopped(unit);
+        if(!stopped) {
+            alliedUnit(unit,type,stats,mods,session.frame());
+            sovietUnit(unit,mapped,type->ID,stats,mods,session.frame(),vultureBombs);
+            if(unit->Owner->Type && unit->Owner->Type->SideIndex==3)
+                foehnUnit(unit,mapped,type->ID,stats,mods,session.frame());
+            if(epsilonWorld.active) epsilonUnit(unit,mapped,type->ID,stats,mods,session.frame());
+            else {
+                epStillStealth(unit,mapped,mods.epsilon,session.frame());
+                epFields(unit,mapped,type->ID,mods.epsilon,stats,session.frame());
+            }
         }
         infiltrationModifyStats(unit,type,stats);
         mods.arrows.fireUp|=stats.firepowerBP>beforeFire;
@@ -1628,7 +1635,7 @@ void applyStatsToEngine() {
             }
         }
         // 火力与移速：原生单位倍率字段（与 Starfall 被动属性修饰同一入口）
-        updateFieldUnit(unit,type,stats,mods,session.frame());
+        if(!stopped) updateFieldUnit(unit,type,stats,mods,session.frame());
         if(std::string_view(type->ID)=="PROME" && alliedSeats[mapped].has("HX_FL_V1P_09")) {
             stats.speedBP=std::max(stats.speedBP,10000);
             stats.firepowerBP=std::max(stats.firepowerBP,10000);
@@ -1679,7 +1686,7 @@ void applyStatsToEngine() {
             }
             // Storm is a self-imposed cast lock, independent of removable roots.
             // Clear existing paths and moves issued mid-cast, after all speed bonuses.
-            if(hex::epsilon::omegaStormHolding(usable(unit),session.frame(),mods.epsilon.stormEnd) &&
+            if(!stopped && hex::epsilon::omegaStormHolding(usable(unit),session.frame(),mods.epsilon.stormEnd) &&
                epModel(unit)=="LIBRA") {
                 if(foot->Destination || (foot->Locomotor && foot->Locomotor->Is_Moving())) {
                     foot->SetDestination(nullptr,true);
@@ -1692,7 +1699,7 @@ void applyStatsToEngine() {
                 foot->SpeedMultiplier=hex::foehn::corridorSpeed(foot->SpeedMultiplier,mods.foehn.inCorridor);
             mods.speedLast = foot->SpeedMultiplier;
         }
-        infiltrationUnitTick(unit,mapped,type,mods,session.frame());
+        if(!stopped) infiltrationUnitTick(unit,mapped,type,mods,session.frame());
         if(unit->Passengers.NumPassengers==2 && isIFV(type->ID) && nativeRider(unit))
             riderHosts.push_back(unit->UniqueID);
         mods.visited=true;
@@ -2654,6 +2661,7 @@ void onFrame() {
                 if(submit) { gPanel.pending.reset(); gDelivery={}; }
                 if(gOnline) for(auto& kills:gPeerKills) kills.clear();
                 dispatchEvents(driverFrame);
+                resumePlans();
                 if(!gameCards.batchActive && !commands.empty()) {
                     for(const auto& grant:gDriver->current().view(gLocal).grants)
                         if(gCatalog->at(grant.card).effect==hex::Effect::BatchProduction) gameCards.batchActive=true;
@@ -4039,7 +4047,37 @@ bool sovietDeploy(void* ptr,bool execute) {
     }
     return true;
 }
+bool timeStopActive() {
+    return gTimeStop.end && gState==State::Active && gDriver && gDriver->current().frame()<gTimeStop.end;
+}
+
+bool timeStopped(void* ptr) {
+    if(!ptr || !timeStopActive()) return false;
+    auto* u=static_cast<TechnoClass*>(ptr);
+    // Open-topped passengers can fire from limbo via their carrier.
+    if(u->Transporter && u->InLimbo) u=u->Transporter;
+    if(!usable(u) || u->IsSinking || u->IsCrashing || u->TemporalTargetingMe) return false;
+    if(!gTimeStop.affects(gDriver->current().frame(),[&](hex::House h) {
+        return h<gHouses.size() && opponents(gHouses[h],u->Owner);
+    })) return false;
+    if(u->WhatAmI()!=AbstractType::Building) return true;
+    auto* b=static_cast<BuildingClass*>(u);
+    auto* type=b->Type;
+    if(type->CanOccupyFire && b->Occupants.Count>0) return true;
+    // AA defenses often have a fake primary. Gattling towers can use
+    // later stages, and upgraded defenses may only have an elite weapon.
+    const int count=std::clamp(type->WeaponCount,2,TechnoTypeClass::MaxWeapons);
+    for(int j=0;j<count;++j) {
+        for(auto* w:{type->Weapon[j].WeaponType,type->EliteWeapon[j].WeaponType}) {
+            if(w && hex::runtime::offensiveWeapon(w->ID,w->Range,w->Damage,w->NeverUse,
+                w->Spawner || (w->Warhead && (w->Warhead->MindControl || w->Warhead->Temporal)))) return true;
+        }
+    }
+    return false;
+}
+
 bool frozen(void* ptr) {
+    if(timeStopped(ptr)) return true;
     auto* t=static_cast<TechnoClass*>(ptr);
     if(!t || gState!=State::Active || !gDriver) return false;
     if(t->GetTechnoType() && std::string_view(t->GetTechnoType()->ID)=="PROME" &&

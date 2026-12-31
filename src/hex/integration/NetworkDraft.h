@@ -13,7 +13,7 @@ constexpr Key tag=0x48580000u;
 constexpr Key hello=tag | 0x100u;
 // Keep the four Place words and the Pick target bits. Op 9 is test-only.
 constexpr Key protocol=11;
-constexpr Key simulationRevision=11; // Fixed seat preference weights, unchanged command layout.
+constexpr Key simulationRevision=12; // Includes fixed preference weights, paid rerolls, and pause/time-stasis fixes.
 static_assert(unsigned(Operation::SetPreference)==10, "wire op for a seat preference");
 constexpr int helloIntervalFrames=15; // Retransmit greeting until ready; Sync::accept is idempotent for duplicates.
 constexpr int handshakeTimeoutFrames=1800; // Counted on synchronized engine frames, same on every peer.

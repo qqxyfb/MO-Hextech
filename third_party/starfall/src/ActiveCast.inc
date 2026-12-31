@@ -22,7 +22,8 @@ int deploySkill(TechnoClass* unit) {
 }
 bool readyCaster(TechnoClass* unit,HouseClass* house) {
     return alive(unit) && unit->Owner==house && unit->IsOnMap && !unit->InLimbo && !unit->Transporter &&
-           !ForceMove::locked(unit) && !actionLocked(unit) && !Taunt::targetOf(unit) && !unit->Deactivated && !unit->IsUnderEMP() && !unit->IsSinking && !unit->IsBeingWarpedOut();
+           !HexRuntime::timeStopped(unit) && !ForceMove::locked(unit) &&
+           !actionLocked(unit) && !Taunt::targetOf(unit) && !unit->Deactivated && !unit->IsUnderEMP() && !unit->IsSinking && !unit->IsBeingWarpedOut();
 }
 // The same availability check serves the button preview and the synchronized cast.
 bool casterAnimation(TechnoClass* unit,const Spec& spec,bool play) {

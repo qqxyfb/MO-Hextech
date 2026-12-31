@@ -29,25 +29,40 @@ void pauseTimers(TechnoClass* unit) {
     pause(unit->RearmTimer);
     pause(unit->ReloadTimer);
     pause(unit->UpdateTimer);
+    pause(unit->TargetingTimer);
+    pause(unit->IdleActionTimer);
+    pause(unit->UnloadTimer.ActionTimer);
     pause(unit->PrimaryFacing.RotationTimer);
     pause(unit->SecondaryFacing.RotationTimer);
     pause(unit->BarrelFacing.RotationTimer);
+    if(auto* foot=abstract_cast<FootClass*>(unit)) {
+        pause(foot->PathDelayTimer);
+        pause(foot->BlockagePathTimer);
+        if(foot->Locomotor)
+            if(auto* jet=locomotion_cast<JumpjetLocomotionClass*>(foot->Locomotor))
+                pause(jet->LocomotionFacing.RotationTimer);
+    }
 }
 }}
 DEFINE_HOOK(0x55B60E,SF_StasisLogic,5) {
-    if(ActSp::NestedOpenTopped::enabled) ActSp::NestedOpenTopped::sync(R->ECX<ObjectClass*>());
-    if(Stasis::active.empty()) return 0;
     auto obj=R->ECX<ObjectClass*>();
-    if((obj->AbstractFlags & AbstractFlags::Techno)!=AbstractFlags::None) {
-        auto unit=static_cast<TechnoClass*>(obj);
-        if(Stasis::frozen(unit) && alive(unit) && !unit->IsSinking && !unit->IsCrashing && !unit->TemporalTargetingMe) {
-            Stasis::pauseTimers(unit);
-            return 0x55B613;
+    // The card shares only the logic skip. It must never enter the passive's
+    // power, invulnerability, factory or superweapon suspension lists.
+    const bool card=HexRuntime::timeStopActive();
+    if(card || !Stasis::active.empty()) {
+        if((obj->AbstractFlags & AbstractFlags::Techno)!=AbstractFlags::None) {
+            auto unit=static_cast<TechnoClass*>(obj);
+            if((Stasis::frozen(unit) || HexRuntime::timeStopped(unit)) &&
+               alive(unit) && !unit->IsSinking && !unit->IsCrashing && !unit->TemporalTargetingMe) {
+                Stasis::pauseTimers(unit);
+                return 0x55B613;
+            }
+        } else if(obj->WhatAmI()==AbstractType::Anim) {
+            auto owner=VisualScale::buildingAnimationOwner(static_cast<AnimClass*>(obj));
+            if((Stasis::frozen(owner) || HexRuntime::timeStopped(owner)) && alive(owner)) return 0x55B613;
         }
-    } else if(obj->WhatAmI()==AbstractType::Anim) {
-        auto owner=VisualScale::buildingAnimationOwner(static_cast<AnimClass*>(obj));
-        if(Stasis::frozen(owner) && alive(owner)) return 0x55B613;
     }
+    if(ActSp::NestedOpenTopped::enabled) ActSp::NestedOpenTopped::sync(obj);
     return 0;
 }
 // Factories run in a separate logic list.
