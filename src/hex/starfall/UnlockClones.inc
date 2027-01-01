@@ -86,7 +86,7 @@ static int unlockFixedFrames(TechnoTypeClass* type) {
     if(id==kCloneSmamm) return unlockCardValue("HX_S_EPIC_01",2,2700);
     if(id==kClonePerun) return unlockCardValue("HX_S_EPIC_02",2,2700);
     if(id==kCloneCbris) return unlockCardValue("HX_E_SPACE_01",2,1350);
-    if(id==kCloneDhandL || id==kCloneDhandR) return unlockCardValue("HX_E_DHAND_01",2,1200);
+    if(id==kCloneDhandL || id==kCloneDhandR) return unlockCardValue("HX_E_DHAND_01",2,1800);
     for(const auto& s:kTechBuildingClones) if(id==s.id) return unlockCardValue(s.card,s.slot,s.frames);
     return 0;
 }
@@ -524,7 +524,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
         const bool depsOk=validUnlockIniType(WeaponTypeClass::Find("PerunBolt")) &&
             validUnlockIniType(WeaponTypeClass::Find("PerunBoltE"));
         UnitTypeClass* perun=depsOk?cloneUnlockIni<UnitTypeClass>(kClonePerun,"PERUN",{
-            {"Image","PERUN"},{"UIName","NAME:PERUN"},
+            {"Armor","f_gotter"},{"Image","PERUN"},{"UIName","NAME:PERUN"},
             {"Strength",std::to_string(unlockCardValue("HX_S_EPIC_02",1,2000))},
             {"Cost",std::to_string(unlockCardValue("HX_S_EPIC_02",3,3000))},
             {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
@@ -591,7 +591,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
     {"EliteWeapon9", "DeathBolt"},
     {"WeaponStages", "5"},
     {"EliteWeapon10", "DeathBoltAA"},
-                {"Image","DHANDL"},{"UIName","NAME:DHANDL"},
+                {"Armor","f_gotter"},{"Image","DHANDL"},{"UIName","NAME:DHANDL"},
                 {"Strength",std::to_string(unlockCardValue("HX_E_DHAND_01",1,2000))},
                 {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,2000))},
                 {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},
@@ -633,7 +633,7 @@ smamm=freshUnlockIni<UnitTypeClass>(kCloneSmamm,{
     {"EliteWeapon9", "DeathBolt"},
     {"WeaponStages", "5"},
     {"EliteWeapon10", "DeathBoltAA"},
-                {"Image","DHANDR"},{"UIName","NAME:DHANDR"},
+                {"Armor","f_gotter"},{"Image","DHANDR"},{"UIName","NAME:DHANDR"},
                 {"Strength",std::to_string(unlockCardValue("HX_E_DHAND_01",1,2000))},
                 {"Cost",std::to_string(unlockCardValue("HX_E_DHAND_01",3,2000))},
                 {"TechLevel","11"},{"Prerequisite",""},{"BuildLimit","1"},{"BuildTimeMultiplier","1.0"},

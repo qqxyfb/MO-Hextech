@@ -699,7 +699,7 @@ void catalogSuite() {
                 {"HX_S_EPIC_01","疯狂巨兽","Faction:Soviet","解锁史诗单位超级天启坦克的建造权限（需要 T3 科技）。",{"HXSMAMM"},3000,2700,3500,Rarity::Prismatic},
                 {"HX_S_EPIC_02","佩龙旗舰","Faction:Soviet","解锁史诗单位佩龙旗舰的建造权限（需要 T3 科技）。",{"HXPERUN"},2000,2700,3000,Rarity::Prismatic},
                 {"HX_E_SPACE_01","太空特种兵","Faction:Epsilon","解锁英雄单位太空特种兵的建造权限（需要 T3 科技）。",{"HXCBRIS"},500,1350,0,Rarity::Rare},
-                {"HX_E_DHAND_01","死神之手","Faction:Epsilon","解锁史诗单位埃列什基伽勒之手的建造权限（需要 T3 科技）。",{"HXDHANDL","HXDHANDR"},2000,1200,2000,Rarity::Prismatic},
+                {"HX_E_DHAND_01","死神之手","Faction:Epsilon","解锁史诗单位埃列什基伽勒之手的建造权限（需要 T3 科技）。",{"HXDHANDL","HXDHANDR"},2000,120*TicksPerSecond,2000,Rarity::Prismatic},
             };
             for(const auto& e:exps) {
                 const auto& c=catalog.at(e.id);
@@ -6836,9 +6836,10 @@ void matchParamsSuite() {
 
     // F. Network protocol 11, individual draft preferences and all 4 room params
     {
-        static_assert(net::protocol==11 && net::simulationRevision==12);
+        static_assert(net::protocol==11 && net::simulationRevision==13);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
+        CHECK(net::signature(m,12345,"S|",false,12)!=base);
         { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
         { Match x=m; x.buyRounds=2; CHECK(net::signature(x,12345,"S|")!=base); }
         { Match x=m; x.initialRerolls=3; CHECK(net::signature(x,12345,"S|")!=base); }

@@ -141,7 +141,7 @@ E_T4_02 - RequiresBuildable=WORMQ Value=10 Value2=80
 E_T4_03 - RequiresBuildable=SEIZER Value=60 Value2=5
 E_T4_04 - RequiresBuildable=SALA Value=40 Value2=6
 E_SPACE_01 HXCBRIS UnlockModels=HXCBRIS Value=500 Value2=1350
-E_DHAND_01 HXDHANDL,HXDHANDR UnlockModels=HXDHANDL,HXDHANDR Value=2000 Value2=1200 Value3=2000
+E_DHAND_01 HXDHANDL,HXDHANDR UnlockModels=HXDHANDL,HXDHANDR Value=2000 Value2=1800 Value3=2000
 """
 
 
