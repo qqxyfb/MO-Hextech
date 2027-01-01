@@ -9,12 +9,6 @@ static bool drakuvCardKnown() {
     return gCatalog && gCatalog->all().count(kDrakuvCardId) && !gCatalog->at(kDrakuvCardId).deferred;
 }
 
-static int drakuvRangeParam() {
-    if(!drakuvCardKnown()) return 1;
-    const int v=gCatalog->at(kDrakuvCardId).base.v4;
-    return v>0?v:1;
-}
-
 static int drakuvSlotsParam() {
     if(!drakuvCardKnown()) return 5;
     const int v=gCatalog->at(kDrakuvCardId).passengerSlotsAdd;
@@ -34,14 +28,6 @@ static bool drakuvPassengerOpenFire(const TechnoClass* unit) {
     const auto* cType=carrier->GetTechnoType();
     return hex::soviet::drakuvPassengerActive(gState==State::Active,drakuvCarrierEligible(carrier),
         cType?cType->ID:"",unit->InOpenToppedTransport,unit->Owner==carrier->Owner);
-}
-
-static int drakuvPassengerRange(const TechnoClass* unit) {
-    if(!unit || !unit->Transporter) return 0;
-    const auto* carrier=unit->Transporter;
-    const auto* cType=carrier->GetTechnoType();
-    return hex::soviet::drakuvPassengerRangeAdd(gState==State::Active,drakuvCarrierEligible(carrier),
-        cType?cType->ID:"",unit->InOpenToppedTransport,unit->Owner==carrier->Owner,drakuvRangeParam());
 }
 
 using AresAbductCapCheckFn=bool(__stdcall*)(TechnoClass*,TechnoClass*);
@@ -145,7 +131,6 @@ static void processArmedPassengers(hex::Frame now) {
         if(!usable(u) || !u->Passengers.NumPassengers) continue;
         const bool quick=quickCarrier(u);
         if(!quick && !drakuvCarrierEligible(u)) continue;
-        const int rangeCells=quick?0:drakuvRangeParam();
         if(u->Deactivated || u->IsUnderEMP() || u->Transporter || u->IsInAir() || frozen(u) || u->IsBeingWarpedOut())
             continue;
         auto& cooldowns=gUnitMods[u->UniqueID].drakuvReady;
@@ -160,7 +145,7 @@ static void processArmedPassengers(hex::Frame now) {
             if(now<ready) continue;
             int maxReach=0;
             for(int ws=0;ws<2;++ws) if(auto* w=passengerGun(foot,ws,quick))
-                maxReach=std::max(maxReach,int(w->Range)+rangeCells*256);
+                maxReach=std::max(maxReach,int(w->Range));
             if(maxReach<=0) {ready=now+15;continue;}
             int delay=0,shotRof=1;
             bool fired=false;

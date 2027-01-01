@@ -661,7 +661,20 @@ void catalogSuite() {
               catalog.at("HX_F_V1R_20").pool=="Faction:Foehn" &&
               catalog.at("HX_F_V1R_20").unlockModels==std::vector<Id>({"DESOR","EMPR"}));
         CHECK(catalog.at("HX_PA_ROB_22").summary=="解锁史诗单位新型长剑毁灭装甲的建造权限（需要 T3 科技）。");
-        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技），舱内载员对外开火射程 +2 格，西格弗里德可登艇并对外开火。");
+        CHECK(catalog.at("HX_EU_ARM_24").summary=="解锁史诗单位超级雷神炮艇的建造权限（需要 T3 科技），舱内载员对外开火射程 +2 格，西格弗里德可登艇并对外开火。空中部署降落，落地后再部署卸客，移动起飞。");
+        using runtime::ThorDeploy;
+        for(int passengers:{0,1,15}) {
+            for(int state:{2,3}) {
+                CHECK(runtime::thorDeploy(state,true,passengers,false)==ThorDeploy::Land);
+                CHECK(runtime::thorDeploy(state,true,passengers,true)==ThorDeploy::Ignore);
+            }
+            for(int state:{1,4,5,6})
+                CHECK(runtime::thorDeploy(state,true,passengers,false)==ThorDeploy::Ignore);
+            CHECK(runtime::thorDeploy(0,false,passengers,false)==
+                (passengers?ThorDeploy::Unload:ThorDeploy::Ignore));
+            CHECK(runtime::thorDeploy(0,true,passengers,false)==ThorDeploy::Ignore);
+            CHECK(runtime::thorDeploy(0,false,passengers,true)==ThorDeploy::Ignore);
+        }
         CHECK(runtime::superThorCapacityAllows(0,2,15,2) &&
               runtime::superThorCapacityAllows(13,2,15,2) &&
               !runtime::superThorCapacityAllows(14,2,15,2) &&
@@ -4694,19 +4707,14 @@ void sovietSuite() {
         CHECK(!drakuvPassengerActive(true,true,"HTK",true,true));
         CHECK(!drakuvPassengerActive(true,true,"RAVA",false,true));
         CHECK(!drakuvPassengerActive(true,true,"RAVA",true,false));
-        CHECK(drakuvPassengerRangeAdd(true,true,"RAVA",true,true,1)==1);
-        CHECK(drakuvPassengerRangeAdd(true,false,"RAVA",true,true,1)==0);
-        CHECK(drakuvPassengerRangeAdd(true,true,"RAVA",false,true,1)==0);
-        CHECK(drakuvPassengerRangeAdd(true,true,"RAVA",true,false,1)==0);
-
         const auto& rc=catalog.at("HX_S_RAVA_01");
         CHECK(!rc.deferred && rc.rarity==Rarity::Rare && rc.pool=="Faction:Soviet" &&
               rc.name=="德拉库夫·移动兵营" && rc.effect==Effect::Data);
         CHECK(rc.all.empty() && rc.any.empty() && rc.group.empty() && rc.groups.empty() &&
               rc.unlockModels.empty() && rc.powerIds.empty());
         CHECK(rc.target.models==std::vector<Id>{"RAVA"} && rc.healthBP==12500 &&
-              rc.passengerSlotsAdd==5 && rc.base.v4==1 && rc.weaponRangeAdd==0);
-        const std::string expectedText="德拉库夫机动监狱血量 +25%，被绑架的步兵可在监狱内对外开火，载员位容量 +5，载员位射程 +1 格。";
+              rc.passengerSlotsAdd==5 && rc.base.v4==0 && rc.weaponRangeAdd==0);
+        const std::string expectedText="德拉库夫机动监狱血量 +25%，被绑架的步兵可在监狱内对外开火，载员位容量 +5。";
         CHECK(rc.summary==expectedText);
         CHECK(ui::cardFace(rc).summary==expectedText && net::enabled(rc.effect));
 
@@ -6836,10 +6844,10 @@ void matchParamsSuite() {
 
     // F. Network protocol 11, individual draft preferences and all 4 room params
     {
-        static_assert(net::protocol==11 && net::simulationRevision==13);
+        static_assert(net::protocol==11 && net::simulationRevision==14);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
-        CHECK(net::signature(m,12345,"S|",false,12)!=base);
+        CHECK(net::signature(m,12345,"S|",false,13)!=base);
         { Match x=m; x.extraTimeCards=1; CHECK(net::signature(x,12345,"S|")!=base); }
         { Match x=m; x.buyRounds=2; CHECK(net::signature(x,12345,"S|")!=base); }
         { Match x=m; x.initialRerolls=3; CHECK(net::signature(x,12345,"S|")!=base); }

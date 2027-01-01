@@ -46,6 +46,14 @@ inline int paladinCampaignRange(int range) {
 inline constexpr const char* kEpicCloneShin="HXSHINBT";
 inline constexpr const char* kEpicCloneSThor="HXSTHOR";
 inline constexpr const char* kSiegfriedModel="SIEG";
+// Mirrors JumpjetLocomotionClass::State. Never queue Unload during a transition.
+enum class ThorDeploy { Ignore, Land, Unload };
+inline ThorDeploy thorDeploy(int state,bool airborne,int passengers,bool busy) {
+    if(busy) return ThorDeploy::Ignore;
+    if(state==0 && !airborne && passengers>0) return ThorDeploy::Unload;
+    if(state==2 || state==3) return ThorDeploy::Land;
+    return ThorDeploy::Ignore;
+}
 // Super Thor (HX_EU_ARM_24): native Passengers is a size budget, checked with
 // current passengers' Size sum and the passenger's own Size against SizeLimit.
 inline bool superThorCapacityAllows(int usedSize,int passengerSize,int passCapacity,int sizeLimit) {

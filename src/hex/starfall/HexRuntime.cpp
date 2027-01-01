@@ -61,6 +61,7 @@
 #include <WarheadTypeClass.h>
 #include <InfantryClass.h>
 #include <DropPodLocomotionClass.h>
+#include <JumpjetLocomotionClass.h>
 #include <ParticleSystemClass.h>
 #include <ParticleClass.h>
 #include <UnitClass.h>
@@ -306,6 +307,7 @@ std::map<unsigned,int> kingsShots;
 #include "EpsilonState.inc"
 #include "UnlockClones.inc"
 struct UnitMods {
+    hex::Frame thorLandUntil=0;
     bool visited=false;
     hex::Frame mindPayMarkUntil=0;
     EpsilonUnit epsilon;
@@ -1468,6 +1470,8 @@ void applyStatsToEngine() {
                 order->second.deploy(session.frame(),true,0);
         }
         auto& mods = gUnitMods[unit->UniqueID];
+        if(mods.thorLandUntil && (session.frame()>=mods.thorLandUntil || !unit->IsInAir()))
+            mods.thorLandUntil=0;
         if(mods.foehn.seat>=0 && mods.foehn.seat!=mapped) mods.foehn={};
         if(!unit->Berzerk) mods.foehn.confusedBy=-1;
         if(unit->WhatAmI()==AbstractType::Building &&
@@ -2398,6 +2402,11 @@ bool receiveDraft(void* ptr) {
         auto& dest=formation?command.MegaMissionF.Destination:command.MegaMission.Destination;
         const auto mission=Mission(formation?command.MegaMissionF.Mission:command.MegaMission.Mission);
         auto* actor=who.As_Techno();
+        if(usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex &&
+           actor->WhatAmI()==AbstractType::Unit && epModel(actor)==kCloneSThor) {
+            if(mission==Mission::Unload) return superThorDeploy(static_cast<UnitClass*>(actor),true);
+            if(auto it=gUnitMods.find(actor->UniqueID);it!=gUnitMods.end()) it->second.thorLandUntil=0;
+        }
         if(usable(actor) && actor->Owner->ArrayIndex==event->HouseIndex && epModel(actor)=="LIBRA" &&
            (mission==Mission::Move || mission==Mission::QMove || mission==Mission::AttackMove ||
             mission==Mission::Patrol || mission==Mission::Enter)) {
@@ -3013,7 +3022,7 @@ int adjustWeaponRange(const void* unitPtr,int range,const void* weapon,int air) 
     range+=foehnRange(unit,type->ID,range,alliedSeats[seat],static_cast<const WeaponTypeClass*>(weapon),air);
     if(std::string_view(type->ID)=="RAMW" && weapon &&
        std::string_view(static_cast<const WeaponTypeClass*>(weapon)->ID)=="RamHackArena") return range;
-    const auto extra=std::int64_t(w.rangeAdd)+thorPassengerRange(unit)+drakuvPassengerRange(unit);
+    const auto extra=std::int64_t(w.rangeAdd)+thorPassengerRange(unit);
     if(!extra) return range;
     const int out=int(std::clamp<std::int64_t>(std::int64_t(range)+extra*256,1,INT_MAX/2));
     if(traceEnabled) log("weapon range type="+std::string(type->ID)+" range="+std::to_string(range)+
@@ -3028,7 +3037,7 @@ bool hasWeaponRangeModifier(const void* unitPtr) {
     const int seat=seatOf(unit->Owner);
     auto* type=unit->GetTechnoType();
     if(seat<0 || !type) return false;
-    if(thorPassengerRange(unit) || drakuvPassengerRange(unit)) return true;
+    if(thorPassengerRange(unit)) return true;
     if(std::string_view(type->ID)=="SREF" && alliedSeats[seat].has("HX_EU_ARM_20")) return true;
     if(std::string_view(type->ID)=="PANTHER" && alliedSeats[seat].has("HX_EU_INF_22")) {
         const auto mit=gUnitMods.find(unit->UniqueID);
@@ -3999,6 +4008,8 @@ bool sovietDeploy(void* ptr,bool execute) {
     auto* u=static_cast<TechnoClass*>(ptr);
     if(!usable(u) || !u->Owner || !u->GetTechnoType()) return false;
     const std::string_view id=u->GetTechnoType()->ID;
+    if(id==kCloneSThor && u->WhatAmI()==AbstractType::Unit)
+        return superThorDeploy(static_cast<UnitClass*>(u),execute);
     if(hex::epsilon::colossus(id) && (alliedFor(u->Owner).has("HX_EH_COLOSSUS_03") ||
        alliedFor(u->Owner).has("HX_EH_COLOSSUS_04"))) return true;
     if(id=="FASPIN" && alliedFor(u->Owner).has("HX_F_V1P_04")) {

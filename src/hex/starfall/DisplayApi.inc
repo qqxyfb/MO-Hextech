@@ -84,7 +84,6 @@ static void __cdecl displayRanges(void* ptr,int32_t* ground,int32_t* air) noexce
     int rangeAdd=0;
     if(seat>=0 && seat<int(gHouses.size()) && gHouses[seat]->Type && (t4Range || gHouses[seat]->Type->SideIndex==2))
         rangeAdd=gDriver->current().weapon(hex::House(seat),std::string(id),hex::productTraits(categoryOf(type),productTags(seat,type))).rangeAdd;
-    rangeAdd+=drakuvPassengerRange(u);
     if(!foehn && !hades && !paladin && !t4Range && rangeAdd==0) return;
     if(hades) { *ground=*air=ep("HX_EH_HADES_01").v3*256; return; }
     auto read=[&](int slot,int targetAir,int32_t& result) {
@@ -110,8 +109,7 @@ static void __cdecl displayRangeDetails(void* ptr,int32_t* minimum,int32_t* pass
         if(foot->Transporter!=u || !foot->GetTechnoType() || foot->Owner!=u->Owner ||
            !foot->IsAlive || foot->WhatAmI()!=AbstractType::Infantry) continue;
         for(int i=0;i<2;++i) if(auto* w=passengerGun(foot,i,quick)) {
-            const int extra=quick || foot->InOpenToppedTransport?0:drakuvRangeParam()*256;
-            *passengers=std::max(int(*passengers),adjustWeaponRange(foot,w->Range,w,0)+extra);
+            *passengers=std::max(int(*passengers),adjustWeaponRange(foot,w->Range,w,0));
         }
     }
 }

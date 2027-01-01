@@ -157,11 +157,6 @@ inline bool drakuvPassengerActive(bool active,bool holderHasCard,string_view car
     bool inOpenToppedTransport,bool ownerMatchesCarrier) {
     return active && holderHasCard && carrierId=="RAVA" && inOpenToppedTransport && ownerMatchesCarrier;
 }
-inline int drakuvPassengerRangeAdd(bool active,bool holderHasCard,string_view carrierId,
-    bool inOpenToppedTransport,bool ownerMatchesCarrier,int bonusCells) {
-    if(!drakuvPassengerActive(active,holderHasCard,carrierId,inOpenToppedTransport,ownerMatchesCarrier)) return 0;
-    return bonusCells>0?bonusCells:0;
-}
 inline bool conscript(int& trained,bool mass,bool flood) {
     if(flood) return true;
     if(!mass) return false;
