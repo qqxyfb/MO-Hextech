@@ -1,5 +1,6 @@
 #include "../src/BuiltinAssets.h"
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -7,7 +8,7 @@
 
 using namespace Resources::Builtin;
 
-int main(int argc, char** argv) {
+int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 1;
     struct File { Entry entry; std::vector<char> data; };
     std::vector<File> files;
@@ -34,7 +35,11 @@ int main(int argc, char** argv) {
         total += entry.length;
     }
     std::uint16_t count = static_cast<std::uint16_t>(files.size());
-    std::ofstream out(argv[1], std::ios::binary);
+    std::ofstream out(std::filesystem::path(argv[1]), std::ios::binary);
+    if (!out) {
+        std::wcerr << L"Cannot open output: " << argv[1] << L'\n';
+        return 1;
+    }
     auto write = [&](const auto& value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
     write(flags);
     write(count);
