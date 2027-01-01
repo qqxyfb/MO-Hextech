@@ -111,6 +111,8 @@ static const AlliedSeat& alliedFor(const HouseClass* owner) {
     return seat<0 || seat>=8 ? empty : alliedSeats[seat];
 }
 static bool opponents(HouseClass* a,HouseClass* b) {
+    if(gDriver && gDriver->current().matchConfig().campaign)
+        return (seatOf(a)>=0 && campaignEnemy(b)) || (seatOf(b)>=0 && campaignEnemy(a));
     return a && b && a!=b && !a->IsAlliedWith(b) && !b->IsAlliedWith(a) && seatOf(b)>=0;
 }
 static bool usable(TechnoClass* u) {

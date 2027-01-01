@@ -1,4 +1,5 @@
 #include "hex/draft/DraftPreference.h"
+#include "hex/core/CampaignPolicy.h"
 #include <algorithm>
 #include "hex/integration/EpsilonRules.h"
 #include <stdexcept>
@@ -88,6 +89,7 @@ bool CardSession::modeAllowed(Effect e) const {
 
 // 自由选择/复制：忽略前置、任选与进化来源，但保留互斥组、直接互斥、阵营与模式限制。
 bool CardSession::poolAllows(const HouseState& p,const Card& c) const {
+    if (match_.campaign) return campaign::poolAllows(p, c);
     if (c.pool=="Universal") return true;
     if (c.pool.rfind("Faction:",0)==0) {
         if (c.pool=="Faction:Epsilon" && p.side>=0 && p.side!=2) return false;

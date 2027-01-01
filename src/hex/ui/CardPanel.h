@@ -1,6 +1,7 @@
 #pragma once
 #include "hex/integration/RuntimeRules.h"
 #include "hex/integration/DraftPause.h"
+#include "hex/core/CampaignPolicy.h"
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -11,7 +12,11 @@ inline std::string countdown(Frame frames) {
     const int seconds=int((std::max<Frame>(0,frames)+TicksPerSecond-1)/TicksPerSecond);
     return (seconds<600?"0":"")+std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
 }
-inline std::string nextBeat(Frame now) {
+inline std::string nextBeat(Frame now, bool campaign=false) {
+    if(campaign) {
+        const Frame next=campaign::nextBeatAfter(now);
+        return next>0 ? countdown(next-now) : std::string{};
+    }
     for(auto beat:TimeBeatFrames) if(beat>now && beat>0) return countdown(beat-now);
     return {};
 }

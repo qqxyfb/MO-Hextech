@@ -653,6 +653,7 @@ static void foehnKill(TechnoClass* k,TechnoClass* v) {
             foehnHouses[seatOf(v->Owner)].reveal.push_back({v->GetCenterCoords(),now+120});
         return;
     }
+    if(seatOf(k->Owner)<0) return;
     if(const std::string_view killer=k->GetTechnoType()->ID; killer=="BUZZ" || killer=="COND") {
         const auto& cards=alliedFor(k->Owner);
         const auto kind=v->WhatAmI();

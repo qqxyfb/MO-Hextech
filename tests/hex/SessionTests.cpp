@@ -967,9 +967,13 @@ void catalogSuite() {
     catch (const std::invalid_argument&) { duplicate=true; }
     CHECK(duplicate);
     Match off;
-    off.campaign=true;
+    off.disabled=true;
     Game disabled(off);
     CHECK(disabled.step().cashDelta.empty() && disabled.session.save().empty());
+    Match enabledCampaign;
+    enabledCampaign.campaign=true;
+    Game campaignGame(enabledCampaign);
+    CHECK(campaignGame.session.enabled() && campaignGame.session.view(0).rerolls==campaign::RerollCount);
 }
 void timeline() {
     { // 购买顺序：必须从①到③依次购买，不可跳档
@@ -6844,7 +6848,7 @@ void matchParamsSuite() {
 
     // F. Network protocol 11, individual draft preferences and all 4 room params
     {
-        static_assert(net::protocol==11 && net::simulationRevision==14);
+        static_assert(net::protocol==11 && net::simulationRevision==15);
         Match m; m.houses=2;
         const Key base=net::signature(m,12345,"S|");
         CHECK(net::signature(m,12345,"S|",false,13)!=base);
@@ -7098,6 +7102,189 @@ void preferenceSuite() {
 }
 } // namespace
 
+void campaignSuite() {
+    const auto makePoolCard=[](const std::string& pool) {
+        Card c{};
+        c.pool=pool;
+        return c;
+    };
+    HouseState allied{};
+    allied.side=0; allied.faction="Allied"; allied.subfaction="USA";
+    CHECK(campaign::poolAllows(allied,makePoolCard("Universal")));
+    CHECK(campaign::poolAllows(allied,makePoolCard("Faction:Allied")));
+    CHECK(campaign::poolAllows(allied,makePoolCard("SubFaction:USA")));
+    CHECK(campaign::poolAllows(allied,makePoolCard("SubFaction:EU")));
+    CHECK(campaign::poolAllows(allied,makePoolCard("SubFaction:Pacific")));
+    CHECK(!campaign::poolAllows(allied,makePoolCard("Faction:Soviet")));
+    CHECK(!campaign::poolAllows(allied,makePoolCard("SubFaction:USSR")));
+    CHECK(!campaign::poolAllows(allied,makePoolCard("SubFaction:PsiCorps")));
+    CHECK(!campaign::poolAllows(allied,makePoolCard("SubFaction:Guild1")));
+    CHECK(!campaign::poolAllows(allied,makePoolCard("SubFaction:")));
+    CHECK(!campaign::poolAllows(allied,makePoolCard("SubFaction:Atlantis")));
+
+    HouseState soviet{}; soviet.side=1; soviet.faction="Soviet";
+    CHECK(campaign::poolAllows(soviet,makePoolCard("SubFaction:USSR")));
+    CHECK(campaign::poolAllows(soviet,makePoolCard("SubFaction:Chinese")));
+    CHECK(campaign::poolAllows(soviet,makePoolCard("SubFaction:Latin")));
+    CHECK(!campaign::poolAllows(soviet,makePoolCard("SubFaction:USA")));
+
+    HouseState epsilon{}; epsilon.side=2; epsilon.faction="Epsilon";
+    CHECK(campaign::poolAllows(epsilon,makePoolCard("SubFaction:PsiCorps")));
+    CHECK(campaign::poolAllows(epsilon,makePoolCard("SubFaction:ScorpionCell")));
+    CHECK(campaign::poolAllows(epsilon,makePoolCard("SubFaction:Headquaters")));
+    CHECK(!campaign::poolAllows(epsilon,makePoolCard("SubFaction:USSR")));
+
+    HouseState foehn{}; foehn.side=3; foehn.faction="Foehn";
+    CHECK(campaign::poolAllows(foehn,makePoolCard("SubFaction:Guild1")));
+    CHECK(campaign::poolAllows(foehn,makePoolCard("SubFaction:Guild2")));
+    CHECK(campaign::poolAllows(foehn,makePoolCard("SubFaction:Guild3")));
+    CHECK(!campaign::poolAllows(foehn,makePoolCard("SubFaction:Pacific")));
+
+    allied.side=1;
+    CHECK(!campaign::poolAllows(allied,makePoolCard("SubFaction:USA")));
+
+    Match dirty;
+    dirty.houses=5; dirty.extraTimeCards=9; dirty.buyRounds=4; dirty.initialRerolls=10;
+    dirty.testMode=true; dirty.draftPreferences=true; dirty.infantryOnly=true; dirty.noBases=true; dirty.aiMask=31;
+    dirty.seed=777;
+    dirty.campaign=true;
+    CardSession normalized(testCatalog(),dirty);
+    CHECK(normalized.matchConfig().houses==1 && !normalized.matchConfig().testMode &&
+        normalized.view(0).rerolls==30 && !normalized.matchConfig().draftPreferences);
+    campaign::configureMatch(dirty);
+    CHECK(dirty.campaign && dirty.houses==1 && dirty.aiMask==0 && !dirty.infantryOnly && !dirty.noBases &&
+        dirty.extraTimeCards==0 && dirty.buyRounds==0 && dirty.initialRerolls==0 && !dirty.testMode && !dirty.draftPreferences);
+
+    const auto campaignMatch=[](unsigned seed=777) {
+        Match m;
+        campaign::configureMatch(m);
+        m.seed=seed;
+        m.sides={0}; m.factions={"Allied"}; m.subfactions={"USA"};
+        return m;
+    };
+
+    CHECK(ui::nextBeat(0,true)=="04:00");
+    CHECK(ui::nextBeat(campaign::BeatFrames[6],true).empty());
+    CHECK(campaign::BeatCount==7);
+    for (unsigned i=1;i<campaign::BeatCount;++i)
+        CHECK(campaign::BeatFrames[i]-campaign::BeatFrames[i-1]==4*60*TicksPerSecond);
+
+    const auto kill=campaign::deathRoles(true,true,0,-1);
+    const auto loss=campaign::deathRoles(true,true,-1,0);
+    CHECK(kill.combat && kill.creditKill && !kill.recordLoss);
+    CHECK(loss.combat && !loss.creditKill && loss.recordLoss);
+    CHECK(!campaign::deathRoles(true,true,-1,-1).combat);
+    CHECK(!campaign::deathRoles(true,false,0,-1).creditKill);
+    CHECK(!campaign::deathRoles(false,true,-1,0).combat);
+    CHECK(campaign::deathRoles(false,true,1,0).creditKill);
+    CHECK(!(campaign::dueMask(campaign::BeatFrames[6]-1) & (1u<<unsigned(Source::CampaignTime))));
+
+    const Match m=campaignMatch();
+    Match ordinary=m;
+    ordinary.campaign=false;
+    CardSession standard(testCatalog(),ordinary);
+    CardSession fresh(testCatalog(),m);
+    CHECK(fresh.save().rfind("HXC1 ",0)==0 && standard.save().rfind("HX5 ",0)==0);
+    CHECK(!standard.restore(fresh.save()) && !fresh.restore(standard.save()));
+    std::stringstream trace;
+    recording::header(trace,false,true,0,m,testCatalog());
+    std::string tag;
+    trace>>tag;
+    int format=0;
+    bool online=true;
+    Match replay;
+    CHECK(recording::readFormat(tag,format,online,replay));
+    CHECK(format==24 && !online && replay.campaign && !replay.draftPreferences);
+    CHECK(recording::readFormat("HXF23",format,online,replay) && online && !replay.campaign);
+
+    auto defs=catalog;
+    defs.restrictTo([](const Card& c){return runtime::available(c.effect,true,0);});
+    std::stringstream recordingStream;
+    recording::header(recordingStream,false,true,0,m,defs);
+    Game recorded(m,defs);
+    recorded.step();
+    recordingStream<<"F 0 1 1 -1 100000 0 0 0 0 0 0 0 0 0 0 0\nD "
+                   <<std::hex<<stateDigest(recorded.session.save())<<std::dec<<" 0\n";
+    replayRecording(recordingStream);
+
+    Match sov=m;
+    sov.sides={1}; sov.factions={"Soviet"}; sov.subfactions={"USSR"};
+    auto weights=kFixedDraftIni;
+    weights.replace(weights.find("100,0,0"),7,"0,100,0");
+    Game hammer(sov,subset({"HX_S_DEF_10"},weights));
+    hammer.step();
+    hammer.open();
+    hammer.pick("HX_S_DEF_10");
+    CHECK(hammer.session.combatTraits(0,House(-1),"NAHAMM","E1",{},{"infantry"}).damageBP==20000);
+    CHECK(hammer.session.combatTraits(0,House(-1),"NAHAMM","HTNK",{},{"vehicle"}).damageBP==10000);
+
+    Match guild=m;
+    guild.sides={3}; guild.factions={"Foehn"}; guild.subfactions={"Guild1"};
+    CardSession extension(testCatalog(),guild);
+    std::vector<Facts> facts(1);
+    facts[0].nodes[1]=true;
+    extension.step(facts);
+    CHECK(extension.view(0).extensionBuilt && extension.view(0).queue.size()==1);
+    CardSession session(testCatalog(),m);
+    CHECK(session.enabled() && session.view(0).rerolls==30 && !session.techEnabled());
+    std::vector<Facts> world(1);
+    world[0].balance=1000000;
+    for (unsigned i=0;i<campaign::BeatCount;++i) {
+        while (session.frame()<campaign::BeatFrames[i]) {
+            session.step(world);
+            if (session.frame()<campaign::BeatFrames[i]) CHECK(session.view(0).queue.size()==i);
+        }
+        CHECK(session.view(0).queue.size()==i+1);
+        CHECK(session.view(0).queue.back().source==campaign::BeatSources[i]);
+    }
+    world[0].nodes={true,true,true};
+    world[0].initialBaseKilled=true;
+    const std::string snap=session.save();
+    CHECK(!snap.empty());
+    CardSession restored(testCatalog(),m);
+    CHECK(restored.restore(snap));
+    CHECK(restored.view(0).queue.size()==campaign::BeatCount && restored.view(0).rerolls==30);
+    CHECK(restored.save()==snap);
+    while (session.frame()<30*60*TicksPerSecond) session.step(world);
+    CHECK(session.view(0).queue.size()==campaign::BeatCount && !session.save().empty());
+
+    bool sawOtherSub=false;
+    for (unsigned s=0;s<24;++s) {
+        Game g(campaignMatch(1000+s));
+        g.until(0);
+        CHECK(g.state().queue.size()==1);
+        g.open();
+        CHECK(g.state().offer.choices.size()==3);
+        for (const auto& id:g.state().offer.choices) {
+            if (!testCatalog().all().count(id)) continue;
+            const Card& c=testCatalog().at(id);
+            CHECK(campaign::poolAllows(g.state(),c));
+            CHECK(c.all.empty() && c.any.empty());
+            const std::string_view pool(c.pool);
+            if (pool.rfind("SubFaction:",0)==0 && pool!="SubFaction:USA") sawOtherSub=true;
+        }
+    }
+    CHECK(sawOtherSub);
+
+    Game g(m);
+    g.until(0);
+    g.open();
+    g.facts[0].nodes={true,true,true};
+    g.act(Operation::Buy,1,Result::Invalid);
+    const Id locked=g.state().offer.choices[1];
+    g.act(Operation::Lock,1,Result::Ok);
+    for (unsigned i=1;i<=30;++i) {
+        g.act(Operation::Reroll,0,Result::Ok);
+        CHECK(g.state().rerolls==30-i && g.state().offer.choices[1]==locked && g.state().offer.locked[1]);
+    }
+    const std::int64_t before=g.facts[0].balance;
+    g.act(Operation::Reroll,0,Result::Ok);
+    CHECK(g.state().rerolls==0 && g.state().paidRerolls==1);
+    CHECK(g.facts[0].balance==before-testCatalog().paidRerollCost(0));
+    g.pick(locked);
+    CHECK(g.state().offer.choices.empty() && g.state().queue.empty() && g.state().grants.size()==1);
+}
+
 int main(int argc,char** argv) {
     try {
         if (argc < 3) throw std::runtime_error("usage: hex_tests all|suite HEXCore.ini [recording.facts] | replayfacts CONFIG.ini RECORDING.facts");
@@ -7124,7 +7311,7 @@ int main(int argc,char** argv) {
         for (const auto& suite:std::map<std::string,void(*)()>{
             {"foehn",foehnSuite},{"soviet",sovietSuite},{"network",networkDraft},{"catalog",catalogSuite},{"timeline",timeline},{"draft",draftSuite},
             {"effects",effects},{"general",general},{"draftops",draftOps},{"universal",universalRuntime},{"standalone",standaloneSuite},{"capabilities",capabilitiesSuite},{"worldfacts",worldFacts},{"display",displaySuite},{"runtime",runtimeSuite},{"panel",panelSuite},
-            {"save",saveSuite},{"replay",replay},{"integration",integration},{"matchparams",matchParamsSuite},{"preference",preferenceSuite}}) {
+            {"save",saveSuite},{"replay",replay},{"integration",integration},{"matchparams",matchParamsSuite},{"preference",preferenceSuite},{"campaign",campaignSuite}}) {
             if (argv[1]!=suite.first && std::string(argv[1])!="all") continue;
             suite.second();
             std::cout<<"PASS "<<suite.first<<'\n';

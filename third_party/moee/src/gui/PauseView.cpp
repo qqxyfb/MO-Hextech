@@ -258,7 +258,8 @@ int PV_DraftOnline(void)
 
 static hxpause::State PV_DraftState(int permitStep)
 {
-    if (!s_DraftEnabled || *(volatile int*)(size_t)ADDR_SESSION_MODE != 5 /* Skirmish */ ||
+    const int gm = *(volatile int*)(size_t)ADDR_SESSION_MODE;
+    if (!s_DraftEnabled || (gm != 0 /* Campaign */ && gm != 5 /* Skirmish */) ||
         *(volatile int*)(size_t)ADDR_SPECDLG) return hxpause::Inactive;
     return PV_DraftQuery(permitStep && *(volatile unsigned char*)(size_t)ADDR_ISFOCUSED);
 }

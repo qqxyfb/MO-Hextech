@@ -1,4 +1,5 @@
 #include "hex/core/CardSession.h"
+#include "hex/core/CampaignPolicy.h"
 #include <algorithm>
 
 namespace hex {
@@ -6,7 +7,7 @@ static Rarity baseRarity(Source slot) {
     switch (slot) {
     case Source::Initial: case Source::Time1: case Source::Time3:
     case Source::N1: case Source::Buy1: return Rarity::Common;
-    case Source::Time2: case Source::Time4:
+    case Source::Time2: case Source::Time4: case Source::CampaignTime:
     case Source::N2: case Source::Buy2: case Source::Relief: return Rarity::Rare;
     case Source::Time5: case Source::N3: case Source::Buy3: return Rarity::Prismatic;
     default: return Rarity::Common;
@@ -36,6 +37,12 @@ void CardSession::issueMultiRoundBuy(House h, unsigned tier) {
 
 void CardSession::acquire(House h, const Facts& facts) {
     auto& p = players_[h];
+    if(p.faction=="Foehn" && facts.nodes[1]) p.extensionBuilt=true;
+    if (match_.campaign) {
+        for (unsigned i = 0; i < campaign::BeatCount; ++i)
+            if (frame_ == campaign::BeatFrames[i]) issue(h, campaign::BeatSources[i]);
+        return;
+    }
     for (unsigned i = 0; i < TimeBeatCount; ++i)
         if (frame_ == TimeBeatFrames[i]) issue(h,TimeBeatSources[i]);
     const unsigned extraQuota = std::clamp(match_.extraTimeCards, 0u, 9u);
@@ -46,7 +53,6 @@ void CardSession::acquire(House h, const Facts& facts) {
         p.queue.push_back({nextToken_++, Source::ExtraTime, rarity, h});
         ++p.extraTimeIssued;
     }
-    if(p.faction=="Foehn" && facts.nodes[1]) p.extensionBuilt=true;
     if (match_.noBases) return;
     for (unsigned n = 0; n < 3; ++n) {
         auto slot = static_cast<Source>(unsigned(Source::N1) + n);

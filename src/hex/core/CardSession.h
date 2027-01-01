@@ -13,7 +13,7 @@ using Key = std::uint32_t;
 using House = std::uint32_t;
 constexpr Frame TicksPerSecond = 15;
 // 时间节拍：开局 + 8:00 / 14:00 / 20:00 / 25:00 / 30:00。
-enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat, FateGift };
+enum class Source { Initial, Time1, Time2, Time3, N1, N2, N3, Buy1, Buy2, Buy3, Relief, Supply, Test, Time4, Time5, ExtraTime, BuyRepeat, FateGift, CampaignTime };
 inline constexpr Frame TimeBeatFrames[] = {0, 8 * 60 * TicksPerSecond, 14 * 60 * TicksPerSecond,
     20 * 60 * TicksPerSecond, 25 * 60 * TicksPerSecond, 30 * 60 * TicksPerSecond};
 inline constexpr Source TimeBeatSources[] = {Source::Initial, Source::Time1, Source::Time2,
@@ -40,7 +40,7 @@ inline bool copyableEffect(Effect e) { return effectSpec(e).copyable; }
 enum class Operation { Open, Reroll, Pick, Buy, Gift, Return, Activate, Test, Lock, BenchGrant, SetPreference = 10 };
 inline constexpr unsigned BasicUsedMask=(1u<<(unsigned(Source::Relief)+1))-1u;
 inline constexpr unsigned TestUsed=1u<<unsigned(Source::Test);
-inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5));
+inline constexpr unsigned TimeUsed=(1u<<unsigned(Source::Time4))|(1u<<unsigned(Source::Time5))|(1u<<unsigned(Source::CampaignTime));
 enum class Result { Ok, Duplicate, NotActive, Invalid, Stale, NoFunds, Cooldown, Used, MissingTech, Sequence };
 enum class Category {
     Infantry, Vehicle, Other,
@@ -342,7 +342,7 @@ public:
     bool hasEffect(House h, Effect effect) const {
         return h < players_.size() && owns(players_[h], effect);
     }
-    bool techEnabled() const { return !match_.noBases; }
+    bool techEnabled() const { return !match_.noBases && !match_.campaign; }
     bool enabled() const { return !players_.empty(); }
     const Match& matchConfig() const { return match_; }
     bool testMode() const { return match_.testMode; }

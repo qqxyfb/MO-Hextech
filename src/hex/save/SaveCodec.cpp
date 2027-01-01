@@ -1,4 +1,5 @@
 #include "hex/core/CardSession.h"
+#include "hex/core/CampaignPolicy.h"
 #include <algorithm>
 #include <locale>
 #include <sstream>
@@ -6,6 +7,7 @@
 namespace hex {
 namespace {
 const char* snapshotVersion(const Match& match) {
+    if (match.campaign) return "HXC1";
     if (!match.draftPreferences) return "HX5";
     // Same seat data, different lottery for the next hand or reroll.
     return match.legacyPreferenceWeights ? "HX6" : "HX7";
@@ -114,6 +116,7 @@ bool CardSession::restore(const std::string& bytes) {
         version != snapshotVersion(match_) ||
         hash != rules_->fingerprint() || houses != players_.size() ||
         noBases != match_.noBases || infantryOnly != match_.infantryOnly ||
+        (match_.campaign && (extraCards || buyRounds || initRerolls || testFlag)) ||
         extraCards > 9 || buyRounds > 4 || initRerolls > 10 || testFlag > 1) return false;
     tmp.match_.extraTimeCards = extraCards;
     tmp.match_.buyRounds = buyRounds;
@@ -148,7 +151,7 @@ bool CardSession::restore(const std::string& bytes) {
         for (unsigned i=0; i<n; ++i) {
             unsigned slot, tier, origin, id;
             if (!(s >> id >> slot >> tier >> origin) || tier > 2 || origin >= houses) return false;
-            if (slot > unsigned(Source::FateGift)) return false;
+            if (slot > unsigned(Source::CampaignTime)) return false;
             p.queue.push_back({id,Source(slot),Rarity(tier),origin});
         }
         if (!readOffer(s, p.offer) || !readOffer(s, p.savedOffer)) return false;
@@ -219,7 +222,9 @@ bool CardSession::validState() const {
             if (!ai && !p.preference && (p.offerSerial || p.offer.version || p.savedOffer.version ||
                 p.altActive || p.paidRerolls || p.chosenUsed)) return false;
         }
-        if ((p.used & ~(BasicUsedMask|TestUsed|TimeUsed)) || p.rerolls > 256 || p.paidRerolls > 1000000 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
+        const unsigned allowed = match_.campaign ? campaign::dueMask(frame_) :
+            (BasicUsedMask | TestUsed | TimeUsed) & ~(1u << unsigned(Source::CampaignTime));
+        if ((p.used & ~allowed) || p.rerolls > 256 || p.paidRerolls > 1000000 || p.buyAfter < 0 || p.buyAfter > frame_+900 ||
             (!p.previousTactic.empty() && !tactic(p.previousTactic))) return false;
         extraIssuedSum += p.extraTimeIssued;
         buyIssuedSum += p.buyTotalIssued;
@@ -236,6 +241,8 @@ bool CardSession::validState() const {
         unsigned testCount=0;
         for (const auto& t : p.queue) {
             if (!t.id || t.id >= nextToken_ || !tokens.insert(t.id).second) return false;
+            if (match_.campaign && t.source != Source::Supply &&
+                !(allowed & (1u << unsigned(t.source)))) return false;
             if(t.source==Source::Test) {
                 if(!(p.used&TestUsed) || ++testCount>30 || &players_[t.origin]!=&p) return false;
             } else if (t.source == Source::Supply) {
@@ -248,7 +255,8 @@ bool CardSession::validState() const {
                 ++buyRepeatInQueue;
             } else {
                 if (unsigned(t.source) > unsigned(Source::Relief) &&
-                    t.source != Source::Time4 && t.source != Source::Time5) return false;
+                    t.source != Source::Time4 && t.source != Source::Time5 &&
+                    t.source != Source::CampaignTime) return false;
                 if (!slots.emplace(t.origin,t.source).second ||
                     !(players_[t.origin].used & (1u << unsigned(t.source)))) return false;
             }

@@ -1,4 +1,5 @@
 #include "hex/core/CardSession.h"
+#include "hex/core/CampaignPolicy.h"
 #include <algorithm>
 #include <stdexcept>
 #include <tuple>
@@ -6,15 +7,16 @@
 namespace hex {
 CardSession::CardSession(Catalog rules, Match match)
     : rules_(std::make_shared<const Catalog>(std::move(rules))), match_(match), rng_(match.seed) {
-    if (!rng_ || match.houses < 1 || match.houses > 8 || rules_->all().empty())
+    if (match_.campaign) campaign::configureMatch(match_);
+    if (!rng_ || match_.houses < 1 || match_.houses > 8 || rules_->all().empty())
         throw std::invalid_argument("Invalid match or catalog");
     match_.extraTimeCards = std::clamp(match_.extraTimeCards, 0u, 9u);
     match_.buyRounds = std::clamp(match_.buyRounds, 0u, 4u);
     match_.initialRerolls = std::clamp(match_.initialRerolls, 0u, 10u);
-    if (!match.campaign && !match.disabled) {
-        players_.resize(match.houses);
+    if (!match.disabled) {
+        players_.resize(match_.houses);
         for (House h = 0; h < players_.size(); ++h) {
-            players_[h].rerolls = match_.initialRerolls;
+            players_[h].rerolls = match_.campaign ? campaign::RerollCount : match_.initialRerolls;
             if (h < match.sides.size()) players_[h].side = match.sides[h];
             if (h < match.factions.size()) players_[h].faction = match.factions[h];
             if (h < match.subfactions.size()) players_[h].subfaction = match.subfactions[h];

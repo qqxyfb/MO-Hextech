@@ -17,12 +17,15 @@ static size_t longestRow() {
 static bool panelReady() {
     return gState==State::Active && gDriver && gView.sequence && DSurface::Composite &&
         DSurface::ViewBounds.Width>=480 && DSurface::ViewBounds.Height>=400 &&
-        Unsorted::TacticalActive && Unsorted::ScenarioStarted && Game::IsActive;
+        Unsorted::TacticalActive && Unsorted::ScenarioStarted && Game::IsActive &&
+        (!SessionClass::IsCampaign() || (!Unsorted::UserInputLocked && ScenarioClass::Instance &&
+            !ScenarioClass::Instance->UserInputLocked && HouseClass::CurrentPlayer &&
+            !HouseClass::CurrentPlayer->Defeated));
 }
 
 extern "C" __declspec(dllexport) int __cdecl HX_DraftPauseV1(int permitStep) noexcept {
     if(gOnline) return hxpause::Online;
-    if(!gPanel.visible || gPaused || !SessionClass::IsSkirmish() || !panelReady() ||
+    if(!gPanel.visible || gPaused || (!SessionClass::IsSkirmish() && !SessionClass::IsCampaign()) || !panelReady() ||
        !WWMouseClass::Instance || !ScenarioClass::Instance || Unsorted::UserInputLocked ||
        ScenarioClass::Instance->UserInputLocked || !HouseClass::CurrentPlayer ||
        HouseClass::CurrentPlayer->Defeated || HouseClass::CurrentPlayer->IsObserver())
@@ -446,7 +449,7 @@ void drawPanel() {
                 !left && !gPanel.pending,cyan);
             y+=27;
         }
-        const auto beat=hex::ui::nextBeat(now);
+        const auto beat=hex::ui::nextBeat(now,session.matchConfig().campaign);
         if(!beat.empty()) {
             hex::ui::Rect timer{l.tab.x,y,l.tab.w,23};
             box(timer,color(10,26,39),color(48,91,113));

@@ -4,7 +4,7 @@
 
 > **English**: A gameplay-extension plugin for Mental Omega 3.3.6. It adds a configurable "Hextech card" layer to skirmish/multiplayer: cards are earned from tech buildings, timed beats and purchases, and change how you build and fight. It runs standalone or with the bundled [MO_ExperienceEnhancements](https://github.com/MagicShiba/MO_ExperienceEnhancements) companion.
 
-当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（**29 项零覆盖包**，含 `MO-Hextech/SHA256SUMS`，不覆盖任何官方文件）。`config/HEXCore.ini` 共 600 个卡片章节，含通用 80、盟军 135、苏系 138、厄普西隆 133、焚风 114。厄普西隆已接入开发版；新增/合并卡已全部实现并取消 `Deferred` 进入非暂缓设计池（各卡实机验收状态见 `docs/01_开发进度.md`）。免费重抽用完后，可用金币重抽未锁定的卡片。默认首次花费 3000 金币，每次递增 1000，同一玩家整局累计。联机双方须使用同一测试包（同版配置、同版桥接）及协议 11（模拟修订号 14）。
+当前为**开发测试版**：`tools/make_release.cmd` 产出唯一测试包 `build/release/MO-Hextech.zip`（**29 项零覆盖包**，含 `MO-Hextech/SHA256SUMS`，不覆盖任何官方文件）。`config/HEXCore.ini` 共 600 个卡片章节，含通用 80、盟军 135、苏系 138、厄普西隆 133、焚风 114。厄普西隆已接入开发版；新增/合并卡已全部实现并取消 `Deferred` 进入非暂缓设计池（各卡实机验收状态见 `docs/01_开发进度.md`）。免费重抽用完后，可用金币重抽未锁定的卡片。默认首次花费 3000 金币，每次递增 1000，同一玩家整局累计。联机双方须使用同一测试包（同版配置、同版桥接）及协议 11（模拟修订号 15）。单人战役默认开启大阵营卡池选卡（含通用池，前置与互斥同遭遇战，每 4 分钟一次共 7 次时间选卡、30 次免费重抽后用金币付费重抽，卡效额外选卡可突破，原生读档关闭海克斯）。
 
 ## 个人抽卡倾向
 
@@ -39,12 +39,12 @@ $env:MOE_MINGW = 'C:\Tools\msys64\mingw32\bin'
 .\tools\make_release.cmd
 ```
 
-`make_release.cmd`（共 9 步）依次执行依赖检查、清理 `build/release`、焚风卡表生成、核心测试（21 组）、HEXCore 与 MOEE 编译、启动器桥接与原生引导库编译（`python tools/build_bridge.py`）、零覆盖包打包及 29 项/SHA-256/黑名单/PE 校验并写清单，输出固定到 `build/release`，只出包、不自动覆盖游戏目录。构建 Harmony 2.3.3 首次需联网（或预置校验过的 `build/cache/lib.harmony.2.3.3.nupkg`），下载直连优先、系统代理兜底自动重试并校验固定 SHA-256，坏缓存自动重下；缓存命中后离线可打包。原生引导库在纯 ASCII 临时目录编译并在 MinGW 失败时回退 MSVC x64，仓库路径含不可见 Unicode 字符也不影响。
+`make_release.cmd`（共 9 步）依次执行依赖检查、清理 `build/release`、焚风卡表生成、核心测试（22 组）、HEXCore 与 MOEE 编译、启动器桥接与原生引导库编译（`python tools/build_bridge.py`）、零覆盖包打包及 29 项/SHA-256/黑名单/PE 校验并写清单，输出固定到 `build/release`，只出包、不自动覆盖游戏目录。构建 Harmony 2.3.3 首次需联网（或预置校验过的 `build/cache/lib.harmony.2.3.3.nupkg`），下载直连优先、系统代理兜底自动重试并校验固定 SHA-256，坏缓存自动重下；缓存命中后离线可打包。原生引导库在纯 ASCII 临时目录编译并在 MinGW 失败时回退 MSVC x64，仓库路径含不可见 Unicode 字符也不影响。
 
 日常单独执行（不改动游戏目录）：
 
 ```powershell
-.\tools\build_core.cmd                 # 编译核心并跑 21 组测试（核心库 /O2 + /MP；测试文件默认 /Od，可用 HEX_TEST_OPT=/O1 或 /O2 覆盖）
+.\tools\build_core.cmd                 # 编译核心并跑 22 组测试（核心库 /O2 + /MP；测试文件默认 /Od，可用 HEX_TEST_OPT=/O1 或 /O2 覆盖）
 .\tools\build_runtime.cmd integrated   # 增量编译 HEXCore.dll / HEXCore.mix（无改动约 2s；末尾加 clean 参数强制全量）
 python tools/build_bridge.py           # 编译品牌启动器和桥接到 build/release/bridge
 python tools/test_launcher.py          # 临时目录模拟启动、重复启动和预检

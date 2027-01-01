@@ -27,7 +27,7 @@ static int epsilonDamage(TechnoClass* from,TechnoClass* to,int amount,WarheadTyp
     const auto now=gDriver->current().frame();
     auto& v=gUnitMods[to->UniqueID].epsilon;
     const int h=seatOf(to->Owner);
-    const auto& def=alliedSeats[h];
+    const auto& def=alliedFor(to->Owner);
     const auto victim=epModel(to),id=epModel(from);
     const std::string_view wh=warhead?warhead->ID:"";
     const bool inf=to->WhatAmI()==AbstractType::Infantry,vehicle=to->WhatAmI()==AbstractType::Unit;
@@ -354,7 +354,7 @@ static void epsilonImpact(BulletClass* b,const CoordStruct& point) {
 
 static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
     const int seat=seatOf(v->Owner);
-    const auto& d=alliedSeats[seat];
+    const auto& d=alliedFor(v->Owner);
     const auto now=gDriver->current().frame();
     const auto id=epModel(v);
     const auto cell=v->GetMapCoords();
@@ -379,7 +379,7 @@ static void epsilonDeath(TechnoClass* v,TechnoClass* killer) {
     }
     // Only this Yuri's native nodes carry the pre-capture owner. Never revert
     // permanent captures or another controller's targets from the same house.
-    if(id=="YURIX" && v->CaptureManager && v->CaptureManager->NumControlNodes())
+    if(seat>=0 && id=="YURIX" && v->CaptureManager && v->CaptureManager->NumControlNodes())
         v->CaptureManager->FreeAll();
     if(id=="KAOS" && !state.larva && d.has("HX_E_TOX_06") &&
        (state.blast || (state.lastWarhead=="SpiderBombWH" && state.lastDamage==now &&

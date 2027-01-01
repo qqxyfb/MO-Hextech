@@ -120,10 +120,9 @@ static void onHitEffects(TechnoClass* attacker,TechnoClass* victim) {
     if(!at || !vt) return;
     const int attackerSeat=seatOf(attacker->Owner);
     const int victimSeat=seatOf(victim->Owner);
-    if(attackerSeat<0 || victimSeat<0) return;
-    const auto attCat=categoryOf(at), vicCat=categoryOf(vt);
-    const auto attTraits=hex::productTraits(attCat,productTags(attackerSeat,at));
-    const auto vicTraits=hex::productTraits(vicCat,productTags(victimSeat,vt));
+    if(attackerSeat<0 || (victimSeat<0 && !campaignEnemy(victim->Owner))) return;
+    const auto& attTraits=typeTraitsFor(attackerSeat,at).traits;
+    const auto& vicTraits=typeTraitsFor(victimSeat,vt).traits;
     for(const auto& g:gDriver->current().view(hex::House(attackerSeat)).grants) {
         if(!gCatalog->all().count(g.card)) continue;
         const auto& card=gCatalog->at(g.card);
@@ -156,7 +155,7 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
     for(auto* unit:TechnoClass::Array) {
         if(!unit || !unit->IsAlive || !unit->Owner || !unit->GetTechnoType()) continue;
         const int seat=seatOf(unit->Owner);
-        if(seat<0) continue;
+        if(seat<0 && !campaignEnemy(unit->Owner)) continue;
         auto* type=unit->GetTechnoType();
         const auto cell=unit->GetMapCoords();
         if(cell.X<0 || cell.Y<0 || cell.X>511 || cell.Y>511) continue;
@@ -167,7 +166,7 @@ static void applyStatusFields(hex::Frame now,bool hasAuras) {
         u.unit=unit; u.seat=seat; u.cell=cell; u.category=category;
         if(hasAuras) {
             u.model=type->ID;
-            u.traits=hex::productTraits(category,productTags(seat,type));
+            u.traits=typeTraitsFor(seat,type).traits;
         }
         units.push_back(std::move(u));
     }

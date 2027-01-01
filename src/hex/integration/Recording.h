@@ -6,16 +6,17 @@
 
 namespace hex::recording {
 // Each offline/online pair keeps the same command fields. The tag selects
-// the sampling rules and snapshot digest: HX5, weighted HX6 or fixed HX7.
-inline constexpr std::array<const char*,6> formats{
-    "HXF18", "HXF19", "HXF20", "HXF21", "HXF22", "HXF23"
+// the sampling rules and snapshot digest: HX5, weighted HX6 or fixed HX7. HXF24 is offline campaign only.
+inline constexpr std::array<const char*,7> formats{
+    "HXF18", "HXF19", "HXF20", "HXF21", "HXF22", "HXF23", "HXF24"
 };
 inline bool readFormat(const std::string& tag, int& format, bool& online, Match& m) {
     for (std::size_t i=0; i<formats.size(); ++i) {
         if (tag != formats[i]) continue;
         format = 18 + int(i);
         online = (i & 1) != 0;
-        m.draftPreferences = format >= 20;
+        m.campaign = format == 24;
+        m.draftPreferences = format >= 20 && !m.campaign;
         m.legacyPreferenceWeights = format == 20 || format == 21;
         return true;
     }
@@ -23,7 +24,8 @@ inline bool readFormat(const std::string& tag, int& format, bool& online, Match&
 }
 inline void header(std::ostream& out, bool online, bool mcv, int side, const Match& m, const Catalog& catalog) {
     const unsigned pair = !m.draftPreferences ? 0 : m.legacyPreferenceWeights ? 2 : 4;
-    out << formats[pair + unsigned(online)] << ' ' << (!online && mcv) << ' ' << (online ? -1 : side)
+    if (m.campaign) online = false;
+    out << formats[m.campaign ? 6 : pair + unsigned(online)] << ' ' << (!online && mcv) << ' ' << (online ? -1 : side)
         << ' ' << m.seed << ' ' << m.houses << ' ' << catalog.fingerprint() << ' '
         << catalog.all().size() << ' ' << m.infantryOnly << ' ' << m.aiMask;
     for (House h=0; h<m.houses; ++h) {
